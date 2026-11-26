@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Swartz 的本地运行、当前架构与领域模型讨论稿。"
+    />
+    <title>项目文档 · Swartz</title>
+    <link rel="icon" type="image/svg+xml" href="../assets/swartz.svg" />
+    <link rel="stylesheet" href="../assets/style.css" />
+    <link rel="stylesheet" href="../assets/docs.css" />
+    <link rel="alternate" hreflang="en" href="../en/docs/" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到正文</a>
+    <header class="masthead shell">
+      <a class="wordmark" href="../" aria-label="Swartz 首页">swartz.</a>
+      <nav aria-label="主导航">
+        <a href="../en/docs/" lang="en" hreflang="en">English</a>
+        <a href="https://github.com/lilhammerfun/swartz">GitHub</a>
+      </nav>
+    </header>
+    <main class="docs prose shell" id="main">
+      <h1>Swartz 项目文档</h1>
+      <p>
+        Swartz
+        是一个关于理解与分享知识的公益项目，把学习中的疑问和探索逐步整理成一本自己的书。
+      </p>
+      <p class="docs-note">项目正在开发中，尚未发布稳定版本。</p>
+      <nav class="docs-contents" aria-label="本页目录">
+        <a href="#getting-started">本地运行</a>
+        <a href="#architecture">当前架构</a>
+        <a href="#domain-model">领域模型讨论稿</a>
+      </nav>
+
+      <section id="getting-started" aria-labelledby="getting-started-title">
+        <h2 id="getting-started-title">本地运行</h2>
+        <p>
+          准备 Node.js 24 或更新版本、项目锁定版本的 pnpm、Rust stable 和
+          <a href="https://tauri.app/start/prerequisites/">Tauri 平台依赖</a>。
+        </p>
+        <pre><code>git clone https://github.com/lilhammerfun/swartz.git
+cd swartz
+pnpm install --frozen-lockfile
+pnpm desktop</code></pre>
+        <p>
+          在桌面应用的 Settings 中填入支持 OpenAI Responses 协议的模型端点、模型
+          ID 和 API 密钥。保存后回到首页，直接发送一条问题即可。<code
+            >pnpm dev</code
+          >
+          用于浏览器界面预览，模型配置和 AI 会话需要桌面应用。
+        </p>
+      </section>
+
+      <section id="architecture" aria-labelledby="architecture-title">
+        <h2 id="architecture-title">当前架构</h2>
+        <p class="docs-note">
+          实现说明对应
+          <a
+            href="https://github.com/lilhammerfun/swartz/tree/a35b64e8a6a96b44478ee7461f1661543d4e28a0"
+            ><code>a35b64e</code></a
+          >。
+        </p>
+        <ul>
+          <li>
+            React Router 前端先保存用户消息，再通过 Tauri 调用 Rust
+            Tutor，并提交本轮输入和历史快照。回复完成后由前端写回本地会话。
+          </li>
+          <li>
+            Rust Tutor 通过 Rig 调用模型，以完整文本返回回复。Tauri
+            通道通知前端执行已经开始，停止操作可以取消正在运行的请求。
+          </li>
+          <li>
+            当前项目数据由桌面端保存在本地文件中。模型配置存入系统凭据库。会话和草稿保存在
+            WebView 本地存储中。
+          </li>
+          <li>
+            项目页当前会合并同一项目下的会话历史用于模型请求。Agent
+            创建项目、工具交互和服务端业务数据持久化仍在规划中。
+          </li>
+        </ul>
+      </section>
+
+      <section id="domain-model" aria-labelledby="domain-model-title">
+        <h2 id="domain-model-title">领域模型讨论稿</h2>
+        <p class="docs-note">
+          这里记录产品方向和待确认的设计。当前实现见上一节。
+        </p>
+        <p>
+          例如，学习者第一次打开 Swartz 就可以问：“我会一点 Python，想学 Rust
+          来写命令行工具。”随着交流展开，Tutor
+          提出几个项目名称，让学习者选择或自行输入。双方明确目标和计划后，预期由
+          Tutor 通过工具一次建立项目、目标和计划。
+        </p>
+        <dl>
+          <dt>会话（Conversation）与消息（Message）</dt>
+          <dd>
+            会话可以先于项目开始。消息记录学习者已经提交的问题和助手已经给出的回答。
+          </dd>
+          <dt>学习项目（Project）</dt>
+          <dd>组织一段持续的学习，例如“用 Rust 写命令行工具”。</dd>
+          <dt>学习目标（Goal）与计划（Plan）</dt>
+          <dd>
+            目标描述希望具备的理解或能力。计划描述达到目标要探索的内容和顺序。
+          </dd>
+          <dt>教材（Textbook）</dt>
+          <dd>随着学习积累和修订的解释、例子与推导。</dd>
+        </dl>
+        <p>
+          一次 Agent
+          执行（Run）对应一次尝试。例如模型请求失败时，学习者已提交的问题仍应保留。重试会发起另一次执行。
+        </p>
+        <h3>待确认</h3>
+        <ul>
+          <li>项目创建后，原会话如何与项目关联。</li>
+          <li>同项目的会话是否各自提供历史，再按需读取项目背景。</li>
+          <li>一份教材是否始终归属单个项目，或者可以由多个项目引用。</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
