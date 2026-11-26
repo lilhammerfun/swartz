@@ -34,3 +34,5 @@ dist-ssr
 # Local worktrees and logo design drafts
 .worktrees/
 design/logo/
+human/
+AGENTS.md
