@@ -10,6 +10,8 @@
     <title>项目文档 · Swartz</title>
     <link rel="icon" type="image/svg+xml" href="../assets/swartz.svg" />
     <link rel="stylesheet" href="../assets/style.css" />
+    <link rel="stylesheet" href="../assets/language-switcher.css" />
+    <script src="../assets/language-switcher.js" defer></script>
     <link rel="stylesheet" href="../assets/docs.css" />
     <link rel="alternate" hreflang="en" href="../en/docs/" />
   </head>
@@ -18,7 +20,13 @@
     <header class="masthead shell">
       <a class="wordmark" href="../" aria-label="Swartz 首页">swartz.</a>
       <nav aria-label="主导航">
-        <a href="../en/docs/" lang="en" hreflang="en">English</a>
+        <details class="language-switcher">
+          <summary aria-label="切换语言：简体中文">简体中文</summary>
+          <ul>
+            <li><span lang="zh-CN" aria-current="true">简体中文</span></li>
+            <li><a href="../en/docs/" lang="en" hreflang="en">English</a></li>
+          </ul>
+        </details>
         <a href="https://github.com/lilhammerfun/swartz">GitHub</a>
       </nav>
     </header>

@@ -10,6 +10,8 @@
     <title>Project documentation · Swartz</title>
     <link rel="icon" type="image/svg+xml" href="../../assets/swartz.svg" />
     <link rel="stylesheet" href="../../assets/style.css" />
+    <link rel="stylesheet" href="../../assets/language-switcher.css" />
+    <script src="../../assets/language-switcher.js" defer></script>
     <link rel="stylesheet" href="../../assets/docs.css" />
     <link rel="alternate" hreflang="zh-CN" href="../../docs/" />
   </head>
@@ -18,7 +20,15 @@
     <header class="masthead shell">
       <a class="wordmark" href="../" aria-label="Swartz home">swartz.</a>
       <nav aria-label="Main navigation">
-        <a href="../../docs/" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+        <details class="language-switcher">
+          <summary aria-label="Change language: English">English</summary>
+          <ul>
+            <li>
+              <a href="../../docs/" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+            </li>
+            <li><span lang="en" aria-current="true">English</span></li>
+          </ul>
+        </details>
         <a href="https://github.com/lilhammerfun/swartz">GitHub</a>
       </nav>
     </header>

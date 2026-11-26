@@ -17,6 +17,8 @@
     <title>Swartz</title>
     <link rel="icon" type="image/svg+xml" href="../assets/swartz.svg" />
     <link rel="stylesheet" href="../assets/style.css?v=791e64947996" />
+    <link rel="stylesheet" href="../assets/language-switcher.css" />
+    <script src="../assets/language-switcher.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#story">Skip to the essay</a>
@@ -24,7 +26,13 @@
       <a class="wordmark" href="../" aria-label="Swartz home">swartz.</a>
       <nav aria-label="Main navigation">
         <a href="docs/">Docs</a>
-        <a href="../" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+        <details class="language-switcher">
+          <summary aria-label="Change language: English">English</summary>
+          <ul>
+            <li><a href="../" lang="zh-CN" hreflang="zh-CN">简体中文</a></li>
+            <li><span lang="en" aria-current="true">English</span></li>
+          </ul>
+        </details>
         <a class="source-link" href="https://github.com/lilhammerfun/swartz"
           >GitHub <span aria-hidden="true">↗</span></a
         >
