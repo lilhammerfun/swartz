@@ -1,20 +1,31 @@
-//! Adapts Tutor operation inputs and registration notifications to Tauri IPC.
+//! Adapt window identity, IPC payloads and event channels; model execution belongs to Rig.
 
-use serde::Serialize;
+use crate::{
+    models::conversations::{ChatSession, ChatSnapshot, CreateChat},
+    services::tutor::{TutorEvent, TutorRequest, TutorResult, TutorService},
+};
+use std::sync::Arc;
 use tauri::ipc::Channel;
 
-use crate::services::tutor::{TutorRequest, TutorResult, TutorService};
-
-#[derive(Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub(crate) enum TutorEvent {
-    Started { request_id: String },
+/// Read authoritative native chats and optionally import the previous browser snapshot.
+#[tauri::command]
+pub(crate) async fn load_conversations(
+    service: tauri::State<'_, TutorService>,
+    legacy: Option<ChatSnapshot>,
+) -> Result<Vec<ChatSession>, String> {
+    service.conversations(legacy).await
 }
 
+/// Create and return a persisted empty project chat.
+#[tauri::command]
+pub(crate) async fn create_tutor_conversation(
+    service: tauri::State<'_, TutorService>,
+    input: CreateChat,
+) -> Result<ChatSession, String> {
+    service.create(input).await
+}
+
+/// Submit this input and send persisted Started and subsequent streaming views through Channel.
 #[tauri::command]
 pub(crate) async fn run_tutor(
     service: tauri::State<'_, TutorService>,
@@ -23,36 +34,24 @@ pub(crate) async fn run_tutor(
     events: Channel<TutorEvent>,
 ) -> Result<TutorResult, String> {
     service
-        .run(window.label(), request, |request_id| {
-            events
-                .send(TutorEvent::Started {
-                    request_id: request_id.to_owned(),
-                })
-                .map_err(|_| "The conversation window is no longer available.".to_string())
-        })
+        .run(
+            window.label(),
+            request,
+            Arc::new(move |event| {
+                events
+                    .send(event)
+                    .map_err(|_| "The conversation window is no longer available.".to_owned())
+            }),
+        )
         .await
 }
 
+/// Cancel an attempt owned by this window; ECS records its stop and partial output.
 #[tauri::command]
-pub(crate) fn cancel_tutor(
+pub(crate) async fn cancel_tutor(
     service: tauri::State<'_, TutorService>,
     window: tauri::WebviewWindow,
     request_id: String,
 ) -> Result<bool, String> {
-    service.cancel(window.label(), &request_id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::TutorEvent;
-    use serde_json::json;
-
-    #[test]
-    fn started_event_matches_the_frontend_channel_contract() {
-        let event = serde_json::to_value(TutorEvent::Started {
-            request_id: "run-1".into(),
-        })
-        .unwrap();
-        assert_eq!(event, json!({"kind": "started", "requestId": "run-1"}));
-    }
+    service.cancel(window.label(), &request_id).await
 }

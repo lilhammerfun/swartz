@@ -44,7 +44,7 @@ import { promptChoices, type PromptSubmission } from "./prompt-options";
 import { readPromptAttachments } from "./prompt-attachments";
 import { PassagePreview } from "./PassagePreview";
 
-// Composition and controls follow shadcn's PromptInputDemo; requests and drafts belong to the reader.
+/** Compose questions, attachments, and draft citations; the workspace owns requests and drafts. */
 export function QuestionInput({
   value,
   onChange,
@@ -63,6 +63,8 @@ export function QuestionInput({
   onAttachmentsChange,
   onConfigure,
   quotedPassage,
+  quotedPassageNumber = 1,
+  onLocateQuotedPassage,
   onRemovePassage,
 }: {
   value: string;
@@ -75,6 +77,10 @@ export function QuestionInput({
   onAttachmentsChange?: (attachments: PromptAttachment[]) => void;
   onConfigure?: () => void;
   quotedPassage?: string;
+  /** Conversation citation number for the draft passage, defaulting to one. */
+  quotedPassageNumber?: number;
+  /** Locate the draft citation in the existing reading panel without submitting the draft. */
+  onLocateQuotedPassage?: () => void;
   onRemovePassage?: () => void;
   settings: ModelSettings;
   pending: boolean;
@@ -172,6 +178,8 @@ export function QuestionInput({
               <InputGroupAddon align="block-start" className="px-3 pt-3 pb-0">
                 <PassagePreview
                   quote={quotedPassage}
+                  number={quotedPassageNumber}
+                  onSelect={onLocateQuotedPassage}
                   disabled={pending}
                   onRemove={
                     onRemovePassage

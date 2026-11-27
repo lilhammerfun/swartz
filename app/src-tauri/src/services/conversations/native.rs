@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::{
             CancelTurnResult, ConversationId, ConversationSnapshot, HistoryUpdate, TurnId,
@@ -44,7 +44,7 @@ pub(crate) struct CancelConversationTurn {
 
 pub(crate) async fn create_conversation(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _authority: &LearnerAction,
     _input: CreateConversation,
 ) -> Result<WriteReceipt<ConversationSnapshot>, OperationError> {
@@ -56,7 +56,7 @@ pub(crate) async fn create_conversation(
 /// Replays durable history without resetting expiry or appending replay as new messages.
 pub(crate) async fn open_conversation(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _access: &ReadAccess,
     _conversation_id: ConversationId,
     _updates: impl FnMut(HistoryUpdate) -> Result<(), OperationError> + Send,
@@ -69,7 +69,7 @@ pub(crate) async fn open_conversation(
 /// Channel callbacks are transport-neutral; only commands/ owns Tauri Channel.
 pub(crate) async fn start_conversation_turn(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _input: StartConversationTurn,
     _updates: impl FnMut(TurnUpdate) -> Result<(), OperationError> + Send,
 ) -> Result<TurnOutcome, OperationError> {
@@ -79,7 +79,7 @@ pub(crate) async fn start_conversation_turn(
 }
 
 pub(crate) async fn cancel_conversation_turn(
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _input: CancelConversationTurn,
 ) -> Result<CancelTurnResult, OperationError> {
     todo!(

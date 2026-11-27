@@ -1,7 +1,10 @@
+/** Render saved conversations and the composer, using the shared empty state before the first message. */
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { MessageGroup } from "@/components/ui/message";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { EmptyState } from "@/components/ui/feedback";
+import { MessagesSquare } from "@/components/ui/icons";
 import { AnnotationMessage } from "@/features/annotations/AnnotationMessage";
 import { QuestionInput } from "@/features/annotations/QuestionInput";
 import { PassageQuote } from "@/features/annotations/PassageQuote";
@@ -26,10 +29,13 @@ export interface ChatPageProps extends HomeComposerProps {
   draftPassage?: AnnotationAnchor;
   onRemovePassage?: () => void;
   onLocatePassage?: (messageId: string, anchor: AnnotationAnchor) => void;
+  /** Inspect an unsent citation while preserving the current conversation and draft. */
+  onLocateDraftPassage?: (anchor: AnnotationAnchor) => void;
   focusMessageId?: string;
   focusRequest?: number;
 }
 
+/** Render messages and restore reading position; use the empty state and composer to start a conversation. */
 export function ChatPage({
   messages,
   onRetry,
@@ -39,11 +45,17 @@ export function ChatPage({
   draftPassage,
   onRemovePassage,
   onLocatePassage,
+  onLocateDraftPassage,
   focusMessageId,
   focusRequest,
   ...composer
 }: ChatPageProps) {
   const empty = messages.length === 0 && !composer.pending;
+  // Number citations by their order in this conversation without changing stored records.
+  const quotedMessages = messages.filter((message) => message.passage);
+  const passageNumbers = new Map(
+    quotedMessages.map((message, index) => [message, index + 1]),
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -106,10 +118,13 @@ export function ChatPage({
       >
         <div ref={content} className="conversation-content">
           {empty && (
-            <header className="conversation-empty">
-              <h2>Where shall we begin?</h2>
-              <p>Ask a question or bring a passage you'd like to explore.</p>
-            </header>
+            <EmptyState
+              compact={compact}
+              icon={<MessagesSquare />}
+              title="Where shall we begin?"
+            >
+              Ask a question or bring a passage you'd like to explore.
+            </EmptyState>
           )}
           <MessageGroup className="gap-8">
             {messages.map((message) => (
@@ -120,18 +135,23 @@ export function ChatPage({
                 tabIndex={-1}
                 className="conversation-exchange"
               >
-                {message.passage && (
-                  <PassageQuote
-                    quote={message.passage.quote}
-                    annotationId={message.id}
-                    onSelect={
-                      onLocatePassage
-                        ? () => onLocatePassage(message.id, message.passage!)
-                        : undefined
-                    }
-                  />
-                )}
-                <AnnotationMessage {...message} />
+                <AnnotationMessage
+                  {...message}
+                  reference={
+                    message.passage ? (
+                      <PassageQuote
+                        quote={message.passage.quote}
+                        number={passageNumbers.get(message)!}
+                        onSelect={
+                          onLocatePassage
+                            ? () =>
+                                onLocatePassage(message.id, message.passage!)
+                            : undefined
+                        }
+                      />
+                    ) : undefined
+                  }
+                />
               </div>
             ))}
           </MessageGroup>
@@ -147,6 +167,12 @@ export function ChatPage({
         <QuestionInput
           {...composer}
           quotedPassage={draftPassage?.quote}
+          quotedPassageNumber={quotedMessages.length + 1}
+          onLocateQuotedPassage={
+            draftPassage && onLocateDraftPassage
+              ? () => onLocateDraftPassage(draftPassage)
+              : undefined
+          }
           onRemovePassage={onRemovePassage}
           onSend={(submission) => {
             atBottom.current = true;

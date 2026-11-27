@@ -1,115 +1,62 @@
-//! Coordinates a Tutor operation using Rig's AgentRunner.
-//!
-//! Dependencies are injected at startup. Commands own IPC; ActiveRuns owns only
-//! reservations and cancellation. Rig owns model/tool execution and per-run history.
-//!
-//! TODO: Move authoritative conversation persistence behind an agreed storage API.
-//! For now the caller supplies history and saves the final reply. Runs belong to
-//! their submitting window and cannot resume after reload or app restart.
+//! Load existing model and project dependencies and submit teaching operations to the in-process ECS thread.
+//! Tauri holds only a thread handle; Rig owns execution, retries, stopping and session logs.
 
-mod context;
-mod runs;
-
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
-};
-
-use rig::{Agent, AgentBuilder};
-use serde::{Deserialize, Serialize};
-
+use crate::agents::{AgentHost, WindowLifetime, profiles::tutor::context};
+pub(crate) use crate::agents::{EventSink, TutorEvent, TutorResult};
 use crate::{
-    agents::profiles::tutor,
-    clients::model::{ModelConnection, public_error},
-    models::{
-        conversations::{ConversationMessage, ConversationTarget, MessageRole},
-        model::ModelRequestOptions,
-        projects::ProjectDetail,
-    },
-    services::model::ModelService,
-    storage::projects::ProjectStore,
+    clients::llm::ModelConnection, config::ContextConfig, models::conversations::*,
+    services::model::ModelService, storage::projects::ProjectStore,
 };
+use std::{path::PathBuf, sync::Arc};
 
-use self::runs::ActiveRuns;
+pub(crate) use crate::models::conversations::TutorRequest;
 
+/// Desktop business service containing dependencies and a shareable handle, never a shared Bevy App.
 pub(crate) struct TutorService {
+    /// Existing entry point for user settings and system credentials.
     model: Arc<ModelService>,
+    /// Storage of the current project, goal, plan and textbook.
     projects: Arc<ProjectStore>,
-    agent: Mutex<Option<CachedAgent>>,
-    runs: ActiveRuns,
-}
-
-struct CachedAgent {
-    connection: Arc<ModelConnection>,
-    agent: Arc<Agent>,
+    /// Message handle for the thread that owns ECS.
+    agent_host: AgentHost,
 }
 
 impl TutorService {
-    pub(crate) fn new(model: Arc<ModelService>, projects: Arc<ProjectStore>) -> Self {
-        Self {
+    /// Start one in-process thread during desktop setup using the host-provided session directory.
+    pub(crate) fn new(
+        model: Arc<ModelService>,
+        projects: Arc<ProjectStore>,
+        root: PathBuf,
+        context_config: ContextConfig,
+    ) -> Result<Self, String> {
+        Ok(Self {
             model,
             projects,
-            agent: Mutex::new(None),
-            runs: ActiveRuns::default(),
-        }
+            agent_host: AgentHost::new(root, context_config)?,
+        })
     }
 
-    /// Supply the teaching guidance and model setup used to answer this question.
-    ///
-    /// Questions using the same settings reuse this setup, but provide their own history.
-    /// Saving model settings creates a new connection snapshot and replaces the cached
-    /// Agent on demand; a reply already in progress continues with its original settings.
-    fn agent(&self, connection: Arc<ModelConnection>) -> Result<Arc<Agent>, String> {
-        let mut cached = self
-            .agent
-            .lock()
-            .map_err(|_| "Could not access the Tutor.")?;
-        if let Some(cached) = &*cached
-            && Arc::ptr_eq(&cached.connection, &connection)
-        {
-            return Ok(cached.agent.clone());
-        }
-        let agent = Arc::new(
-            AgentBuilder::new(connection.completion_model(None)?)
-                .preamble(tutor::preamble())
-                .build(),
-        );
-        *cached = Some(CachedAgent {
-            connection,
-            agent: agent.clone(),
-        });
-        Ok(agent)
-    }
-
-    /// Register before notifying the caller so an early Stop can find this operation.
+    /// Load business dependencies and submit only this input; IPC never supplies history.
     pub(crate) async fn run(
         &self,
         owner: &str,
         request: TutorRequest,
-        started: impl FnOnce(&str) -> Result<(), String>,
+        events: EventSink,
     ) -> Result<TutorResult, String> {
-        request.validate().map_err(str::to_owned)?;
-        let mut lease = self
-            .runs
-            .register(owner, &request.request_id, &request.target)?;
-        started(&request.request_id)?;
-        let outcome = lease.resolve(self.execute(&request)).await;
-        Ok(TutorResult {
-            outcome: lease.finish(outcome)?,
-        })
-    }
-
-    /// Acknowledges Stop; the running future releases its reservation when it exits.
-    pub(crate) fn cancel(&self, owner: &str, request_id: &str) -> Result<bool, String> {
-        self.runs.cancel(owner, request_id)
-    }
-
-    pub(crate) fn cancel_owner(&self, owner: &str) {
-        self.runs.cancel_owner(owner);
-    }
-
-    async fn execute(&self, request: &TutorRequest) -> Result<String, String> {
+        request.validate()?;
+        let owner = self.agent_host.window_lifetime(owner)?;
         let connection = self.model.connection().await?;
+        self.run_with(owner, request, events, connection).await
+    }
+
+    /// Execute using a fixed configuration snapshot; tests and normal callers share the same ECS path.
+    async fn run_with(
+        &self,
+        owner: WindowLifetime,
+        request: TutorRequest,
+        events: EventSink,
+        connection: Arc<ModelConnection>,
+    ) -> Result<TutorResult, String> {
         let project = match &request.target {
             ConversationTarget::Project { project_id } => {
                 let store = self.projects.clone();
@@ -117,117 +64,91 @@ impl TutorService {
                 Some(
                     tokio::task::spawn_blocking(move || store.get(&id))
                         .await
-                        .map_err(|_| "Could not finish reading the project details.")??,
+                        .map_err(|_| "Could not read project context.")??,
                 )
             }
             ConversationTarget::Unassigned { .. } => None,
         };
-        self.respond(connection, request, project.as_ref()).await
+        let input = context::prepare_input(&request, project.as_ref())?;
+        let model = connection.ecs_connection(&request.options)?;
+        let options = connection.additional_params(&request.options);
+        self.agent_host
+            .run(owner, request, input, model, options, events)
+            .await
     }
 
-    async fn respond(
+    /// Restore native chats and optionally import legacy records, skipping identities already present.
+    pub(crate) async fn conversations(
         &self,
-        connection: Arc<ModelConnection>,
-        request: &TutorRequest,
-        project: Option<&ProjectDetail>,
-    ) -> Result<String, String> {
-        let input = context::prepare(request, project)?;
-        let agent = self.agent(connection.clone())?;
-        let mut runner = agent
-            .prompt(input.prompt)
-            .history(input.history)
-            .replace_additional_params(connection.additional_params(&request.options));
-        if request.options.model().is_some() {
-            runner =
-                runner.using_model_value(connection.completion_model(request.options.model())?);
-        }
-        // No tools are registered yet: one model call completes this operation.
-        // Rig drives the loop in this future; no separate worker or executor is needed.
-        let response = runner.max_turns(1).run().await.map_err(public_error)?;
-        connection.response_text(response)
+        legacy: Option<ChatSnapshot>,
+    ) -> Result<Vec<ChatSession>, String> {
+        self.agent_host.conversations(legacy).await
     }
-}
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TutorRequest {
-    pub target: ConversationTarget,
-    /// Identifies one execution attempt; retrying the same question replaces this ID.
-    pub request_id: String,
-    pub input: TutorInput,
-    /// Prior exchanges supplied by the frontend, excluding the current question.
-    pub history: Vec<ConversationMessage>,
-    pub options: ModelRequestOptions,
-}
+    /// Create an empty project chat or return its existing record.
+    pub(crate) async fn create(&self, input: CreateChat) -> Result<ChatSession, String> {
+        self.agent_host.create(input).await
+    }
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TutorInput {
-    Question { message: Box<ConversationMessage> },
-    StartLearning,
+    /// Stop the specified attempt from its submitting window without cancelling another window's work.
+    pub(crate) async fn cancel(&self, owner: &str, request_id: &str) -> Result<bool, String> {
+        self.agent_host
+            .cancel(owner.to_owned(), request_id.to_owned())
+            .await
+    }
+
+    /// Stop a reloaded or destroyed WebView's work while preserving native chat records.
+    pub(crate) fn cancel_owner(&self, owner: &str) {
+        self.agent_host.cancel_owner(owner.to_owned());
+    }
+
+    /// On application exit, wait for the kernel to stop and flush its final frame.
+    pub(crate) fn shutdown(&self) {
+        self.agent_host.shutdown();
+    }
 }
 
 impl TutorRequest {
-    /// Validates business relationships; the execution boundary applies size and model limits.
-    pub fn validate(&self) -> Result<(), &'static str> {
-        let target_id = match &self.target {
-            ConversationTarget::Project { project_id } => project_id,
-            ConversationTarget::Unassigned { conversation_id } => conversation_id,
-        };
-        if target_id.trim().is_empty() || self.request_id.trim().is_empty() {
-            return Err("The conversation and attempt must have an identity.");
+    /// Validate identity, user role and quoted-project ownership at the input's business boundary.
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        crate::storage::conversations::validate_id(&self.session_id)?;
+        if self.request_id.trim().is_empty() {
+            return Err("The attempt must have an identity.".into());
+        }
+        match &self.target {
+            ConversationTarget::Unassigned { conversation_id }
+                if *conversation_id != self.session_id =>
+            {
+                return Err("The conversation target does not match its ID.".into());
+            }
+            ConversationTarget::Project { project_id } if project_id.trim().is_empty() => {
+                return Err("The project must have an identity.".into());
+            }
+            _ => {}
         }
         if matches!(self.input, TutorInput::StartLearning)
             && !matches!(self.target, ConversationTarget::Project { .. })
         {
-            return Err("Start learning requires a project.");
+            return Err("Start learning requires a project.".into());
         }
-
-        let mut ids = HashSet::new();
-        let question = match &self.input {
-            TutorInput::Question { message } => {
-                if message.role != MessageRole::User {
-                    return Err("A question must be a user message.");
-                }
-                Some(message.as_ref())
+        if let TutorInput::Question { message } = &self.input {
+            if message.id.is_empty() {
+                return Err("The question must have an identity.".into());
             }
-            TutorInput::StartLearning => None,
-        };
-        for message in self.history.iter().chain(question) {
-            if message.id.trim().is_empty() || !ids.insert(&message.id) {
-                return Err("History and the current question must have distinct message IDs.");
-            }
-            if message.role == MessageRole::Assistant
-                && (!message.attachments.is_empty() || message.passage.is_some())
+            message.validate_question()?;
+            if let Some(passage) = &message.passage
+                && (!matches!(&self.target, ConversationTarget::Project { project_id } if *project_id == passage.book_id)
+                    || passage.version == 0
+                    || passage.quote.trim().is_empty())
             {
-                return Err("Attachments and quoted passages belong to user messages.");
-            }
-            if let Some(passage) = &message.passage {
-                if !matches!(&self.target, ConversationTarget::Project { project_id } if project_id == &passage.book_id)
-                {
-                    return Err("The quoted passage belongs to a different project.");
-                }
-                if passage.version == 0 || passage.quote.trim().is_empty() {
-                    return Err("The quoted passage needs its original text and version.");
-                }
+                return Err(
+                    "The quoted passage belongs to a different project or has no original text."
+                        .into(),
+                );
             }
         }
         Ok(())
     }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TutorResult {
-    pub outcome: TutorOutcome,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TutorOutcome {
-    Completed { text: String },
-    Failed { error: String },
-    Cancelled,
 }
 
 #[cfg(test)]

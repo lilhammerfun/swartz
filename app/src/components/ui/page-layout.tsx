@@ -1,3 +1,4 @@
+/** Share scroll ownership, content bounds, and reading-position restoration across pages. */
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useLocation, useNavigationType } from "react-router";
 import { cn } from "cn";
@@ -5,10 +6,12 @@ import { ScrollArea } from "./scroll-area";
 
 const positions = new Map<string, number>();
 
+/** Group list or form actions within the page content bounds. */
 export function PageToolbar({ children }: { children: ReactNode }) {
   return <div className="page-toolbar">{children}</div>;
 }
 
+/** Report the current selection count and update it with selection changes. */
 export function SelectedCount({ count }: { count: number }) {
   return (
     <span className="selected-count" role="status">
@@ -17,7 +20,7 @@ export function SelectedCount({ count }: { count: number }) {
   );
 }
 
-/** One scroll owner and one content boundary for pages and their feedback states. */
+/** Fill at least the page viewport; constrain width at the content layer and give empty states the remaining height. */
 export function PageLayout({
   label,
   className,
@@ -44,6 +47,7 @@ export function PageLayout({
   return (
     <ScrollArea
       className="page-scroll"
+      fillContent
       aria-label={label}
       viewportRef={viewport}
       viewportProps={{
@@ -57,6 +61,7 @@ export function PageLayout({
   );
 }
 
+/** Align headings and actions within shared bounds while centering the content group. */
 export function PageHeading({
   title,
   description,

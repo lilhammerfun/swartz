@@ -1,5 +1,5 @@
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     commands::error::CommandError,
     models::{
         conversations::sessions::MessageSpan, projects::project::ProjectId,
@@ -44,10 +44,10 @@ pub(crate) async fn textbook_section_sources(
 
 #[tauri::command]
 pub(crate) async fn resolve_message_source(
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     source: MessageSpan,
 ) -> Result<ResolvedSource, CommandError> {
-    queries::resolve_message_source(harness.inner(), &ReadAccess::Learner, source)
+    queries::resolve_message_source(agent_host.inner(), &ReadAccess::Learner, source)
         .await
         .map_err(Into::into)
 }

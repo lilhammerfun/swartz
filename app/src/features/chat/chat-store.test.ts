@@ -1,36 +1,33 @@
-import {
-  INTEGRATION_KEY,
-  integrateConversation,
-  undoIntegration,
-  sessionIsSynthesized,
-  projectBook,
-  readIntegrations,
-  visibleMessages,
-} from "./book-integration.ts";
+/** Test legacy import, draft-only persistence and the existing book-integration behavior. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
+  emptyChat,
+  parseChat,
+  CHAT_STORAGE_KEY,
+  type ChatSession,
+} from "./chat-store.ts";
+import {
+  saveDrafts,
+  withDrafts,
+  importDrafts,
+  DRAFT_STORAGE_KEY,
+} from "./chat-drafts.ts";
+import {
+  integrateConversation,
+  undoIntegration,
+  readIntegrations,
+  visibleMessages,
+  projectBook,
+  sessionIsSynthesized,
+} from "./book-integration.ts";
+import {
   projectBook as projectTextbook,
   type ProjectDetail,
 } from "../projects/project-data.ts";
-import { sessionPassages } from "./session-passages.ts";
-import { prepareTutorRequest } from "./tutor-request.ts";
-import {
-  CHAT_STORAGE_KEY,
-  queueQuestion,
-  readChat,
-  recoverChat,
-  restoreFailedRequests,
-  retryQuestion,
-  settleQuestion,
-  startBookSession,
-  updateChat,
-  parseChat,
-} from "./chat-store.ts";
-
 const {
-  projects: [projectDetail],
+  projects: [detail],
 } = JSON.parse(
   readFileSync(
     new URL(
@@ -40,593 +37,148 @@ const {
     "utf8",
   ),
 ) as { projects: ProjectDetail[] };
-const learningBook = projectTextbook(projectDetail.project, projectDetail);
+const book = projectTextbook(detail.project, detail);
 
-const passage = {
-  bookId: learningBook.id,
-  chapterId: learningBook.chapters[0].id,
-  sectionId: learningBook.chapters[0].sections[0].id,
-  paragraphId: learningBook.chapters[0].sections[0].paragraphs[0].id,
-  version: learningBook.version,
-  quote: "One owner per value.",
-};
-
-function memoryStorage() {
+/** Provide a browser storage fixture without a native backend. */
+function storage() {
   const data = new Map<string, string>();
   return {
+    data,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => {
       data.set(key, value);
     },
   };
 }
-const question = {
-  text: "Why is borrowing useful?",
-  attachments: [
-    {
-      id: "file-1",
-      name: "notes.md",
-      text: "# Ownership\nOne owner per value.",
-    },
-  ],
-  options: { model: "local-model", reasoningEffort: "low" as const },
-};
 
-test("question is durable before a response, and reload marks it interrupted without duplicating it on retry", () => {
-  const storage = memoryStorage();
-  updateChat(storage, (snapshot) => {
-    snapshot.homeDraft = question.text;
-    snapshot.homeAttachments = question.attachments;
-  });
-  const queued = queueQuestion(storage, question);
-  assert.equal(readChat(storage).sessions[0].messages[0].text, question.text);
-  assert.equal(readChat(storage).sessions[0].request?.status, "pending");
-  assert.equal(readChat(storage).homeDraft, "");
-  assert.deepEqual(readChat(storage).homeAttachments, []);
-  const restored = recoverChat(storage).sessions[0];
-  assert.equal(restored.request?.status, "interrupted");
-  assert.deepEqual(restored.messages[0].attachments, question.attachments);
-  const retried = retryQuestion(storage, restored.id).sessions[0];
-  assert.equal(retried.messages.length, 1);
-  assert.deepEqual(retried.request?.options, question.options);
-  settleQuestion(storage, restored.id, queued.session.request!.userMessageId, {
-    answer: "Borrowing shares access without moving ownership.",
-  });
-  const finished = readChat(storage).sessions[0];
-  assert.deepEqual(
-    finished.messages.map((message) => message.role),
-    ["user", "assistant"],
-  );
-  assert.equal(finished.request, undefined);
-});
-
-test("failed requests retain their original question and options; follow-up uses the same conversation", () => {
-  const storage = memoryStorage();
-  const { session } = queueQuestion(storage, question);
-  settleQuestion(storage, session.id, session.request!.userMessageId, {
-    error: "Provider unavailable",
-  });
-  assert.throws(() =>
-    queueQuestion(storage, { ...question, sessionId: session.id }),
-  );
-  const retried = retryQuestion(storage, session.id).sessions[0];
-  settleQuestion(storage, session.id, retried.request!.userMessageId, {
-    answer: "First answer",
-  });
-  const next = queueQuestion(storage, {
-    ...question,
-    sessionId: session.id,
-    text: "Show an example",
-    attachments: [],
-  });
-  assert.equal(next.snapshot.sessions.length, 1);
-  assert.deepEqual(
-    next.session.messages.map((message) => message.text),
-    [question.text, "First answer", "Show an example"],
-  );
-  assert.throws(() =>
-    settleQuestion(storage, session.id, session.request!.userMessageId, {
-      answer: "Late stale answer",
-    }),
-  );
-  assert.equal(readChat(storage).sessions[0].messages.length, 3);
-});
-
-test("malformed snapshots are preserved, and failed writes preserve drafts without reporting a queued question", () => {
-  const storage = memoryStorage();
-  storage.setItem(CHAT_STORAGE_KEY, '{"broken":true}');
-  assert.throws(() => queueQuestion(storage, question));
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), '{"broken":true}');
-  const healthy = memoryStorage();
-  updateChat(healthy, (snapshot) => {
-    snapshot.homeDraft = "My unsent question";
-  });
-  const before = healthy.getItem(CHAT_STORAGE_KEY);
-  const failing = {
-    getItem: healthy.getItem,
-    setItem: () => {
-      throw new Error("Quota exceeded");
-    },
-  };
-  assert.throws(() => queueQuestion(failing, question));
-  assert.equal(healthy.getItem(CHAT_STORAGE_KEY), before);
-  const { session } = queueQuestion(healthy, question);
-  const queued = healthy.getItem(CHAT_STORAGE_KEY);
-  assert.throws(() =>
-    settleQuestion(failing, session.id, session.request!.userMessageId, {
-      answer: "Unsaved answer",
-    }),
-  );
-  assert.equal(healthy.getItem(CHAT_STORAGE_KEY), queued);
-});
-
-test("draft updates read the latest storage so they retain another session, and attachments restore", () => {
-  const storage = memoryStorage();
-  const first = queueQuestion(storage, question).session;
-  const second = queueQuestion(storage, {
-    ...question,
-    text: "Second question",
-  }).session;
-  updateChat(storage, (snapshot) => {
-    const session = snapshot.sessions.find((item) => item.id === first.id)!;
-    session.draft = "A follow-up";
-    session.draftAttachments = question.attachments;
-  });
-  const restored = readChat(storage);
-  assert.equal(restored.sessions.length, 2);
-  assert.equal(restored.sessions[0].id, second.id);
-  assert.equal(restored.sessions[1].draft, "A follow-up");
-  assert.deepEqual(restored.sessions[1].draftAttachments, question.attachments);
-});
-
-test("ordinary chat sends history and real attachment contents with no invented passage or book mutations", () => {
-  const storage = memoryStorage();
-  const { session } = queueQuestion(storage, question);
-  settleQuestion(storage, session.id, session.request!.userMessageId, {
-    answer: "Answer one",
-  });
-  const continued = queueQuestion(storage, {
-    ...question,
-    sessionId: session.id,
-    text: "And references?",
-    attachments: [],
-  }).session;
-  const request = prepareTutorRequest(continued);
-  assert.deepEqual(
-    request.history.map((message) => message.role),
-    ["user", "assistant"],
-  );
-  assert.equal(
-    request.history[0].attachments?.[0].text,
-    question.attachments[0].text,
-  );
-  assert.equal(request.history[1].text, "Answer one");
-  assert.equal(request.input.kind, "question");
-  if (request.input.kind !== "question") throw new Error("Expected a question");
-  assert.equal(request.input.message.text, "And references?");
-  assert.equal(request.history[0].passage, undefined);
-});
-
-test("project questions carry their identity while oversized attachments cannot be queued", () => {
-  const storage = memoryStorage();
-  const { session } = queueQuestion(storage, {
-    ...question,
-    bookId: learningBook.id,
-  });
-  const request = prepareTutorRequest(session);
-  assert.deepEqual(request.target, {
-    kind: "project",
-    projectId: learningBook.id,
-  });
-  assert.equal("bookContext" in request, false);
-  assert.throws(() =>
-    queueQuestion(storage, {
-      ...question,
-      attachments: [{ id: "bad", name: "bad.md", text: "a".repeat(20001) }],
-    }),
-  );
-});
-
-test("book conversations can be opened empty without inventing messages or clearing Home drafts", () => {
-  const storage = memoryStorage();
-  updateChat(storage, (snapshot) => {
-    snapshot.homeDraft = "An unsent idea";
-  });
-  const first = startBookSession(storage, {
-    id: "book-rust",
-    title: "Learning Rust",
-  });
-  assert.deepEqual(first.session.messages, []);
-  assert.equal(first.snapshot.homeDraft, "An unsent idea");
-  assert.equal(
-    startBookSession(storage, { id: "book-rust", title: "Learning Rust" })
-      .session.id,
-    first.session.id,
-  );
-  assert.equal(readChat(storage).sessions.length, 1);
-  queueQuestion(storage, { ...question, sessionId: first.session.id });
-  assert.equal(readChat(storage).sessions[0].messages.length, 1);
-});
-
-test("a locally failed answer write can retry only its owned pending attempt, and old results cannot settle the new attempt", () => {
-  const storage = memoryStorage();
-  const { session } = queueQuestion(storage, question);
-  const original = session.request!;
-  const failing = {
-    getItem: storage.getItem,
-    setItem: () => {
-      throw new Error("Quota exceeded");
-    },
-  };
-  assert.throws(() =>
-    settleQuestion(
-      failing,
-      session.id,
-      original.userMessageId,
-      { answer: "Lost answer" },
-      original.id,
-    ),
-  );
-  assert.throws(() => retryQuestion(storage, session.id));
-  assert.throws(() => retryQuestion(storage, session.id, "another-request"));
-  const retried = retryQuestion(storage, session.id, original.id).sessions[0];
-  assert.notEqual(retried.request!.id, original.id);
-  assert.equal(retried.messages.length, 1);
-  assert.throws(() =>
-    settleQuestion(
-      storage,
-      session.id,
-      original.userMessageId,
-      { answer: "Stale answer" },
-      original.id,
-    ),
-  );
-  settleQuestion(
-    storage,
-    session.id,
-    original.userMessageId,
-    { answer: "Retried answer" },
-    retried.request!.id,
-  );
-  assert.equal(
-    readChat(storage).sessions[0].messages[1].text,
-    "Retried answer",
-  );
-});
-
-test("draft saves and storage-event snapshots recover only this tab's failed pending request, keeping Retry available", () => {
-  const storage = memoryStorage();
-  const first = queueQuestion(storage, question).session;
-  const second = queueQuestion(storage, {
-    ...question,
-    text: "A live request in another tab",
-  }).session;
-  const failures = new Map([
-    [
-      first.id,
-      { requestId: first.request!.id, error: "Could not save the answer" },
+/** Represent messages already returned by the Rust runtime, with a pending UI draft. */
+function session(id = "chat-one"): ChatSession {
+  const createdAt = "2026-11-16T00:00:00Z";
+  return {
+    id,
+    title: "Learning",
+    bookId: book.id,
+    createdAt,
+    updatedAt: createdAt,
+    draft: "Unsent question",
+    draftAttachments: [],
+    messages: [
+      { id: `${id}-user`, role: "user", text: "Explain ownership", createdAt },
+      {
+        id: `${id}-answer`,
+        role: "assistant",
+        text: "A value has one owner.",
+        createdAt,
+      },
     ],
-  ]);
-  // A storage event after the failed write reads pending from disk; only our owned failure becomes retryable.
-  const incoming = readChat(storage);
-  restoreFailedRequests(incoming, failures);
-  assert.equal(
-    incoming.sessions.find((session) => session.id === first.id)!.request!
-      .status,
-    "error",
-  );
-  assert.equal(
-    incoming.sessions.find((session) => session.id === second.id)!.request!
-      .status,
-    "pending",
-  );
-  // When storage is available again, typing a draft must not resurrect the orphaned pending state.
-  const saved = updateChat(storage, (snapshot) => {
-    restoreFailedRequests(snapshot, failures);
-    const session = snapshot.sessions.find((item) => item.id === first.id)!;
-    session.draft = "A draft after storage recovered";
-    session.draftAttachments = question.attachments;
-  });
-  assert.equal(
-    saved.sessions.find((session) => session.id === first.id)!.draft,
-    "A draft after storage recovered",
-  );
-  assert.equal(
-    saved.sessions.find((session) => session.id === first.id)!.request!.status,
-    "error",
-  );
-  const next = retryQuestion(storage, first.id);
-  const retried = next.sessions.find((session) => session.id === first.id)!;
-  // Stale ownership cannot overwrite a newly retried attempt, including storage events while it is active.
-  restoreFailedRequests(next, failures, retried.request!.id);
-  assert.equal(retried.request!.status, "pending");
-  assert.notEqual(retried.request!.id, first.request!.id);
-  assert.equal(retried.messages.length, 1);
-  assert.equal(
-    next.sessions.find((session) => session.id === second.id)!.request!.status,
-    "pending",
+  };
+}
+
+test("legacy import retains IDs, original messages and quoted source snapshots", () => {
+  const chat = session();
+  chat.messages[0].passage = {
+    bookId: book.id,
+    chapterId: "c",
+    sectionId: "s",
+    paragraphId: "p",
+    version: 1,
+    quote: "Original wording",
+  };
+  const snapshot = { ...emptyChat(), sessions: [chat] };
+  assert.deepEqual(parseChat(JSON.stringify(snapshot)), snapshot);
+  chat.messages[0].passage.bookId = "other";
+  assert.throws(
+    () => parseChat(JSON.stringify(snapshot)),
+    /saved conversation/,
   );
 });
 
-test("retry can repair the selected model and effort without duplicating the user question, preserving original options by default", () => {
-  const storage = memoryStorage();
-  const { session } = queueQuestion(storage, question);
-  const original = session.request!;
-  settleQuestion(
-    storage,
-    session.id,
-    original.userMessageId,
-    { error: "Model not found" },
-    original.id,
-  );
-  const before = storage.getItem(CHAT_STORAGE_KEY);
-  assert.throws(() =>
-    retryQuestion(storage, session.id, undefined, { model: " " }),
-  );
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), before);
-  const repaired = retryQuestion(storage, session.id, undefined, {
-    model: "correct-model",
-    reasoningEffort: "high",
-  }).sessions[0];
-  assert.deepEqual(repaired.request!.options, {
-    model: "correct-model",
-    reasoningEffort: "high",
-  });
-  assert.equal(repaired.messages.length, 1);
-  assert.equal(repaired.messages[0].id, original.userMessageId);
-  settleQuestion(
-    storage,
-    session.id,
-    original.userMessageId,
-    { error: "Temporary failure" },
-    repaired.request!.id,
-  );
-  const retained = retryQuestion(storage, session.id).sessions[0];
-  assert.deepEqual(retained.request!.options, repaired.request!.options);
-  assert.equal(retained.messages.length, 1);
-});
-
-test("explicit new sessions in one book keep independent drafts and histories", () => {
-  const storage = memoryStorage();
-  const first = startBookSession(storage, learningBook, true).session;
-  const second = startBookSession(storage, learningBook, true).session;
-  assert.notEqual(first.id, second.id);
-  updateChat(storage, (next) => {
-    next.sessions.find((s) => s.id === first.id)!.draft = "First draft";
-    next.sessions.find((s) => s.id === second.id)!.draft = "Second draft";
-  });
-  queueQuestion(storage, {
-    ...question,
-    sessionId: first.id,
-    bookId: learningBook.id,
-  });
-  const saved = readChat(storage);
-  assert.equal(
-    saved.sessions.find((s) => s.id === second.id)!.draft,
-    "Second draft",
-  );
-  assert.equal(
-    saved.sessions.find((s) => s.id === second.id)!.messages.length,
-    0,
-  );
-  assert.equal(
-    saved.sessions.find((s) => s.id === first.id)!.title,
-    question.text,
-  );
-});
-
-test("quoted context is persisted with its user message, retained on retry, and sent only as context", () => {
-  const storage = memoryStorage();
-  const session = startBookSession(storage, learningBook, true).session;
-  updateChat(storage, (next) => {
-    next.sessions[0].draftPassage = passage;
-    next.sessions[0].draft = question.text;
-  });
-  const queued = queueQuestion(storage, {
-    ...question,
-    sessionId: session.id,
-    bookId: learningBook.id,
-    passage,
-  });
-  assert.equal(queued.session.draftPassage, undefined);
-  assert.deepEqual(readChat(storage).sessions[0].messages[0].passage, passage);
-  const request = prepareTutorRequest(queued.session);
-  assert.equal(request.input.kind, "question");
-  if (request.input.kind !== "question") throw new Error("Expected a question");
-  assert.deepEqual(request.input.message.passage, passage);
-  settleQuestion(storage, session.id, queued.session.messages[0].id, {
-    error: "Offline",
-  });
-  const retried = retryQuestion(storage, session.id).sessions[0];
-  assert.deepEqual(retried.messages[0].passage, passage);
-  assert.equal(retried.messages.length, 1);
-  settleQuestion(storage, session.id, retried.messages[0].id, {
-    answer: "An explanation.",
-  });
-  const continued = queueQuestion(storage, {
-    ...question,
-    sessionId: session.id,
-    text: "And borrowing?",
-    attachments: [],
-  });
-  assert.equal(continued.session.messages.at(-1)!.passage, undefined);
-  const marks = sessionPassages(readChat(storage).sessions);
-  assert.equal(marks.length, 1);
-  assert.equal(marks[0].id, retried.messages[0].id);
-  assert.equal(marks[0].anchor.paragraphId, passage.paragraphId);
-});
-
-test("cross-book and malformed passage references cannot overwrite a valid snapshot", () => {
-  const storage = memoryStorage();
-  const session = startBookSession(storage, learningBook, true).session;
-  const before = storage.getItem(CHAT_STORAGE_KEY);
-  assert.throws(() =>
-    queueQuestion(storage, {
-      ...question,
-      sessionId: session.id,
-      passage: { ...passage, bookId: "another-book" },
-    }),
-  );
-  assert.throws(() =>
-    queueQuestion(storage, {
-      ...question,
-      sessionId: session.id,
-      passage: { ...passage, quote: "" },
-    }),
-  );
-  assert.throws(() =>
-    updateChat(storage, (next) => {
-      next.sessions[0].draftPassage = { ...passage, bookId: "another-book" };
-    }),
-  );
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), before);
-  const queued = queueQuestion(storage, {
-    ...question,
-    sessionId: session.id,
-    passage,
-  }).snapshot;
-  queued.sessions[0].messages[0].role = "assistant";
-  assert.throws(() => parseChat(JSON.stringify(queued)));
-});
-
-test("organizing preserves original quoted conversations and links a persistent book section", () => {
-  const storage = memoryStorage();
-  const queued = queueQuestion(storage, {
-    bookId: learningBook.id,
-    text: "Why exclusive access?",
-    attachments: [],
+test("browser persistence contains only drafts and cannot persist native messages or request status", () => {
+  const store = storage();
+  const chat = session();
+  chat.request = {
+    id: "run",
+    status: "pending",
+    userMessageId: chat.messages[0].id,
     options: {},
-    passage,
-  });
-  settleQuestion(storage, queued.session.id, queued.session.messages[0].id, {
-    answer:
-      "A writer needs exclusive access so readers cannot see a changing value.",
-  });
-  const session = readChat(storage).sessions[0];
-  const original = storage.getItem(CHAT_STORAGE_KEY);
-  const entries = integrateConversation(storage, session, learningBook);
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), original);
+  };
+  saveDrafts(store, { ...emptyChat(), sessions: [chat] });
+  assert.equal(store.getItem(CHAT_STORAGE_KEY), null);
+  const raw = store.getItem(DRAFT_STORAGE_KEY)!;
+  assert.equal(raw.includes("messages"), false);
+  assert.equal(raw.includes("request"), false);
+  assert.equal(raw.includes("A value has one owner"), false);
+  const native = { ...chat, draft: "", draftAttachments: [] };
+  assert.equal(
+    withDrafts([native], store).sessions[0].draft,
+    "Unsent question",
+  );
   assert.deepEqual(
-    entries[0].messageIds,
-    session.messages.map((m) => m.id),
+    withDrafts([native], store).sessions[0].messages,
+    chat.messages,
   );
-  assert.equal(visibleMessages(session, readIntegrations(storage)).length, 0);
-  const projected = projectBook(learningBook, readIntegrations(storage));
-  assert.ok(
-    projected.chapters
-      .flatMap((c) => c.sections)
-      .some((s) => s.id === entries[0].section.id),
-  );
-  assert.equal(
-    learningBook.chapters
-      .flatMap((c) => c.sections)
-      .some((s) => s.id === entries[0].section.id),
-    false,
-  );
-  assert.throws(() => integrateConversation(storage, session, learningBook));
-  const next = queueQuestion(storage, {
-    sessionId: session.id,
-    text: "And what about shared access?",
-    attachments: [],
-    options: {},
-  });
-  assert.equal(visibleMessages(next.session, entries).length, 1);
 });
 
-test("ordinary chat can target an empty book; failed persistence never hides source messages", () => {
-  const storage = memoryStorage();
-  const queued = queueQuestion(storage, {
-    text: "How does ownership work?",
-    attachments: [],
-    options: {},
+test("legacy draft import keeps newer edits and malformed native-independent drafts remain untouched", () => {
+  const store = storage();
+  const old = session();
+  saveDrafts(store, {
+    ...emptyChat(),
+    homeDraft: "New home draft",
+    sessions: [{ ...old, draft: "Newer edit" }],
   });
-  settleQuestion(storage, queued.session.id, queued.session.messages[0].id, {
-    answer: "Every value has one owner.",
-  });
-  const session = readChat(storage).sessions[0];
-  const emptyBook = { ...learningBook, id: "empty-book", chapters: [] };
-  const original = storage.getItem(CHAT_STORAGE_KEY);
-  const entries = integrateConversation(storage, session, emptyBook);
-  assert.equal(projectBook(emptyBook, entries).chapters[0].sections.length, 1);
-  assert.equal(entries[0].bookId, emptyBook.id);
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), original);
+  importDrafts(
+    { ...emptyChat(), homeDraft: "Old home draft", sessions: [old] },
+    store,
+  );
+  assert.equal(withDrafts([old], store).homeDraft, "New home draft");
+  assert.equal(withDrafts([old], store).sessions[0].draft, "Newer edit");
+  store.setItem(DRAFT_STORAGE_KEY, "broken");
+  assert.throws(() => withDrafts([old], store));
+  assert.equal(store.getItem(DRAFT_STORAGE_KEY), "broken");
+});
+
+test("book integration retains native source messages and undo removes only its own generated section", () => {
+  const store = storage();
+  const first = session();
+  const second = session("chat-two");
+  const before = structuredClone(first.messages);
+  const one = integrateConversation(store, first, book)[0];
+  const both = integrateConversation(store, second, book);
+  assert.deepEqual(first.messages, before);
+  assert.equal(store.getItem(CHAT_STORAGE_KEY), null);
+  assert.equal(visibleMessages(first, both).length, 0);
+  assert.equal(sessionIsSynthesized(second, both), true);
+  assert.ok(
+    projectBook(book, both)
+      .chapters.flatMap((c) => c.sections)
+      .some((s) => s.id === one.section.id),
+  );
+  const remaining = undoIntegration(store, one.id);
+  assert.deepEqual(visibleMessages(first, remaining), before);
+  assert.equal(sessionIsSynthesized(second, remaining), true);
+});
+
+test("failed book integration or undo leaves source messages and existing additions intact", () => {
+  const store = storage();
+  const chat = session();
+  const entry = integrateConversation(store, chat, book)[0];
   const failure = {
-    getItem: () => null,
+    getItem: store.getItem,
     setItem: () => {
       throw new Error("Storage full");
     },
   };
-  assert.throws(
-    () => integrateConversation(failure, session, emptyBook),
-    /Storage full/,
-  );
-  assert.equal(visibleMessages(session, readIntegrations(failure)).length, 2);
-});
-
-test("undo restores session visibility and removes only its generated book section", () => {
-  const storage = memoryStorage();
-  const create = (text: string) => {
-    const queued = queueQuestion(storage, {
-      bookId: learningBook.id,
-      text,
-      attachments: [],
-      options: {},
-    });
-    settleQuestion(storage, queued.session.id, queued.session.messages[0].id, {
-      answer: "One writer or several readers.",
-    });
-    return readChat(storage).sessions.find(
-      (session) => session.id === queued.session.id,
-    )!;
-  };
-  const first = create("Explain exclusive access.");
-  const second = create("Explain shared access.");
-  const original = storage.getItem(CHAT_STORAGE_KEY);
-  const firstEntry = integrateConversation(storage, first, learningBook)[0];
-  const both = integrateConversation(storage, second, learningBook);
-  assert.equal(sessionIsSynthesized(first, both), true);
-  assert.equal(sessionIsSynthesized(second, both), true);
-  const remaining = undoIntegration(storage, firstEntry.id);
-  assert.equal(sessionIsSynthesized(first, remaining), false);
-  assert.equal(sessionIsSynthesized(second, remaining), true);
-  assert.deepEqual(visibleMessages(first, remaining), first.messages);
-  assert.equal(remaining.length, 1);
-  const sectionIds = projectBook(learningBook, remaining).chapters.flatMap(
-    (chapter) => chapter.sections.map((section) => section.id),
-  );
-  assert.equal(sectionIds.includes(firstEntry.section.id), false);
-  assert.equal(sectionIds.includes(remaining[0].section.id), true);
-  assert.equal(storage.getItem(CHAT_STORAGE_KEY), original);
-  assert.deepEqual(undoIntegration(storage, firstEntry.id), remaining);
-});
-
-test("a failed undo keeps book content and archived messages consistent", () => {
-  const storage = memoryStorage();
-  const queued = queueQuestion(storage, {
-    text: "Why borrow?",
-    attachments: [],
-    options: {},
-  });
-  settleQuestion(storage, queued.session.id, queued.session.messages[0].id, {
-    answer: "To access a value without taking ownership.",
-  });
-  const session = readChat(storage).sessions[0];
-  const entries = integrateConversation(storage, session, learningBook);
-  const saved = storage.getItem(INTEGRATION_KEY);
+  assert.throws(() => undoIntegration(failure, entry.id), /Storage full/);
+  assert.equal(readIntegrations(store).length, 1);
   assert.throws(
     () =>
-      undoIntegration(
-        {
-          getItem: storage.getItem,
-          setItem: () => {
-            throw new Error("Storage full");
-          },
-        },
-        entries[0].id,
+      integrateConversation(
+        { getItem: () => null, setItem: failure.setItem },
+        chat,
+        { ...book, chapters: [] },
       ),
     /Storage full/,
   );
-  assert.equal(storage.getItem(INTEGRATION_KEY), saved);
-  assert.equal(sessionIsSynthesized(session, readIntegrations(storage)), true);
-  assert.equal(readChat(storage).sessions[0].messages.length, 2);
+  assert.equal(chat.messages.length, 2);
 });

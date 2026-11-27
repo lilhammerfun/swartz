@@ -1,3 +1,4 @@
+/** Label the current sidebar toggle action and place its tooltip below the top bar. */
 import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import {
   Tooltip,
@@ -5,6 +6,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
+/** Describe the action for the current expansion state without obscuring adjacent top-bar controls. */
 export function SidebarReopenButton() {
   const { open, openMobile, isMobile } = useSidebar();
   const expanded = isMobile ? openMobile : open;
@@ -18,7 +20,9 @@ export function SidebarReopenButton() {
           className="size-8 text-muted-foreground"
         />
       </TooltipTrigger>
-      <TooltipContent sideOffset={6}>{label}</TooltipContent>
+      <TooltipContent side="bottom" sideOffset={6}>
+        {label}
+      </TooltipContent>
     </Tooltip>
   );
 }

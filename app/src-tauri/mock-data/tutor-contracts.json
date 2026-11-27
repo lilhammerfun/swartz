@@ -15,8 +15,8 @@
           "createdAt": "2026-11-04T10:00:00+08:00"
         }
       },
-      "history": [],
-      "options": {}
+      "options": {},
+      "sessionId": "chat-home"
     },
     "quoted": {
       "target": {
@@ -48,24 +48,11 @@
           }
         }
       },
-      "history": [
-        {
-          "id": "question-rust-1",
-          "role": "user",
-          "text": "What is borrowing useful for?",
-          "createdAt": "2026-11-03T20:00:00+08:00"
-        },
-        {
-          "id": "answer-rust-1",
-          "role": "assistant",
-          "text": "It allows access to a value while its original owner keeps ownership.",
-          "createdAt": "2026-11-03T20:00:05+08:00"
-        }
-      ],
       "options": {
         "model": "configured-model",
         "reasoningEffort": "low"
-      }
+      },
+      "sessionId": "chat-project-rust"
     },
     "startLearning": {
       "target": {
@@ -76,21 +63,8 @@
       "input": {
         "kind": "start_learning"
       },
-      "history": [
-        {
-          "id": "question-rust-1",
-          "role": "user",
-          "text": "What is borrowing useful for?",
-          "createdAt": "2026-11-03T20:00:00+08:00"
-        },
-        {
-          "id": "answer-rust-1",
-          "role": "assistant",
-          "text": "It allows access to a value while its original owner keeps ownership.",
-          "createdAt": "2026-11-03T20:00:05+08:00"
-        }
-      ],
-      "options": {}
+      "options": {},
+      "sessionId": "chat-project-rust"
     }
   },
   "results": [
@@ -98,17 +72,44 @@
       "outcome": {
         "status": "completed",
         "text": "We can start with a small example."
+      },
+      "session": {
+        "id": "chat-home",
+        "title": "Learning",
+        "createdAt": "2026-11-16T00:00:00Z",
+        "updatedAt": "2026-11-16T00:00:00Z",
+        "draft": "",
+        "draftAttachments": [],
+        "messages": []
       }
     },
     {
       "outcome": {
         "status": "failed",
         "error": "The model provider is temporarily unavailable."
+      },
+      "session": {
+        "id": "chat-home",
+        "title": "Learning",
+        "createdAt": "2026-11-16T00:00:00Z",
+        "updatedAt": "2026-11-16T00:00:00Z",
+        "draft": "",
+        "draftAttachments": [],
+        "messages": []
       }
     },
     {
       "outcome": {
         "status": "cancelled"
+      },
+      "session": {
+        "id": "chat-home",
+        "title": "Learning",
+        "createdAt": "2026-11-16T00:00:00Z",
+        "updatedAt": "2026-11-16T00:00:00Z",
+        "draft": "",
+        "draftAttachments": [],
+        "messages": []
       }
     }
   ]

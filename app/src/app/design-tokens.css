@@ -1,6 +1,6 @@
 /* Shared values from agent-studio-frontend: foundation.css and the neutral appearance preset. */
 :root {
-  /* 产品字体只在此定义；文档、图表与编辑器的内容排版保留其数据语义。 */
+  /* Define product fonts here; documents, diagrams, and editors retain content-specific typography. */
   --font-body:
     -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
@@ -13,7 +13,7 @@
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
 
-  /* 角色层级：标题、正文、控件、辅助信息、输入与代码共享同一入口。 */
+  /* Define heading, body, control, supporting text, input, and code typography roles together. */
   --text-micro-size: 11px;
   --text-micro-line: 16px;
   --text-caption-size: 12px;
@@ -68,7 +68,7 @@
   --text-tracking-title: -0.01em;
   --text-tracking-label: 0.04em;
 
-  /* 与 Web 端共享的交互形状；hover 不临时改变圆角。 */
+  /* Share interaction shapes with the web UI; hover does not change corner radii. */
   --menu-radius: 16px;
   --menu-padding: 4px;
   --menu-submenu-gap: 4px;
@@ -135,11 +135,12 @@
   --shell-pad: 16px;
   --shell-gap: 16px;
   --shell-nav-width: 240px;
+  /* Align the native traffic-light y position with the top-bar center; see src-tauri/tauri.conf.json. */
   --shell-topbar-height: 48px;
   --tool-panel-width: var(--shell-nav-width);
   --statusbar-right-space: var(--tool-panel-width);
 
-  /* 兼容已有字号名称；取值仍由语义角色管理。 */
+  /* Keep existing font-size aliases backed by semantic typography roles. */
   --font-size-base: var(--text-body-size);
   --font-size-lg: var(--text-section-title-size);
   --font-size-sm: var(--text-compact-size);

@@ -1,12 +1,16 @@
+/** Provide library category navigation and dialog triggers; the workspace coordinates writes. */
+import { useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
-  BookOpen,
+  Folder,
   Library,
   MoreHorizontal,
   Plus,
   Search,
 } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/IconButton";
+import { OverflowTooltip } from "@/components/ui/tooltip";
+import { EmptyDescription } from "@/components/ui/empty";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -29,6 +33,7 @@ import {
 import type { LibrarySection, Project } from "@/features/projects/project-data";
 import type { SectionAction } from "./LibrarySectionDialog";
 
+/** Show categories and actions, passing the actual button as the dialog return-focus target. */
 export function LibrarySidebar({
   sections,
   projects,
@@ -41,46 +46,60 @@ export function LibrarySidebar({
   sections: readonly LibrarySection[];
   projects: readonly Project[];
   saving: boolean;
-  onSectionAction: (action: SectionAction) => void;
+  onSectionAction: (
+    action: SectionAction,
+    trigger: HTMLButtonElement | null,
+  ) => void;
   onSelectProjects: (sectionId: string | null) => void;
-  onSearch: () => void;
+  onSearch: (trigger: HTMLButtonElement) => void;
   active: boolean;
 }) {
   const [params] = useSearchParams();
+  const actionTriggers = useRef(new Map<string, HTMLButtonElement>());
   const { isMobile, setOpenMobile } = useSidebar();
+  /** Close the mobile drawer after selection; preserve the desktop sidebar position. */
   const close = () => {
     if (isMobile) setOpenMobile(false);
   };
   const sectionId = active ? params.get("section") : null;
+  /** Share row structure across all books and custom categories; menu refs retain stable triggers only. */
   function navigationItem(section?: LibrarySection) {
     const name = section?.name ?? "All books";
+    const key = section?.id ?? "all";
     return (
       <SidebarMenuItem
         key={section?.id ?? "all"}
         className="navigation-control library-navigation-row"
       >
-        <SidebarMenuButton
-          asChild
-          className="sidebar-nav-button"
-          isActive={active && sectionId === (section?.id ?? null)}
-        >
-          <Link
-            to={
-              section
-                ? `/library?section=${encodeURIComponent(section.id)}`
-                : "/library"
-            }
-            onClick={close}
+        <OverflowTooltip content={name}>
+          <SidebarMenuButton
+            asChild
+            className="sidebar-nav-button"
+            isActive={active && sectionId === (section?.id ?? null)}
           >
-            {section ? <BookOpen /> : <Library />}
-            <span>{name}</span>
-          </Link>
-        </SidebarMenuButton>
+            <Link
+              to={
+                section
+                  ? `/library?section=${encodeURIComponent(section.id)}`
+                  : "/library"
+              }
+              onClick={close}
+            >
+              {section ? <Folder /> : <Library />}
+              <span data-overflow-text>{name}</span>
+            </Link>
+          </SidebarMenuButton>
+        </OverflowTooltip>
         <div className="library-navigation-actions">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton
+                ref={(element) => {
+                  if (element) actionTriggers.current.set(key, element);
+                  else actionTriggers.current.delete(key);
+                }}
                 label={`Options: ${name}`}
+                tooltipSide="right"
                 size="icon-xs"
                 disabled={saving}
               >
@@ -93,7 +112,10 @@ export function LibrarySidebar({
                   <DropdownMenuItem
                     onSelect={() => {
                       close();
-                      onSectionAction({ kind: "create" });
+                      onSectionAction(
+                        { kind: "create" },
+                        actionTriggers.current.get(key) ?? null,
+                      );
                     }}
                   >
                     New category
@@ -121,7 +143,10 @@ export function LibrarySidebar({
                     <DropdownMenuItem
                       onSelect={() => {
                         close();
-                        onSectionAction({ kind: "rename", section });
+                        onSectionAction(
+                          { kind: "rename", section },
+                          actionTriggers.current.get(key) ?? null,
+                        );
                       }}
                     >
                       Rename category
@@ -130,7 +155,10 @@ export function LibrarySidebar({
                       variant="destructive"
                       onSelect={() => {
                         close();
-                        onSectionAction({ kind: "delete", section });
+                        onSectionAction(
+                          { kind: "delete", section },
+                          actionTriggers.current.get(key) ?? null,
+                        );
                       }}
                     >
                       Delete category
@@ -140,7 +168,12 @@ export function LibrarySidebar({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          <IconButton asChild label="New project" size="icon-xs">
+          <IconButton
+            asChild
+            label="New project"
+            size="icon-xs"
+            tooltipSide="right"
+          >
             <Link to="/" onClick={close}>
               <Plus />
             </Link>
@@ -159,11 +192,12 @@ export function LibrarySidebar({
         <span>Library</span>
         <IconButton
           label="Search library"
+          tooltipSide="right"
           aria-haspopup="dialog"
           aria-keyshortcuts="Control+K Meta+K"
-          onClick={() => {
+          onClick={(event) => {
             close();
-            onSearch();
+            onSearch(event.currentTarget);
           }}
         >
           <Search />
@@ -180,11 +214,12 @@ export function LibrarySidebar({
             </SidebarGroupLabel>
             <IconButton
               label="New category"
+              tooltipSide="right"
               size="icon-xs"
               disabled={saving}
-              onClick={() => {
+              onClick={(event) => {
                 close();
-                onSectionAction({ kind: "create" });
+                onSectionAction({ kind: "create" }, event.currentTarget);
               }}
             >
               <Plus />
@@ -194,9 +229,9 @@ export function LibrarySidebar({
             {sections.map((section) => navigationItem(section))}
           </SidebarMenu>
           {!sections.length && (
-            <p className="sidebar-empty">
+            <EmptyDescription className="sidebar-empty">
               Add categories to organize your books.
-            </p>
+            </EmptyDescription>
           )}
         </SidebarGroup>
       </SidebarContent>

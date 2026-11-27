@@ -1,9 +1,8 @@
+/** Provide global navigation with stable icons; the background conveys selection. */
 import type { ReactNode } from "react";
 import {
   Home,
-  HomeFilled,
-  BookFilled,
-  BookOpen,
+  Library,
   ListChecks,
   Settings,
   UserRound,
@@ -26,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { ReaderLocation } from "@/types/book";
 
+/** Navigate between home and library while preserving current-page semantics. */
 export function PrimaryRail({
   location,
   onNavigate,
@@ -41,23 +41,25 @@ export function PrimaryRail({
     <nav className="primary-rail" aria-label="Main navigation">
       <IconButton
         label="Home"
+        tooltipSide="right"
         variant="navigation"
         size="icon"
         className="primary-rail-item"
         aria-current={inChats ? "page" : undefined}
         onClick={() => onNavigate({ scale: "home" })}
       >
-        {inChats ? <HomeFilled /> : <Home />}
+        <Home />
       </IconButton>
       <IconButton
         label="Library"
+        tooltipSide="right"
         variant="navigation"
         size="icon"
         className="primary-rail-item"
         aria-current={inLibrary ? "page" : undefined}
         onClick={() => onNavigate({ scale: "library" })}
       >
-        {inLibrary ? <BookFilled /> : <BookOpen />}
+        <Library />
       </IconButton>
       <div className="primary-rail-footer">
         <DropdownMenu>

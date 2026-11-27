@@ -1,6 +1,9 @@
+/** Show project and standalone conversation navigation; overflow hints preserve selection and expansion. */
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/IconButton";
+import { OverflowTooltip } from "@/components/ui/tooltip";
+import { EmptyDescription } from "@/components/ui/empty";
 import {
   Folder,
   FolderOpen,
@@ -27,6 +30,7 @@ import type { Project } from "@/features/projects/project-data";
 import type { ChatSession } from "./chat-store";
 import type { ReaderLocation } from "@/types/book";
 
+/** Show conversation names and execution status, revealing full names only when truncated. */
 function ConversationItem({
   session,
   selected,
@@ -40,29 +44,34 @@ function ConversationItem({
 }) {
   return (
     <SidebarMenuItem>
-      <Button
-        variant="navigation"
-        size="navigation"
-        className="conversation-history-item"
-        aria-current={selected ? "page" : undefined}
-        onClick={onSelect}
-      >
-        <span className="conversation-history-title">{session.title}</span>
-        {!pending && session.request && (
-          <span className="text-xs text-muted-foreground">Retry</span>
-        )}
-        {pending && (
-          <span
-            className="conversation-history-pending"
-            role="status"
-            aria-label="Responding"
-          />
-        )}
-      </Button>
+      <OverflowTooltip content={session.title}>
+        <Button
+          variant="navigation"
+          size="navigation"
+          className="conversation-history-item"
+          aria-current={selected ? "page" : undefined}
+          onClick={onSelect}
+        >
+          <span data-overflow-text className="conversation-history-title">
+            {session.title}
+          </span>
+          {!pending && session.request && (
+            <span className="text-xs text-muted-foreground">Retry</span>
+          )}
+          {pending && (
+            <span
+              className="conversation-history-pending"
+              role="status"
+              aria-label="Responding"
+            />
+          )}
+        </Button>
+      </OverflowTooltip>
     </SidebarMenuItem>
   );
 }
 
+/** Expand existing project conversations while preserving selection and new-conversation actions. */
 function ProjectConversations({
   project,
   sessions,
@@ -90,20 +99,23 @@ function ProjectConversations({
           data-slot="conversation-project-row"
           className="conversation-project-row navigation-control"
         >
-          <CollapsibleTrigger asChild>
-            <Button
-              variant="navigation"
-              size="navigation"
-              className="conversation-project-toggle"
-            >
-              {open ? <FolderOpen /> : <Folder />}
-              <span className="conversation-history-title">
-                {project.title}
-              </span>
-            </Button>
-          </CollapsibleTrigger>
+          <OverflowTooltip content={project.title}>
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="navigation"
+                size="navigation"
+                className="conversation-project-toggle"
+              >
+                {open ? <FolderOpen /> : <Folder />}
+                <span data-overflow-text className="conversation-history-title">
+                  {project.title}
+                </span>
+              </Button>
+            </CollapsibleTrigger>
+          </OverflowTooltip>
           <IconButton
             label={`New chat in ${project.title}`}
+            tooltipSide="right"
             className="conversation-project-action"
             size="icon-xs"
             onClick={() => {
@@ -241,9 +253,9 @@ export function ConversationSidebar({
                 ))}
               </SidebarMenu>
               {ungrouped.length === 0 && (
-                <p className="sidebar-empty">
+                <EmptyDescription className="sidebar-empty">
                   Your conversations will appear here.
-                </p>
+                </EmptyDescription>
               )}
             </SidebarGroup>
           )}

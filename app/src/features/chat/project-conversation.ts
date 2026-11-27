@@ -38,27 +38,3 @@ export function projectConversation(
     ),
   };
 }
-
-/** Model runs currently share project history across sessions, with the current input last. */
-export function projectRunSession(
-  sessions: readonly ChatSession[],
-  session: ChatSession,
-): ChatSession {
-  if (!session.bookId) return session;
-  const questionId =
-    session.request?.kind === "start_learning"
-      ? undefined
-      : session.request?.userMessageId;
-  const question = session.messages.find(
-    (message) => message.id === questionId,
-  );
-  const history = sessions
-    .filter((record) => record.bookId === session.bookId)
-    .flatMap((record) =>
-      record.id === session.id
-        ? session.messages.filter((message) => message !== question)
-        : record.messages,
-    )
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  return { ...session, messages: question ? [...history, question] : history };
-}

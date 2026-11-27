@@ -1,5 +1,5 @@
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     commands::{access::learner_action, error::CommandError},
     models::{
         operations::WriteReceipt,
@@ -38,11 +38,11 @@ pub(crate) async fn read_textbook_synthesis(
 #[tauri::command]
 pub(crate) async fn cancel_textbook_synthesis(
     store: tauri::State<'_, BusinessStore>,
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     input: CancelTextbookSynthesis,
 ) -> Result<WriteReceipt<CancelSynthesisResult>, CommandError> {
     let authority = learner_action(&input.operation_id, &input)?;
-    synthesis::cancel_textbook_synthesis(store.inner(), harness.inner(), &authority, input)
+    synthesis::cancel_textbook_synthesis(store.inner(), agent_host.inner(), &authority, input)
         .await
         .map_err(Into::into)
 }

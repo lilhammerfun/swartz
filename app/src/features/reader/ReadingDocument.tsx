@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+/** Render textbook content and citation actions read-only; the workspace retains reading positions when panels close. */
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, MessageSquare, X } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
@@ -17,20 +18,35 @@ import type {
 import { IconButton } from "../../components/ui/IconButton";
 import { MarkdownBlock } from "./MarkdownBlock";
 
+/** Saved textbook and citation data for reading; services own edits while this component handles display and navigation. */
 interface ReadingDocumentProps {
+  /** Textbook projected from the current project, providing citation ownership and version. */
   book: LearningBook;
+  /** Current chapter; together with section it identifies the reading position. */
   chapter: BookChapter;
+  /** Current section and its read-only paragraphs. */
   section: BookSection;
+  /** Messages projected from citation conversations, filtered by paragraph for highlighting. */
   annotations: Annotation[];
+  /** Selected citation message; null means no selection. */
   activeAnnotationId: string | null;
+  /** Temporarily previewed citation message; null uses the current selection. */
   previewAnnotationId: string | null;
-  annotationFocusRequest: number;
+  /** Source passage explicitly requested by the user; clear on close or ordinary navigation without overriding position restoration. */
+  focusPassage: AnnotationAnchor | null;
+  /** Workspace-owned pixel positions for this session; these represent reading positions, not learning progress. */
+  scrollPositions: Map<string, number>;
+  /** Attach the source passage to the project conversation draft; the user decides when to submit. */
   onAskAI: (anchor: AnnotationAnchor) => void;
+  /** Let the workspace locate the conversation when a single source is selected. */
   onSelectAnnotation: (id: string) => void;
+  /** Let the workspace choose the conversation when a paragraph has multiple sources. */
   onSelectAnnotations: (selection: AnnotationSelection) => void;
+  /** Navigate adjacent sections; the parent owns routing and history. */
   onNavigate: (chapterId: string, sectionId: string) => void;
 }
 
+/** Restore this section position; scroll to content only for explicit citation or outline navigation. */
 export function ReadingDocument({
   book,
   chapter,
@@ -38,7 +54,8 @@ export function ReadingDocument({
   annotations,
   activeAnnotationId,
   previewAnnotationId,
-  annotationFocusRequest,
+  focusPassage,
+  scrollPositions,
   onAskAI,
   onSelectAnnotation,
   onSelectAnnotations,
@@ -46,42 +63,45 @@ export function ReadingDocument({
 }: ReadingDocumentProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
-  const lastFocusRequest = useRef(annotationFocusRequest);
   const [selection, setSelection] = useState<{
     anchor: AnnotationAnchor;
     x: number;
     y: number;
   } | null>(null);
+  const readingKey = JSON.stringify([book.id, chapter.id, section.id]);
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTop = scrollPositions.get(readingKey) ?? 0;
+    return () => {
+      scrollPositions.set(readingKey, element.scrollTop);
+    };
+  }, [readingKey, scrollPositions]);
   useEffect(() => {
-    scrollRef.current?.scrollTo(0, 0);
     setSelection(null);
-  }, [section.id]);
+  }, [readingKey]);
   useEffect(() => {
+    if (!focusPassage) return;
     if (
-      !activeAnnotationId ||
-      lastFocusRequest.current === annotationFocusRequest
+      focusPassage.bookId !== book.id ||
+      focusPassage.sectionId !== section.id
     )
       return;
-    const annotation = annotations.find((a) => a.id === activeAnnotationId);
-    if (
-      annotation?.anchor.bookId !== book.id ||
-      annotation.anchor.sectionId !== section.id
-    )
-      return;
-    // Only an explicit locate request may move the reader; previews and source clicks do not.
+    // Honor navigation requests on initial mount; ordinary restoration and hover previews do not scroll the text.
     const frame = requestAnimationFrame(() => {
       const viewport = scrollRef.current;
       const article = articleRef.current;
       const paragraph = article?.querySelector(
-        `[data-paragraph-id="${CSS.escape(annotation.anchor.paragraphId)}"]`,
+        `[data-paragraph-id="${CSS.escape(focusPassage.paragraphId)}"]`,
       );
       if (!viewport || !paragraph) return;
-      lastFocusRequest.current = annotationFocusRequest;
-      const targets = [
-        ...paragraph.querySelectorAll(
-          `[data-annotation-id="${CSS.escape(activeAnnotationId)}"]`,
-        ),
-      ];
+      const targets = activeAnnotationId
+        ? [
+            ...paragraph.querySelectorAll(
+              `[data-annotation-id="${CSS.escape(activeAnnotationId)}"]`,
+            ),
+          ]
+        : [];
       const bounds = (targets.length ? targets : [paragraph]).map((target) =>
         target.getBoundingClientRect(),
       );
@@ -102,13 +122,7 @@ export function ReadingDocument({
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [
-    activeAnnotationId,
-    annotationFocusRequest,
-    annotations,
-    book.id,
-    section.id,
-  ]);
+  }, [activeAnnotationId, focusPassage, book.id, section.id]);
   const allSections = book.chapters.flatMap((c) =>
     c.sections.map((s) => ({ chapterId: c.id, section: s })),
   );
@@ -161,8 +175,14 @@ export function ReadingDocument({
   return (
     <ScrollArea
       className="document-scroll"
+      fillContent
       viewportRef={scrollRef}
-      viewportProps={{ onScroll: () => setSelection(null) }}
+      viewportProps={{
+        onScroll: (event) => {
+          scrollPositions.set(readingKey, event.currentTarget.scrollTop);
+          setSelection(null);
+        },
+      }}
     >
       <article
         className="reading-document"

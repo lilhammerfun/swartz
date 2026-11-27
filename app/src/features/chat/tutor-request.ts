@@ -1,16 +1,7 @@
 import type { ModelRequestOptions } from "../model/model-api.ts";
 import type { ChatSession, ConversationMessage } from "./chat-store.ts";
 
-/**
- * Inputs and results for Tutor execution, without system prompts, provider messages, or credentials.
- * Projects own conversations; learning days group records without resetting model context.
- * Existing Home chats retain their storage IDs until they are assigned to a project.
- *
- * Chat history still lives in the frontend; history is a snapshot excluding the current question.
- * Rust will load Goal, Plan, and the current Textbook by projectId; quotes retain their original version.
- * Drafts and saved chat messages belong to the UI. Rust's TutorService owns active native runs.
- * Model execution is owned by the Rust Tutor; the frontend only submits business inputs.
- */
+/** Business input protocol: Rust owns history and messages; IPC does not accept frontend history. */
 export type ConversationTarget =
   | { kind: "project"; projectId: string }
   | { kind: "unassigned"; conversationId: string };
@@ -20,25 +11,32 @@ export type TutorInput =
   | { kind: "start_learning" };
 
 export interface TutorRequest {
+  sessionId: string;
   target: ConversationTarget;
-  /** Identifies one execution attempt; retries retain the user message ID and replace this ID. */
+  /** Identify an attempt; retry retains the original question identity and replaces this ID. */
   requestId: string;
   input: TutorInput;
-  history: ConversationMessage[];
   options: ModelRequestOptions;
 }
 
+export type TutorEvent =
+  | { kind: "started"; requestId: string; session: ChatSession }
+  | { kind: "updated"; session: ChatSession };
+
 export interface TutorResult {
+  session: ChatSession;
   outcome:
     | { status: "completed"; text: string }
     | { status: "failed"; error: string }
     | { status: "cancelled" };
 }
 
-/** Maps a saved conversation into a business request without creating sessions, grouping days, or calling a model. */
+/** Extract only the current input from the view without transmitting history or executing a model. */
 export function prepareTutorRequest(session: ChatSession): TutorRequest {
   const request = session.request;
-  const question = session.messages.at(-1);
+  const question = session.messages.find(
+    (message) => message.id === request?.userMessageId,
+  );
   if (
     !request ||
     (request.kind === "start_learning"
@@ -50,8 +48,9 @@ export function prepareTutorRequest(session: ChatSession): TutorRequest {
     throw new Error("The pending question could not be found.");
 
   return {
+    sessionId: session.id,
     target: session.bookId
-      ? // Reader bookId identifies the project, not the textbook's own ID.
+      ? // Reader bookId identifies the project.
         { kind: "project", projectId: session.bookId }
       : { kind: "unassigned", conversationId: session.id },
     requestId: request.id,
@@ -62,11 +61,6 @@ export function prepareTutorRequest(session: ChatSession): TutorRequest {
             kind: "question",
             message: { ...structuredClone(question!), role: "user" },
           },
-    history: structuredClone(
-      request.kind === "start_learning"
-        ? session.messages
-        : session.messages.slice(0, -1),
-    ),
     options: {
       ...(request.options.model === undefined
         ? {}
