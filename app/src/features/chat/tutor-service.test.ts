@@ -1,11 +1,17 @@
+/** Verify native IPC ordering, migration acknowledgements and cancellation ownership. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { runTutor } from "./tutor-service.ts";
-import { queueQuestion, settleQuestion } from "./chat-store.ts";
-import type { TutorResult } from "./tutor-request.ts";
+import {
+  createConversation,
+  loadConversations,
+  runTutor,
+} from "./tutor-service.ts";
+import { CHAT_STORAGE_KEY, emptyChat, type ChatSession } from "./chat-store.ts";
+import type { TutorEvent, TutorResult } from "./tutor-request.ts";
 
+/** Expose settlement control for IPC race tests. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (cause: unknown) => void;
@@ -16,6 +22,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Provide one pending submission and isolated browser state. */
 function setup() {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -28,82 +35,114 @@ function setup() {
     setItem: (key: string, value: string) => {
       data.set(key, value);
     },
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
   };
-  const { session } = queueQuestion(storage, {
-    text: "Why does ownership matter?",
-    attachments: [],
-    options: {},
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: storage,
   });
+  const session: ChatSession = {
+    id: "chat-test",
+    title: "Ownership",
+    createdAt: "2026-11-16T00:00:00Z",
+    updatedAt: "2026-11-16T00:00:00Z",
+    draft: "Keep my draft",
+    draftAttachments: [],
+    messages: [
+      {
+        id: "question",
+        role: "user",
+        text: "Why ownership?",
+        createdAt: "2026-11-16T00:00:00Z",
+      },
+    ],
+    request: {
+      id: "attempt",
+      status: "pending",
+      userMessageId: "question",
+      options: {},
+    },
+  };
   return { session, storage };
 }
 
-function result(): TutorResult {
+/** Remove platform mocks after each independent test. */
+function cleanup() {
+  clearMocks();
+  for (const key of ["window", "isTauri", "localStorage"])
+    Reflect.deleteProperty(globalThis, key);
+}
+
+/** Return the authoritative native cancellation view. */
+function cancelled(session: ChatSession): TutorResult {
   return {
     outcome: { status: "cancelled" },
+    session: {
+      ...session,
+      request: { ...session.request!, status: "interrupted" },
+    },
   };
 }
 
-test("browser preview cannot bypass the Rust Tutor", () => {
+test("browser preview stays empty and cannot simulate a native Tutor", async () => {
   const { session } = setup();
   try {
     Object.assign(globalThis, { isTauri: false });
-    mockIPC(() => assert.fail("Browser preview has no Rust connection."));
+    mockIPC(() => assert.fail("No native backend"));
+    assert.deepEqual(await loadConversations(), []);
     assert.throws(() => runTutor(session), /desktop app/);
   } finally {
-    clearMocks();
-    Reflect.deleteProperty(globalThis, "window");
-    Reflect.deleteProperty(globalThis, "isTauri");
+    cleanup();
   }
 });
 
-test("early cancellation waits for backend registration and preserves a retryable question", async () => {
-  const { session, storage } = setup();
+test("early Stop waits for the matching Started event and receives native persisted state", async () => {
+  const { session } = setup();
   try {
     const pending = deferred<TutorResult>();
-    let events!: Channel<{ kind: "started"; requestId: string }>;
+    let events!: Channel<TutorEvent>;
     const calls: string[] = [];
     mockIPC((command, args) => {
       calls.push(command);
-      assert.ok(args && !Array.isArray(args));
       const payload = args as Record<string, unknown>;
       if (command === "run_tutor") {
+        assert.equal("history" in (payload.request as object), false);
         events = payload.events as typeof events;
         return pending.promise;
       }
       assert.equal(command, "cancel_tutor");
       assert.equal(payload.requestId, session.request!.id);
-      pending.resolve(result());
+      pending.resolve(cancelled(session));
       return true;
     });
-    const run = runTutor(session);
-    const cancelling = run.cancel();
-    assert.deepEqual(calls, ["run_tutor"]);
-    events.onmessage({ kind: "started", requestId: "another-run" });
+    const seen: TutorEvent[] = [];
+    const run = runTutor(session, (event) => seen.push(event));
+    const stopping = run.cancel();
     await Promise.resolve();
     assert.deepEqual(calls, ["run_tutor"]);
-    events.onmessage({ kind: "started", requestId: session.request!.id });
-    await cancelling;
-    const completed = await run.result;
-    assert.equal(completed.outcome.status, "cancelled");
-    const saved = settleQuestion(
-      storage,
-      session.id,
-      session.request!.userMessageId,
-      { cancelled: true },
-      session.request!.id,
-    );
-    assert.equal(saved.sessions[0].request?.status, "interrupted");
-    assert.deepEqual(saved.sessions[0].messages, session.messages);
+    events.onmessage({ kind: "started", requestId: "other", session });
+    await Promise.resolve();
+    assert.equal(calls.length, 1);
+    events.onmessage({
+      kind: "started",
+      requestId: session.request!.id,
+      session,
+    });
+    await stopping;
+    const result = await run.result;
+    assert.equal(result.session.request?.status, "interrupted");
+    assert.deepEqual(result.session.messages, session.messages);
     await run.cancel();
     assert.deepEqual(calls, ["run_tutor", "cancel_tutor"]);
+    assert.equal(seen.length, 2);
   } finally {
-    clearMocks();
-    Reflect.deleteProperty(globalThis, "window");
-    Reflect.deleteProperty(globalThis, "isTauri");
+    cleanup();
   }
 });
 
-test("failure before Started releases an early cancellation without submitting a stale command", async () => {
+test("a rejected submission releases early Stop without sending a stale cancellation", async () => {
   const { session } = setup();
   try {
     const pending = deferred<TutorResult>();
@@ -113,14 +152,64 @@ test("failure before Started releases an early cancellation without submitting a
       return pending.promise;
     });
     const run = runTutor(session);
-    const cancelling = run.cancel();
+    const stopping = run.cancel();
     pending.reject(new Error("Invalid conversation"));
     await assert.rejects(run.result, /Invalid conversation/);
-    await cancelling;
+    await stopping;
     assert.deepEqual(calls, ["run_tutor"]);
   } finally {
-    clearMocks();
-    Reflect.deleteProperty(globalThis, "window");
-    Reflect.deleteProperty(globalThis, "isTauri");
+    cleanup();
+  }
+});
+
+test("old messages are removed from browser storage only after successful native import", async () => {
+  const { session, storage } = setup();
+  try {
+    const old = JSON.stringify({ ...emptyChat(), sessions: [session] });
+    storage.setItem(CHAT_STORAGE_KEY, old);
+    mockIPC(() => {
+      throw new Error("Native disk unavailable");
+    });
+    await assert.rejects(loadConversations(), /Native disk/);
+    assert.equal(storage.getItem(CHAT_STORAGE_KEY), old);
+    mockIPC((command, args) => {
+      assert.equal(command, "load_conversations");
+      assert.ok((args as { legacy: unknown }).legacy);
+      return [session];
+    });
+    assert.deepEqual(await loadConversations(), [session]);
+    assert.equal(storage.getItem(CHAT_STORAGE_KEY), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("route reads wait for creation to finish before loading native conversations", async () => {
+  const { session } = setup();
+  try {
+    const saving = deferred<ChatSession>();
+    const calls: string[] = [];
+    mockIPC((command) => {
+      calls.push(command);
+      return command === "create_tutor_conversation"
+        ? saving.promise
+        : [session];
+    });
+    const creating = createConversation({
+      id: session.id,
+      title: session.title,
+    });
+    const loading = loadConversations();
+    await Promise.resolve();
+    assert.deepEqual(calls, ["create_tutor_conversation"]);
+    saving.resolve(session);
+    await creating;
+    assert.deepEqual(await loading, [session]);
+    assert.deepEqual(calls, [
+      "create_tutor_conversation",
+      "load_conversations",
+    ]);
+  } finally {
+    cleanup();
   }
 });

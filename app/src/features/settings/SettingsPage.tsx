@@ -1,3 +1,4 @@
+/** Compose settings sections with shared outer bounds for headings, forms, and actions. */
 import { useSearchParams } from "react-router";
 import { PageLayout, PageHeading } from "@/components/ui/page-layout";
 import { SettingsSection } from "@/components/ui/settings-layout";
@@ -5,6 +6,7 @@ import { ModelSettingsForm } from "@/features/model/ModelSettingsForm";
 import type { ModelConfig, ModelSettings } from "@/features/model/model-api";
 import { getSettingsSection } from "./settings-sections";
 
+/** Preserve model form drafts across settings sections and center the content group in the main region. */
 export function SettingsPage({
   settings,
   loadError,
@@ -19,8 +21,8 @@ export function SettingsPage({
 
   return (
     <PageLayout label={`${section.label} settings`} className="settings-page">
-      {/* Keep the form mounted so switching sections preserves unsaved input. */}
-      <div hidden={section.id !== "model"} className="max-w-[720px]">
+      {/* Keep the model form mounted to preserve unsaved input across settings sections. */}
+      <div hidden={section.id !== "model"}>
         <PageHeading
           title="Models"
           description="Connect the model that guides your learning."
@@ -32,7 +34,7 @@ export function SettingsPage({
         />
       </div>
       {section.plannedSettings.length > 0 && (
-        <div className="max-w-[720px]">
+        <div>
           <PageHeading
             title={section.label}
             description={section.description}
@@ -49,7 +51,7 @@ export function SettingsPage({
           </SettingsSection>
         </div>
       )}
-      <div hidden={section.id !== "about"} className="max-w-[720px]">
+      <div hidden={section.id !== "about"}>
         <PageHeading
           title="About Swartz"
           description="A place to learn through conversation."

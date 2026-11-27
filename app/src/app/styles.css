@@ -187,10 +187,11 @@ a {
 .app-topbar-leading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  /* Reserve sidebar width while keeping actions grouped on the left regardless of sidebar expansion. */
+  justify-content: flex-start;
   min-width: calc(var(--shell-rail-width) + var(--shell-secondary-width, 0px));
   flex: 0 0 auto;
-  gap: 16px;
+  gap: 2px;
   height: 100%;
   padding-inline: 14px;
 }
@@ -206,6 +207,8 @@ a {
   display: flex;
   align-items: center;
   min-width: 0;
+  /* Preserve divider height and the top-bar drag region after removing the duplicate page title. */
+  min-height: var(--text-control-line);
   flex: 1 1 0;
   gap: 10px;
   overflow: hidden;
@@ -544,12 +547,14 @@ a {
   flex: 1;
 }
 .page-content {
+  flex: 1;
   width: 100%;
   max-width: var(--content-max);
   margin-inline: auto;
   padding: 24px var(--page-gutter) 48px;
 }
 .page-heading {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -610,12 +615,6 @@ a {
   line-height: 1.7;
   margin-top: 18px;
 }
-.empty-copy,
-.project-empty {
-  color: var(--muted-foreground);
-  font-size: var(--text-body);
-  line-height: 1.85;
-}
 .page-error {
   color: var(--destructive);
   margin-bottom: 20px;
@@ -625,11 +624,12 @@ a {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  flex: 1;
   width: 100%;
-  max-width: 832px;
-  min-height: calc(100dvh - var(--toolbar-height) - 4px);
+  /* Share one content column between home and chat composers to keep their widths stable. */
+  max-width: var(--conversation-width);
   margin-inline: auto;
-  padding: 48px 32px clamp(80px, 18vh, 160px);
+  padding: 48px 24px;
 }
 .home-heading {
   margin-bottom: 32px;
@@ -674,12 +674,9 @@ a {
 .home-page .prompt-composer {
   border-radius: var(--radius-composer-inset);
 }
-.settings-page > section {
-  max-width: 720px;
-}
-.settings-page > section + section {
-  padding-top: 28px;
-  border-top: 1px solid var(--border);
+/* Constrain the whole settings group so narrower sections remain centered on wide pages. */
+.settings-page {
+  --content-max: calc(720px + 2 * var(--page-gutter));
 }
 
 /* The reader stays mounted; each pane owns its scrolling. */
@@ -711,6 +708,7 @@ a {
   overscroll-behavior: contain;
 }
 .reading-document {
+  flex: 1;
   width: 100%;
   min-height: 100%;
   padding: 42px clamp(40px, 5cqw, 72px) 48px;
@@ -724,6 +722,19 @@ a {
 }
 .document-heading {
   margin-bottom: 32px;
+}
+/* Center textbook empty states in the space below the heading, matching list empty states. */
+.document-empty {
+  display: flex;
+  flex-direction: column;
+}
+.document-empty > .document-heading {
+  flex: none;
+  width: 100%;
+}
+.document-empty > [data-slot="empty"] {
+  max-width: var(--reading-width);
+  margin-inline: auto;
 }
 .document-heading h1 {
   font-size: var(--text-page-title-size);
@@ -757,6 +768,11 @@ a {
   min-height: 0;
   flex: 1;
 }
+.conversation-project-error {
+  flex-shrink: 0;
+  width: min(var(--conversation-width), calc(100% - 48px));
+  margin: 12px auto;
+}
 .conversation-view[data-empty="true"] {
   overflow-y: auto;
   padding-block: 32px;
@@ -783,25 +799,6 @@ a {
 }
 .conversation-composer {
   padding: 12px 24px 20px;
-}
-.conversation-empty {
-  width: 100%;
-  max-width: var(--conversation-width);
-  padding: 0 24px 16px;
-  margin-inline: auto;
-  text-align: center;
-}
-.conversation-empty h2 {
-  font-size: var(--text-panel-title-size);
-  font-weight: 400;
-  letter-spacing: var(--text-tracking-title);
-  margin-bottom: 10px;
-}
-.conversation-empty p {
-  font-size: var(--text-body);
-  line-height: 1.85;
-  color: var(--muted-foreground);
-  margin: 0;
 }
 .conversation-exchange {
   display: flex;
@@ -874,6 +871,10 @@ a {
 }
 
 /* Library controls and paper book covers. */
+.library-page {
+  display: flex;
+  flex-direction: column;
+}
 .library-selection-tools {
   display: flex;
   align-items: center;
@@ -883,6 +884,11 @@ a {
 }
 .library-shelf {
   margin-bottom: 32px;
+}
+.library-shelf[data-empty="true"] {
+  display: flex;
+  flex: 1;
+  margin-bottom: 0;
 }
 /* Display book covers without repeating their titles and descriptions below them. */
 .library-bookshelf {
@@ -1476,19 +1482,66 @@ a {
   position: fixed;
   z-index: 300;
 }
-.annotation-quote {
-  border-left: 2px solid var(--annotation-color, var(--border));
-  padding-left: 12px;
-  margin: 0;
+:is(.passage-reference[data-slot="button"], .passage-reference-preview) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  min-height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption-size);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+:is(.passage-reference[data-slot="button"], .passage-reference-preview):hover {
+  border-color: color-mix(
+    in srgb,
+    var(--border) 65%,
+    var(--color-text-secondary)
+  );
+  background: transparent;
+}
+.passage-reference[data-slot="button"] {
+  width: auto;
+  height: auto;
+  padding: 3px 7px;
+}
+/* Keep draft citations within one outline and reveal the removal action inside it on hover or focus. */
+.passage-reference-preview .passage-reference[data-slot="button"] {
+  min-width: 22px;
+  min-height: 22px;
+  border: 0;
+  background: transparent;
+}
+.passage-reference-preview .close-button[data-slot="button"] {
+  visibility: hidden;
+  width: 0;
+  height: 22px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 50%;
+  background: transparent;
+  transition:
+    width var(--duration-fast),
+    opacity var(--duration-fast);
+}
+.passage-reference-preview:is(:hover, :focus-within)
+  .close-button[data-slot="button"] {
+  visibility: visible;
+  width: 22px;
+  opacity: 1;
+  pointer-events: auto;
 }
 
-.reader-empty-copy {
-  max-width: var(--reading-width);
-  margin-inline: auto;
-  font-size: var(--text-body);
-  line-height: 1.85;
-  color: var(--muted-foreground);
-}
 .plan-outline-trigger {
   color: var(--foreground);
 }
@@ -1622,7 +1675,8 @@ a {
   font-weight: var(--font-weight-medium);
 }
 .support-content-panel .reading-document {
-  padding: 28px 28px 40px;
+  /* Reserve at least 40px for paragraph actions extending 38px to the right to prevent horizontal overflow. */
+  padding: 28px 40px 40px;
 }
 .support-content-panel .reading-document :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: 28px;

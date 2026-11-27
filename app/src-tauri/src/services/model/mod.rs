@@ -1,7 +1,7 @@
 //! Coordinate model settings and reusable connections.
 
 use crate::{
-    clients::model::{ModelConnection, is_local, normalize_base},
+    clients::llm::{ModelConnection, is_local, normalize_base},
     models::model::{ApiFormat, ModelConfig},
     storage::credentials::{read_config, write_config},
 };

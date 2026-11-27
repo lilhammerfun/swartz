@@ -1,7 +1,7 @@
 //! System-only expiry review. It never appends a Tutor reply to the source conversation.
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::{ConversationId, MessageSpan},
         operations::{Page, PageRequest, Revision, Timestamp, WriteReceipt},
@@ -62,7 +62,7 @@ pub(crate) async fn scan_expired_conversations(
 
 pub(crate) async fn identify_synthesis_candidates(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _system: &SystemContext,
     _origin: ExpiredConversation,
 ) -> Result<Vec<SynthesisCandidate>, OperationError> {

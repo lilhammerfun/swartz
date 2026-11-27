@@ -8,5 +8,3 @@ pub(crate) mod operations;
 pub(crate) mod projects;
 pub(crate) mod textbooks;
 pub(crate) mod tutor;
-
-pub(crate) mod harness;

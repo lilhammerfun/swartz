@@ -1,22 +1,28 @@
+/** Share scroll viewports and optionally fill them for page layouts without changing scroll ownership. */
 import * as React from "react";
 import { cn } from "cn";
 import { ScrollArea as ScrollAreaPrimitive } from "radix-ui";
 
+/** Preserve Radix scrolling; fillContent lets content use the remaining viewport space. */
 function ScrollArea({
   className,
   children,
   viewportRef,
   viewportProps,
+  fillContent = false,
   type = "hover",
   scrollHideDelay = 300,
   ...props
 }: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
   viewportRef?: React.Ref<HTMLDivElement>;
   viewportProps?: React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>;
+  /** Make the Radix content wrapper a column at least as tall as its viewport; children share height with flex. */
+  fillContent?: boolean;
 }) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
+      data-fill-content={fillContent || undefined}
       className={cn("relative", className)}
       {...props}
       type={type}
@@ -36,6 +42,7 @@ function ScrollArea({
   );
 }
 
+/** Provide an oriented scrollbar for the existing viewport without owning scroll position. */
 function ScrollBar({
   className,
   orientation = "vertical",

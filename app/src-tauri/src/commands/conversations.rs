@@ -8,7 +8,7 @@ use tauri::ipc::Channel;
 
 use super::{access::learner_action, error::CommandError};
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::{
             CancelTurnResult, ConversationId, ConversationPlacement, ConversationSnapshot,
@@ -33,11 +33,11 @@ use crate::{
 #[tauri::command]
 pub(crate) async fn create_conversation(
     store: tauri::State<'_, BusinessStore>,
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     input: CreateConversation,
 ) -> Result<WriteReceipt<ConversationSnapshot>, CommandError> {
     let authority = learner_action(&input.operation_id, &input)?;
-    native::create_conversation(store.inner(), harness.inner(), &authority, input)
+    native::create_conversation(store.inner(), agent_host.inner(), &authority, input)
         .await
         .map_err(Into::into)
 }
@@ -65,13 +65,13 @@ pub(crate) async fn conversation_details(
 #[tauri::command]
 pub(crate) async fn open_conversation(
     store: tauri::State<'_, BusinessStore>,
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     conversation_id: ConversationId,
     updates: Channel<HistoryUpdate>,
 ) -> Result<ConversationSnapshot, CommandError> {
     native::open_conversation(
         store.inner(),
-        harness.inner(),
+        agent_host.inner(),
         &ReadAccess::Learner,
         conversation_id,
         move |event| {
@@ -87,11 +87,11 @@ pub(crate) async fn open_conversation(
 #[tauri::command]
 pub(crate) async fn start_conversation_turn(
     store: tauri::State<'_, BusinessStore>,
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     input: StartConversationTurn,
     updates: Channel<TurnUpdate>,
 ) -> Result<TurnOutcome, CommandError> {
-    native::start_conversation_turn(store.inner(), harness.inner(), input, move |event| {
+    native::start_conversation_turn(store.inner(), agent_host.inner(), input, move |event| {
         updates
             .send(event)
             .map_err(|_| OperationError::StreamDisconnected)
@@ -102,10 +102,10 @@ pub(crate) async fn start_conversation_turn(
 
 #[tauri::command]
 pub(crate) async fn cancel_conversation_turn(
-    harness: tauri::State<'_, HarnessService>,
+    agent_host: tauri::State<'_, AgentHost>,
     input: CancelConversationTurn,
 ) -> Result<CancelTurnResult, CommandError> {
-    native::cancel_conversation_turn(harness.inner(), input)
+    native::cancel_conversation_turn(agent_host.inner(), input)
         .await
         .map_err(Into::into)
 }

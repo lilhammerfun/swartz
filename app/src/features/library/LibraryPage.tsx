@@ -1,3 +1,4 @@
+/** Show all projects or a category shelf, with existing navigation actions in empty states. */
 import {
   PageLayout,
   PageHeading,
@@ -5,7 +6,7 @@ import {
   SelectedCount,
 } from "@/components/ui/page-layout";
 import { Fragment, useEffect, useState } from "react";
-import { Check, ChevronDown } from "@/components/ui/icons";
+import { Check, ChevronDown, Folder, Library } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,7 +22,7 @@ import type {
 } from "@/features/projects/project-data";
 import { orderRecentProjects } from "@/features/projects/project-data";
 import { projectError } from "@/features/projects/useProjects";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { BookCover } from "./BookCover";
 import { EmptyState, RuntimeErrorNotice } from "@/components/ui/feedback";
 import {
@@ -36,6 +37,7 @@ import {
 
 const booksPerPage = 24;
 
+/** List projects by category and page; empty categories link to all books and empty libraries to a new question. */
 export function LibraryPage({
   projects,
   sections,
@@ -248,15 +250,28 @@ export function LibraryPage({
       )}
       <section
         className="library-shelf"
+        data-empty={visible.length === 0}
         aria-label={section?.name ?? "All books"}
       >
         {visible.length ? (
           shelf(pageItems)
         ) : (
-          <EmptyState>
+          <EmptyState
+            icon={section ? <Folder /> : <Library />}
+            title={
+              section ? "No books in this category" : "Your library starts here"
+            }
+            action={
+              <Button asChild variant={section ? "outline" : "default"}>
+                <Link to={section ? "/library" : "/"}>
+                  {section ? "Browse all books" : "Go to Home"}
+                </Link>
+              </Button>
+            }
+          >
             {section
-              ? "No books in this category. Move a project here from All books."
-              : "No books yet. Start a learning project from Home."}
+              ? "Choose a project in All books, then move it into this category."
+              : "Your learning projects and textbooks live here. Explore a question on Home."}
           </EmptyState>
         )}
       </section>

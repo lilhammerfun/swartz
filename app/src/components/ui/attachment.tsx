@@ -1,9 +1,11 @@
+/** Compose attachment content and actions; use shared overflow detection for full names. */
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Slot } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
+import { OverflowTooltip } from "@/components/ui/tooltip";
 
 const attachmentVariants = cva(
   "group/attachment relative flex w-fit max-w-full min-w-0 shrink-0 flex-wrap rounded-xl border bg-card text-card-foreground transition-colors focus-within:ring-1 focus-within:ring-ring/50 has-[>a,>button]:hover:bg-muted/50 data-[state=error]:border-destructive/30 data-[state=idle]:border-dashed",
@@ -92,19 +94,29 @@ function AttachmentContent({
   );
 }
 
+/** Show the full name only when truncated, without duplicate native title tooltips. */
 function AttachmentTitle({
   className,
+  title,
   ...props
 }: React.ComponentProps<"span">) {
-  return (
+  const label = (
     <span
       data-slot="attachment-title"
+      data-overflow-text
       className={cn(
         "block max-w-full min-w-0 truncate font-medium group-data-[state=processing]/attachment:shimmer group-data-[state=uploading]/attachment:shimmer",
         className,
       )}
       {...props}
     />
+  );
+  return title ? (
+    <OverflowTooltip content={title} side="top">
+      {label}
+    </OverflowTooltip>
+  ) : (
+    label
   );
 }
 

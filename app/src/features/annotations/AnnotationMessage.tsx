@@ -1,3 +1,5 @@
+/** Compose message text, citations, and attachments with aligned content and actions. */
+import type { ReactNode } from "react";
 import { FileText } from "@/components/ui/icons";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
@@ -5,6 +7,7 @@ import {
   MessageContent,
   MessageHeader,
 } from "@/components/ui/message";
+import { Separator } from "@/components/ui/separator";
 import {
   Attachment,
   AttachmentContent,
@@ -14,16 +17,21 @@ import {
 import { MarkdownBlock } from "@/features/reader/MarkdownBlock";
 import type { PromptAttachment } from "@/types/book";
 
+/** Render user content in bubbles and separate assistant headers with an icon, timestamp, and divider. */
 export function AnnotationMessage({
   role,
   text,
   attachments = [],
   createdAt,
+  reference,
 }: {
   role: "user" | "assistant";
   text: string;
   attachments?: PromptAttachment[];
+  /** Actual creation time; assistant replies show local date and time only when available. */
   createdAt?: string;
+  /** Citations for this message, rendered inside its bubble after text and attachments. */
+  reference?: ReactNode;
 }) {
   const question = role === "user";
   return (
@@ -32,23 +40,33 @@ export function AnnotationMessage({
       role="group"
       aria-label={question ? "Question" : "AI answer"}
     >
-      <MessageContent className={question ? "max-w-[92%] gap-2" : "gap-2.5"}>
-        <MessageHeader
-          className={`gap-2 px-0 ${question ? "justify-end" : ""}`}
-        >
-          {!question && (
-            <img src="/logo.svg" alt="" className="size-4 sidebar-brand-mark" />
-          )}
-          {question && <span>Question</span>}
-          {createdAt && (
-            <time className="text-micro font-normal" dateTime={createdAt}>
-              {new Intl.DateTimeFormat("en-US", {
-                month: "short",
-                day: "numeric",
-              }).format(new Date(createdAt))}
-            </time>
-          )}
-        </MessageHeader>
+      <MessageContent className={question ? "max-w-[92%]" : "gap-2"}>
+        {!question && (
+          <>
+            <MessageHeader className="gap-2 px-0">
+              <img
+                src="/logo.svg"
+                alt=""
+                className="size-4 sidebar-brand-mark"
+              />
+              {createdAt && (
+                <time
+                  className="text-micro font-normal whitespace-nowrap"
+                  dateTime={createdAt}
+                >
+                  {new Intl.DateTimeFormat("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hourCycle: "h23",
+                  }).format(new Date(createdAt))}
+                </time>
+              )}
+            </MessageHeader>
+            <Separator />
+          </>
+        )}
         <Bubble
           variant={question ? "tinted" : "ghost"}
           align={question ? "end" : "start"}
@@ -79,6 +97,11 @@ export function AnnotationMessage({
                     </AttachmentContent>
                   </Attachment>
                 ))}
+              </div>
+            )}
+            {reference && (
+              <div className={`flex ${question ? "justify-end" : ""}`}>
+                {reference}
               </div>
             )}
           </BubbleContent>

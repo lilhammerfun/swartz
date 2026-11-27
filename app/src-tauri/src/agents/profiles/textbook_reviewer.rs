@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::MessageSpan,
         textbooks::{synthesis::GeneratedSection, todos::KnowledgeUnitId},
@@ -29,7 +29,7 @@ pub(crate) struct KnowledgeReviewInput {
 }
 
 pub(crate) async fn review_knowledge(
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _system: &SystemContext,
     _input: KnowledgeReviewInput,
 ) -> Result<Vec<SynthesisCandidate>, OperationError> {

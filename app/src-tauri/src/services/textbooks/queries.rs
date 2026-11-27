@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::MessageSpan,
         operations::Revision,
@@ -63,7 +63,7 @@ pub(crate) async fn textbook_section_sources(
 }
 
 pub(crate) async fn resolve_message_source(
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _access: &ReadAccess,
     _source: MessageSpan,
 ) -> Result<ResolvedSource, OperationError> {

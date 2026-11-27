@@ -1,3 +1,4 @@
+/** Compose navigation, conversations, and textbooks; own workspace drafts, reading positions, and dialog return targets. */
 import {
   Outlet,
   useLocation,
@@ -18,11 +19,13 @@ import {
   BookOpen,
   MessagesSquare,
   PanelRight,
+  Search,
 } from "@/components/ui/icons";
 import { EmptyState, RuntimeErrorNotice } from "@/components/ui/feedback";
 import { ToastNotice } from "@/components/ui/toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
+import { OverflowTooltip } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -110,8 +113,10 @@ function loadRecent() {
   }
 }
 
+/** Coordinate page and panel entry points; position caches live for the workspace lifetime. */
 export default function App() {
   const topbar = useRef<HTMLElement>(null);
+  const sectionReturnFocus = useRef<HTMLButtonElement | null>(null);
   const nativeMac = isTauri() && /Mac/.test(navigator.platform);
   const [sectionAction, setSectionAction] = useState<SectionAction | null>(
     null,
@@ -144,6 +149,13 @@ export default function App() {
         (match.loaderData as { book?: LearningBook } | undefined)?.book,
     )
     .find(Boolean);
+  const routeBookError =
+    matches
+      .map(
+        (match) =>
+          (match.loaderData as { bookError?: string } | undefined)?.bookError,
+      )
+      .find(Boolean) ?? "";
   const historyIndex =
     typeof window.history.state?.idx === "number"
       ? (window.history.state.idx as number)
@@ -194,6 +206,7 @@ export default function App() {
     {},
   );
   const scrollPositions = useRef(new Map<string, number>());
+  const readingScrollPositions = useRef(new Map<string, number>());
   const activeProjectSessions = useRef<Record<string, string>>({});
   const [modelSettings, setModelSettings] =
     useState<ModelSettings>(defaultModelSettings);
@@ -244,14 +257,30 @@ export default function App() {
     }
   }, [location]);
   const [activeAnnotation, setActiveAnnotation] = useState<string | null>(null);
-  const [annotationFocusRequest, setAnnotationFocusRequest] = useState(0);
+  const [focusPassage, setFocusPassage] = useState<AnnotationAnchor | null>(
+    null,
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const searchReturnFocus = useRef<HTMLElement | null>(null);
-  const openSearch = () => {
+  /** Return focus to the persistent sidebar toggle when the original trigger leaves the drawer or is removed. */
+  const restoreSidebarFocus = (trigger: HTMLElement | null) => {
+    const target =
+      trigger?.isConnected &&
+      trigger !== document.body &&
+      !trigger.closest("[inert]")
+        ? trigger
+        : topbar.current?.querySelector<HTMLButtonElement>(
+            '[data-sidebar="trigger"]',
+          );
+    target?.focus();
+  };
+  /** Pointer actions pass their button explicitly; shortcuts preserve the current editing target. */
+  const openSearch = (trigger?: HTMLElement) => {
     searchReturnFocus.current =
-      document.activeElement instanceof HTMLElement
+      trigger ??
+      (document.activeElement instanceof HTMLElement
         ? document.activeElement
-        : null;
+        : null);
     setSearchOpen(true);
   };
   const [search, setSearch] = useState("");
@@ -272,17 +301,19 @@ export default function App() {
             bookId: routeChatSession.bookId,
           })
         : readingLocation.current;
-  const book = library.books.find(
-    (item) =>
-      item.id ===
-      (location.scale === "chat"
-        ? routeChatSession?.bookId
-        : location.scale === "project"
-          ? location.projectId
-          : "bookId" in currentBookLocation
-            ? currentBookLocation.bookId
-            : undefined),
-  );
+  const book = routeBookError
+    ? undefined
+    : library.books.find(
+        (item) =>
+          item.id ===
+          (location.scale === "chat"
+            ? routeChatSession?.bookId
+            : location.scale === "project"
+              ? location.projectId
+              : "bookId" in currentBookLocation
+                ? currentBookLocation.bookId
+                : undefined),
+      );
   const chapter =
     book?.chapters.find(
       (c) =>
@@ -400,6 +431,7 @@ export default function App() {
   const navigate = (next: ReaderLocation) => {
     void routerNavigate(locationPath(next));
     setActiveAnnotation(null);
+    setFocusPassage(null);
     setSearchOpen(false);
   };
   const navigateToBook = (target: LearningBook) => {
@@ -466,6 +498,7 @@ export default function App() {
     const current = chat.getSession(sessionId);
     if (configured && !current?.request) void chat.startLearning(sessionId, {});
   };
+  /** Locate message search results; clear stale message targets when opening a title match. */
   const openSavedConversation = (id: string, messageId?: string) => {
     const session = chat.getSession(id);
     if (!session) return;
@@ -475,10 +508,13 @@ export default function App() {
         id: messageId,
         request: (current?.request ?? 0) + 1,
       }));
+    else setMessageFocus(undefined);
   };
   const sendOrdinaryQuestion = async (
     submission: PromptSubmission,
   ): Promise<boolean> => {
+    // Keep the draft when the linked project fails to load; do not submit its question without project context.
+    if (routeBookError) return false;
     if (!configured) {
       navigate({ scale: "settings" });
       return false;
@@ -504,6 +540,7 @@ export default function App() {
   const moveHistory = (direction: "back" | "forward") => {
     void routerNavigate(direction === "back" ? -1 : 1);
     setActiveAnnotation(null);
+    setFocusPassage(null);
   };
   const attachPassage = (sessionId: string, anchor: AnnotationAnchor) => {
     const session = chat.getSession(sessionId);
@@ -519,6 +556,7 @@ export default function App() {
     return true;
   };
   const closeTextbook = () => {
+    setFocusPassage(null);
     setTextbookOpen(false);
     if (inBook) {
       if (chatSession)
@@ -561,6 +599,37 @@ export default function App() {
     const annotation = notes.find((item) => selection.ids.includes(item.id));
     if (annotation) selectAnnotation(annotation);
   };
+  /** Locate sources beside the current conversation; switch sections only within textbook routes. */
+  const locatePassage = (anchor: AnnotationAnchor, messageId?: string) => {
+    if (!book || anchor.bookId !== book.id) return;
+    const sourceSection = book.chapters
+      .find((item) => item.id === anchor.chapterId)
+      ?.sections.find((item) => item.id === anchor.sectionId);
+    if (
+      !sourceSection?.paragraphs.some((item) => item.id === anchor.paragraphId)
+    ) {
+      showNotice(
+        "This passage is no longer available in the current textbook.",
+      );
+      return;
+    }
+    const target: ReaderLocation = {
+      scale: "section",
+      bookId: anchor.bookId,
+      chapterId: anchor.chapterId,
+      sectionId: anchor.sectionId,
+    };
+    readingLocation.current = target;
+    readingLocations.current[book.id] = target;
+    if (
+      inBook &&
+      (location.scale !== "section" || location.sectionId !== anchor.sectionId)
+    )
+      navigate(target);
+    setActiveAnnotation(messageId ?? null);
+    setFocusPassage({ ...anchor });
+    setTextbookOpen(true);
+  };
   const query = search.trim().toLowerCase();
   const bookSearchResults = library.books.filter((item) =>
     item.title.toLowerCase().includes(query),
@@ -583,6 +652,11 @@ export default function App() {
       .filter((message) => query && message.text.toLowerCase().includes(query))
       .map((message) => ({ session, message })),
   );
+  const conversationTitleResults = query
+    ? chat.sessions.filter((session) =>
+        session.title.toLowerCase().includes(query),
+      )
+    : [];
   const renderConversation = (session: ChatSession) => (
     <Suspense fallback={<RouteLoading conversation />}>
       <ChatPage
@@ -592,25 +666,18 @@ export default function App() {
         sessionId={session.id}
         scrollPositions={scrollPositions.current}
         draftPassage={session.draftPassage}
-        onRemovePassage={() => chat.setDraftPassage(session.id)}
+        onRemovePassage={() => {
+          chat.setDraftPassage(session.id);
+          if (!activeAnnotation) setFocusPassage(null);
+        }}
         focusMessageId={messageFocus?.id}
         focusRequest={messageFocus?.request}
-        onLocatePassage={(id, anchor) => {
-          if (anchor.bookId !== book?.id) return;
-          if (
-            location.scale !== "section" ||
-            location.sectionId !== anchor.sectionId
-          )
-            navigate({
-              scale: "section",
-              bookId: anchor.bookId,
-              chapterId: anchor.chapterId,
-              sectionId: anchor.sectionId,
-            });
-          setActiveAnnotation(id);
-          setAnnotationFocusRequest((request) => request + 1);
-          setTextbookOpen(true);
-        }}
+        onLocatePassage={
+          book ? (id, anchor) => locatePassage(anchor, id) : undefined
+        }
+        onLocateDraftPassage={
+          book ? (anchor) => locatePassage(anchor) : undefined
+        }
         value={session.draft}
         onChange={(text) => chat.setDraft(session.id, text)}
         attachments={session.draftAttachments}
@@ -619,7 +686,9 @@ export default function App() {
         }
         settings={modelSettings}
         pending={chat.pendingSessionId === session.id}
-        busy={chat.busy || session.request?.status === "pending"}
+        busy={
+          !!routeBookError || chat.busy || session.request?.status === "pending"
+        }
         error={session.request?.error || chat.error || undefined}
         onSettings={() => navigate({ scale: "settings" })}
         onConfigure={() => navigate({ scale: "settings" })}
@@ -628,7 +697,9 @@ export default function App() {
           void chat.cancel();
         }}
         onRetry={
-          session.request && session.request.status !== "pending"
+          !routeBookError &&
+          session.request &&
+          session.request.status !== "pending"
             ? () => {
                 if (!configured) {
                   navigate({ scale: "settings" });
@@ -702,7 +773,8 @@ export default function App() {
             annotations: notes,
             activeAnnotationId: activeAnnotation,
             previewAnnotationId: null,
-            annotationFocusRequest,
+            focusPassage,
+            scrollPositions: readingScrollPositions.current,
             onAskAI: compose,
             onSelectAnnotation: (id) => {
               const annotation = notes.find((item) => item.id === id);
@@ -732,6 +804,9 @@ export default function App() {
           }
           action={sectionAction}
           onClose={() => setSectionAction(null)}
+          onRestoreFocus={() => {
+            restoreSidebarFocus(sectionReturnFocus.current);
+          }}
           saving={projects.saving}
           onChange={async (change) => {
             await projects.updateLibrary(change);
@@ -745,6 +820,7 @@ export default function App() {
             <div className="app-topbar-history" aria-label="Navigation history">
               <IconButton
                 label="Go back"
+                tooltipSide="bottom"
                 disabled={historyIndex === 0}
                 onClick={() => moveHistory("back")}
               >
@@ -752,6 +828,7 @@ export default function App() {
               </IconButton>
               <IconButton
                 label="Go forward"
+                tooltipSide="bottom"
                 disabled={historyIndex >= lastHistoryIndex}
                 onClick={() => moveHistory("forward")}
               >
@@ -763,21 +840,32 @@ export default function App() {
           <div className="app-breadcrumb" data-tauri-drag-region>
             {(((inBook || inProject) && book) || chatSession) && (
               <div className="flex min-w-0 items-center gap-2">
-                <Button
-                  variant="ghost"
-                  shape="default"
-                  className="breadcrumb-project"
-                  onClick={() => {
-                    if (book)
-                      navigate({ scale: "project", projectId: book.id });
-                  }}
+                <OverflowTooltip
+                  side="bottom"
+                  content={
+                    book
+                      ? (projects.projects.find(
+                          (project) => project.id === book.id,
+                        )?.title ?? book.title)
+                      : (chatSession?.title ?? "")
+                  }
                 >
-                  {book
-                    ? (projects.projects.find(
-                        (project) => project.id === book.id,
-                      )?.title ?? book.title)
-                    : chatSession?.title}
-                </Button>
+                  <Button
+                    variant="ghost"
+                    shape="default"
+                    className="breadcrumb-project"
+                    onClick={() => {
+                      if (book)
+                        navigate({ scale: "project", projectId: book.id });
+                    }}
+                  >
+                    {book
+                      ? (projects.projects.find(
+                          (project) => project.id === book.id,
+                        )?.title ?? book.title)
+                      : chatSession?.title}
+                  </Button>
+                </OverflowTooltip>
                 {location.scale === "section" && chapter && (
                   <>
                     <span className="text-muted-foreground/50">/</span>
@@ -785,15 +873,6 @@ export default function App() {
                   </>
                 )}
               </div>
-            )}
-            {!(((inBook || inProject) && book) || chatSession) && (
-              <span className="truncate">
-                {location.scale === "settings"
-                  ? "Settings"
-                  : location.scale === "library"
-                    ? "Library"
-                    : "New conversation"}
-              </span>
             )}
             {navigation.state !== "idle" && (
               <span className="route-navigation-status" role="status">
@@ -806,6 +885,7 @@ export default function App() {
           {(inBook || (location.scale === "chat" && book)) && (
             <IconButton
               label={panelVisible ? "Close textbook" : "Open textbook"}
+              tooltipSide="bottom"
               aria-pressed={panelVisible}
               aria-controls="textbook-panel"
               variant={panelVisible ? "secondary" : "ghost"}
@@ -859,7 +939,10 @@ export default function App() {
             saving={projects.saving}
             onSearch={openSearch}
             active={location.scale === "library"}
-            onSectionAction={setSectionAction}
+            onSectionAction={(action, trigger) => {
+              sectionReturnFocus.current = trigger;
+              setSectionAction(action);
+            }}
             onSelectProjects={(sectionId) => {
               if (
                 location.scale !== "library" ||
@@ -919,18 +1002,21 @@ export default function App() {
               <Outlet context={routeContext} />
             )}
             {inBook && !chatSession && book && (
-              <EmptyState title="Learn through conversation">
-                Ask a question about this project. Your textbook stays alongside
-                the conversation.
-                <Button
-                  className="mt-4"
-                  onClick={() => {
-                    const id = ensureProjectChat(book);
-                    if (id) navigate({ scale: "chat", conversationId: id });
-                  }}
-                >
-                  Start conversation
-                </Button>
+              <EmptyState
+                icon={<MessagesSquare />}
+                title="Learn through conversation"
+                action={
+                  <Button
+                    onClick={() => {
+                      const id = ensureProjectChat(book);
+                      if (id) navigate({ scale: "chat", conversationId: id });
+                    }}
+                  >
+                    Start conversation
+                  </Button>
+                }
+              >
+                Ask a question about this project, with your textbook alongside.
               </EmptyState>
             )}
           </WorkspaceSplit>
@@ -941,10 +1027,8 @@ export default function App() {
         <DialogContent
           className="gap-4 sm:max-w-xl"
           onCloseAutoFocus={(event) => {
-            if (searchReturnFocus.current?.isConnected) {
-              event.preventDefault();
-              searchReturnFocus.current.focus();
-            }
+            event.preventDefault();
+            restoreSidebarFocus(searchReturnFocus.current);
           }}
         >
           <DialogHeader>
@@ -1022,10 +1106,42 @@ export default function App() {
                   <ArrowRight className="text-muted-foreground" />
                 </Button>
               ))}
+              {conversationTitleResults.map((session) => (
+                <OverflowTooltip
+                  key={`conversation:${session.id}`}
+                  content={session.title}
+                >
+                  <Button
+                    variant="ghost"
+                    className="h-auto w-full justify-start gap-3 py-3"
+                    onClick={() => openSavedConversation(session.id)}
+                  >
+                    <MessagesSquare className="text-muted-foreground" />
+                    <span className="min-w-0 flex-1 text-left">
+                      <span data-overflow-text className="block truncate">
+                        {session.title}
+                      </span>
+                      <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                        Conversation
+                      </span>
+                    </span>
+                    <ArrowRight className="text-muted-foreground" />
+                  </Button>
+                </OverflowTooltip>
+              ))}
               {!searchResults.length &&
                 !bookSearchResults.length &&
+                !conversationTitleResults.length &&
                 !conversationSearchResults.length && (
-                  <EmptyState>No results.</EmptyState>
+                  <EmptyState
+                    compact
+                    icon={<Search />}
+                    title={query ? "No matches found" : "Search your learning"}
+                  >
+                    {query
+                      ? "Try another title or keyword. You can search projects, passages, and conversations."
+                      : "Find a project, revisit a passage, or pick up a past conversation."}
+                  </EmptyState>
                 )}
             </div>
           </ScrollArea>

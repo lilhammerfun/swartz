@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::MessageSpan,
         operations::{OperationId, Revision, WriteReceipt},
@@ -78,7 +78,7 @@ pub(crate) async fn read_textbook_synthesis(
 
 pub(crate) async fn cancel_textbook_synthesis(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _authority: &LearnerAction,
     _input: CancelTextbookSynthesis,
 ) -> Result<WriteReceipt<CancelSynthesisResult>, OperationError> {
@@ -89,7 +89,7 @@ pub(crate) async fn cancel_textbook_synthesis(
 
 pub(crate) async fn dispatch_textbook_synthesis(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _system: &SystemContext,
     _synthesis_id: SynthesisId,
 ) -> Result<SynthesisSnapshot, OperationError> {

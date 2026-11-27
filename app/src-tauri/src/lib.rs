@@ -1,6 +1,9 @@
+//! Assemble Tauri services and coordinate the in-process Rig thread with window and application exit.
+
 mod agents;
 mod clients;
 mod commands;
+mod config;
 mod models;
 mod services;
 mod storage;
@@ -9,15 +12,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use tauri::Manager;
 
-use agents::HarnessService;
 use services::{model::ModelService, tutor::TutorService};
 use storage::projects::ProjectStore;
 
-/// Run the internal ACP front before starting any desktop window.
-pub fn run_harness() -> Result<(), String> {
-    agents::run_harness()
-}
-
+/// Resolve project storage; debug builds accept the existing isolated-data environment override.
 fn project_file(app: &tauri::AppHandle) -> tauri::Result<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("SWARTZ_PROJECTS_FILE") {
@@ -26,30 +24,34 @@ fn project_file(app: &tauri::AppHandle) -> tauri::Result<PathBuf> {
     Ok(app.path().app_local_data_dir()?.join("projects.json"))
 }
 
+/// Assemble desktop services and coordinate window destruction and Tutor thread shutdown.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            let config = config::AppConfig::default();
             let model = Arc::new(ModelService::default());
             let projects = Arc::new(ProjectStore::new(project_file(app.handle())?));
-            app.manage(TutorService::new(model.clone(), projects.clone()));
-            #[cfg(debug_assertions)]
-            let harness_home = std::env::var_os("SWARTZ_HARNESS_HOME").map(PathBuf::from);
-            #[cfg(not(debug_assertions))]
-            let harness_home: Option<PathBuf> = None;
-            app.manage(HarnessService::new(
-                harness_home.unwrap_or(app.path().app_local_data_dir()?.join("rig")),
-            ));
+            let conversations = app.path().app_local_data_dir()?.join("conversations");
+            app.manage(
+                TutorService::new(
+                    model.clone(),
+                    projects.clone(),
+                    conversations,
+                    config.context,
+                )
+                .map_err(std::io::Error::other)?,
+            );
             app.manage(model);
             app.manage(projects);
             Ok(())
         })
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
-                // Tauri can start loading configured windows before setup registers services.
+                // Tauri can begin loading configured windows before setup registers services.
                 && let Some(tutor) = webview.try_state::<TutorService>()
             {
-                // A reload replaces the JS owner even when the native window stays open.
+                // Reloading replaces the JavaScript caller even when its native window remains open.
                 tutor.cancel_owner(webview.window().label());
             }
         })
@@ -61,10 +63,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::harness::harness_request,
-            commands::harness::cancel_harness,
             commands::model::load_model_settings,
             commands::model::save_model_settings,
+            commands::tutor::load_conversations,
+            commands::tutor::create_tutor_conversation,
             commands::tutor::run_tutor,
             commands::tutor::cancel_tutor,
             commands::projects::list_projects,
@@ -75,8 +77,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Swartz")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<HarnessService>().shutdown();
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(tutor) = app.try_state::<TutorService>()
+            {
+                tutor.shutdown();
             }
         });
 }

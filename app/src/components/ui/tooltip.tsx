@@ -1,5 +1,6 @@
 "use client";
 
+/** Reuse Radix positioning and focus behavior for action hints and truncated text. */
 import * as React from "react";
 import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
@@ -35,6 +36,56 @@ export function TooltipHint({
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent sideOffset={6}>{content}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Reveal names only when truncated; mark the text with data-overflow-text when the trigger also contains icons.
+ * Share the trigger for focus and hover, and dismiss the tooltip when resizing removes overflow.
+ */
+export function OverflowTooltip({
+  content,
+  children,
+  side = "right",
+}: {
+  content: string;
+  children: React.ReactElement;
+  /** Default to vertical-list placement; other regions provide a side and Radix handles collisions. */
+  side?: React.ComponentProps<typeof TooltipContent>["side"];
+}) {
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = React.useState(false);
+  /** Measure only the name node so icons and retry indicators do not affect overflow detection. */
+  const isClipped = React.useCallback(() => {
+    const element =
+      trigger.current?.querySelector<HTMLElement>("[data-overflow-text]") ??
+      trigger.current;
+    return (
+      !!element &&
+      (element.scrollWidth > element.clientWidth ||
+        element.scrollHeight > element.clientHeight)
+    );
+  }, []);
+  React.useEffect(() => setOpen(false), [content]);
+  React.useEffect(() => {
+    if (!open || !trigger.current) return;
+    const observer = new ResizeObserver(() => {
+      if (!isClipped()) setOpen(false);
+    });
+    observer.observe(trigger.current);
+    const text = trigger.current.querySelector("[data-overflow-text]");
+    if (text) observer.observe(text);
+    return () => observer.disconnect();
+  }, [open, isClipped]);
+  return (
+    <Tooltip open={open} onOpenChange={(next) => setOpen(next && isClipped())}>
+      <TooltipTrigger asChild ref={trigger}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side={side} sideOffset={6}>
+        {content}
+      </TooltipContent>
     </Tooltip>
   );
 }

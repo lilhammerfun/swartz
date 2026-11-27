@@ -1,3 +1,4 @@
+/** Share Tabler icons and stroke styles; entry points for the same object reuse one export. */
 // Tabler Icons 3.50.0, MIT. See /licenses/icons.txt.
 import IconAdjustmentsHorizontal from "@tabler/icons-react/dist/esm/icons/IconAdjustmentsHorizontal.mjs";
 import IconAlertCircle from "@tabler/icons-react/dist/esm/icons/IconAlertCircle.mjs";
@@ -8,7 +9,6 @@ import IconArrowsMaximize from "@tabler/icons-react/dist/esm/icons/IconArrowsMax
 import IconArrowsMinimize from "@tabler/icons-react/dist/esm/icons/IconArrowsMinimize.mjs";
 import IconBell from "@tabler/icons-react/dist/esm/icons/IconBell.mjs";
 import IconBook from "@tabler/icons-react/dist/esm/icons/IconBook.mjs";
-import IconBookFilled from "@tabler/icons-react/dist/esm/icons/IconBookFilled.mjs";
 import IconBooks from "@tabler/icons-react/dist/esm/icons/IconBooks.mjs";
 import IconCheck, {
   __iconNode as checkNodes,
@@ -33,7 +33,6 @@ import IconFileText from "@tabler/icons-react/dist/esm/icons/IconFileText.mjs";
 import IconFolder from "@tabler/icons-react/dist/esm/icons/IconFolder.mjs";
 import IconFolderOpen from "@tabler/icons-react/dist/esm/icons/IconFolderOpen.mjs";
 import IconHome from "@tabler/icons-react/dist/esm/icons/IconHome.mjs";
-import IconHomeFilled from "@tabler/icons-react/dist/esm/icons/IconHomeFilled.mjs";
 import IconInbox from "@tabler/icons-react/dist/esm/icons/IconInbox.mjs";
 import IconInfoCircle from "@tabler/icons-react/dist/esm/icons/IconInfoCircle.mjs";
 import IconLayoutDashboard from "@tabler/icons-react/dist/esm/icons/IconLayoutDashboard.mjs";
@@ -57,20 +56,20 @@ import { forwardRef, type SVGProps } from "react";
 import type { TablerIcon } from "@tabler/icons-react";
 import { cn } from "cn";
 
+/** Provide SVG size and description; each control still supplies its own accessible name. */
 export type AppIconProps = Omit<
   SVGProps<SVGSVGElement>,
   "ref" | "fill" | "stroke" | "strokeWidth"
 > & {
+  /** Default to 16px; shared role styles may adjust the displayed size. */
   size?: number | string;
+  /** Internal SVG description; this does not replace an icon button action label. */
   title?: string;
 };
 
-// Same official glyphs and rendering contract as the reference client.
-function productIcon(
-  Glyph: TablerIcon,
-  name: string,
-  variant: "outline" | "filled" = "outline",
-) {
+/** Share size, stroke, and rounded caps for official glyphs; selection does not change the navigation glyph. */
+function productIcon(Glyph: TablerIcon, name: string) {
+  /** Forward the caller size, ref, and description to the rendered SVG. */
   const Icon = forwardRef<SVGSVGElement, AppIconProps>(function Icon(
     { size, width, height, className, title, children, ...props },
     ref,
@@ -82,13 +81,13 @@ function productIcon(
         {...props}
         ref={ref}
         data-icon={name}
-        data-icon-style={variant}
+        data-icon-style="outline"
         size={size ?? width ?? height ?? 16}
         width={width ?? size ?? height ?? 16}
         height={height ?? size ?? width ?? 16}
         className={cn("client-icon shrink-0", className)}
-        fill={variant === "filled" ? "currentColor" : "none"}
-        stroke={variant === "filled" ? 0 : "var(--icon-stroke-width)"}
+        fill="none"
+        stroke="var(--icon-stroke-width)"
         strokeLinecap="round"
         strokeLinejoin="round"
         shapeRendering="geometricPrecision"
@@ -112,11 +111,6 @@ export const ArrowRight = /* @__PURE__ */ productIcon(
 );
 export const ArrowUp = /* @__PURE__ */ productIcon(IconArrowUp, "arrow-up");
 export const Bell = /* @__PURE__ */ productIcon(IconBell, "bell");
-export const BookFilled = /* @__PURE__ */ productIcon(
-  IconBookFilled,
-  "book",
-  "filled",
-);
 export const BookOpen = /* @__PURE__ */ productIcon(IconBook, "book");
 export const Check = /* @__PURE__ */ productIcon(IconCheck, "check");
 export const CheckCircle2 = /* @__PURE__ */ productIcon(
@@ -157,11 +151,6 @@ export const FolderOpen = /* @__PURE__ */ productIcon(
 );
 export const Fullscreen = /* @__PURE__ */ productIcon(IconMaximize, "maximize");
 export const Home = /* @__PURE__ */ productIcon(IconHome, "home");
-export const HomeFilled = /* @__PURE__ */ productIcon(
-  IconHomeFilled,
-  "home",
-  "filled",
-);
 export const Inbox = /* @__PURE__ */ productIcon(IconInbox, "inbox");
 export const Info = /* @__PURE__ */ productIcon(IconInfoCircle, "info-circle");
 export const LayoutDashboard = /* @__PURE__ */ productIcon(
@@ -222,7 +211,7 @@ export { Copy as CopyIcon };
 export { PanelLeft as PanelLeftIcon };
 export { X as XIcon };
 
-/** Official glyph nodes for renderers that own their DOM outside React. */
+/** Provide official glyph nodes to non-React renderers using the shared stroke style. */
 export function createIconElement(name: "check" | "circle" | "circle-dot") {
   const nodes = {
     check: checkNodes,

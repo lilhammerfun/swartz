@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { loadWorkspaceBook } from "./workspace-loader.ts";
+import {
+  loadConversationWorkspace,
+  loadWorkspaceBook,
+} from "./workspace-loader.ts";
 import type { ProjectDetail } from "../features/projects/project-data.ts";
 import {
   getLibrary,
@@ -129,6 +132,53 @@ test("a failed project read is propagated rather than replaced by a sample book"
       loadWorkspaceBook(detail.project.id),
       /storage is unavailable/,
     );
+  } finally {
+    cleanup();
+  }
+});
+
+test("an ordinary conversation needs no project access", async () => {
+  setup();
+  try {
+    mockIPC(() =>
+      assert.fail("An ordinary conversation has no linked project."),
+    );
+    assert.deepEqual(await loadConversationWorkspace(), {
+      book: null,
+      bookError: "",
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test("a missing linked project leaves a conversation readable with an explicit error", async () => {
+  setup();
+  try {
+    mockIPC((command) => {
+      assert.equal(command, "get_library");
+      return { sections: [], projects: [] };
+    });
+    const result = await loadConversationWorkspace("missing-project");
+    assert.equal(result.book, null);
+    assert.match(result.bookError, /linked project.*not available/i);
+  } finally {
+    cleanup();
+  }
+});
+
+test("linked project storage failures remain visible instead of hiding the saved conversation", async () => {
+  setup();
+  try {
+    mockIPC((command) => {
+      if (command === "get_library")
+        return { sections: [], projects: [detail.project] };
+      throw new Error("Project storage is unavailable.");
+    });
+    assert.deepEqual(await loadConversationWorkspace(detail.project.id), {
+      book: null,
+      bookError: "Project storage is unavailable.",
+    });
   } finally {
     cleanup();
   }

@@ -1,3 +1,4 @@
+/** Preserve category form context; the workspace supplies results and the return-focus target. */
 import { useState } from "react";
 import {
   Dialog,
@@ -23,17 +24,19 @@ import { projectError } from "@/features/projects/useProjects";
 export type SectionAction =
   { kind: "create" } | { kind: "rename" | "delete"; section: LibrarySection };
 
-/** Performs one section operation without mixing project moves and section creation into the same flow. */
+/** Run one category action; cancellation never writes, and closing restores focus to a stable trigger. */
 export function LibrarySectionDialog({
   action,
   saving,
   onClose,
   onChange,
+  onRestoreFocus,
 }: {
   action: SectionAction;
   saving: boolean;
   onClose: () => void;
   onChange: (change: LibraryChange) => Promise<void>;
+  onRestoreFocus: () => void;
 }) {
   const [name, setName] = useState(
     action.kind === "create" ? "" : action.section.name,
@@ -47,7 +50,13 @@ export function LibrarySectionDialog({
         if (!open && !saving) onClose();
       }}
     >
-      <DialogContent role={deleting ? "alertdialog" : "dialog"}>
+      <DialogContent
+        role={deleting ? "alertdialog" : "dialog"}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onRestoreFocus();
+        }}
+      >
         <DialogTitle>
           {deleting
             ? "Delete category"

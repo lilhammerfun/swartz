@@ -1,7 +1,7 @@
 //! Internal projections from native facts. User history remains in Harness.
 
 use crate::{
-    agents::HarnessService,
+    agents::AgentHost,
     models::{
         conversations::sessions::{
             ConversationId, ConversationSnapshot, MessageRef, NativeSessionId,
@@ -37,7 +37,7 @@ pub(crate) async fn register_native_conversation(
 
 pub(crate) async fn reconcile_native_conversations(
     _store: &BusinessStore,
-    _harness: &HarnessService,
+    _agent_host: &AgentHost,
     _system: &SystemContext,
 ) -> Result<Vec<ConversationId>, OperationError> {
     todo!(

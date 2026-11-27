@@ -1,6 +1,8 @@
+/** Show project goals, activity, and learning plans, retaining existing actions in each empty state. */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { RuntimeErrorNotice } from "@/components/ui/feedback";
+import { EmptyState, RuntimeErrorNotice } from "@/components/ui/feedback";
+import { FileText, ListChecks } from "@/components/ui/icons";
 import { PageLayout } from "@/components/ui/page-layout";
 import { PlanMindmap } from "./PlanMindmap";
 import { BookCover } from "@/features/library/BookCover";
@@ -23,6 +25,7 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
+/** Render project details; explain absent activity or plans without fabricating data. */
 export function ProjectPage({
   detail,
   onStart,
@@ -92,7 +95,9 @@ export function ProjectPage({
               })}
             </ol>
           ) : (
-            <p className="project-empty">No activity yet.</p>
+            <EmptyState compact icon={<FileText />} title="No activity yet">
+              Changes to your goal, plan, and textbook will appear here.
+            </EmptyState>
           )}
         </section>
       </div>
@@ -110,7 +115,13 @@ export function ProjectPage({
         ) : (
           <>
             <h2>Learning plan</h2>
-            <p className="project-empty">No plan yet.</p>
+            <EmptyState
+              compact
+              icon={<ListChecks />}
+              title="No learning plan yet"
+            >
+              Explore what you want to learn in the project conversation.
+            </EmptyState>
           </>
         )}
       </section>
