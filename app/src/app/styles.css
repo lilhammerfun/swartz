@@ -269,7 +269,7 @@ a {
 }
 .primary-rail .primary-rail-item[aria-current="page"]:not(:disabled) {
   --navigation-surface: var(--color-navigation-primary-highlight);
-  color: var(--color-shell-ink);
+  color: var(--color-navigation-primary-ink, var(--color-shell-ink));
 }
 .primary-rail .primary-rail-item svg {
   width: 20px;
