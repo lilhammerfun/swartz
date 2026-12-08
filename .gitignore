@@ -36,3 +36,10 @@ dist-ssr
 design/logo/
 human/
 AGENTS.md
+
+# Web and Rust server build outputs
+.next/
+out/
+server/target/
+*.tsbuildinfo
+output/

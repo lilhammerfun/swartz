@@ -1,15 +1,14 @@
-/** Follow the shadcn/ui Empty composition; feedback composes business-specific empty states. */
-import type * as React from "react";
+/** shadcn/ui empty-state composition, adapted to existing tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/empty.json (MIT). */
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 
-/** Provide empty-state content bounds; the page determines the allocated layout space. */
+/** Render Empty using the shared empty-state contract. */
 function Empty({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty"
       className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+        "flex min-w-0 flex-1 flex-col items-center justify-center gap-6 rounded-lg border-dashed p-6 text-center text-balance md:p-12",
         className,
       )}
       {...props}
@@ -17,12 +16,15 @@ function Empty({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-/** Group the icon, heading, and description within a constrained width. */
+/** Render EmptyHeader using the shared empty-state contract. */
 function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty-header"
-      className={cn("flex max-w-sm flex-col items-center gap-2", className)}
+      className={cn(
+        "flex max-w-sm flex-col items-center gap-2 text-center",
+        className,
+      )}
       {...props}
     />
   );
@@ -34,14 +36,16 @@ const emptyMediaVariants = cva(
     variants: {
       variant: {
         default: "bg-transparent",
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4",
+        icon: "flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-6",
       },
     },
-    defaultVariants: { variant: "default" },
+    defaultVariants: {
+      variant: "default",
+    },
   },
 );
 
-/** Contain optional media; icon surfaces provide presentation without interaction or state decisions. */
+/** Render EmptyMedia using the shared empty-state contract. */
 function EmptyMedia({
   className,
   variant = "default",
@@ -57,25 +61,19 @@ function EmptyMedia({
   );
 }
 
-/** Show a brief empty-state heading supplied by the business entry point. */
+/** Render EmptyTitle using the shared empty-state contract. */
 function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty-title"
-      className={cn(
-        "font-heading text-sm font-medium tracking-tight",
-        className,
-      )}
+      className={cn("text-[length:var(--text-title)] font-medium", className)}
       {...props}
     />
   );
 }
 
-/** Explain the current content and next step, also supporting standalone sidebar hints. */
-function EmptyDescription({
-  className,
-  ...props
-}: React.ComponentProps<"div">) {
+/** Render EmptyDescription using the shared empty-state contract. */
+function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
     <div
       data-slot="empty-description"
@@ -88,13 +86,13 @@ function EmptyDescription({
   );
 }
 
-/** Separate available actions from the empty-state description to preserve text layout. */
+/** Render EmptyContent using the shared empty-state contract. */
 function EmptyContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty-content"
       className={cn(
-        "flex w-full max-w-sm min-w-0 flex-col items-center gap-2.5 text-sm text-balance",
+        "flex w-full max-w-sm min-w-0 flex-col items-center gap-4 text-sm text-balance",
         className,
       )}
       {...props}

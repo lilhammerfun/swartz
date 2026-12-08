@@ -1,0 +1,94 @@
+//! Model catalog and connection management HTTP endpoints with write-only API keys.
+use super::auth::User;
+use crate::{
+    AppState,
+    clients::llm,
+    models::{Error, Result},
+    services::connections,
+    storage,
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+/// Create a credential connection with a write-only secret and an optional display label.
+pub struct Create {
+    /// Rig catalog provider ID supporting API-key authentication.
+    pub provider_id: String,
+    /// Display label; omission uses the provider name.
+    pub label: Option<String>,
+    /// Write-only API key, encrypted at rest and excluded from responses and logs.
+    pub api_key: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+/// Update only supplied fields; an omitted secret preserves the saved credential.
+pub struct Update {
+    /// Display label; omission preserves the saved value.
+    pub label: Option<String>,
+    /// Write-only API key, encrypted at rest and excluded from responses and logs.
+    pub api_key: Option<String>,
+}
+/// Return registered API-key providers from Rig's catalog, not an application-maintained model list.
+pub async fn providers(_user: User) -> Json<Value> {
+    Json(json!({"items":llm::providers()}))
+}
+/// Return only masked connection summaries.
+pub async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value>> {
+    Ok(Json(
+        json!({"items":storage::connections::list(&s.pool,u).await?}),
+    ))
+}
+/// Persist a new user-owned key and return its public identity.
+pub async fn create(
+    State(s): State<AppState>,
+    User(u): User,
+    Json(input): Json<Create>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let id = connections::create(
+        &s,
+        u,
+        &input.provider_id,
+        input.label.as_deref(),
+        &input.api_key,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(json!({"id":id}))))
+}
+/// Replace credentials without returning them in the response.
+pub async fn update(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Update>,
+) -> Result<StatusCode> {
+    connections::update(&s, u, id, input.label.as_deref(), input.api_key.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+/// Remove a connection; saved learning content remains accessible.
+pub async fn delete(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    storage::connections::delete(&s.pool, u, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+/// Return catalog choices for the owned connection, without claiming account entitlement.
+pub async fn capabilities(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let c = storage::connections::credential(&s.pool, u, id).await?;
+    llm::validate_provider(&c.provider_id).map_err(|_| Error::Invalid("unsupported_provider"))?;
+    Ok(Json(
+        json!({"models":llm::models(&c.provider_id),"tools":[]}),
+    ))
+}

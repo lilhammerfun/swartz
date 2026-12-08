@@ -1,6 +1,8 @@
+/** shadcn/ui primitives for AI Elements, adapted to project tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/message.json (MIT). */
 import * as React from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 
+/** Render MessageGroup using the official composition and project tokens. */
 function MessageGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -11,6 +13,7 @@ function MessageGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Render Message using the official composition and project tokens. */
 function Message({
   className,
   align = "start",
@@ -29,6 +32,7 @@ function Message({
   );
 }
 
+/** Render MessageAvatar using the official composition and project tokens. */
 function MessageAvatar({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -42,6 +46,7 @@ function MessageAvatar({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Render MessageContent using the official composition and project tokens. */
 function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -55,6 +60,7 @@ function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Render MessageHeader using the official composition and project tokens. */
 function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -68,6 +74,7 @@ function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Render MessageFooter using the official composition and project tokens. */
 function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

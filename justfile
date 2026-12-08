@@ -1,9 +1,26 @@
-webkit_dmabuf := env('WEBKIT_DISABLE_DMABUF_RENDERER', if os() == 'linux' { '1' } else { '' })
+# Runtime configuration stays private; existing environment wins.
+set dotenv-load
+set dotenv-filename := ".env.server.local"
 
+# Build the static frontend served by the Rust API on the same origin.
 [working-directory('app')]
-desktop:
-    WEBKIT_DISABLE_DMABUF_RENDERER={{ quote(webkit_dmabuf) }} pnpm exec tauri dev
+build:
+    pnpm build
 
-[working-directory('app')]
-dev:
-    pnpm dev
+# Read .env.github.local and .env.server.local from the repository root.
+serve:
+    cargo run --manifest-path server/Cargo.toml
+
+# Start the complete static-export application after rebuilding the client.
+dev: build
+    cargo run --manifest-path server/Cargo.toml
+
+# Run module unit tests without database services or real model requests.
+test:
+    cargo test --manifest-path server/Cargo.toml --locked --lib --bins
+    cd app && pnpm test
+
+check:
+    cargo fmt --manifest-path server/Cargo.toml -- --check
+    cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
+    cd app && pnpm typecheck && pnpm format:check

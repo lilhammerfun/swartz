@@ -1,8 +1,10 @@
+/** shadcn/ui primitives for AI Elements, adapted to project tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/bubble.json (MIT). */
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { Slot } from "radix-ui";
 
+/** Render BubbleGroup using the official composition and project tokens. */
 function BubbleGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -40,6 +42,7 @@ const bubbleVariants = cva(
   },
 );
 
+/** Render Bubble using the official composition and project tokens. */
 function Bubble({
   variant = "default",
   align = "start",
@@ -60,6 +63,7 @@ function Bubble({
   );
 }
 
+/** Render BubbleContent using the official composition and project tokens. */
 function BubbleContent({
   asChild = false,
   className,
@@ -101,6 +105,7 @@ const bubbleReactionsVariants = cva(
   },
 );
 
+/** Render BubbleReactions using the official composition and project tokens. */
 function BubbleReactions({
   side = "bottom",
   align = "end",

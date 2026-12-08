@@ -1,0 +1,14 @@
+openswartz.dev {
+	import access_log openswartz.dev
+	encode zstd gzip
+	@assets path /_next/static/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@shell not path /api/* /_next/static/*
+	header @shell Cache-Control "no-cache"
+	header X-Content-Type-Options nosniff
+	reverse_proxy 172.17.0.1:17422
+}
+
+www.openswartz.dev {
+	redir https://openswartz.dev{uri} permanent
+}

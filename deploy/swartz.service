@@ -1,0 +1,23 @@
+[Unit]
+Description=Swartz Web learning and notes
+Requires=postgresql@16-main.service
+After=network-online.target docker.service postgresql@16-main.service
+Wants=network-online.target
+
+[Service]
+User=swartz-api
+Group=swartz-api
+WorkingDirectory=/srv/swartz/current
+EnvironmentFile=/etc/swartz/production.env
+ExecStart=/srv/swartz/current/bin/swartz-server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

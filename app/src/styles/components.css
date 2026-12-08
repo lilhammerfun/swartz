@@ -1,0 +1,87 @@
+/* shadcn utilities resolve to existing Swartz design roles; no generated palette is installed. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@source "../";
+@source "../../node_modules/streamdown/dist/*.js";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --background: var(--surface);
+  --foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--surface);
+  --secondary: var(--control);
+  --secondary-foreground: var(--ink);
+  --muted-foreground: var(--muted);
+  --accent: var(--control);
+  --accent-foreground: var(--ink);
+  --destructive: var(--negative);
+  --border: var(--line);
+  --input: var(--field-line);
+  --ring: var(--focus);
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--ink);
+  --sidebar-primary: var(--ink);
+  --sidebar-primary-foreground: var(--surface);
+  --sidebar-accent: var(--control);
+  --sidebar-accent-foreground: var(--ink);
+  --sidebar-border: var(--line);
+  --sidebar-ring: var(--focus);
+}
+@theme inline {
+  --spacing: 4px;
+  --font-sans: var(--font-body);
+  --color-background: var(--surface);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--surface);
+  --color-secondary: var(--control);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--panel);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--control);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--negative);
+  --color-border: var(--line);
+  --color-input: var(--field-line);
+  --color-ring: var(--focus);
+  --color-sidebar: var(--surface);
+  --color-sidebar-foreground: var(--ink);
+  --color-sidebar-primary: var(--ink);
+  --color-sidebar-primary-foreground: var(--surface);
+  --color-sidebar-accent: var(--control);
+  --color-sidebar-accent-foreground: var(--ink);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-ring: var(--focus);
+  --radius-sm: var(--radius-detail);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-inset);
+  --radius-xl: var(--radius-surface);
+  --text-xs: var(--text-detail);
+  --text-sm: var(--text-ui);
+  --text-base: var(--text-body);
+  --text-lg: 16px;
+  --shadow-sm: 0 2px 8px var(--popover-shadow);
+  --shadow-md: 0 4px 16px var(--popover-shadow);
+  --shadow-lg: 0 20px 80px var(--dialog-shadow);
+}
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}

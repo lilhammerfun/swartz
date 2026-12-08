@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Root-owned forced SSH command; CI can publish this service, not run arbitrary host commands.
+set -euo pipefail
+base=/srv/swartz
+revision=${SSH_ORIGINAL_COMMAND:-}
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+cd "$base"
+exec 9>"$base/.deploy.lock"
+flock -x 9
+stage=$(mktemp -d "$base/releases/.incoming-XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+tar --extract --gzip --file=- --directory="$stage" --no-same-owner --no-same-permissions
+test -x "$stage/bin/swartz-server"
+test -s "$stage/app/out/index.html"
+test -s "$stage/app/out/workspace/index.html"
+chmod -R u=rwX,go=rX "$stage"
+target="releases/$revision"
+previous=$(readlink current || true)
+# A rerun can reactivate the same revision without overwriting its artifact.
+if [[ ! -d "$target" ]]; then mv -- "$stage" "$target"; fi
+
+# Activate the API and its same-origin static export as one release.
+activate() {
+  ln -sfn "$1" next &&
+    mv -Tf next current &&
+    sudo -n /usr/bin/systemctl restart swartz.service
+}
+
+# Check both the expected binary and its real PostgreSQL dependency.
+healthy() {
+  local expected=$1
+  for _ in {1..30}; do
+    if curl -fsS --max-time 2 http://172.17.0.1:17422/api/v1/health/live 2>/dev/null |
+      grep -Fq -- "\"revision\":\"$expected\"" &&
+      curl -fsS --max-time 2 http://172.17.0.1:17422/api/v1/health/ready >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+if activate "$target" && healthy "$revision"; then
+  echo "Swartz healthy at $revision"
+  exit 0
+fi
+echo "Swartz deployment failed at $revision" >&2
+# Migrations are not reversed. Schema changes must retain compatibility with the previous release.
+if [[ -n "$previous" && -x "$previous/bin/swartz-server" ]]; then
+  if activate "$previous" && healthy "${previous##*/}"; then
+    echo "Restored previous release ${previous##*/}" >&2
+  else
+    echo "Previous release could not be restored; inspect journalctl -u swartz.service" >&2
+  fi
+fi
+exit 1

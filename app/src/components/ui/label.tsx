@@ -1,7 +1,11 @@
+"use client";
+/** shadcn/ui label primitives, adapted to Swartz tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/label.json (MIT). */
+
 import * as React from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { Label as LabelPrimitive } from "radix-ui";
 
+/** Render Label with the shared component contract. */
 function Label({
   className,
   ...props
