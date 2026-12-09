@@ -12,7 +12,10 @@ test("a missing response remains a transport error so callers retain the origina
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.ok(!(error instanceof ApiError));
-      assert.equal(errorText(error), "未能获取服务器响应，请检查连接。");
+      assert.equal(
+        errorText(error),
+        "No response from the server. Check your connection.",
+      );
       assert.ok(error.cause instanceof TypeError);
       return true;
     },

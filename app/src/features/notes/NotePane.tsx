@@ -62,9 +62,10 @@ export default function NotePane({
   /** Reload is explicit because replacing a conflicting draft would otherwise lose the user's writing. */
   function reload() {
     confirmation.confirm({
-      title: "读取服务器版本？",
-      description: "这会替换当前草稿。你也可以先复制草稿或另存为一篇新笔记。",
-      label: "替换当前草稿",
+      title: "Replace draft with saved version?",
+      description:
+        "This replaces your current draft. Copy it or save a separate note first if you want to keep it.",
+      label: "Replace draft",
       action: async () => {
         notes.reload(await api<Note>(`/notes/${id}`));
       },
@@ -78,7 +79,7 @@ export default function NotePane({
         method: "POST",
         body: JSON.stringify({
           ...draft.note,
-          title: `${draft.note.title}（副本）`,
+          title: `${draft.note.title} (copy)`,
         }),
       });
       notes.seed(note);
@@ -91,12 +92,12 @@ export default function NotePane({
   if (!draft)
     return error ? (
       <Alert variant="destructive" className="error-bar">
-        笔记读取失败：{error}
+        Unable to load note: {error}
         <Button
           variant="ghost"
           onClick={() => setReadAttempt((value) => value + 1)}
         >
-          重新加载
+          Reload
         </Button>
       </Alert>
     ) : (
@@ -107,11 +108,11 @@ export default function NotePane({
       <span className="sr-only" role="status">
         {
           {
-            saved: "已保存",
-            saving: "保存中",
-            pending: "待保存",
-            error: "保存失败",
-            conflict: "版本冲突",
+            saved: "Saved",
+            saving: "Saving",
+            pending: "Unsaved",
+            error: "Save failed",
+            conflict: "Version conflict",
           }[draft.status]
         }
       </span>
@@ -126,18 +127,18 @@ export default function NotePane({
                   void navigator.clipboard.writeText(draft.note.markdown)
                 }
               >
-                复制草稿
+                Copy draft
               </Button>
               <Button variant="ghost" onClick={() => void saveCopy()}>
-                另存副本
+                Save a copy
               </Button>
               <Button variant="ghost" onClick={() => void reload()}>
-                读取服务器版本
+                Load saved version
               </Button>
             </>
           ) : (
             <Button variant="ghost" onClick={() => void notes.flush(id)}>
-              重试保存
+              Retry save
             </Button>
           )}
         </Alert>
@@ -145,6 +146,15 @@ export default function NotePane({
       <MarkdownEditor
         focus={focus}
         onFocused={onFocused}
+        documentHeading={
+          <Input
+            className="note-document-title"
+            aria-label="Note title"
+            value={draft.note.title}
+            placeholder="Untitled note"
+            onChange={(event) => notes.edit(id, { title: event.target.value })}
+          />
+        }
         toolbarActions={
           <Popover>
             <PopoverTrigger asChild>
@@ -152,26 +162,17 @@ export default function NotePane({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                aria-label="笔记设置"
+                aria-label="Note settings"
               >
                 <IconDots size={16} />
               </Button>
             </PopoverTrigger>
             <PopoverContent
               align="end"
-              aria-label="笔记设置"
+              aria-label="Note settings"
               className="note-settings"
             >
-              <Label htmlFor={`note-title-${id}`}>名称</Label>
-              <Input
-                id={`note-title-${id}`}
-                aria-label="笔记标题"
-                value={draft.note.title}
-                onChange={(event) =>
-                  notes.edit(id, { title: event.target.value })
-                }
-              />
-              <Label htmlFor={`note-folder-${id}`}>所在文件夹</Label>
+              <Label htmlFor={`note-folder-${id}`}>Folder</Label>
               <NativeSelect
                 id={`note-folder-${id}`}
                 value={draft.note.folderId ?? ""}
@@ -179,7 +180,7 @@ export default function NotePane({
                   notes.edit(id, { folderId: event.target.value || null })
                 }
               >
-                <NativeSelectOption value="">根目录</NativeSelectOption>
+                <NativeSelectOption value="">Root</NativeSelectOption>
                 {folders.map((folder) => (
                   <NativeSelectOption key={folder.id} value={folder.id}>
                     {folder.title}

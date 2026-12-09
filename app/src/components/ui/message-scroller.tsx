@@ -116,7 +116,7 @@ function MessageScrollerButton({
         <>
           <ArrowDownIcon />
           <span className="sr-only">
-            {direction === "end" ? "回到最新消息" : "回到开头"}
+            {direction === "end" ? "Jump to latest message" : "Back to top"}
           </span>
         </>
       )}

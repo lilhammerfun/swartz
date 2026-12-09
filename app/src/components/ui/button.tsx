@@ -32,7 +32,7 @@ const buttonVariants = cva(
       },
     },
     defaultVariants: {
-      variant: "default",
+      variant: "outline",
       size: "default",
     },
   },
@@ -41,7 +41,7 @@ const buttonVariants = cva(
 /** Render Button with the shared component contract. */
 function Button({
   className,
-  variant = "default",
+  variant = "outline",
   size = "default",
   asChild = false,
   ...props

@@ -15,14 +15,14 @@ const icons = {
   XIcon: IconX,
 };
 const translations = {
-  close: "关闭",
-  copied: "已复制",
-  copyCode: "复制代码",
-  copyLink: "复制链接",
-  imageNotAvailable: "图片无法显示",
-  externalLinkWarning: "即将打开外部链接",
-  openExternalLink: "打开外部链接",
-  openLink: "打开链接",
+  close: "Close",
+  copied: "Copied",
+  copyCode: "Copy code",
+  copyLink: "Copy link",
+  imageNotAvailable: "Image unavailable",
+  externalLinkWarning: "You are opening an external link",
+  openExternalLink: "Open external link",
+  openLink: "Open link",
 };
 
 /** Stream partial syntax while keeping complete answers static and existing theme roles in charge. */

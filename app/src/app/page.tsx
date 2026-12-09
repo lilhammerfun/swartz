@@ -22,24 +22,24 @@ export default function Login() {
       <div className="login-card">
         <img src="/logo.png" width="48" height="48" alt="Swartz" />
         <p className="eyebrow">SWARTZ</p>
-        <h1>让好奇心，有处可去。</h1>
+        <h1>Learn with AI. Make it your own.</h1>
         <p>
-          和 AI 探索一个问题，沿着感兴趣的段落继续追问。
+          Explore a question and follow up in subthreads.
           <br />
-          把值得留下的理解，写进自己的笔记。
+          Keep what you learn in your notes.
         </p>
         <Button asChild className="login-button">
           <a href="/api/v1/auth/github/start">
             <IconBrandGithub size={18} />
-            使用 GitHub 登录
+            Continue with GitHub
           </a>
         </Button>
         {failed && (
           <Alert variant="destructive" className="error-bar">
-            登录未完成，请重新授权。
+            Sign-in was not completed. Try again.
           </Alert>
         )}
-        <small>连接你自己的模型账号，开始学习。</small>
+        <small>Use your own model API key to get started.</small>
       </div>
     </main>
   );

@@ -4,12 +4,12 @@ import "../styles/design-tokens.css";
 import "../styles/components.css";
 import "../styles/workspace.css";
 export const metadata: Metadata = {
-  title: "Swartz · 学习与笔记",
-  description: "在对话中探索，在笔记中理解。",
+  title: "Swartz · Chats and notes",
+  description: "Explore ideas with AI and organize what you learn in notes.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

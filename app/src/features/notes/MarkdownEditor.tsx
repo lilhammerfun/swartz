@@ -20,6 +20,7 @@ import {
   Decoration,
   ViewPlugin,
   keymap,
+  placeholder,
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
@@ -126,6 +127,7 @@ export default function MarkdownEditor({
   onChange,
   onSave,
   toolbarActions,
+  documentHeading,
   focus,
   onFocused,
 }: {
@@ -133,6 +135,7 @@ export default function MarkdownEditor({
   onChange: (value: string) => void;
   onSave: () => void;
   toolbarActions?: ReactNode;
+  documentHeading?: ReactNode;
   focus?: { from: number; to: number };
   onFocused?: () => void;
 }) {
@@ -166,8 +169,9 @@ export default function MarkdownEditor({
           ]),
           syntaxHighlighting(defaultHighlightStyle),
           EditorView.lineWrapping,
+          placeholder("Start writing or paste something from a chat…"),
           liveMarkdown,
-          EditorView.contentAttributes.of({ "aria-label": "笔记正文" }),
+          EditorView.contentAttributes.of({ "aria-label": "Note content" }),
           EditorView.updateListener.of((update) => {
             if (
               update.docChanged &&
@@ -245,33 +249,37 @@ export default function MarkdownEditor({
   }
   return (
     <>
-      <div className="editor-toolbar" role="toolbar" aria-label="Markdown 格式">
+      <div
+        className="editor-toolbar"
+        role="toolbar"
+        aria-label="Markdown formatting"
+      >
         <div className="editor-format-actions">
-          <IconButton label="二级标题" onClick={() => wrap("## ")}>
+          <IconButton label="Heading 2" onClick={() => wrap("## ")}>
             <IconH2 size={16} />
           </IconButton>
-          <IconButton label="粗体" onClick={() => wrap("**", "**")}>
+          <IconButton label="Bold" onClick={() => wrap("**", "**")}>
             <IconBold size={16} />
           </IconButton>
-          <IconButton label="斜体" onClick={() => wrap("*", "*")}>
+          <IconButton label="Italic" onClick={() => wrap("*", "*")}>
             <IconItalic size={16} />
           </IconButton>
           <Separator orientation="vertical" className="toolbar-divider" />
-          <IconButton label="引用" onClick={() => wrap("> ")}>
+          <IconButton label="Quote" onClick={() => wrap("> ")}>
             <IconQuote size={16} />
           </IconButton>
-          <IconButton label="列表" onClick={() => wrap("- ")}>
+          <IconButton label="List" onClick={() => wrap("- ")}>
             <IconList size={16} />
           </IconButton>
-          <IconButton label="链接" onClick={() => wrap("[", "](https://)")}>
+          <IconButton label="Link" onClick={() => wrap("[", "](https://)")}>
             <IconLink size={16} />
           </IconButton>
-          <IconButton label="行内代码" onClick={() => wrap("`", "`")}>
+          <IconButton label="Inline code" onClick={() => wrap("`", "`")}>
             <IconCode size={16} />
           </IconButton>
           <Separator orientation="vertical" className="toolbar-divider" />
           <IconButton
-            label="撤销"
+            label="Undo"
             onClick={() => {
               if (editor.current) {
                 undo(editor.current);
@@ -282,7 +290,7 @@ export default function MarkdownEditor({
             <IconArrowBackUp size={16} />
           </IconButton>
           <IconButton
-            label="重做"
+            label="Redo"
             onClick={() => {
               if (editor.current) {
                 redo(editor.current);
@@ -297,7 +305,10 @@ export default function MarkdownEditor({
           <div className="editor-note-actions">{toolbarActions}</div>
         )}
       </div>
-      <div className="markdown-editor" ref={container} />
+      <div className="markdown-editor">
+        {documentHeading}
+        <div className="markdown-body" ref={container} />
+      </div>
     </>
   );
 }

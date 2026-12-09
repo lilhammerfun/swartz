@@ -23,7 +23,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 
-import { Empty, EmptyDescription, EmptyContent } from "@/components/ui/empty";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
 import {
   WorkspaceSkeleton,
   NavigationSkeleton,
@@ -43,7 +43,7 @@ import {
   IconFolder,
   IconBrandWikipedia,
   IconMessageCircle,
-  IconAi,
+  IconBrandAnthropic,
   IconSettings,
   IconLayoutRows,
   IconX,
@@ -58,9 +58,18 @@ import {
   IconLayoutSidebarRightExpand,
 } from "@tabler/icons-react";
 import { api, ApiError, errorText } from "@/lib/api";
-import type { Thread, Note, Folder, Tab, Connection } from "@/lib/types";
-import ThreadPane from "@/features/chat/ThreadPane";
+import type {
+  Thread,
+  Note,
+  NoteSummary,
+  Folder,
+  Tab,
+  Connection,
+} from "@/lib/types";
+import ThreadPane, { type InitialMessage } from "@/features/chat/ThreadPane";
+import ChatComposer from "@/features/chat/ChatComposer";
 import NoteBrowser from "@/features/notes/NoteBrowser";
+import NotesHome from "@/features/notes/NotesHome";
 import ExcerptDialog from "@/features/notes/ExcerptDialog";
 import NotePane from "@/features/notes/NotePane";
 import { notes } from "@/features/notes/note-store";
@@ -90,9 +99,18 @@ function WorkspaceContent() {
     toggleSidebar: toggleNavigation,
   } = useSidebar();
   const sidebarHidden = !navigationOpen;
-  /** Selecting a product area reveals its list without replacing the current reading context. */
+  /** Switch the complete product area while retaining each area's mounted reading context. */
   function selectArea(area: "chats" | "notes") {
     setView(area);
+    history.replaceState(
+      null,
+      "",
+      area === "notes"
+        ? `/workspace/?area=notes${libraryNoteId ? `&note=${libraryNoteId}` : ""}`
+        : root
+          ? `/workspace/?thread=${root.id}`
+          : "/workspace/",
+    );
     if (isMobile) setMobileNav(true);
     else setNavigationOpen(true);
   }
@@ -110,13 +128,17 @@ function WorkspaceContent() {
   const [relatedError, setRelatedError] = useState("");
   const relatedRequest = useRef(0);
   const [root, setRoot] = useState<Thread | null>(null);
+  const [newPrompt, setNewPrompt] = useState("");
+  const [creatingThread, setCreatingThread] = useState(false);
+  const [initialMessage, setInitialMessage] = useState<InitialMessage>();
   const [threadCache, setThreadCache] = useState<Record<string, Thread>>({});
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [noteList, setNoteList] = useState<Note[]>([]);
+  const [noteList, setNoteList] = useState<NoteSummary[]>([]);
   const [view, setView] = useState<"chats" | "notes">("chats");
+  const [libraryNoteId, setLibraryNoteId] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<Note[]>([]);
+  const [searchResults, setSearchResults] = useState<NoteSummary[]>([]);
   const [editingFolder, setEditingFolder] = useState<
     (Omit<Folder, "id"> & { id?: string }) | null
   >(null);
@@ -156,7 +178,7 @@ function WorkspaceContent() {
   const refreshNotes = useCallback(() => {
     void Promise.all([
       api<{ items: Folder[] }>("/folders"),
-      api<{ items: Note[] }>("/notes"),
+      api<{ items: NoteSummary[] }>("/notes"),
     ])
       .then(([f, n]) => {
         setFolders(f.items);
@@ -196,7 +218,9 @@ function WorkspaceContent() {
     setSearching(true);
     setSearchError("");
     const timer = setTimeout(() => {
-      void api<{ items: Note[] }>(`/notes?q=${encodeURIComponent(search)}`)
+      void api<{ items: NoteSummary[] }>(
+        `/notes?q=${encodeURIComponent(search)}`,
+      )
         .then((data) => {
           if (alive) setSearchResults(data.items);
         })
@@ -214,6 +238,7 @@ function WorkspaceContent() {
   }, [search, noteList, searchAttempt]);
   /** Open the source root without remounting it when only support tabs change. */
   async function openRoot(id: string) {
+    setInitialMessage(undefined);
     try {
       const t = await api<Thread>(`/threads/${id}`);
       if (t.id !== t.rootThreadId) {
@@ -238,7 +263,7 @@ function WorkspaceContent() {
       .then(async (u) => {
         const [f, n, t, c] = await Promise.all([
           api<{ items: Folder[] }>("/folders"),
-          api<{ items: Note[] }>("/notes"),
+          api<{ items: NoteSummary[] }>("/notes"),
           api<{ items: Thread[] }>("/threads"),
           api<{ items: Connection[] }>("/model-connections"),
         ]);
@@ -249,8 +274,23 @@ function WorkspaceContent() {
         setThreads(t.items);
         setConnections(c.items);
         setConnectionId(c.items[0]?.id ?? "");
-        const id = new URLSearchParams(location.search).get("thread");
-        if (id) await openRoot(id);
+        const params = new URLSearchParams(location.search);
+        const noteId = params.get("note");
+        if (params.get("area") === "notes" || noteId) {
+          setView("notes");
+          setLibraryNoteId(noteId);
+          const folderId = noteId
+            ? n.items.find((note) => note.id === noteId)?.folderId
+            : params.get("folder");
+          setFolder(
+            f.items.some((entry) => entry.id === folderId)
+              ? (folderId ?? null)
+              : null,
+          );
+        } else {
+          const id = params.get("thread");
+          if (id) await openRoot(id);
+        }
       })
       .catch((e) => {
         if (!alive) return;
@@ -349,16 +389,39 @@ function WorkspaceContent() {
     openTab({ kind: "thread", id: t.id, title: t.title });
     refreshRelated();
   }
-  /** Explicit navigation records usage without replacing a cached draft or its document version. */
-  function openNote(n: Note) {
+  /** Open a note in the conversation's support tabs without changing the knowledge area selection. */
+  function openSupportNote(n: Pick<Note, "id" | "title">) {
     openTab({ kind: "note", id: n.id, title: n.title });
     recordNoteUse(n.id);
+  }
+  /** Open the independent note editor; the shared draft store also serves conversation-side views. */
+  function openLibraryNote(note: Pick<Note, "id" | "title" | "folderId">) {
+    setLibraryNoteId(note.id);
+    setFolder(note.folderId);
+    setView("notes");
+    setMobileNav(false);
+    history.replaceState(null, "", `/workspace/?area=notes&note=${note.id}`);
+    recordNoteUse(note.id);
+  }
+  /** Navigate the library independently of open support tabs; autosave remains owned by the draft store. */
+  function openLibraryFolder(id: string | null) {
+    setLibraryNoteId(null);
+    setFolder(id);
+    setSearch("");
+    setMobileNav(false);
+    history.replaceState(
+      null,
+      "",
+      `/workspace/?area=notes${id ? `&folder=${id}` : ""}`,
+    );
   }
   /** Persist account-level usage separately from reading and autosaving the note body. */
   function recordNoteUse(id: string) {
     void api<Note>(`/notes/${id}/open`, { method: "POST" })
       .then(() => refreshNotes())
-      .catch((error) => setError(`最近使用记录未更新：${errorText(error)}`));
+      .catch((error) =>
+        setError(`Unable to update recent notes: ${errorText(error)}`),
+      );
   }
   /** Home is a navigation view; selecting it never closes objects or changes their content. */
   function selectSupport(id: string) {
@@ -372,7 +435,7 @@ function WorkspaceContent() {
   /** Complete the cross-domain operation only after the draft owns the appended text. */
   function excerptAdded(note: Note, range: { from: number; to: number }) {
     setExcerpt(null);
-    openNote(note);
+    openSupportNote(note);
     setNoteFocus({ id: note.id, ...range });
     refreshNotes();
   }
@@ -391,9 +454,15 @@ function WorkspaceContent() {
     refreshThreads();
     refreshRelated();
   }
-  async function createThread() {
+  /** Create a conversation and hand an explicitly submitted prompt to its existing send lifecycle. */
+  async function createThread(message?: InitialMessage) {
+    if (creatingThread) return;
+    setCreatingThread(true);
+    setError("");
     try {
       const t = await api<Thread>("/threads", { method: "POST", body: "{}" });
+      setInitialMessage(message);
+      if (message) setNewPrompt("");
       setRoot(t);
       setView("chats");
       setMobileNav(false);
@@ -401,16 +470,23 @@ function WorkspaceContent() {
       history.replaceState(null, "", `/workspace/?thread=${t.id}`);
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setCreatingThread(false);
     }
   }
-  async function createNote(destination: string | null = folder) {
+  /** Create in the initiating area; a chat-side note stays in the support pane. */
+  async function createNote(
+    destination: string | null = folder,
+    target: "main" | "support" = view === "notes" ? "main" : "support",
+  ) {
     try {
       const n = await api<Note>("/notes", {
         method: "POST",
         body: JSON.stringify({ folderId: destination }),
       });
       notes.seed(n);
-      openNote(n);
+      if (target === "main") openLibraryNote(n);
+      else openSupportNote(n);
       refreshNotes();
     } catch (e) {
       setError(errorText(e));
@@ -448,12 +524,12 @@ function WorkspaceContent() {
   /** Confirm provenance scope, then let the server atomically mark the actual subtree. */
   function deleteThread(t: Thread) {
     confirmation.confirm({
-      title: `删除“${t.title}”？`,
+      title: `Delete “${t.title}”?`,
       description:
         t.id === t.rootThreadId
-          ? "此会话及其全部关联子线程将从列表中移除，正在生成的回答会停止。独立笔记会保留。"
-          : "此子线程及从它派生的后续子线程将从列表中移除，正在生成的回答会停止。独立笔记会保留。",
-      label: "删除会话",
+          ? "This chat and all its subthreads will be removed from the list. Any active responses will stop. Notes will be kept."
+          : "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.",
+      label: "Delete chat",
       action: async () => {
         await api(`/threads/${t.id}`, { method: "DELETE" });
         const scope = new Set([t.id]);
@@ -486,11 +562,12 @@ function WorkspaceContent() {
     });
   }
   /** Deleting a note closes its view only after the server accepts the current version. */
-  function deleteNote(n: Note) {
+  function deleteNote(n: NoteSummary) {
     confirmation.confirm({
-      title: `删除“${n.title}”？`,
-      description: "笔记将从列表中移除，当前编辑页签会关闭。会话内容不受影响。",
-      label: "删除笔记",
+      title: `Delete “${n.title}”?`,
+      description:
+        "This note will be removed from the list and its open tabs will close. Chats will be kept.",
+      label: "Delete note",
       action: async () => {
         await api(`/notes/${n.id}`, {
           method: "DELETE",
@@ -500,6 +577,11 @@ function WorkspaceContent() {
         });
         notes.remove(n.id);
         closeTab(n.id);
+        if (libraryNoteId === n.id) {
+          setLibraryNoteId(null);
+          if (view === "notes")
+            history.replaceState(null, "", "/workspace/?area=notes");
+        }
         refreshNotes();
       },
     });
@@ -507,9 +589,9 @@ function WorkspaceContent() {
   /** The server checks emptiness and version before removing a folder. */
   function deleteFolder(f: Folder) {
     confirmation.confirm({
-      title: `删除“${f.title}”？`,
-      description: "只能删除不含笔记或子文件夹的空文件夹。",
-      label: "删除文件夹",
+      title: `Delete “${f.title}”?`,
+      description: "Only empty folders can be deleted.",
+      label: "Delete folder",
       action: async () => {
         await api(`/folders/${f.id}`, {
           method: "DELETE",
@@ -566,9 +648,10 @@ function WorkspaceContent() {
   async function logout() {
     if (notes.hasUnsaved()) {
       confirmation.confirm({
-        title: "退出登录？",
-        description: "仍有未保存的笔记，退出会丢失当前草稿。",
-        label: "退出登录",
+        title: "Sign out?",
+        description:
+          "You have unsaved notes. Signing out will discard these drafts.",
+        label: "Sign out",
         action: performLogout,
       });
       return;
@@ -592,7 +675,7 @@ function WorkspaceContent() {
             <Button
               variant="ghost"
               className="nav-label"
-              onClick={() => setFolder(f.id)}
+              onClick={() => openLibraryFolder(f.id)}
             >
               <IconFolder size={16} />
               <span>{f.title}</span>
@@ -600,7 +683,7 @@ function WorkspaceContent() {
             <Button
               variant="ghost"
               className="row-action"
-              aria-label={`编辑文件夹 ${f.title}`}
+              aria-label={`Edit folder ${f.title}`}
               onClick={() => setEditingFolder({ ...f })}
             >
               <IconPencil size={14} />
@@ -608,7 +691,7 @@ function WorkspaceContent() {
             <Button
               variant="ghost"
               className="row-action"
-              aria-label={`删除文件夹 ${f.title}`}
+              aria-label={`Delete folder ${f.title}`}
               onClick={() => void deleteFolder(f)}
             >
               <IconTrash size={14} />
@@ -654,17 +737,23 @@ function WorkspaceContent() {
   const visibleNotes = (search.trim() ? searchResults : noteList).filter(
     (note) => !folder || note.folderId === folder,
   );
+  const folderTrail: Folder[] = [];
+  let ancestor = folders.find((entry) => entry.id === folder);
+  while (ancestor && !folderTrail.some((entry) => entry.id === ancestor?.id)) {
+    folderTrail.unshift(ancestor);
+    ancestor = folders.find((entry) => entry.id === ancestor?.parentId);
+  }
   if (booting) return <WorkspaceSkeleton />;
   if (bootError || !user)
     return (
       <main className="loading">
         <Alert variant="destructive" className="error-bar">
-          工作区读取失败：{bootError}
+          Unable to load workspace: {bootError}
           <Button
             variant="ghost"
             onClick={() => setBootAttempt((value) => value + 1)}
           >
-            重新加载
+            Reload
           </Button>
         </Alert>
       </main>
@@ -678,24 +767,24 @@ function WorkspaceContent() {
         <div className="rail-brand">
           <img src="/logo.png" width="32" height="32" alt="Swartz" />
         </div>
-        <nav className="primary-navigation" aria-label="一级导航">
+        <nav className="primary-navigation" aria-label="Primary navigation">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton asChild isActive={view === "chats"}>
                 <IconButton
-                  label="会话"
+                  label="Chats"
                   side="right"
                   aria-current={view === "chats" ? "page" : undefined}
                   onClick={() => selectArea("chats")}
                 >
-                  <IconAi size={20} />
+                  <IconBrandAnthropic size={20} />
                 </IconButton>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton asChild isActive={view === "notes"}>
                 <IconButton
-                  label="笔记"
+                  label="Notes"
                   side="right"
                   aria-current={view === "notes" ? "page" : undefined}
                   onClick={() => selectArea("notes")}
@@ -708,7 +797,7 @@ function WorkspaceContent() {
         </nav>
         <SidebarFooter className="rail-utilities">
           <IconButton
-            label="模型连接"
+            label="Model connections"
             side="right"
             onClick={() => setSettings(true)}
           >
@@ -721,7 +810,7 @@ function WorkspaceContent() {
                 variant="ghost"
                 size="icon"
                 className="account-trigger"
-                aria-label={`${user.displayName} · 账户菜单`}
+                aria-label={`${user.displayName} · Account menu`}
               >
                 <Avatar className="size-8">
                   <AvatarFallback>
@@ -735,415 +824,523 @@ function WorkspaceContent() {
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void logout()}>
                 <IconLogout size={16} />
-                退出登录
+                Sign out
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarFooter>
       </Sidebar>
-      <div className="work-island">
-        <Sidebar className="secondary-sidebar" aria-label="二级导航">
-          <SidebarHeader className="secondary-heading">
-            <h2>{view === "chats" ? "会话" : "笔记"}</h2>
-            <IconButton
-              label={isMobile ? "关闭导航" : "收起二级导航"}
-              onClick={() => {
-                toggleNavigation();
-                if (!isMobile) {
-                  document
-                    .querySelector<HTMLElement>(
-                      '.primary-navigation button[aria-current="page"]',
-                    )
-                    ?.focus();
-                }
-              }}
-            >
-              <IconLayoutSidebarLeftCollapse size={17} />
-            </IconButton>
-          </SidebarHeader>
-          <div className="nav-actions">
-            {view === "chats" ? (
-              <Button onClick={() => void createThread()}>
+      <Sidebar className="secondary-sidebar" aria-label="Sidebar">
+        <SidebarHeader className="secondary-heading">
+          <h2>{view === "chats" ? "Chats" : "Notes"}</h2>
+          <IconButton
+            label={isMobile ? "Close navigation" : "Collapse sidebar"}
+            onClick={() => {
+              toggleNavigation();
+              if (!isMobile) {
+                document
+                  .querySelector<HTMLElement>(
+                    '.primary-navigation button[aria-current="page"]',
+                  )
+                  ?.focus();
+              }
+            }}
+          >
+            <IconLayoutSidebarLeftCollapse size={17} />
+          </IconButton>
+        </SidebarHeader>
+        <div className="nav-actions">
+          {view === "chats" ? (
+            <Button onClick={() => void createThread()}>
+              <IconPlus size={16} />
+              New chat
+            </Button>
+          ) : (
+            <>
+              <Button onClick={() => void createNote()}>
                 <IconPlus size={16} />
-                新会话
+                New note
               </Button>
-            ) : (
-              <>
-                <Button onClick={() => void createNote()}>
-                  <IconPlus size={16} />
-                  新笔记
-                </Button>
-                <IconButton label="新建文件夹" onClick={createFolder}>
-                  <IconFolder size={17} />
-                </IconButton>
-              </>
-            )}
-          </div>
-          <SidebarContent className="nav-content">
-            {view === "chats" ? (
-              <>
-                <p className="section-label">
-                  我的会话 <span>{threads.length}</span>
-                </p>
-                {threads.length === 0 && (
-                  <Empty className="nav-empty">
-                    <EmptyDescription>暂无会话</EmptyDescription>
-                  </Empty>
-                )}
-                {threads.map((t) => (
-                  <div
-                    key={t.id}
-                    className={`nav-row ${root?.id === t.id ? "selected" : ""}`}
-                  >
-                    <Button
-                      variant="ghost"
-                      className="nav-label"
-                      onClick={() => void openRoot(t.id)}
-                    >
-                      <span>{t.title}</span>
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="row-action"
-                      aria-label={`重命名会话 ${t.title}`}
-                      onClick={() => setRenamingThread({ ...t })}
-                    >
-                      <IconPencil size={14} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="row-action"
-                      aria-label={`删除会话 ${t.title}`}
-                      onClick={() => void deleteThread(t)}
-                    >
-                      <IconTrash size={14} />
-                    </Button>
-                  </div>
-                ))}
-                {root && related.length > 0 && (
-                  <>
-                    <p className="section-label">
-                      关联子线程 <span>{related.length}</span>
-                    </p>
-                    {related.map((t) => (
-                      <div className="nav-row" key={t.id}>
-                        <Button
-                          variant="ghost"
-                          className="nav-label"
-                          onClick={() => openThread(t)}
-                        >
-                          <IconGitBranch size={15} />
-                          <span>{t.title}</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          className="row-action"
-                          aria-label={`删除子线程 ${t.title}`}
-                          onClick={() => void deleteThread(t)}
-                        >
-                          <IconTrash size={14} />
-                        </Button>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="search-field">
-                  <IconSearch size={15} />
-                  <Input
-                    className="search"
-                    placeholder="搜索标题和正文"
-                    aria-label="搜索笔记"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-                <div className={`nav-row ${folder === null ? "selected" : ""}`}>
+              <IconButton label="New folder" onClick={createFolder}>
+                <IconFolder size={17} />
+              </IconButton>
+            </>
+          )}
+        </div>
+        <SidebarContent className="nav-content">
+          {view === "chats" ? (
+            <>
+              <p className="section-label">
+                My chats <span>{threads.length}</span>
+              </p>
+              {threads.length === 0 && (
+                <Empty className="nav-empty">
+                  <EmptyDescription>No chats yet</EmptyDescription>
+                </Empty>
+              )}
+              {threads.map((t) => (
+                <div
+                  key={t.id}
+                  className={`nav-row ${root?.id === t.id ? "selected" : ""}`}
+                >
                   <Button
                     variant="ghost"
                     className="nav-label"
-                    onClick={() => setFolder(null)}
+                    onClick={() => void openRoot(t.id)}
                   >
-                    <IconBrandWikipedia size={16} />
-                    所有笔记
+                    <span>{t.title}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="row-action"
+                    aria-label={`Rename chat ${t.title}`}
+                    onClick={() => setRenamingThread({ ...t })}
+                  >
+                    <IconPencil size={14} />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="row-action"
+                    aria-label={`Delete chat ${t.title}`}
+                    onClick={() => void deleteThread(t)}
+                  >
+                    <IconTrash size={14} />
                   </Button>
                 </div>
-                {folderTree(null)}
-                <p className="section-label">笔记</p>
-                {searching ? (
-                  <NavigationSkeleton />
-                ) : searchError ? (
-                  <Alert variant="destructive" className="error-bar">
-                    搜索失败：{searchError}
-                    <Button
-                      variant="ghost"
-                      onClick={() => setSearchAttempt((value) => value + 1)}
-                    >
-                      重新搜索
-                    </Button>
-                  </Alert>
-                ) : visibleNotes.length === 0 ? (
-                  <Empty className="nav-empty">
-                    <EmptyDescription>
-                      {search.trim()
-                        ? "没有找到匹配的笔记"
-                        : folder
-                          ? "文件夹中没有笔记"
-                          : "暂无笔记"}
-                    </EmptyDescription>
-                    {search.trim() && (
-                      <Button variant="ghost" onClick={() => setSearch("")}>
-                        清除搜索
-                      </Button>
-                    )}
-                  </Empty>
-                ) : (
-                  visibleNotes.map((n) => (
-                    <div
-                      className={`nav-row ${activeTab?.id === n.id && supportVisible ? "selected" : ""}`}
-                      key={n.id}
-                    >
+              ))}
+              {root && related.length > 0 && (
+                <>
+                  <p className="section-label">
+                    Related subthreads <span>{related.length}</span>
+                  </p>
+                  {related.map((t) => (
+                    <div className="nav-row" key={t.id}>
                       <Button
                         variant="ghost"
                         className="nav-label"
-                        onClick={() => openNote(n)}
+                        onClick={() => openThread(t)}
                       >
-                        <IconBrandWikipedia size={15} />
-                        <span>{n.title}</span>
+                        <IconGitBranch size={15} />
+                        <span>{t.title}</span>
                       </Button>
                       <Button
                         variant="ghost"
                         className="row-action"
-                        aria-label={`删除笔记 ${n.title}`}
-                        onClick={() => void deleteNote(n)}
+                        aria-label={`Delete subthread ${t.title}`}
+                        onClick={() => void deleteThread(t)}
                       >
                         <IconTrash size={14} />
                       </Button>
                     </div>
-                  ))
-                )}
-              </>
+                  ))}
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="search-field">
+                <IconSearch size={15} />
+                <Input
+                  className="search"
+                  placeholder="Search titles and content"
+                  aria-label="Search notes"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (e.target.value.trim()) {
+                      setLibraryNoteId(null);
+                      history.replaceState(
+                        null,
+                        "",
+                        `/workspace/?area=notes${folder ? `&folder=${folder}` : ""}`,
+                      );
+                    }
+                  }}
+                />
+              </div>
+              <div className={`nav-row ${folder === null ? "selected" : ""}`}>
+                <Button
+                  variant="ghost"
+                  className="nav-label"
+                  onClick={() => openLibraryFolder(null)}
+                >
+                  <IconBrandWikipedia size={16} />
+                  Notes home
+                </Button>
+              </div>
+              {folderTree(null)}
+              <p className="section-label">Notes</p>
+              {searching ? (
+                <NavigationSkeleton />
+              ) : searchError ? (
+                <Alert variant="destructive" className="error-bar">
+                  Search failed: {searchError}
+                  <Button
+                    variant="ghost"
+                    onClick={() => setSearchAttempt((value) => value + 1)}
+                  >
+                    Retry search
+                  </Button>
+                </Alert>
+              ) : visibleNotes.length === 0 ? (
+                <Empty className="nav-empty">
+                  <EmptyDescription>
+                    {search.trim()
+                      ? "No matching notes"
+                      : folder
+                        ? "No notes in this folder"
+                        : "No notes yet"}
+                  </EmptyDescription>
+                  {search.trim() && (
+                    <Button variant="ghost" onClick={() => setSearch("")}>
+                      Clear search
+                    </Button>
+                  )}
+                </Empty>
+              ) : (
+                visibleNotes.map((n) => (
+                  <div
+                    className={`nav-row ${libraryNoteId === n.id ? "selected" : ""}`}
+                    key={n.id}
+                  >
+                    <Button
+                      variant="ghost"
+                      className="nav-label"
+                      onClick={() => openLibraryNote(n)}
+                    >
+                      <IconBrandWikipedia size={15} />
+                      <span>{n.title}</span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="row-action"
+                      aria-label={`Delete note ${n.title}`}
+                      onClick={() => void deleteNote(n)}
+                    >
+                      <IconTrash size={14} />
+                    </Button>
+                  </div>
+                ))
+              )}
+            </>
+          )}
+        </SidebarContent>
+      </Sidebar>
+      <section className="main-workspace">
+        <div
+          className="working-panes"
+          hidden={view !== "chats"}
+          aria-label="Chat workspace"
+        >
+          <div className="primary-pane">
+            <header className="workspace-toolbar">
+              <div className="toolbar-leading">
+                <IconButton
+                  label="Expand sidebar"
+                  className="sidebar-reopen"
+                  onClick={toggleNavigation}
+                >
+                  <IconLayoutSidebarLeftExpand size={17} />
+                </IconButton>
+              </div>
+              <div className="toolbar-actions">
+                <IconButton
+                  label={
+                    supportVisible
+                      ? "Collapse support pane"
+                      : "Expand support pane"
+                  }
+                  aria-pressed={supportVisible}
+                  onClick={() => {
+                    if (!supportVisible) {
+                      refreshNotes();
+                      refreshRelated();
+                    }
+                    setSupportVisible((value) => !value);
+                  }}
+                >
+                  {supportVisible ? (
+                    <IconLayoutSidebarRightCollapse size={17} />
+                  ) : (
+                    <IconLayoutSidebarRightExpand size={17} />
+                  )}
+                </IconButton>
+              </div>
+            </header>
+            {error && (
+              <Alert variant="destructive" className="error-bar">
+                {error}
+                <Button variant="ghost" onClick={() => setError("")}>
+                  Close
+                </Button>
+              </Alert>
             )}
-          </SidebarContent>
-        </Sidebar>
-        <section className="main-workspace">
-          <div className="working-panes">
-            <div className="primary-pane">
+            {root ? (
+              <ThreadPane
+                key={root.id}
+                thread={root}
+                initialMessage={initialMessage}
+                onInitialMessageConsumed={() => setInitialMessage(undefined)}
+                focus={focus?.thread === root.id ? focus : undefined}
+                {...shared}
+              />
+            ) : (
+              <section className="new-conversation" aria-label="New chat">
+                <ChatComposer
+                  value={newPrompt}
+                  onChange={setNewPrompt}
+                  onSend={() =>
+                    void createThread({
+                      text: newPrompt,
+                      connectionId,
+                      modelId,
+                    })
+                  }
+                  busy={creatingThread}
+                  loading={false}
+                  recovering={false}
+                  isBranch={false}
+                  modelSelection={shared.modelSelection}
+                />
+              </section>
+            )}
+          </div>
+          {
+            <Tabs
+              value={activeTab?.id ?? "home"}
+              onValueChange={selectSupport}
+              className="support-pane"
+              hidden={!supportVisible}
+              aria-label="Notes and subthreads"
+            >
+              <div className="support-header">
+                <TabsList className="tabs" aria-label="Support pane tabs">
+                  <TabsTrigger
+                    value="home"
+                    className="support-home-tab"
+                    aria-label="Support pane home"
+                  >
+                    <IconHome size={16} />
+                  </TabsTrigger>
+                  {tabs.map((tab) => (
+                    <div
+                      className={`tab ${activeTab?.id === tab.id ? "selected" : ""}`}
+                      key={tab.id}
+                    >
+                      <TabsTrigger value={tab.id}>
+                        {tab.kind === "note" ? (
+                          <IconBrandWikipedia size={14} />
+                        ) : (
+                          <IconMessageCircle size={14} />
+                        )}
+                        <span>
+                          {tab.kind === "note"
+                            ? (noteList.find((n) => n.id === tab.id)?.title ??
+                              tab.title)
+                            : (threadCache[tab.id]?.title ?? tab.title)}
+                        </span>
+                      </TabsTrigger>
+                      <Button
+                        variant="ghost"
+                        aria-label={`Close ${tab.title}`}
+                        onClick={() => closeTab(tab.id)}
+                      >
+                        <IconX size={12} />
+                      </Button>
+                    </div>
+                  ))}
+                </TabsList>
+                <Toggle
+                  aria-label="Toggle vertical split"
+                  size="sm"
+                  pressed={split}
+                  className={`split-toggle ${split ? "selected" : ""}`}
+                  disabled={tabs.length < 2 || showingHome}
+                  onPressedChange={setSplit}
+                >
+                  <IconLayoutRows size={17} />
+                </Toggle>
+                <IconButton
+                  label="Collapse support pane"
+                  onClick={() => setSupportVisible(false)}
+                >
+                  <IconLayoutSidebarRightCollapse size={17} />
+                </IconButton>
+              </div>
+              <div className={`support-content ${second ? "split" : ""}`}>
+                <TabsContent
+                  forceMount
+                  value="home"
+                  className="tab-content support-home"
+                  hidden={!showingHome}
+                >
+                  <NoteBrowser
+                    items={noteList}
+                    folders={folders}
+                    onChoose={openSupportNote}
+                    onCreate={(folderId) => void createNote(folderId)}
+                  />
+                  <section
+                    className="related-home"
+                    aria-label="Subthreads in this chat"
+                  >
+                    <h3>Related subthreads</h3>
+                    {related.map((thread) => (
+                      <Button
+                        variant="outline"
+                        className="note-browser-row"
+                        key={thread.id}
+                        onClick={() => openThread(thread)}
+                      >
+                        <IconGitBranch size={16} />
+                        <span>{thread.title}</span>
+                        {thread.activeRunId && <small>Generating</small>}
+                      </Button>
+                    ))}
+                    {relatedError && (
+                      <Alert variant="destructive" className="error-bar">
+                        {relatedError}
+                        <Button variant="outline" onClick={refreshRelated}>
+                          Retry
+                        </Button>
+                      </Alert>
+                    )}
+                    {relatedLoading && !related.length && (
+                      <NavigationSkeleton />
+                    )}
+                    {!relatedLoading && !relatedError && !related.length && (
+                      <Empty className="nav-empty">
+                        <EmptyDescription>
+                          {root
+                            ? "No subthreads in this chat yet"
+                            : "Open a chat to see its subthreads"}
+                        </EmptyDescription>
+                      </Empty>
+                    )}
+                  </section>
+                </TabsContent>
+                {tabs.map((tab) => (
+                  <TabsContent
+                    forceMount
+                    value={tab.id}
+                    className="tab-content"
+                    key={tab.id}
+                    hidden={tab.id !== activeTab?.id && tab.id !== second?.id}
+                    style={{ order: tab.id === second?.id ? 0 : 1 }}
+                  >
+                    {tab.kind === "note" ? (
+                      <NotePane
+                        id={tab.id}
+                        focus={noteFocus?.id === tab.id ? noteFocus : undefined}
+                        onFocused={() => setNoteFocus(null)}
+                        folders={folders}
+                        onChanged={refreshNotes}
+                        onOpen={openSupportNote}
+                      />
+                    ) : (
+                      threadCache[tab.id] && (
+                        <ThreadPane
+                          thread={threadCache[tab.id]}
+                          focus={focus?.thread === tab.id ? focus : undefined}
+                          {...shared}
+                        />
+                      )
+                    )}
+                  </TabsContent>
+                ))}
+              </div>
+            </Tabs>
+          }
+        </div>
+        <div
+          className="working-panes"
+          hidden={view !== "notes"}
+          aria-label="Notes workspace"
+        >
+          <div className="primary-pane">
+            {(libraryNoteId || folder || sidebarHidden || isMobile) && (
               <header className="workspace-toolbar">
                 <div className="toolbar-leading">
                   <IconButton
-                    label="展开二级导航"
+                    label="Expand sidebar"
                     className="sidebar-reopen"
                     onClick={toggleNavigation}
                   >
                     <IconLayoutSidebarLeftExpand size={17} />
                   </IconButton>
-                </div>
-                <div className="toolbar-actions">
-                  <IconButton
-                    label="新建笔记"
-                    onClick={() => void createNote()}
-                  >
-                    <IconBrandWikipedia size={17} />
-                  </IconButton>
-                  <IconButton
-                    label={supportVisible ? "收起辅助面板" : "展开辅助面板"}
-                    aria-pressed={supportVisible}
-                    onClick={() => {
-                      if (!supportVisible) {
-                        refreshNotes();
-                        refreshRelated();
-                      }
-                      setSupportVisible((value) => !value);
-                    }}
-                  >
-                    {supportVisible ? (
-                      <IconLayoutSidebarRightCollapse size={17} />
-                    ) : (
-                      <IconLayoutSidebarRightExpand size={17} />
-                    )}
-                  </IconButton>
+                  {(libraryNoteId || folder) && (
+                    <nav
+                      className="library-breadcrumb"
+                      aria-label="Note location"
+                    >
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openLibraryFolder(null)}
+                      >
+                        Notes home
+                      </Button>
+                      {folderTrail.map((entry) => (
+                        <span key={entry.id}>
+                          <span aria-hidden="true">/</span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openLibraryFolder(entry.id)}
+                          >
+                            {entry.title}
+                          </Button>
+                        </span>
+                      ))}
+                    </nav>
+                  )}
+                  {libraryNoteId && (
+                    <span className="note-workspace-title">
+                      {notes.get(libraryNoteId)?.note.title ??
+                        noteList.find((note) => note.id === libraryNoteId)
+                          ?.title}
+                    </span>
+                  )}
                 </div>
               </header>
-              {error && (
-                <Alert variant="destructive" className="error-bar">
-                  {error}
-                  <Button variant="ghost" onClick={() => setError("")}>
-                    关闭
-                  </Button>
-                </Alert>
-              )}
-              {root ? (
-                <ThreadPane
-                  key={root.id}
-                  thread={root}
-                  focus={focus?.thread === root.id ? focus : undefined}
-                  {...shared}
-                />
-              ) : (
-                <Empty className="workspace-empty">
-                  <EmptyContent>
-                    <Button onClick={() => void createThread()}>
-                      <IconPlus size={16} />
-                      新会话
-                    </Button>
-                  </EmptyContent>
-                </Empty>
-              )}
-            </div>
-            {
-              <Tabs
-                value={activeTab?.id ?? "home"}
-                onValueChange={selectSupport}
-                className="support-pane"
-                hidden={!supportVisible}
-                aria-label="笔记与子线程"
-              >
-                <div className="support-header">
-                  <TabsList className="tabs" aria-label="辅助区页签">
-                    <TabsTrigger
-                      value="home"
-                      className="support-home-tab"
-                      aria-label="辅助区首页"
-                    >
-                      <IconHome size={16} />
-                    </TabsTrigger>
-                    {tabs.map((tab) => (
-                      <div
-                        className={`tab ${activeTab?.id === tab.id ? "selected" : ""}`}
-                        key={tab.id}
-                      >
-                        <TabsTrigger value={tab.id}>
-                          {tab.kind === "note" ? (
-                            <IconBrandWikipedia size={14} />
-                          ) : (
-                            <IconMessageCircle size={14} />
-                          )}
-                          <span>
-                            {tab.kind === "note"
-                              ? (noteList.find((n) => n.id === tab.id)?.title ??
-                                tab.title)
-                              : (threadCache[tab.id]?.title ?? tab.title)}
-                          </span>
-                        </TabsTrigger>
-                        <Button
-                          variant="ghost"
-                          aria-label={`关闭 ${tab.title}`}
-                          onClick={() => closeTab(tab.id)}
-                        >
-                          <IconX size={12} />
-                        </Button>
-                      </div>
-                    ))}
-                  </TabsList>
-                  <Toggle
-                    aria-label="切换上下分屏"
-                    size="sm"
-                    pressed={split}
-                    className={`split-toggle ${split ? "selected" : ""}`}
-                    disabled={tabs.length < 2 || showingHome}
-                    onPressedChange={setSplit}
-                  >
-                    <IconLayoutRows size={17} />
-                  </Toggle>
-                  <IconButton
-                    label="收起辅助面板"
-                    onClick={() => setSupportVisible(false)}
-                  >
-                    <IconLayoutSidebarRightCollapse size={17} />
-                  </IconButton>
-                </div>
-                <div className={`support-content ${second ? "split" : ""}`}>
-                  <TabsContent
-                    forceMount
-                    value="home"
-                    className="tab-content support-home"
-                    hidden={!showingHome}
-                  >
-                    <NoteBrowser
-                      items={noteList}
-                      folders={folders}
-                      onChoose={openNote}
-                      onCreate={(folderId) => void createNote(folderId)}
-                    />
-                    <section
-                      className="related-home"
-                      aria-label="当前会话的子线程"
-                    >
-                      <h3>关联子线程</h3>
-                      {related.map((thread) => (
-                        <Button
-                          variant="outline"
-                          className="note-browser-row"
-                          key={thread.id}
-                          onClick={() => openThread(thread)}
-                        >
-                          <IconGitBranch size={16} />
-                          <span>{thread.title}</span>
-                          {thread.activeRunId && <small>生成中</small>}
-                        </Button>
-                      ))}
-                      {relatedError && (
-                        <Alert variant="destructive" className="error-bar">
-                          {relatedError}
-                          <Button variant="outline" onClick={refreshRelated}>
-                            重试
-                          </Button>
-                        </Alert>
-                      )}
-                      {relatedLoading && !related.length && (
-                        <NavigationSkeleton />
-                      )}
-                      {!relatedLoading && !relatedError && !related.length && (
-                        <Empty className="nav-empty">
-                          <EmptyDescription>
-                            {root
-                              ? "当前会话暂无子线程"
-                              : "打开会话后查看关联子线程"}
-                          </EmptyDescription>
-                        </Empty>
-                      )}
-                    </section>
-                  </TabsContent>
-                  {tabs.map((tab) => (
-                    <TabsContent
-                      forceMount
-                      value={tab.id}
-                      className="tab-content"
-                      key={tab.id}
-                      hidden={tab.id !== activeTab?.id && tab.id !== second?.id}
-                      style={{ order: tab.id === second?.id ? 0 : 1 }}
-                    >
-                      {tab.kind === "note" ? (
-                        <NotePane
-                          id={tab.id}
-                          focus={
-                            noteFocus?.id === tab.id ? noteFocus : undefined
-                          }
-                          onFocused={() => setNoteFocus(null)}
-                          folders={folders}
-                          onChanged={refreshNotes}
-                          onOpen={openNote}
-                        />
-                      ) : (
-                        threadCache[tab.id] && (
-                          <ThreadPane
-                            thread={threadCache[tab.id]}
-                            focus={focus?.thread === tab.id ? focus : undefined}
-                            {...shared}
-                          />
-                        )
-                      )}
-                    </TabsContent>
-                  ))}
-                </div>
-              </Tabs>
-            }
+            )}
+            {error && (
+              <Alert variant="destructive" className="error-bar">
+                {error}
+                <Button variant="outline" onClick={() => setError("")}>
+                  Close
+                </Button>
+              </Alert>
+            )}
+            {libraryNoteId ? (
+              <NotePane
+                key={libraryNoteId}
+                id={libraryNoteId}
+                folders={folders}
+                onChanged={refreshNotes}
+                onOpen={openLibraryNote}
+              />
+            ) : (
+              <NotesHome
+                items={noteList}
+                folders={folders}
+                folderId={folder}
+                results={visibleNotes}
+                query={search}
+                searching={searching}
+                error={searchError}
+                onRetry={() => setSearchAttempt((value) => value + 1)}
+                onClearSearch={() => setSearch("")}
+                onOpen={openLibraryNote}
+                onFolder={openLibraryFolder}
+                onCreate={() => void createNote()}
+                onCreateFolder={createFolder}
+                onChat={() => selectArea("chats")}
+              />
+            )}
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
       {excerpt !== null && (
         <ExcerptDialog
           text={excerpt}
@@ -1155,7 +1352,7 @@ function WorkspaceContent() {
       )}
       {editingFolder && (
         <Dialog
-          title={editingFolder.id ? "编辑文件夹" : "新建文件夹"}
+          title={editingFolder.id ? "Edit folder" : "New folder"}
           onClose={() => setEditingFolder(null)}
           busy={formBusy}
         >
@@ -1167,7 +1364,7 @@ function WorkspaceContent() {
             }}
           >
             <Label>
-              名称
+              Name
               <Input
                 autoFocus
                 value={editingFolder.title}
@@ -1180,7 +1377,7 @@ function WorkspaceContent() {
               />
             </Label>
             <Label>
-              所在文件夹
+              Folder
               <NativeSelect
                 value={editingFolder.parentId ?? ""}
                 onChange={(event) =>
@@ -1190,7 +1387,7 @@ function WorkspaceContent() {
                   })
                 }
               >
-                <NativeSelectOption value="">根目录</NativeSelectOption>
+                <NativeSelectOption value="">Root</NativeSelectOption>
                 {folders
                   .filter((f) => f.id !== editingFolder.id)
                   .map((f) => (
@@ -1213,14 +1410,14 @@ function WorkspaceContent() {
                 disabled={formBusy}
                 onClick={() => setEditingFolder(null)}
               >
-                取消
+                Cancel
               </Button>
               <Button
-                variant="default"
+                variant="outline"
                 type="submit"
                 disabled={formBusy || !editingFolder.title.trim()}
               >
-                {formBusy ? "保存中…" : "保存文件夹"}
+                {formBusy ? "Saving…" : "Save folder"}
               </Button>
             </footer>
           </form>
@@ -1228,7 +1425,7 @@ function WorkspaceContent() {
       )}
       {renamingThread && (
         <Dialog
-          title="重命名会话"
+          title="Rename chat"
           onClose={() => setRenamingThread(null)}
           busy={formBusy}
         >
@@ -1240,7 +1437,7 @@ function WorkspaceContent() {
             }}
           >
             <Label>
-              会话名称
+              Chat name
               <Input
                 autoFocus
                 value={renamingThread.title}
@@ -1265,14 +1462,14 @@ function WorkspaceContent() {
                 disabled={formBusy}
                 onClick={() => setRenamingThread(null)}
               >
-                取消
+                Cancel
               </Button>
               <Button
-                variant="default"
+                variant="outline"
                 type="submit"
                 disabled={formBusy || !renamingThread.title.trim()}
               >
-                {formBusy ? "保存中…" : "保存名称"}
+                {formBusy ? "Saving…" : "Save name"}
               </Button>
             </footer>
           </form>

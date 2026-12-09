@@ -35,6 +35,11 @@ export type Note = {
   folderId: string | null;
   version: number;
 };
+/** List entries contain a bounded source preview, never a complete editable document. */
+export type NoteSummary = Omit<Note, "markdown"> & {
+  /** First 240 source characters; empty when the saved note has no body. */
+  preview: string;
+};
 export type Folder = {
   id: string;
   title: string;

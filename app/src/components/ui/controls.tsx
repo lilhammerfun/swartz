@@ -1,5 +1,5 @@
 "use client";
-/** Shared controls follow RuleCabinet's compact surfaces and Radix focus behavior. */
+/** Shared controls use the Terminal theme while preserving Radix focus behavior. */
 import {
   useEffect,
   useRef,
@@ -125,7 +125,11 @@ export function Dialog({
       >
         <header className="dialog-header">
           <DialogTitle>{title}</DialogTitle>
-          <IconButton label={`关闭${title}`} disabled={busy} onClick={onClose}>
+          <IconButton
+            label={`Close ${title}`}
+            disabled={busy}
+            onClick={onClose}
+          >
             <IconX size={16} />
           </IconButton>
         </header>
@@ -215,7 +219,7 @@ export function useConfirmation() {
           )}
           <AlertDialogFooter className="dialog-actions">
             <AlertDialogCancel ref={cancel} disabled={busy}>
-              取消
+              Cancel
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
@@ -225,7 +229,7 @@ export function useConfirmation() {
                 void run();
               }}
             >
-              {busy ? "处理中…" : request?.label}
+              {busy ? "Processing…" : request?.label}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -242,7 +246,7 @@ export function ThemeButton() {
   }, []);
   return (
     <IconButton
-      label={dark ? "切换浅色外观" : "切换深色外观"}
+      label={dark ? "Switch to light mode" : "Switch to dark mode"}
       onClick={() => {
         const next = !dark;
         document.documentElement.dataset.theme = next ? "dark" : "light";

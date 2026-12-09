@@ -6,7 +6,7 @@ import { ApiError } from "../../lib/api.ts";
 import type { Note } from "../../lib/types.ts";
 const initial: Note = {
   id: "note",
-  title: "笔记",
+  title: "Notes",
   markdown: "old",
   folderId: null,
   version: 1,

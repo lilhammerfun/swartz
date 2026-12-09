@@ -62,7 +62,7 @@ export class NoteStore {
   /** Append once to the latest draft; saving or retrying never repeats this operation. */
   append(id: string, markdown: string): { from: number; to: number } {
     const draft = this.drafts.get(id);
-    if (!draft) throw new Error("笔记尚未读取");
+    if (!draft) throw new Error("The note has not loaded yet.");
     const current = draft.note.markdown;
     const separator =
       !current || current.endsWith("\n\n")

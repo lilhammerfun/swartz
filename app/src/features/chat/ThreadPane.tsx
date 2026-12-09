@@ -35,8 +35,16 @@ import type { Thread, Message, Run } from "@/lib/types";
 type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 const drafts = new Map<string, string>();
 const scrolls = new Map<string, number>();
+/** Capture the prompt and model selected when the user submits from the new-conversation screen. */
+export type InitialMessage = {
+  text: string;
+  connectionId: string;
+  modelId: string;
+};
 type ThreadPaneProps = {
   thread: Thread;
+  initialMessage?: InitialMessage;
+  onInitialMessageConsumed?: () => void;
   refreshVersion: number;
   focus?: { message: string; revision: number };
   modelSelection: ModelPickerProps;
@@ -61,6 +69,8 @@ export default function ThreadPane(props: ThreadPaneProps) {
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
   thread,
+  initialMessage,
+  onInitialMessageConsumed,
   focus,
   refreshVersion,
   modelSelection,
@@ -78,7 +88,10 @@ function ThreadContent({
     branches: [],
   });
   const [run, setRun] = useState<Run | null>(null);
-  const [input, setInput] = useState(drafts.get(thread.id) ?? "");
+  const [input, setInput] = useState(
+    drafts.get(thread.id) ?? initialMessage?.text ?? "",
+  );
+  const initialMessageStarted = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -157,11 +170,13 @@ function ThreadContent({
       onDeleted(thread.id);
     });
     events.onerror = () => {
-      if (mounted.current) setError("连接暂时中断，正在恢复原任务状态…");
+      if (mounted.current)
+        setError("Connection lost. Checking the response status…");
     };
   }
   useEffect(() => {
     mounted.current = true;
+    if (initialMessage) drafts.set(thread.id, initialMessage.text);
     void load();
 
     return () => {
@@ -194,16 +209,19 @@ function ThreadContent({
     if (refreshVersion > 0) void load();
   }, [refreshVersion]);
   /** Preserve an admission key after transport uncertainty, so another click can only recover the same run. */
-  async function send() {
-    if (loading || busy || active || !input.trim() || !connectionId || !modelId)
+  async function send(message?: InitialMessage) {
+    const text = message?.text ?? input;
+    const connection = message?.connectionId ?? connectionId;
+    const model = message?.modelId ?? modelId;
+    if (loading || busy || active || !text.trim() || !connection || !model)
       return;
     setBusy(true);
     setError("");
     const request = pendingRequest.current ?? {
       key: crypto.randomUUID(),
-      text: input,
-      connection: connectionId,
-      model: modelId,
+      text,
+      connection,
+      model,
     };
     pendingRequest.current = request;
     try {
@@ -231,6 +249,19 @@ function ThreadContent({
       setBusy(false);
     }
   }
+  /** Only a user's submitted first prompt triggers this handoff; opening an existing thread never sends. */
+  useEffect(() => {
+    if (
+      !initialMessage ||
+      initialMessageStarted.current ||
+      loading ||
+      loadError
+    )
+      return;
+    initialMessageStarted.current = true;
+    onInitialMessageConsumed?.();
+    void send(initialMessage);
+  }, [initialMessage, loading, loadError]);
   /** Explicit run actions target an existing execution; closing the tab never calls this function. */
   async function act(id: string, action: "stop" | "retries" | "save") {
     if (busy) return;
@@ -316,14 +347,14 @@ function ThreadContent({
                 onSource(thread.sourceThreadId!, thread.sourceMessageId!)
               }
             >
-              查看来源 <IconArrowUpRight size={14} />
+              View source <IconArrowUpRight size={14} />
             </Button>
           )}
         </div>
       )}
       <MessageScroller className="flex-1">
         <MessageScrollerViewport
-          aria-label="会话消息滚动区"
+          aria-label="Chat scroll area"
           ref={viewport}
           onScroll={(event) => {
             if (!restorePosition.current)
@@ -332,7 +363,7 @@ function ThreadContent({
         >
           <MessageScrollerContent
             className="messages-content"
-            aria-label="会话消息"
+            aria-label="Chat messages"
           >
             {loading && <ConversationSkeleton />}
             {timeline.items.map((message) => (
@@ -345,10 +376,10 @@ function ThreadContent({
                   <MessageContent>
                     <MessageHeader className="px-0">
                       {message.kind === "user"
-                        ? "你"
+                        ? "You"
                         : message.kind === "assistant"
                           ? "Swartz"
-                          : "工具"}
+                          : "Tool"}
                     </MessageHeader>
                     {message.kind === "user" ? (
                       <Bubble variant="muted">
@@ -372,14 +403,14 @@ function ThreadContent({
                           }
                         >
                           <IconCopy size={14} />
-                          复制
+                          Copy
                         </Button>
                         <Button
                           variant="outline"
                           onClick={() => onExcerpt(message.text)}
                         >
                           <IconBrandWikipedia size={14} />
-                          加入笔记
+                          Add to note
                         </Button>
                         {message.canBranch && (
                           <Button
@@ -387,7 +418,7 @@ function ThreadContent({
                             onClick={() => void branch(message, message.text)}
                           >
                             <IconGitBranch size={14} />
-                            开启子线程
+                            Start subthread
                           </Button>
                         )}
                       </MessageFooter>
@@ -403,7 +434,7 @@ function ThreadContent({
                         >
                           <IconGitBranch size={16} />
                           <strong>{b.title}</strong>
-                          <span>关联讨论</span>
+                          <span>Related subthreads</span>
                           <IconArrowUpRight size={14} />
                         </Button>
                       ))}
@@ -424,9 +455,9 @@ function ThreadContent({
                           )}
                           <small>
                             {r.status === "cancelled"
-                              ? "已停止"
+                              ? "Stopped"
                               : r.status === "interrupted"
-                                ? "运行已中断"
+                                ? "Run interrupted"
                                 : errorText(
                                     new ApiError(
                                       r.errorCode ?? "provider_error",
@@ -439,7 +470,7 @@ function ThreadContent({
                               variant="ghost"
                               onClick={() => void act(r.id, "retries")}
                             >
-                              重试
+                              Retry
                             </Button>
                           )}
                         </div>
@@ -457,10 +488,10 @@ function ThreadContent({
                       <Spinner
                         aria-label={
                           run.status === "saving"
-                            ? "正在保存回答"
+                            ? "Saving response"
                             : run.status === "cancelling"
-                              ? "正在停止生成"
-                              : "正在生成回答"
+                              ? "Stopping generation"
+                              : "Generating response"
                         }
                       />
                     </MessageHeader>
@@ -471,12 +502,12 @@ function ThreadContent({
                     )}
                     {run.saveFailed && (
                       <div className="error-bar">
-                        回答尚未保存
+                        Response not saved
                         <Button
                           variant="ghost"
                           onClick={() => void act(run.id, "save")}
                         >
-                          重试保存
+                          Retry save
                         </Button>
                       </div>
                     )}
@@ -490,7 +521,7 @@ function ThreadContent({
       </MessageScroller>
       {(error || loadError) && (
         <Alert variant="destructive" className="error-bar">
-          {loadError ? `会话读取失败：${loadError}` : error}
+          {loadError ? `Unable to load chat: ${loadError}` : error}
           <Button
             variant="ghost"
             onClick={() => {
@@ -499,7 +530,7 @@ function ThreadContent({
               void load();
             }}
           >
-            刷新状态
+            Refresh status
           </Button>
         </Alert>
       )}
@@ -534,7 +565,7 @@ function ThreadContent({
             }}
           >
             <IconCopy size={14} />
-            复制片段
+            Copy selection
           </Button>
           <Button
             variant="outline"
@@ -545,7 +576,7 @@ function ThreadContent({
             }}
           >
             <IconBrandWikipedia size={14} />
-            加入笔记
+            Add to note
           </Button>
           {timeline.items.find((message) => message.id === selection.message)
             ?.canBranch && (
@@ -559,7 +590,7 @@ function ThreadContent({
               }}
             >
               <IconGitBranch size={14} />
-              追问
+              Follow up
             </Button>
           )}
         </div>

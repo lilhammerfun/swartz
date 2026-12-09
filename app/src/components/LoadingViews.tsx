@@ -6,7 +6,7 @@ export function ConversationSkeleton() {
   return (
     <div
       role="status"
-      aria-label="正在加载会话"
+      aria-label="Loading chat"
       className="conversation-skeleton"
     >
       <div aria-hidden="true" className="skeleton-lines">
@@ -23,7 +23,7 @@ export function ConversationSkeleton() {
 /** Match navigation rows without presenting an empty list before its request settles. */
 export function NavigationSkeleton() {
   return (
-    <div role="status" aria-label="正在加载列表" className="nav-skeleton">
+    <div role="status" aria-label="Loading list" className="nav-skeleton">
       <div aria-hidden="true" className="skeleton-lines">
         <Skeleton className="h-7 w-full" />
         <Skeleton className="h-7 w-5/6" />
@@ -36,7 +36,7 @@ export function NavigationSkeleton() {
 /** Preserve the compact editor toolbar and document layout during the first read. */
 export function NoteSkeleton() {
   return (
-    <section className="note-pane" role="status" aria-label="正在加载笔记">
+    <section className="note-pane" role="status" aria-label="Loading note">
       <div aria-hidden="true" className="editor-toolbar">
         <Skeleton className="h-7 w-2/3" />
       </div>
@@ -53,25 +53,23 @@ export function NoteSkeleton() {
 /** Show the stable shell while authentication and initial navigation data are unresolved. */
 export function WorkspaceSkeleton() {
   return (
-    <main className="workspace" role="status" aria-label="正在加载工作区">
+    <main className="workspace" role="status" aria-label="Loading workspace">
       <div className="primary-rail skeleton-lines" aria-hidden="true">
         <Skeleton className="size-8" />
         <Skeleton className="mt-4 size-8" />
         <Skeleton className="size-8" />
       </div>
-      <div className="work-island" aria-hidden="true">
-        <div className="boot-navigation">
-          <NavigationSkeleton />
-        </div>
-        <section className="main-workspace">
-          <div className="workspace-toolbar">
-            <Skeleton className="h-7 w-40" />
-          </div>
-          <div className="messages">
-            <ConversationSkeleton />
-          </div>
-        </section>
+      <div className="boot-navigation" aria-hidden="true">
+        <NavigationSkeleton />
       </div>
+      <section className="main-workspace" aria-hidden="true">
+        <div className="workspace-toolbar">
+          <Skeleton className="h-7 w-40" />
+        </div>
+        <div className="messages">
+          <ConversationSkeleton />
+        </div>
+      </section>
     </main>
   );
 }

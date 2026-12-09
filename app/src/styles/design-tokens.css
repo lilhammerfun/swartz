@@ -1,27 +1,29 @@
-/* RuleCabinet's surface, typography and control roles, adapted to Swartz's reading workspace. */
+/* Terminal-inspired roles shared by shadcn, AI Elements and the reading workspace. */
 :root {
   color-scheme: light;
-  --font-body:
+  --font-reading:
     -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
     sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "PingFang SC", monospace;
+  --font-body:
+    "SFMono-Regular", Consolas, "Liberation Mono", "PingFang SC", monospace;
+  --font-mono: var(--font-body);
   --surface: #ffffff;
-  --panel: #f5f5f5;
-  --control: #ededed;
-  --line: #e8e8e8;
-  --frame-line: #efefef;
-  --divider: #e4e4e4;
-  --field-line: #d0d0d0;
-  --ink: #0a0a0a;
-  --muted: #595959;
+  --panel: #f5f6f7;
+  --control: #eef1f3;
+  --line: #d4d9dd;
+  --frame-line: #e4e8eb;
+  --divider: #c4cbd1;
+  --field-line: #8b959e;
+  --ink: #20272d;
+  --muted: #5e6973;
   --disabled-ink: #737373;
-  --disabled-surface: #ededed;
+  --disabled-surface: #eef1f3;
   --action-hover: #292929;
   --action-pressed: #404040;
-  --accent-ink: #a43215;
-  --accent-ink-hover: #842610;
-  --selected: #fff2eb;
-  --focus: #b73517;
+  --accent-ink: #006cae;
+  --accent-ink-hover: #005487;
+  --selected: #eaf4fb;
+  --focus: #006cae;
   --positive: #2d460f;
   --positive-surface: #f0f8d9;
   --caution: #7a320f;
@@ -31,10 +33,10 @@
   --popover-shadow: #0000001c;
   --dialog-shadow: #00000038;
   --scrim: #00000055;
-  --radius-surface: 16px;
-  --radius-inset: 12px;
-  --radius-control: 8px;
-  --radius-detail: 4px;
+  --radius-surface: 0px;
+  --radius-inset: 0px;
+  --radius-control: 0px;
+  --radius-detail: 0px;
   --radius-pill: 999px;
   --text-title: 22px;
   --text-section: 14px;
@@ -47,23 +49,23 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #191919;
-  --panel: #222222;
-  --control: #303030;
-  --line: #353535;
-  --frame-line: #2e2e2e;
-  --divider: #3b3b3b;
-  --field-line: #555555;
+  --surface: #171b1f;
+  --panel: #1e2429;
+  --control: #2b343d;
+  --line: #3d4852;
+  --frame-line: #303a43;
+  --divider: #485560;
+  --field-line: #6b7d8c;
   --ink: #f2f2f2;
   --muted: #b3b3b3;
   --disabled-ink: #8f8f8f;
   --disabled-surface: #2d2d2d;
   --action-hover: #dedede;
   --action-pressed: #c7c7c7;
-  --accent-ink: #ff9a70;
-  --accent-ink-hover: #ffb293;
-  --selected: #40291f;
-  --focus: #ff9a70;
+  --accent-ink: #82c9f5;
+  --accent-ink-hover: #a5dbfc;
+  --selected: #1c3546;
+  --focus: #82c9f5;
   --positive: #c4e1a0;
   --positive-surface: #28351e;
   --caution: #ffc19a;

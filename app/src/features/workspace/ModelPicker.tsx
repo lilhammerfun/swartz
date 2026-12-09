@@ -76,10 +76,10 @@ export default function ModelPicker({
             <InputGroupButton
               size="sm"
               disabled={disabled}
-              aria-label="选择模型连接"
+              aria-label="Choose connection"
               className="connection-choice"
             >
-              <span>{connection?.label ?? "选择连接"}</span>
+              <span>{connection?.label ?? "Choose connection"}</span>
               <IconChevronDown />
             </InputGroupButton>
           </DropdownMenuTrigger>
@@ -109,12 +109,12 @@ export default function ModelPicker({
             size="sm"
             ref={trigger}
             role="combobox"
-            aria-label="选择模型"
+            aria-label="Choose model"
             aria-expanded={open}
             className="model-combobox"
             disabled={disabled}
           >
-            <span>{value || "选择模型"}</span>
+            <span>{value || "Choose model"}</span>
             <IconChevronDown />
           </InputGroupButton>
         </PopoverTrigger>
@@ -134,8 +134,8 @@ export default function ModelPicker({
           {connectionId && (
             <Command>
               <CommandInput
-                aria-label="搜索或输入模型 ID"
-                placeholder="搜索或输入模型 ID"
+                aria-label="Search or enter a model ID"
+                placeholder="Search or enter a model ID"
                 value={query}
                 onValueChange={setQuery}
               />
@@ -143,7 +143,7 @@ export default function ModelPicker({
                 {loading ? (
                   <div
                     role="status"
-                    aria-label="正在加载模型"
+                    aria-label="Loading models"
                     className="space-y-2 p-3"
                   >
                     <Skeleton className="h-7 w-full" />
@@ -151,15 +151,15 @@ export default function ModelPicker({
                   </div>
                 ) : error ? (
                   <Alert variant="destructive" className="m-2 w-auto">
-                    模型目录读取失败：{error}
+                    Unable to load models: {error}
                     <Button variant="ghost" onClick={onReload}>
-                      重新加载
+                      Reload
                     </Button>
                   </Alert>
                 ) : (
                   <>
-                    <CommandEmpty>没有匹配的模型</CommandEmpty>
-                    <CommandGroup heading="可用模型">
+                    <CommandEmpty>No matching models</CommandEmpty>
+                    <CommandGroup heading="Available models">
                       {models.map((model) => (
                         <CommandItem
                           key={model.id}
@@ -177,9 +177,9 @@ export default function ModelPicker({
                   </>
                 )}
                 {custom && !models.some((model) => model.id === custom) && (
-                  <CommandGroup heading="自定义模型">
+                  <CommandGroup heading="Custom model">
                     <CommandItem value={custom} onSelect={() => choose(custom)}>
-                      使用 {custom}
+                      Use {custom}
                     </CommandItem>
                   </CommandGroup>
                 )}
@@ -196,7 +196,7 @@ export default function ModelPicker({
               }}
             >
               <IconSettings />
-              模型配置
+              Manage models
             </Button>
           </div>
         </PopoverContent>

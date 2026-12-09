@@ -1,4 +1,4 @@
-/* shadcn utilities resolve to existing Swartz design roles; no generated palette is installed. */
+/* All shared primitives resolve to the Terminal theme, including portalled menus and dialogs. */
 @import "tailwindcss";
 @import "tw-animate-css";
 @source "../";
@@ -13,7 +13,7 @@
   --secondary: var(--control);
   --secondary-foreground: var(--ink);
   --muted-foreground: var(--muted);
-  --accent: var(--control);
+  --accent: var(--selected);
   --accent-foreground: var(--ink);
   --destructive: var(--negative);
   --border: var(--line);
@@ -23,7 +23,7 @@
   --sidebar-foreground: var(--ink);
   --sidebar-primary: var(--ink);
   --sidebar-primary-foreground: var(--surface);
-  --sidebar-accent: var(--control);
+  --sidebar-accent: var(--selected);
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: var(--line);
   --sidebar-ring: var(--focus);
@@ -43,7 +43,7 @@
   --color-secondary-foreground: var(--ink);
   --color-muted: var(--panel);
   --color-muted-foreground: var(--muted);
-  --color-accent: var(--control);
+  --color-accent: var(--selected);
   --color-accent-foreground: var(--ink);
   --color-destructive: var(--negative);
   --color-border: var(--line);
@@ -53,10 +53,14 @@
   --color-sidebar-foreground: var(--ink);
   --color-sidebar-primary: var(--ink);
   --color-sidebar-primary-foreground: var(--surface);
-  --color-sidebar-accent: var(--control);
+  --color-sidebar-accent: var(--selected);
   --color-sidebar-accent-foreground: var(--ink);
   --color-sidebar-border: var(--line);
   --color-sidebar-ring: var(--focus);
+  --radius-xs: var(--radius-detail);
+  --radius-2xl: var(--radius-surface);
+  --radius-3xl: var(--radius-surface);
+  --radius-4xl: var(--radius-surface);
   --radius-sm: var(--radius-detail);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-inset);
@@ -65,9 +69,10 @@
   --text-sm: var(--text-ui);
   --text-base: var(--text-body);
   --text-lg: 16px;
-  --shadow-sm: 0 2px 8px var(--popover-shadow);
-  --shadow-md: 0 4px 16px var(--popover-shadow);
-  --shadow-lg: 0 20px 80px var(--dialog-shadow);
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 3px 3px 0 var(--line);
+  --shadow-lg: 6px 6px 0 var(--line);
 }
 @layer base {
   * {

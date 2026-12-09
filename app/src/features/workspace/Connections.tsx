@@ -90,9 +90,10 @@ export default function Connections({
   /** Removing a credential requires confirmation but never removes learning content. */
   function remove(item: Connection) {
     confirmation.confirm({
-      title: `移除“${item.label}”？`,
-      description: "此连接将无法继续用于发送新问题。已有会话和笔记会保留。",
-      label: "移除连接",
+      title: `Remove “${item.label}”?`,
+      description:
+        "You will no longer be able to send messages with this connection. Existing chats and notes will be kept.",
+      label: "Remove connection",
       action: async () => {
         await api(`/model-connections/${item.id}`, { method: "DELETE" });
         if (editing === item.id) {
@@ -107,8 +108,8 @@ export default function Connections({
   return (
     <>
       <Dialog
-        title="模型连接"
-        description="API Key 保存在服务器，用于调用所选模型。费用由模型供应商从你的账号扣除。"
+        title="Model connections"
+        description="Your API key is stored on our server to call the selected model. Your provider bills your account directly."
         onClose={onClose}
         busy={busy}
         className="settings-modal"
@@ -123,7 +124,7 @@ export default function Connections({
                 </small>
               </span>
               <IconButton
-                label={`编辑 ${item.label}`}
+                label={`Edit ${item.label}`}
                 disabled={busy}
                 onClick={() => {
                   setEditing(item.id);
@@ -135,7 +136,7 @@ export default function Connections({
                 <IconPencil size={16} />
               </IconButton>
               <IconButton
-                label={`移除 ${item.label}`}
+                label={`Remove ${item.label}`}
                 disabled={busy}
                 onClick={() => remove(item)}
               >
@@ -145,14 +146,14 @@ export default function Connections({
           ))}
         </div>
         <form onSubmit={save}>
-          <h3>{editing ? "编辑连接" : "添加连接"}</h3>
+          <h3>{editing ? "Edit connection" : "Add connection"}</h3>
           <Label>
-            供应商
+            Provider
             {loading ? (
               <Skeleton
                 className="h-8 w-full"
                 role="status"
-                aria-label="正在加载供应商"
+                aria-label="Loading providers"
               />
             ) : (
               <NativeSelect
@@ -170,18 +171,18 @@ export default function Connections({
           </Label>
           {providerError && (
             <Alert variant="destructive" className="error-bar">
-              供应商读取失败：{providerError}
+              Unable to load providers: {providerError}
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setReadAttempt((value) => value + 1)}
               >
-                重新加载
+                Reload
               </Button>
             </Alert>
           )}
           <Label>
-            名称
+            Name
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -196,7 +197,11 @@ export default function Connections({
               value={key}
               onChange={(e) => setKey(e.target.value)}
               required={!editing}
-              placeholder={editing ? "留空保留现有 Key" : "粘贴你的 API Key"}
+              placeholder={
+                editing
+                  ? "Leave blank to keep the current key"
+                  : "Paste your API key"
+              }
             />
           </Label>
           {error && (
@@ -216,16 +221,16 @@ export default function Connections({
                   setLabel("");
                 }}
               >
-                取消编辑
+                Cancel editing
               </Button>
             )}
             <Button
-              variant="default"
+              variant="outline"
               type="submit"
               disabled={busy || loading || !!providerError || !provider}
             >
               {busy && <Spinner aria-hidden="true" />}
-              {busy ? "保存中…" : "保存连接"}
+              {busy ? "Saving…" : "Save connection"}
             </Button>
           </div>
         </form>

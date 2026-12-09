@@ -97,7 +97,7 @@ pub async fn create(
                 &s,
                 u,
                 None,
-                i.title.as_deref().unwrap_or("未命名笔记"),
+                i.title.as_deref().unwrap_or("Untitled note"),
                 &i.markdown,
                 i.folder_id,
             )

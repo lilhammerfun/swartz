@@ -17,7 +17,7 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
 import { NavigationSkeleton } from "@/components/LoadingViews";
 import { api, errorText } from "@/lib/api";
-import type { Folder, Note } from "@/lib/types";
+import type { Folder, NoteSummary } from "@/lib/types";
 
 /** Browse the account's recent notes or directory, with literal title and body search through the existing API. */
 export default function NoteBrowser({
@@ -27,19 +27,20 @@ export default function NoteBrowser({
   onChoose,
   onCreate,
 }: {
-  items: Note[];
+  items: NoteSummary[];
   folders: Folder[];
   disabled?: boolean;
-  onChoose: (note: Note) => void;
+  onChoose: (note: NoteSummary) => void;
   onCreate: (folderId: string | null) => void;
 }) {
   const id = useId();
   const [mode, setMode] = useState("recent");
   const [folderId, setFolderId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ query: string; items: Note[] } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{
+    query: string;
+    items: NoteSummary[];
+  } | null>(null);
   const [failure, setFailure] = useState<{
     query: string;
     message: string;
@@ -57,7 +58,7 @@ export default function NoteBrowser({
     setResult(null);
     setFailure(null);
     const timer = setTimeout(() => {
-      void api<{ items: Note[] }>(`/notes?q=${encodeURIComponent(term)}`)
+      void api<{ items: NoteSummary[] }>(`/notes?q=${encodeURIComponent(term)}`)
         .then((data) => {
           if (alive) setResult({ query: term, items: data.items });
         })
@@ -89,14 +90,14 @@ export default function NoteBrowser({
       : [];
   const currentFolder = folders.find((folder) => folder.id === folderId);
   return (
-    <section className="note-browser" aria-label="查找笔记">
+    <section className="note-browser" aria-label="Find a note">
       <div className="note-browser-tools">
         <label className="sr-only" htmlFor={`${id}-search`}>
-          搜索笔记
+          Search notes
         </label>
         <Input
           id={`${id}-search`}
-          placeholder="搜索笔记"
+          placeholder="Search notes"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           disabled={disabled}
@@ -107,19 +108,21 @@ export default function NoteBrowser({
           onClick={() => onCreate(mode === "folders" ? folderId : null)}
         >
           <IconPlus size={15} />
-          新建笔记
+          New note
         </Button>
       </div>
       {!term && (
         <div className="note-browser-navigation">
           <NativeSelect
-            aria-label="笔记浏览方式"
+            aria-label="Browse notes"
             value={mode}
             onChange={(event) => setMode(event.target.value)}
             disabled={disabled}
           >
-            <NativeSelectOption value="recent">最近使用</NativeSelectOption>
-            <NativeSelectOption value="folders">文件夹</NativeSelectOption>
+            <NativeSelectOption value="recent">
+              Recently used
+            </NativeSelectOption>
+            <NativeSelectOption value="folders">Folders</NativeSelectOption>
           </NativeSelect>
           {mode === "folders" && currentFolder && (
             <Button
@@ -128,12 +131,12 @@ export default function NoteBrowser({
               onClick={() => setFolderId(currentFolder.parentId)}
               disabled={disabled}
             >
-              上一级
+              Up one level
             </Button>
           )}
           {mode === "folders" && (
             <span className="muted truncate">
-              {currentFolder?.title ?? "根目录"}
+              {currentFolder?.title ?? "Root"}
             </span>
           )}
         </div>
@@ -147,7 +150,7 @@ export default function NoteBrowser({
             variant="outline"
             onClick={() => setAttempt((value) => value + 1)}
           >
-            重试
+            Retry
           </Button>
         </Alert>
       ) : (
@@ -178,7 +181,7 @@ export default function NoteBrowser({
               {(term || mode === "recent") && (
                 <small>
                   {folders.find((folder) => folder.id === note.folderId)
-                    ?.title ?? "根目录"}
+                    ?.title ?? "Root"}
                 </small>
               )}
             </Button>
@@ -187,10 +190,10 @@ export default function NoteBrowser({
             <Empty className="nav-empty">
               <EmptyDescription>
                 {term
-                  ? "没有找到笔记"
+                  ? "No notes found"
                   : mode === "recent"
-                    ? "暂无最近使用的笔记"
-                    : "文件夹为空"}
+                    ? "No recently used notes"
+                    : "This folder is empty"}
               </EmptyDescription>
             </Empty>
           )}

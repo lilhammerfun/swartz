@@ -57,7 +57,8 @@ pub async fn open(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
     .await?
     .ok_or(Error::NotFound)
 }
-/// Return note summaries, optionally filtering by folder and literal search text.
+/// Return note summaries with at most 240 source characters for library previews.
+/// Filtering remains scoped to the owner, folder and literal search text; full bodies load on open.
 pub async fn list(
     pool: &PgPool,
     user: Uuid,
@@ -71,7 +72,7 @@ pub async fn list(
             .replace('%', "\\%")
             .replace('_', "\\_")
     );
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',title,'folderId',folder_id,'version',version,'updatedAt',updated_at,'lastUsedAt',last_used_at) FROM swartz.notes WHERE owner_id=$1 AND deleted_at IS NULL AND ($2::uuid IS NULL OR folder_id=$2) AND (NOT $3 OR folder_id IS NULL) AND (title ILIKE $4 OR markdown ILIKE $4) ORDER BY updated_at DESC,id DESC")
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',title,'preview',left(markdown,240),'folderId',folder_id,'version',version,'updatedAt',updated_at,'lastUsedAt',last_used_at) FROM swartz.notes WHERE owner_id=$1 AND deleted_at IS NULL AND ($2::uuid IS NULL OR folder_id=$2) AND (NOT $3 OR folder_id IS NULL) AND (title ILIKE $4 OR markdown ILIKE $4) ORDER BY updated_at DESC,id DESC")
         .bind(user).bind(folder).bind(root).bind(pattern).fetch_all(pool).await?)
 }
 /// Return the live folder tree as flat nodes; the browser controls expansion only.

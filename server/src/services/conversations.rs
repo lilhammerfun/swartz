@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// Create a standalone conversation with no Tutor or notebook prerequisites.
 pub async fn create(state: &AppState, user: Uuid, title: Option<&str>) -> Result<Uuid> {
     let custom_title = title.is_some();
-    let title = title.unwrap_or("新会话");
+    let title = title.unwrap_or("New chat");
     nonempty(title)?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
@@ -89,7 +89,7 @@ pub async fn send(
     history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);
     let question = if row.next_seq == 1 {
         row.selected_text
-            .map(|quote| format!("引用片段：\n{quote}\n\n我的问题：\n{text}"))
+            .map(|quote| format!("Selected passage:\n{quote}\n\nMy question:\n{text}"))
             .unwrap_or(text.to_owned())
     } else {
         text.to_owned()

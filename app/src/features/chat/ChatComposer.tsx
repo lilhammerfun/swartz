@@ -29,7 +29,7 @@ export default function ChatComposer({
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
-  onStop: () => void;
+  onStop?: () => void;
   busy: boolean;
   loading: boolean;
   runStatus?: string;
@@ -59,11 +59,11 @@ export default function ChatComposer({
     >
       <InputGroup
         className="rounded-xl bg-background dark:bg-background"
-        aria-label="提问"
+        aria-label="Ask a question"
       >
         <InputGroupTextarea
-          aria-label="输入问题"
-          placeholder={isBranch ? "追问这个片段" : "输入问题"}
+          aria-label="Ask a question"
+          placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
           className="min-h-20 max-h-52 px-4 py-3"
           value={value}
           disabled={busy}
@@ -88,26 +88,36 @@ export default function ChatComposer({
               size="sm"
               onClick={onStop}
               disabled={busy || stopping}
-              aria-label={stopping ? "正在停止或保存回答" : "停止生成"}
+              aria-label={
+                stopping ? "Stopping or saving response" : "Stop generating"
+              }
             >
               {stopping ? <Spinner aria-hidden="true" /> : <IconPlayerStop />}
-              {runStatus === "saving" ? "保存中" : stopping ? "停止中" : "停止"}
+              {runStatus === "saving"
+                ? "Saving"
+                : stopping
+                  ? "Stopping"
+                  : "Stop"}
             </InputGroupButton>
           ) : (
             <InputGroupButton
               type="submit"
-              variant="default"
+              variant="outline"
               size={recovering ? "sm" : "icon-sm"}
-              className="ml-auto rounded-full"
+              className="ml-auto"
               disabled={!canSend}
               aria-label={
-                busy ? "发送中" : recovering ? "查询发送结果" : "发送问题"
+                busy
+                  ? "Sending"
+                  : recovering
+                    ? "Check message status"
+                    : "Send message"
               }
             >
               {busy ? (
                 <Spinner aria-hidden="true" />
               ) : recovering ? (
-                "查询发送结果"
+                "Check message status"
               ) : (
                 <IconArrowUp />
               )}
