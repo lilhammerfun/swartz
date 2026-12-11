@@ -1,4 +1,4 @@
-/* All shared primitives resolve to the Terminal theme, including portalled menus and dialogs. */
+/* Shared primitives, including portalled menus and dialogs, resolve to the workspace theme. */
 @import "tailwindcss";
 @import "tw-animate-css";
 @source "../";

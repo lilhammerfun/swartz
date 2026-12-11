@@ -15,7 +15,7 @@ body {
 /* Control appearance and states belong to the shadcn primitives. */
 .icon-button {
   flex: none;
-  color: var(--muted);
+  color: var(--ink);
 }
 .icon-button:hover {
   color: var(--ink);
@@ -150,6 +150,10 @@ small {
   font-size: var(--text-section);
   font-weight: 600;
 }
+.navigation-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--frame-line);
+}
 .nav-actions {
   display: flex;
   gap: 6px;
@@ -204,14 +208,14 @@ small {
   white-space: nowrap;
 }
 .nav-label > svg {
-  color: var(--muted);
+  color: var(--ink);
 }
 .row-action {
   width: 25px;
   min-height: 28px;
   padding: 0;
   opacity: 0;
-  color: var(--muted);
+  color: var(--ink);
   flex: none;
 }
 .nav-row:hover .row-action,
@@ -241,7 +245,7 @@ small {
   border-radius: var(--radius-control);
   margin: 10px 0;
   padding: 0 9px;
-  color: var(--muted);
+  color: var(--ink);
 }
 .search-field:focus-within {
   border-color: var(--focus);
@@ -292,14 +296,12 @@ small {
 }
 .model-picker {
   max-width: calc(100% - 42px);
-  flex-wrap: wrap;
+  margin-left: auto;
 }
-.connection-choice,
 .model-combobox {
   min-width: 0;
   max-width: 180px;
 }
-.connection-choice span,
 .model-combobox span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -349,7 +351,7 @@ small {
   margin: 12px 20px 0;
 }
 .text-button {
-  color: var(--muted);
+  color: var(--ink);
   font-size: var(--text-detail);
   min-height: 26px;
   padding: 3px 6px;
@@ -409,6 +411,7 @@ small {
 }
 .prose a {
   color: var(--accent-ink);
+  text-decoration: underline;
   text-underline-offset: 3px;
 }
 .prose img {
@@ -423,7 +426,7 @@ small {
   font-size: var(--text-detail);
   padding: 4px 7px;
   min-height: 28px;
-  color: var(--muted);
+  color: var(--ink);
 }
 .branch-block {
   width: 100%;
@@ -559,7 +562,7 @@ small {
   min-width: 0;
   padding: 5px 7px;
   min-height: 28px;
-  color: var(--muted);
+  color: var(--ink);
   font-size: var(--text-detail);
 }
 .tab > [data-slot="tabs-trigger"],
@@ -874,12 +877,6 @@ small {
   font-size: var(--text-detail);
   text-align: center;
 }
-.sidebar-reopen {
-  display: none;
-}
-.workspace[data-sidebar-hidden] .sidebar-reopen {
-  display: inline-flex;
-}
 @media (max-width: 1100px) {
   .support-pane {
     min-width: 300px;
@@ -911,9 +908,6 @@ small {
   .primary-rail {
     width: 52px;
     padding-inline: 4px;
-  }
-  .sidebar-reopen {
-    display: inline-flex;
   }
   .workspace-toolbar {
     padding-inline: 8px;
@@ -1144,6 +1138,20 @@ small {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   gap: 10px;
 }
+.library-base-entry {
+  position: relative;
+  min-width: 0;
+}
+.library-base-entry .library-folder {
+  width: 100%;
+  padding-right: 56px;
+}
+.library-base-actions {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+}
 .library-folder {
   height: auto;
   min-width: 0;
@@ -1189,6 +1197,24 @@ small {
 .library-note-list li {
   border-bottom: 1px solid var(--line);
 }
+.library-document-entry {
+  display: flex;
+  align-items: center;
+}
+.library-document-entry > .library-note-row {
+  flex: 1;
+  min-width: 0;
+}
+.library-list-columns {
+  padding-right: 44px;
+}
+.library-note-list[data-scoped] .library-list-columns,
+.library-note-list[data-scoped] .library-note-row {
+  grid-template-columns: minmax(0, 1fr) 80px;
+}
+.library-note-list[data-scoped] .library-note-folder {
+  display: none;
+}
 .library-note-row {
   width: 100%;
   min-width: 0;
@@ -1205,7 +1231,7 @@ small {
 }
 .library-note-content > svg {
   margin-top: 3px;
-  color: var(--muted);
+  color: var(--ink);
 }
 .library-note-content > span {
   min-width: 0;
@@ -1252,7 +1278,7 @@ small {
   max-width: 65%;
 }
 .library-breadcrumb button {
-  color: var(--muted);
+  color: var(--ink);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;

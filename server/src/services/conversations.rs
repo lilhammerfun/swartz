@@ -6,7 +6,7 @@ use crate::{
         conversation::{Outcome, RunInput, can_retry},
         nonempty,
     },
-    storage::{connections, conversations as store},
+    storage::{connections, conversations as store, projects},
     workers,
 };
 use rig::message::Message;
@@ -14,18 +14,46 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// Create a standalone conversation with no Tutor or notebook prerequisites.
-pub async fn create(state: &AppState, user: Uuid, title: Option<&str>) -> Result<Uuid> {
+pub async fn create(
+    state: &AppState,
+    user: Uuid,
+    title: Option<&str>,
+    project: Option<Uuid>,
+) -> Result<Uuid> {
     let custom_title = title.is_some();
     let title = title.unwrap_or("New chat");
     nonempty(title)?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
+    if let Some(project) = project {
+        projects::destination(&mut tx, user, project).await?;
+    }
     store::insert(&mut tx, user, id, title, None, json!([])).await?;
+    if project.is_some() {
+        store::set_project(&mut tx, user, id, project).await?;
+    }
     if custom_title {
         store::custom_title(&mut tx, id).await?;
     }
     tx.commit().await?;
     Ok(id)
+}
+/// Reassign only roots, locking the destination before the chat to serialize with project deletion.
+pub async fn move_project(
+    state: &AppState,
+    user: Uuid,
+    thread: Uuid,
+    project: Option<Uuid>,
+) -> Result<()> {
+    let mut tx = state.pool.begin().await?;
+    if let Some(project) = project {
+        projects::destination(&mut tx, user, project).await?;
+    }
+    let row = store::thread(&mut tx, user, thread, true, false).await?;
+    crate::models::conversation::require_root_membership(row.id, row.root_thread_id)?;
+    store::set_project(&mut tx, user, thread, project).await?;
+    tx.commit().await?;
+    Ok(())
 }
 /// Copy the actual source's immutable prefix, including its inherited history; serialize with deletion.
 pub async fn branch(
@@ -129,7 +157,8 @@ pub async fn send(
     workers::conversations::spawn(state.clone(), user, thread, run, input).await;
     Ok(run)
 }
-/// Reuse the exact original input only after a definite unanswered failure; age is irrelevant.
+/// Reuse the original question and history after a definite unanswered failure.
+/// Project background is resolved afresh by the worker, as on a normal send.
 pub async fn retry(
     state: &AppState,
     user: Uuid,

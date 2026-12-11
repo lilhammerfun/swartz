@@ -172,7 +172,7 @@ export default function NotePane({
               aria-label="Note settings"
               className="note-settings"
             >
-              <Label htmlFor={`note-folder-${id}`}>Folder</Label>
+              <Label htmlFor={`note-folder-${id}`}>Notebook</Label>
               <NativeSelect
                 id={`note-folder-${id}`}
                 value={draft.note.folderId ?? ""}
@@ -180,7 +180,7 @@ export default function NotePane({
                   notes.edit(id, { folderId: event.target.value || null })
                 }
               >
-                <NativeSelectOption value="">Root</NativeSelectOption>
+                <NativeSelectOption value="">Unfiled</NativeSelectOption>
                 {folders.map((folder) => (
                   <NativeSelectOption key={folder.id} value={folder.id}>
                     {folder.title}

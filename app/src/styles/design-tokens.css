@@ -1,29 +1,30 @@
-/* Terminal-inspired roles shared by shadcn, AI Elements and the reading workspace. */
+/* Shared color and typography roles for controls, navigation and reading surfaces. */
 :root {
   color-scheme: light;
-  --font-reading:
-    -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
-    sans-serif;
   --font-body:
-    "SFMono-Regular", Consolas, "Liberation Mono", "PingFang SC", monospace;
-  --font-mono: var(--font-body);
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --font-reading: var(--font-body);
+  --font-mono:
+    ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  /* Keep navigation and content white; neutral grays distinguish local states and borders. */
   --surface: #ffffff;
-  --panel: #f5f6f7;
-  --control: #eef1f3;
-  --line: #d4d9dd;
-  --frame-line: #e4e8eb;
-  --divider: #c4cbd1;
-  --field-line: #8b959e;
-  --ink: #20272d;
-  --muted: #5e6973;
-  --disabled-ink: #737373;
-  --disabled-surface: #eef1f3;
+  --panel: #f9f9f9;
+  --control: #f0f0f0;
+  --line: #e8e8e8;
+  --frame-line: #f0f0f0;
+  --divider: #d9d9d9;
+  --field-line: #cecece;
+  --ink: #202020;
+  --muted: #646464;
+  --disabled-ink: #8d8d8d;
+  --disabled-surface: #f0f0f0;
   --action-hover: #292929;
   --action-pressed: #404040;
-  --accent-ink: #006cae;
-  --accent-ink-hover: #005487;
-  --selected: #eaf4fb;
-  --focus: #006cae;
+  --accent-ink: var(--ink);
+  --accent-ink-hover: var(--ink);
+  --selected: #f0f0f0;
+  --focus: var(--ink);
   --positive: #2d460f;
   --positive-surface: #f0f8d9;
   --caution: #7a320f;
@@ -62,10 +63,10 @@
   --disabled-surface: #2d2d2d;
   --action-hover: #dedede;
   --action-pressed: #c7c7c7;
-  --accent-ink: #82c9f5;
-  --accent-ink-hover: #a5dbfc;
-  --selected: #1c3546;
-  --focus: #82c9f5;
+  --accent-ink: var(--ink);
+  --accent-ink-hover: var(--ink);
+  --selected: #2b2b2b;
+  --focus: var(--ink);
   --positive: #c4e1a0;
   --positive-surface: #28351e;
   --caution: #ffc19a;

@@ -122,7 +122,7 @@ export default function NoteBrowser({
             <NativeSelectOption value="recent">
               Recently used
             </NativeSelectOption>
-            <NativeSelectOption value="folders">Folders</NativeSelectOption>
+            <NativeSelectOption value="folders">Notebooks</NativeSelectOption>
           </NativeSelect>
           {mode === "folders" && currentFolder && (
             <Button
@@ -131,12 +131,12 @@ export default function NoteBrowser({
               onClick={() => setFolderId(currentFolder.parentId)}
               disabled={disabled}
             >
-              Up one level
+              Back
             </Button>
           )}
           {mode === "folders" && (
             <span className="muted truncate">
-              {currentFolder?.title ?? "Root"}
+              {currentFolder?.title ?? "Notebooks"}
             </span>
           )}
         </div>
@@ -181,7 +181,7 @@ export default function NoteBrowser({
               {(term || mode === "recent") && (
                 <small>
                   {folders.find((folder) => folder.id === note.folderId)
-                    ?.title ?? "Root"}
+                    ?.title ?? "Unfiled"}
                 </small>
               )}
             </Button>
@@ -193,7 +193,9 @@ export default function NoteBrowser({
                   ? "No notes found"
                   : mode === "recent"
                     ? "No recently used notes"
-                    : "This folder is empty"}
+                    : currentFolder
+                      ? "No notes in this notebook"
+                      : "No notebooks yet"}
               </EmptyDescription>
             </Empty>
           )}

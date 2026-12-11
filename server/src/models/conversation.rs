@@ -1,10 +1,11 @@
-//! Immutable per-run input and explicit run states, independent of HTTP subscriptions.
+//! Per-run conversation input and states; mutable project background is resolved at execution.
 use rig::message::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// Fixed request context excludes credentials and survives retries without reading newer history.
+/// Fixed conversation input excludes credentials and project background.
+/// Retries preserve the original question and history while the worker reads current project settings.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInput {
@@ -18,6 +19,14 @@ pub struct RunInput {
     pub history: Vec<Value>,
     /// Persisted user message; the first subthread question includes the selected quote.
     pub prompt: Value,
+}
+
+/// Only root conversations own project membership; subthreads follow their root automatically.
+pub fn require_root_membership(thread: Uuid, root: Uuid) -> crate::models::Result<()> {
+    if thread != root {
+        return Err(crate::models::Error::Invalid("project_requires_root"));
+    }
+    Ok(())
 }
 
 /// Only a definite failure before any answer permits another generation attempt.
@@ -41,6 +50,17 @@ pub struct Outcome {
 mod tests {
     //! Verify when a failed generation is eligible for another attempt.
     use super::can_retry;
+
+    /// A subthread cannot acquire an independent project that disagrees with its root.
+    #[test]
+    fn project_membership_belongs_to_root() {
+        let root = uuid::Uuid::new_v4();
+        assert!(super::require_root_membership(root, root).is_ok());
+        assert!(matches!(
+            super::require_root_membership(uuid::Uuid::new_v4(), root),
+            Err(crate::models::Error::Invalid("project_requires_root"))
+        ));
+    }
 
     /// Only a confirmed unanswered failure without a newer attempt can be retried.
     #[test]

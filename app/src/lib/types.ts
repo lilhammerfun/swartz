@@ -3,6 +3,8 @@ export type Thread = {
   id: string;
   title: string;
   rootThreadId: string;
+  /** Current root project; subthreads expose their root’s membership. */
+  projectId: string | null;
   sourceThreadId: string | null;
   sourceMessageId: string | null;
   selectedText: string | null;
@@ -53,3 +55,13 @@ export type Connection = {
   keySuffix: string;
 };
 export type Tab = { kind: "thread" | "note"; id: string; title: string };
+
+/** Personal chat grouping; background is current shared context, never message history. */
+export type Project = {
+  /** Stable project identity scoped to the authenticated account. */
+  id: string;
+  /** User-supplied display name. */
+  title: string;
+  /** Optional shared instructions; an empty string adds no context. */
+  background: string;
+};

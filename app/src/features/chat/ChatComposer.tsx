@@ -1,7 +1,13 @@
 "use client";
 /** AI Elements Prompt Input composition, connected to the existing run lifecycle and per-thread draft. */
-import { useRef } from "react";
-import { IconArrowUp, IconPlayerStop } from "@tabler/icons-react";
+import { useRef, useState } from "react";
+import {
+  IconArrowUp,
+  IconChevronDown,
+  IconPaperclip,
+  IconPlayerStop,
+  IconPlus,
+} from "@tabler/icons-react";
 import {
   InputGroup,
   InputGroupAddon,
@@ -9,6 +15,16 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/workspace/ModelPicker";
@@ -38,6 +54,8 @@ export default function ChatComposer({
   modelSelection: ModelPickerProps;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  // Preview state stays local until the run API supports reasoning effort.
+  const [effort, setEffort] = useState("Auto");
   const active =
     !!runStatus && ["running", "cancelling", "saving"].includes(runStatus);
   const canSend =
@@ -58,13 +76,13 @@ export default function ChatComposer({
       }}
     >
       <InputGroup
-        className="rounded-xl bg-background dark:bg-background"
+        className="bg-background dark:bg-background"
         aria-label="Ask a question"
       >
         <InputGroupTextarea
           aria-label="Ask a question"
           placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
-          className="min-h-20 max-h-52 px-4 py-3"
+          className="min-h-20 max-h-52 p-3"
           value={value}
           disabled={busy}
           onChange={(event) => onChange(event.target.value)}
@@ -81,10 +99,60 @@ export default function ChatComposer({
           }}
         />
         <InputGroupAddon align="block-end" className="flex-wrap gap-1.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <InputGroupButton
+                variant="outline"
+                size="icon-sm"
+                aria-label="Add to prompt"
+                disabled={busy || recovering}
+              >
+                <IconPlus />
+              </InputGroupButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top">
+              <DropdownMenuItem disabled>
+                <IconPaperclip />
+                Attach files
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                Attachments are not available yet.
+              </DropdownMenuLabel>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <ModelPicker {...modelSelection} disabled={busy || recovering} />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <InputGroupButton
+                variant="outline"
+                size="sm"
+                aria-label={`Effort: ${effort} (preview only)`}
+                title="Preview only; not applied to messages"
+                disabled={busy || recovering}
+              >
+                Effort {effort}
+                <IconChevronDown />
+              </InputGroupButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top">
+              <DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={effort} onValueChange={setEffort}>
+                {["Auto", "Low", "Medium", "High"].map((option) => (
+                  <DropdownMenuRadioItem key={option} value={option}>
+                    {option}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                Preview only; not applied to messages.
+              </DropdownMenuLabel>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {active ? (
             <InputGroupButton
-              className="ml-auto"
+              variant="outline"
               size="sm"
               onClick={onStop}
               disabled={busy || stopping}
@@ -104,7 +172,6 @@ export default function ChatComposer({
               type="submit"
               variant="outline"
               size={recovering ? "sm" : "icon-sm"}
-              className="ml-auto"
               disabled={!canSend}
               aria-label={
                 busy

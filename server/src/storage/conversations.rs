@@ -71,11 +71,11 @@ pub async fn thread(
 }
 /// List either root conversations or all related subthreads, excluding tombstones.
 pub async fn list(pool: &PgPool, user: Uuid, root: Option<Uuid>) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',title,'rootThreadId',root_thread_id,'sourceThreadId',source_thread_id,'sourceMessageId',source_message_id,'selectedText',selected_text,'updatedAt',updated_at) FROM swartz.threads WHERE owner_id=$1 AND deleted_at IS NULL AND (($2::uuid IS NULL AND id=root_thread_id) OR ($2 IS NOT NULL AND root_thread_id=$2 AND id<>$2)) ORDER BY updated_at DESC,id DESC").bind(user).bind(root).fetch_all(pool).await?)
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'title',t.title,'rootThreadId',t.root_thread_id,'sourceThreadId',t.source_thread_id,'sourceMessageId',t.source_message_id,'selectedText',t.selected_text,'updatedAt',t.updated_at,'projectId',root.project_id) FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id WHERE t.owner_id=$1 AND t.deleted_at IS NULL AND (($2::uuid IS NULL AND t.id=t.root_thread_id) OR ($2 IS NOT NULL AND t.root_thread_id=$2 AND t.id<>$2)) ORDER BY t.updated_at DESC,t.id DESC").bind(user).bind(root).fetch_all(pool).await?)
 }
 /// Return a thread's readable identity and current active run.
 pub async fn view(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'title',t.title,'rootThreadId',t.root_thread_id,'sourceThreadId',t.source_thread_id,'sourceMessageId',t.source_message_id,'selectedText',t.selected_text,'activeRunId',(SELECT r.id FROM swartz.runs r WHERE r.thread_id=t.id AND r.status IN ('running','cancelling'))) FROM swartz.threads t WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL").bind(id).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)
+    sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'title',t.title,'rootThreadId',t.root_thread_id,'sourceThreadId',t.source_thread_id,'sourceMessageId',t.source_message_id,'selectedText',t.selected_text,'projectId',root.project_id,'activeRunId',(SELECT r.id FROM swartz.runs r WHERE r.thread_id=t.id AND r.status IN ('running','cancelling'))) FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL").bind(id).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)
 }
 /// Insert a root or child thread with its complete fixed prefix in one row.
 pub async fn insert(
@@ -249,5 +249,17 @@ pub async fn custom_title(db: &mut PgConnection, id: Uuid) -> Result<()> {
         .bind(id)
         .execute(db)
         .await?;
+    Ok(())
+}
+
+/// Assign membership on the already locked root; no history or subthread row is rewritten.
+pub async fn set_project(
+    db: &mut PgConnection,
+    user: Uuid,
+    root: Uuid,
+    project: Option<Uuid>,
+) -> Result<()> {
+    sqlx::query("UPDATE swartz.threads SET project_id=$3 WHERE owner_id=$1 AND id=$2 AND id=root_thread_id AND deleted_at IS NULL")
+        .bind(user).bind(root).bind(project).execute(db).await?;
     Ok(())
 }

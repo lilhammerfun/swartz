@@ -54,6 +54,8 @@ export function errorText(error: unknown): string {
         unsupported_model:
           "This model is unavailable. Check the provider and model ID.",
         request_failed: "Request failed. Check its status before retrying.",
+        project_requires_root:
+          "Move the main chat to change its subthreads’ project.",
         thread_busy:
           "This chat is generating a response. Stop it before sending another message.",
         version_conflict:

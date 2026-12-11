@@ -65,7 +65,7 @@ async fn ready(State(s): State<AppState>) -> axum::http::StatusCode {
 }
 /// Compose normal business entry points; static content is served by the binary after this router.
 pub fn router(state: AppState) -> Router {
-    use controllers::{auth as a, connections as c, conversations as t, notes as n};
+    use controllers::{auth as a, connections as c, conversations as t, notes as n, projects as p};
     let api = Router::new()
         .route(
             "/health/live",
@@ -88,7 +88,13 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(c::update).delete(c::delete),
         )
         .route("/model-connections/{id}/capabilities", get(c::capabilities))
+        .route("/projects", get(p::list).post(p::create))
+        .route(
+            "/projects/{id}",
+            axum::routing::patch(p::update).delete(p::delete),
+        )
         .route("/threads", get(t::list).post(t::create))
+        .route("/threads/{id}/project", axum::routing::put(t::move_project))
         .route(
             "/threads/{id}",
             get(t::get).patch(t::rename).delete(t::delete),

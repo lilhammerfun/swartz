@@ -3,3 +3,5 @@ pub mod auth;
 pub mod connections;
 pub mod conversations;
 pub mod notes;
+
+pub mod projects;

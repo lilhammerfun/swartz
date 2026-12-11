@@ -39,6 +39,7 @@ pub fn models(provider: &str) -> Vec<Value> {
 /// Prepare an independent agent stream; explicit API keys disable environment credential fallback.
 pub fn stream(
     input: &RunInput,
+    background: Option<&str>,
     key: String,
     http: impl rig::http_client::HttpClientExt + 'static,
 ) -> Result<rig::agent::StreamingResult> {
@@ -50,7 +51,11 @@ pub fn stream(
             ConnectOptions::new().api_key(key).http(http),
         )
         .map_err(|_| Error::Invalid("unsupported_model"))?;
-    let agent = AgentBuilder::new(model).build();
+    let mut builder = AgentBuilder::new(model);
+    if let Some(background) = background {
+        builder = builder.preamble(background);
+    }
+    let agent = builder.build();
     let history: Vec<Message> = input
         .history
         .iter()

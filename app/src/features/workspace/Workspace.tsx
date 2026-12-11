@@ -31,15 +31,14 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { NativeSelectOption } from "@/components/ui/native-select";
 import { Label } from "@/components/ui/label";
 import { Alert } from "@/components/ui/alert";
-/** Compose the personal learning workspace: root chat, flat related threads, folders and object tabs. */
+/** Compose the personal learning workspace: root chat, knowledge navigation and independent object tabs. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   IconHome,
   IconPlus,
+  IconDots,
   IconFolder,
   IconBrandWikipedia,
   IconMessageCircle,
@@ -49,7 +48,6 @@ import {
   IconX,
   IconTrash,
   IconPencil,
-  IconSearch,
   IconGitBranch,
   IconLogout,
   IconLayoutSidebarLeftCollapse,
@@ -65,6 +63,7 @@ import type {
   Folder,
   Tab,
   Connection,
+  Project,
 } from "@/lib/types";
 import ThreadPane, { type InitialMessage } from "@/features/chat/ThreadPane";
 import ChatComposer from "@/features/chat/ChatComposer";
@@ -74,6 +73,9 @@ import ExcerptDialog from "@/features/notes/ExcerptDialog";
 import NotePane from "@/features/notes/NotePane";
 import { notes } from "@/features/notes/note-store";
 import Connections from "./Connections";
+import ProjectDialog from "@/features/projects/ProjectDialog";
+import ProjectNavigation from "@/features/projects/ProjectNavigation";
+import ProjectPicker from "@/features/projects/ProjectPicker";
 import {
   Dialog,
   IconButton,
@@ -106,7 +108,7 @@ function WorkspaceContent() {
       null,
       "",
       area === "notes"
-        ? `/workspace/?area=notes${libraryNoteId ? `&note=${libraryNoteId}` : ""}`
+        ? `/workspace/?area=notes${libraryNoteId ? `&note=${libraryNoteId}` : folder ? `&folder=${folder}` : librarySection === "bases" ? "&section=bases" : ""}`
         : root
           ? `/workspace/?thread=${root.id}`
           : "/workspace/",
@@ -123,6 +125,22 @@ function WorkspaceContent() {
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [user, setUser] = useState<{ displayName: string } | null>(null);
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [projectEditor, setProjectEditor] = useState<{
+    project: Project | null;
+  } | null>(null);
+  const [movingProject, setMovingProject] = useState(false);
+  const visibleThreads = threads.filter(
+    (thread) =>
+      projectFilter === "all" ||
+      (projectFilter === "ungrouped"
+        ? !thread.projectId
+        : thread.projectId === projectFilter),
+  );
+  const selectedProject = projects.find(
+    (project) => project.id === projectFilter,
+  );
   const [related, setRelated] = useState<Thread[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [relatedError, setRelatedError] = useState("");
@@ -137,6 +155,9 @@ function WorkspaceContent() {
   const [view, setView] = useState<"chats" | "notes">("chats");
   const [libraryNoteId, setLibraryNoteId] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
+  const [librarySection, setLibrarySection] = useState<"home" | "bases">(
+    "home",
+  );
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<NoteSummary[]>([]);
   const [editingFolder, setEditingFolder] = useState<
@@ -261,17 +282,19 @@ function WorkspaceContent() {
     // Resolve initial data before rendering empty states; subsequent refreshes preserve content.
     api<{ displayName: string }>("/session")
       .then(async (u) => {
-        const [f, n, t, c] = await Promise.all([
+        const [f, n, t, c, p] = await Promise.all([
           api<{ items: Folder[] }>("/folders"),
           api<{ items: NoteSummary[] }>("/notes"),
           api<{ items: Thread[] }>("/threads"),
           api<{ items: Connection[] }>("/model-connections"),
+          api<{ items: Project[] }>("/projects"),
         ]);
         if (!alive) return;
         setUser(u);
         setFolders(f.items);
         setNoteList(n.items);
         setThreads(t.items);
+        setProjects(p.items);
         setConnections(c.items);
         setConnectionId(c.items[0]?.id ?? "");
         const params = new URLSearchParams(location.search);
@@ -282,6 +305,8 @@ function WorkspaceContent() {
           const folderId = noteId
             ? n.items.find((note) => note.id === noteId)?.folderId
             : params.get("folder");
+          const inBases = !!folderId || params.get("section") === "bases";
+          setLibrarySection(inBases ? "bases" : "home");
           setFolder(
             f.items.some((entry) => entry.id === folderId)
               ? (folderId ?? null)
@@ -398,6 +423,8 @@ function WorkspaceContent() {
   function openLibraryNote(note: Pick<Note, "id" | "title" | "folderId">) {
     setLibraryNoteId(note.id);
     setFolder(note.folderId);
+    setLibrarySection(note.folderId ? "bases" : "home");
+    setSearch("");
     setView("notes");
     setMobileNav(false);
     history.replaceState(null, "", `/workspace/?area=notes&note=${note.id}`);
@@ -405,6 +432,7 @@ function WorkspaceContent() {
   }
   /** Navigate the library independently of open support tabs; autosave remains owned by the draft store. */
   function openLibraryFolder(id: string | null) {
+    setLibrarySection(id ? "bases" : "home");
     setLibraryNoteId(null);
     setFolder(id);
     setSearch("");
@@ -413,6 +441,25 @@ function WorkspaceContent() {
       null,
       "",
       `/workspace/?area=notes${id ? `&folder=${id}` : ""}`,
+    );
+  }
+  /** Enter the notebook directory without selecting a note or a notebook. */
+  function openNotebooks() {
+    setLibrarySection("bases");
+    setMobileNav(false);
+    setLibraryNoteId(null);
+    setFolder(null);
+    setSearch("");
+    history.replaceState(null, "", "/workspace/?area=notes&section=bases");
+  }
+  /** Search notes in the current content scope while keeping navigation stable. */
+  function searchLibrary(value: string) {
+    setSearch(value);
+    setLibraryNoteId(null);
+    history.replaceState(
+      null,
+      "",
+      `/workspace/?area=notes${folder ? `&folder=${folder}` : ""}`,
     );
   }
   /** Persist account-level usage separately from reading and autosaving the note body. */
@@ -460,7 +507,10 @@ function WorkspaceContent() {
     setCreatingThread(true);
     setError("");
     try {
-      const t = await api<Thread>("/threads", { method: "POST", body: "{}" });
+      const t = await api<Thread>("/threads", {
+        method: "POST",
+        body: JSON.stringify({ projectId: selectedProject?.id ?? null }),
+      });
       setInitialMessage(message);
       if (message) setNewPrompt("");
       setRoot(t);
@@ -473,6 +523,67 @@ function WorkspaceContent() {
     } finally {
       setCreatingThread(false);
     }
+  }
+  /** Replace derived membership in mounted views without resetting their messages or running responses. */
+  function applyMembership(rootId: string, projectId: string | null) {
+    const update = (thread: Thread) =>
+      thread.rootThreadId === rootId ? { ...thread, projectId } : thread;
+    setThreads((items) => items.map(update));
+    setRelated((items) => items.map(update));
+    setRoot((thread) => (thread ? update(thread) : null));
+    setThreadCache((cache) =>
+      Object.fromEntries(
+        Object.entries(cache).map(([id, thread]) => [id, update(thread)]),
+      ),
+    );
+  }
+  /** Move the current root; the server resolves child membership through that root. */
+  async function moveProject(projectId: string | null) {
+    if (!root || movingProject) return;
+    const id = root.id;
+    setMovingProject(true);
+    setError("");
+    try {
+      const updated = await api<Thread>(`/threads/${id}/project`, {
+        method: "PUT",
+        body: JSON.stringify({ projectId }),
+      });
+      applyMembership(id, updated.projectId);
+      refreshThreads();
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setMovingProject(false);
+    }
+  }
+  /** Preserve all chats and their running responses when removing a grouping. */
+  function deleteProject(project: Project) {
+    confirmation.confirm({
+      title: `Delete “${project.title}”?`,
+      description:
+        "Chats and subthreads will be kept and moved to Ungrouped. Future responses will no longer use this project’s background. Notes will be kept.",
+      label: "Delete project",
+      action: async () => {
+        await api(`/projects/${project.id}`, { method: "DELETE" });
+        setProjects((items) => items.filter((item) => item.id !== project.id));
+        setProjectFilter((current) =>
+          current === project.id ? "ungrouped" : current,
+        );
+        const clear = (thread: Thread) =>
+          thread.projectId === project.id
+            ? { ...thread, projectId: null }
+            : thread;
+        setThreads((items) => items.map(clear));
+        setRelated((items) => items.map(clear));
+        setRoot((thread) => (thread ? clear(thread) : null));
+        setThreadCache((cache) =>
+          Object.fromEntries(
+            Object.entries(cache).map(([id, thread]) => [id, clear(thread)]),
+          ),
+        );
+        refreshThreads();
+      },
+    });
   }
   /** Create in the initiating area; a chat-side note stays in the support pane. */
   async function createNote(
@@ -494,7 +605,7 @@ function WorkspaceContent() {
   }
   /** Keep naming inside the app so embedded browsers do not depend on unsupported native prompts. */
   function createFolder() {
-    setEditingFolder({ title: "", parentId: folder, version: 1 });
+    setEditingFolder({ title: "", parentId: null, version: 1 });
   }
   /** Save an explicit display name without changing conversation context. */
   async function renameThread() {
@@ -577,11 +688,7 @@ function WorkspaceContent() {
         });
         notes.remove(n.id);
         closeTab(n.id);
-        if (libraryNoteId === n.id) {
-          setLibraryNoteId(null);
-          if (view === "notes")
-            history.replaceState(null, "", "/workspace/?area=notes");
-        }
+        if (libraryNoteId === n.id) openLibraryFolder(n.folderId);
         refreshNotes();
       },
     });
@@ -590,25 +697,25 @@ function WorkspaceContent() {
   function deleteFolder(f: Folder) {
     confirmation.confirm({
       title: `Delete “${f.title}”?`,
-      description: "Only empty folders can be deleted.",
-      label: "Delete folder",
+      description: "Only empty notebooks can be deleted.",
+      label: "Delete notebook",
       action: async () => {
         await api(`/folders/${f.id}`, {
           method: "DELETE",
           headers: { "If-Match": `"${f.version}"` },
         });
-        if (folder === f.id) setFolder(null);
+        if (folder === f.id) openNotebooks();
         refreshNotes();
       },
     });
   }
-  /** Rename or move one folder; the server remains responsible for cycle and version checks. */
+  /** Create a top-level library or rename an existing one through the current folder API, preserving its stored parent. */
   async function saveFolder() {
     if (!editingFolder?.title.trim()) return;
     setFormBusy(true);
     setFormError("");
     try {
-      await api(
+      const saved = await api<Folder>(
         editingFolder.id ? `/folders/${editingFolder.id}` : "/folders",
         {
           method: editingFolder.id ? "PATCH" : "POST",
@@ -619,6 +726,7 @@ function WorkspaceContent() {
           }),
         },
       );
+      if (!editingFolder.id) openLibraryFolder(saved.id);
       setEditingFolder(null);
       refreshNotes();
     } catch (e) {
@@ -662,45 +770,6 @@ function WorkspaceContent() {
       setError(errorText(error));
     }
   }
-  /** Render folder hierarchy while keeping note documents separate from folder nodes. */
-  function folderTree(parent: string | null, depth = 0): React.ReactNode {
-    return folders
-      .filter((f) => f.parentId === parent)
-      .map((f) => (
-        <div key={f.id}>
-          <div
-            className={`nav-row ${folder === f.id ? "selected" : ""}`}
-            style={{ paddingLeft: depth * 14 }}
-          >
-            <Button
-              variant="ghost"
-              className="nav-label"
-              onClick={() => openLibraryFolder(f.id)}
-            >
-              <IconFolder size={16} />
-              <span>{f.title}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              className="row-action"
-              aria-label={`Edit folder ${f.title}`}
-              onClick={() => setEditingFolder({ ...f })}
-            >
-              <IconPencil size={14} />
-            </Button>
-            <Button
-              variant="ghost"
-              className="row-action"
-              aria-label={`Delete folder ${f.title}`}
-              onClick={() => void deleteFolder(f)}
-            >
-              <IconTrash size={14} />
-            </Button>
-          </div>
-          {folderTree(f.id, depth + 1)}
-        </div>
-      ));
-  }
   const activeTab = tabs.find((t) => t.id === active);
   const showingHome = !activeTab;
   const second =
@@ -737,12 +806,6 @@ function WorkspaceContent() {
   const visibleNotes = (search.trim() ? searchResults : noteList).filter(
     (note) => !folder || note.folderId === folder,
   );
-  const folderTrail: Folder[] = [];
-  let ancestor = folders.find((entry) => entry.id === folder);
-  while (ancestor && !folderTrail.some((entry) => entry.id === ancestor?.id)) {
-    folderTrail.unshift(ancestor);
-    ancestor = folders.find((entry) => entry.id === ancestor?.parentId);
-  }
   if (booting) return <WorkspaceSkeleton />;
   if (bootError || !user)
     return (
@@ -796,6 +859,16 @@ function WorkspaceContent() {
           </SidebarMenu>
         </nav>
         <SidebarFooter className="rail-utilities">
+          {(sidebarHidden || isMobile) && (
+            <IconButton
+              label="Expand sidebar"
+              side="right"
+              className="rail-sidebar-toggle"
+              onClick={toggleNavigation}
+            >
+              <IconLayoutSidebarLeftExpand className="size-5" />
+            </IconButton>
+          )}
           <IconButton
             label="Model connections"
             side="right"
@@ -833,52 +906,79 @@ function WorkspaceContent() {
       <Sidebar className="secondary-sidebar" aria-label="Sidebar">
         <SidebarHeader className="secondary-heading">
           <h2>{view === "chats" ? "Chats" : "Notes"}</h2>
-          <IconButton
-            label={isMobile ? "Close navigation" : "Collapse sidebar"}
-            onClick={() => {
-              toggleNavigation();
-              if (!isMobile) {
-                document
-                  .querySelector<HTMLElement>(
-                    '.primary-navigation button[aria-current="page"]',
-                  )
-                  ?.focus();
-              }
-            }}
-          >
-            <IconLayoutSidebarLeftCollapse size={17} />
-          </IconButton>
         </SidebarHeader>
         <div className="nav-actions">
           {view === "chats" ? (
-            <Button onClick={() => void createThread()}>
-              <IconPlus size={16} />
-              New chat
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => void createThread()}>
+                <IconPlus size={16} />
+                New chat
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="More chat actions"
+                  >
+                    <IconDots className="size-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onSelect={() => setProjectEditor({ project: null })}
+                  >
+                    <IconFolder size={16} />
+                    New project
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
           ) : (
             <>
               <Button onClick={() => void createNote()}>
                 <IconPlus size={16} />
                 New note
               </Button>
-              <IconButton label="New folder" onClick={createFolder}>
-                <IconFolder size={17} />
-              </IconButton>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="More note actions"
+                  >
+                    <IconDots className="size-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={createFolder}>
+                    <IconFolder size={16} />
+                    New notebook
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </>
           )}
         </div>
         <SidebarContent className="nav-content">
           {view === "chats" ? (
             <>
+              <ProjectNavigation
+                projects={projects}
+                selected={projectFilter}
+                onSelect={setProjectFilter}
+                onEdit={(project) => setProjectEditor({ project })}
+                onDelete={deleteProject}
+              />
               <p className="section-label">
-                My chats <span>{threads.length}</span>
+                Chats <span>{visibleThreads.length}</span>
               </p>
-              {threads.length === 0 && (
+              {visibleThreads.length === 0 && (
                 <Empty className="nav-empty">
                   <EmptyDescription>No chats yet</EmptyDescription>
                 </Empty>
               )}
-              {threads.map((t) => (
+              {visibleThreads.map((t) => (
                 <div
                   key={t.id}
                   className={`nav-row ${root?.id === t.id ? "selected" : ""}`}
@@ -938,93 +1038,69 @@ function WorkspaceContent() {
             </>
           ) : (
             <>
-              <div className="search-field">
-                <IconSearch size={15} />
-                <Input
-                  className="search"
-                  placeholder="Search titles and content"
-                  aria-label="Search notes"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    if (e.target.value.trim()) {
-                      setLibraryNoteId(null);
-                      history.replaceState(
-                        null,
-                        "",
-                        `/workspace/?area=notes${folder ? `&folder=${folder}` : ""}`,
-                      );
-                    }
-                  }}
-                />
-              </div>
-              <div className={`nav-row ${folder === null ? "selected" : ""}`}>
-                <Button
-                  variant="ghost"
-                  className="nav-label"
-                  onClick={() => openLibraryFolder(null)}
-                >
-                  <IconBrandWikipedia size={16} />
-                  Notes home
-                </Button>
-              </div>
-              {folderTree(null)}
-              <p className="section-label">Notes</p>
-              {searching ? (
-                <NavigationSkeleton />
-              ) : searchError ? (
-                <Alert variant="destructive" className="error-bar">
-                  Search failed: {searchError}
-                  <Button
-                    variant="ghost"
-                    onClick={() => setSearchAttempt((value) => value + 1)}
-                  >
-                    Retry search
-                  </Button>
-                </Alert>
-              ) : visibleNotes.length === 0 ? (
-                <Empty className="nav-empty">
-                  <EmptyDescription>
-                    {search.trim()
-                      ? "No matching notes"
-                      : folder
-                        ? "No notes in this folder"
-                        : "No notes yet"}
-                  </EmptyDescription>
-                  {search.trim() && (
-                    <Button variant="ghost" onClick={() => setSearch("")}>
-                      Clear search
-                    </Button>
-                  )}
-                </Empty>
-              ) : (
-                visibleNotes.map((n) => (
-                  <div
-                    className={`nav-row ${libraryNoteId === n.id ? "selected" : ""}`}
-                    key={n.id}
-                  >
-                    <Button
-                      variant="ghost"
-                      className="nav-label"
-                      onClick={() => openLibraryNote(n)}
+              <nav aria-label="Knowledge navigation">
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={librarySection === "home"}
                     >
-                      <IconBrandWikipedia size={15} />
-                      <span>{n.title}</span>
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="row-action"
-                      aria-label={`Delete note ${n.title}`}
-                      onClick={() => void deleteNote(n)}
+                      <Button
+                        variant="ghost"
+                        className="justify-start"
+                        onClick={() => openLibraryFolder(null)}
+                        aria-current={
+                          librarySection === "home" ? "page" : undefined
+                        }
+                      >
+                        <IconHome size={16} />
+                        <span>Home</span>
+                      </Button>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={librarySection === "bases"}
                     >
-                      <IconTrash size={14} />
-                    </Button>
-                  </div>
-                ))
-              )}
+                      <Button
+                        variant="ghost"
+                        className="justify-start"
+                        onClick={openNotebooks}
+                        aria-current={
+                          librarySection === "bases" ? "page" : undefined
+                        }
+                      >
+                        <IconFolder size={16} />
+                        <span>Notebooks</span>
+                      </Button>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </nav>
             </>
           )}
         </SidebarContent>
+        <SidebarFooter className="navigation-footer">
+          <Button
+            variant="ghost"
+            className="justify-start"
+            onClick={() => {
+              toggleNavigation();
+              if (!isMobile) {
+                // Keep keyboard focus on the persistent reopening control.
+                requestAnimationFrame(() => {
+                  document
+                    .querySelector<HTMLButtonElement>(".rail-sidebar-toggle")
+                    ?.focus();
+                });
+              }
+            }}
+          >
+            <IconLayoutSidebarLeftCollapse className="size-5" />
+            {isMobile ? "Close navigation" : "Collapse sidebar"}
+          </Button>
+        </SidebarFooter>
       </Sidebar>
       <section className="main-workspace">
         <div
@@ -1034,14 +1110,17 @@ function WorkspaceContent() {
         >
           <div className="primary-pane">
             <header className="workspace-toolbar">
-              <div className="toolbar-leading">
-                <IconButton
-                  label="Expand sidebar"
-                  className="sidebar-reopen"
-                  onClick={toggleNavigation}
-                >
-                  <IconLayoutSidebarLeftExpand size={17} />
-                </IconButton>
+              <div className="toolbar-leading min-w-0">
+                {root ? (
+                  <ProjectPicker
+                    projects={projects}
+                    projectId={root.projectId}
+                    busy={movingProject}
+                    onChange={(id) => void moveProject(id)}
+                  />
+                ) : selectedProject ? (
+                  <span className="truncate">{selectedProject.title}</span>
+                ) : null}
               </div>
               <div className="toolbar-actions">
                 <IconButton
@@ -1258,16 +1337,9 @@ function WorkspaceContent() {
           aria-label="Notes workspace"
         >
           <div className="primary-pane">
-            {(libraryNoteId || folder || sidebarHidden || isMobile) && (
+            {(libraryNoteId || folder) && (
               <header className="workspace-toolbar">
                 <div className="toolbar-leading">
-                  <IconButton
-                    label="Expand sidebar"
-                    className="sidebar-reopen"
-                    onClick={toggleNavigation}
-                  >
-                    <IconLayoutSidebarLeftExpand size={17} />
-                  </IconButton>
                   {(libraryNoteId || folder) && (
                     <nav
                       className="library-breadcrumb"
@@ -1278,20 +1350,31 @@ function WorkspaceContent() {
                         size="sm"
                         onClick={() => openLibraryFolder(null)}
                       >
-                        Notes home
+                        Home
                       </Button>
-                      {folderTrail.map((entry) => (
-                        <span key={entry.id}>
+                      {folder && (
+                        <span>
                           <span aria-hidden="true">/</span>
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => openLibraryFolder(entry.id)}
+                            onClick={openNotebooks}
                           >
-                            {entry.title}
+                            Notebooks
+                          </Button>
+                          <span aria-hidden="true">/</span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openLibraryFolder(folder)}
+                          >
+                            {
+                              folders.find((entry) => entry.id === folder)
+                                ?.title
+                            }
                           </Button>
                         </span>
-                      ))}
+                      )}
                     </nav>
                   )}
                   {libraryNoteId && (
@@ -1325,6 +1408,9 @@ function WorkspaceContent() {
                 items={noteList}
                 folders={folders}
                 folderId={folder}
+                section={librarySection}
+                onSearch={searchLibrary}
+                onDelete={deleteNote}
                 results={visibleNotes}
                 query={search}
                 searching={searching}
@@ -1333,8 +1419,9 @@ function WorkspaceContent() {
                 onClearSearch={() => setSearch("")}
                 onOpen={openLibraryNote}
                 onFolder={openLibraryFolder}
-                onCreate={() => void createNote()}
                 onCreateFolder={createFolder}
+                onRenameFolder={(entry) => setEditingFolder({ ...entry })}
+                onDeleteFolder={deleteFolder}
                 onChat={() => selectArea("chats")}
               />
             )}
@@ -1350,9 +1437,23 @@ function WorkspaceContent() {
           onAdded={excerptAdded}
         />
       )}
+      {projectEditor && (
+        <ProjectDialog
+          project={projectEditor.project}
+          onClose={() => setProjectEditor(null)}
+          onSaved={(saved) => {
+            setProjects((items) => [
+              saved,
+              ...items.filter((item) => item.id !== saved.id),
+            ]);
+            if (!projectEditor.project) setProjectFilter(saved.id);
+            setProjectEditor(null);
+          }}
+        />
+      )}
       {editingFolder && (
         <Dialog
-          title={editingFolder.id ? "Edit folder" : "New folder"}
+          title={editingFolder.id ? "Rename notebook" : "New notebook"}
           onClose={() => setEditingFolder(null)}
           busy={formBusy}
         >
@@ -1376,27 +1477,6 @@ function WorkspaceContent() {
                 }
               />
             </Label>
-            <Label>
-              Folder
-              <NativeSelect
-                value={editingFolder.parentId ?? ""}
-                onChange={(event) =>
-                  setEditingFolder({
-                    ...editingFolder,
-                    parentId: event.target.value || null,
-                  })
-                }
-              >
-                <NativeSelectOption value="">Root</NativeSelectOption>
-                {folders
-                  .filter((f) => f.id !== editingFolder.id)
-                  .map((f) => (
-                    <NativeSelectOption key={f.id} value={f.id}>
-                      {f.title}
-                    </NativeSelectOption>
-                  ))}
-              </NativeSelect>
-            </Label>
             {formError && (
               <Alert variant="destructive" className="error-bar">
                 {formError}
@@ -1417,7 +1497,7 @@ function WorkspaceContent() {
                 type="submit"
                 disabled={formBusy || !editingFolder.title.trim()}
               >
-                {formBusy ? "Saving…" : "Save folder"}
+                {formBusy ? "Saving…" : "Save notebook"}
               </Button>
             </footer>
           </form>

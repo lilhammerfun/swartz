@@ -117,8 +117,18 @@ async fn execute(
             return output;
         }
     };
+    // Read at execution time, including retries; never add mutable background to saved message history.
+    let background = match storage::projects::background(&state.pool, user, thread).await {
+        Ok(background) => background,
+        Err(_) => {
+            output.error = Some("storage_unavailable".into());
+            output.generated = Some(false);
+            return output;
+        }
+    };
     let mut stream = match llm::stream(
         input,
+        background.as_deref(),
         key,
         rig::http_client::ReqwestClient::from(state.http.clone()),
     ) {

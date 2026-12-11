@@ -14,3 +14,5 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     sqlx::migrate!().run(&mut *connection).await?;
     Ok(())
 }
+
+pub mod projects;

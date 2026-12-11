@@ -18,11 +18,40 @@ use serde_json::{Value, json};
 use std::{convert::Infallible, time::Duration};
 use uuid::Uuid;
 #[derive(Deserialize)]
-/// Creation accepts a default title; renaming requires an explicit nonempty name.
+/// Renaming requires an explicit nonempty display name.
 pub struct Title {
-    /// Omission uses the default title on creation; renaming requires a nonempty value.
+    /// Required by the rename operation; omission returns title_required.
     pub title: Option<String>,
 }
+/// New chats may start in a personal project; subthreads derive membership from their root.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Create {
+    /// Omission uses the default title until the first question.
+    pub title: Option<String>,
+    /// Owned live project or None for an ungrouped chat.
+    pub project_id: Option<Uuid>,
+}
+
+/// Reassign a root chat without changing any message or subthread identity.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Membership {
+    /// Destination project; explicit null moves the chat to Ungrouped.
+    pub project_id: Option<Uuid>,
+}
+
+/// Move a root chat; subthreads immediately follow because membership is stored only on the root.
+pub async fn move_project(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+    Json(i): Json<Membership>,
+) -> Result<Json<Value>> {
+    service::move_project(&s, u, id, i.project_id).await?;
+    Ok(Json(store::view(&s.pool, u, id).await?))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 /// A fork references one completed answer in the path-selected source thread.
@@ -62,9 +91,9 @@ pub async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value
 pub async fn create(
     State(s): State<AppState>,
     User(u): User,
-    Json(i): Json<Title>,
+    Json(i): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let id = service::create(&s, u, i.title.as_deref()).await?;
+    let id = service::create(&s, u, i.title.as_deref(), i.project_id).await?;
     Ok((
         StatusCode::CREATED,
         Json(store::view(&s.pool, u, id).await?),
