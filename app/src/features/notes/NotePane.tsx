@@ -13,7 +13,9 @@ import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
 /** Editor views subscribe to persistent drafts; switching or closing tabs does not own autosave. */
 import { useEffect, useSyncExternalStore, useState } from "react";
-import { api, errorText } from "@/lib/api";
+import Link from "next/link";
+import { notesHref } from "@/features/workspace/navigation";
+import { api, ApiError, errorText } from "@/lib/api";
 import type { Note, Folder } from "@/lib/types";
 import { notes } from "./note-store";
 import MarkdownEditor from "./MarkdownEditor";
@@ -27,8 +29,10 @@ export default function NotePane({
   onOpen,
   focus,
   onFocused,
+  primary = false,
 }: {
   id: string;
+  primary?: boolean;
   folders: Folder[];
   onChanged: () => void;
   onOpen: (note: Note) => void;
@@ -41,16 +45,21 @@ export default function NotePane({
     () => undefined,
   );
   const [error, setError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const confirmation = useConfirmation();
   useEffect(() => {
     let alive = true;
     setError("");
+    setUnavailable(false);
     if (!notes.get(id))
       api<Note>(`/notes/${id}`)
         .then((note) => notes.seed(note))
         .catch((e) => {
-          if (alive) setError(errorText(e));
+          if (alive) {
+            setError(errorText(e));
+            setUnavailable(e instanceof ApiError && e.status === 404);
+          }
         });
     return () => {
       alive = false;
@@ -92,13 +101,24 @@ export default function NotePane({
   if (!draft)
     return error ? (
       <Alert variant="destructive" className="error-bar">
-        Unable to load note: {error}
-        <Button
-          variant="ghost"
-          onClick={() => setReadAttempt((value) => value + 1)}
-        >
-          Reload
-        </Button>
+        {unavailable
+          ? "This note no longer exists or is not accessible."
+          : `Unable to load note: ${error}`}
+        {primary && (
+          <Button asChild>
+            <Link href={notesHref()} scroll={false}>
+              Notes
+            </Link>
+          </Button>
+        )}
+        {!unavailable && (
+          <Button
+            variant="ghost"
+            onClick={() => setReadAttempt((value) => value + 1)}
+          >
+            Reload
+          </Button>
+        )}
       </Alert>
     ) : (
       <NoteSkeleton />
@@ -147,13 +167,21 @@ export default function NotePane({
         focus={focus}
         onFocused={onFocused}
         documentHeading={
-          <Input
-            className="note-document-title"
-            aria-label="Note title"
-            value={draft.note.title}
-            placeholder="Untitled note"
-            onChange={(event) => notes.edit(id, { title: event.target.value })}
-          />
+          <div
+            role="heading"
+            aria-level={primary ? 1 : 2}
+            aria-label={draft.note.title || "Untitled note"}
+          >
+            <Input
+              className="note-document-title"
+              aria-label="Note title"
+              value={draft.note.title}
+              placeholder="Untitled note"
+              onChange={(event) =>
+                notes.edit(id, { title: event.target.value })
+              }
+            />
+          </div>
         }
         toolbarActions={
           <Popover>

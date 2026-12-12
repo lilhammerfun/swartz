@@ -29,12 +29,29 @@ import {
   NavigationSkeleton,
 } from "@/components/LoadingViews";
 
-import { Button } from "@/components/ui/button";
+import { Button, ButtonGroup } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert } from "@/components/ui/alert";
 /** Compose the personal learning workspace: root chat, knowledge navigation and independent object tabs. */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import PageBreadcrumbs from "@/components/PageBreadcrumbs";
+import {
+  notesHref,
+  noteHref,
+  notebooksHref,
+  chatsHref,
+  workspaceLocation,
+} from "./navigation";
 import {
   IconHome,
   IconPlus,
@@ -47,7 +64,6 @@ import {
   IconLayoutRows,
   IconX,
   IconTrash,
-  IconPencil,
   IconGitBranch,
   IconLogout,
   IconLayoutSidebarLeftCollapse,
@@ -75,7 +91,6 @@ import { notes } from "@/features/notes/note-store";
 import Connections from "./Connections";
 import ProjectDialog from "@/features/projects/ProjectDialog";
 import ProjectNavigation from "@/features/projects/ProjectNavigation";
-import ProjectPicker from "@/features/projects/ProjectPicker";
 import {
   Dialog,
   IconButton,
@@ -85,9 +100,11 @@ import {
 /** Own navigation visibility separately from the mounted learning workspace. */
 export default function Workspace() {
   return (
-    <SidebarProvider>
-      <WorkspaceContent />
-    </SidebarProvider>
+    <Suspense fallback={<WorkspaceSkeleton />}>
+      <SidebarProvider>
+        <WorkspaceContent />
+      </SidebarProvider>
+    </Suspense>
   );
 }
 
@@ -101,20 +118,20 @@ function WorkspaceContent() {
     toggleSidebar: toggleNavigation,
   } = useSidebar();
   const sidebarHidden = !navigationOpen;
-  /** Switch the complete product area while retaining each area's mounted reading context. */
-  function selectArea(area: "chats" | "notes") {
-    setView(area);
-    history.replaceState(
-      null,
-      "",
-      area === "notes"
-        ? `/workspace/?area=notes${libraryNoteId ? `&note=${libraryNoteId}` : folder ? `&folder=${folder}` : librarySection === "bases" ? "&section=bases" : ""}`
-        : root
-          ? `/workspace/?thread=${root.id}`
-          : "/workspace/",
-    );
-    if (isMobile) setMobileNav(true);
-    else setNavigationOpen(true);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const routeKey = searchParams.toString();
+  const locationState = workspaceLocation(new URLSearchParams(routeKey));
+  const view = locationState.view;
+  const libraryNoteId = view === "notes" ? locationState.note : null;
+  const search = view === "notes" ? locationState.query : "";
+  const lastAreaHref = useRef({ chats: "/workspace/", notes: notesHref() });
+  useEffect(() => {
+    lastAreaHref.current[view] = `/workspace/${routeKey ? `?${routeKey}` : ""}`;
+  }, [view, routeKey]);
+  /** Close a narrow navigation drawer without replacing the object's browser history. */
+  function finishNavigation() {
+    setMobileNav(false);
   }
 
   const [booting, setBooting] = useState(true);
@@ -126,21 +143,11 @@ function WorkspaceContent() {
   const [user, setUser] = useState<{ displayName: string } | null>(null);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectFilter, setProjectFilter] = useState("all");
+
   const [projectEditor, setProjectEditor] = useState<{
     project: Project | null;
   } | null>(null);
   const [movingProject, setMovingProject] = useState(false);
-  const visibleThreads = threads.filter(
-    (thread) =>
-      projectFilter === "all" ||
-      (projectFilter === "ungrouped"
-        ? !thread.projectId
-        : thread.projectId === projectFilter),
-  );
-  const selectedProject = projects.find(
-    (project) => project.id === projectFilter,
-  );
   const [related, setRelated] = useState<Thread[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [relatedError, setRelatedError] = useState("");
@@ -152,13 +159,37 @@ function WorkspaceContent() {
   const [threadCache, setThreadCache] = useState<Record<string, Thread>>({});
   const [folders, setFolders] = useState<Folder[]>([]);
   const [noteList, setNoteList] = useState<NoteSummary[]>([]);
-  const [view, setView] = useState<"chats" | "notes">("chats");
-  const [libraryNoteId, setLibraryNoteId] = useState<string | null>(null);
-  const [folder, setFolder] = useState<string | null>(null);
-  const [librarySection, setLibrarySection] = useState<"home" | "bases">(
-    "home",
+  const activeDraft = useSyncExternalStore(
+    notes.subscribe,
+    () => (libraryNoteId ? notes.get(libraryNoteId) : undefined),
+    () => undefined,
   );
-  const [search, setSearch] = useState("");
+  const currentNote =
+    activeDraft?.note ?? noteList.find((note) => note.id === libraryNoteId);
+  const folder = libraryNoteId
+    ? (currentNote?.folderId ?? null)
+    : locationState.folder;
+  const librarySection = folder || locationState.directory ? "bases" : "home";
+  const currentRoot =
+    root &&
+    locationState.thread &&
+    (root.id === locationState.thread ||
+      threadCache[locationState.thread]?.rootThreadId === root.id)
+      ? root
+      : threads.find((thread) => thread.id === locationState.thread);
+  const projectFilter = currentRoot
+    ? (currentRoot.projectId ?? "ungrouped")
+    : locationState.project && locationState.project !== "all"
+      ? locationState.project
+      : "ungrouped";
+  const selectedProject = projects.find(
+    (project) => project.id === projectFilter,
+  );
+  const [routeError, setRouteError] = useState("");
+  const [routeMissing, setRouteMissing] = useState(false);
+  const [routeAttempt, setRouteAttempt] = useState(0);
+  const [resolvedThread, setResolvedThread] = useState<string | null>(null);
+  const listScroll = useRef(new Map<string, number>());
   const [searchResults, setSearchResults] = useState<NoteSummary[]>([]);
   const [editingFolder, setEditingFolder] = useState<
     (Omit<Folder, "id"> & { id?: string }) | null
@@ -257,23 +288,10 @@ function WorkspaceContent() {
       clearTimeout(timer);
     };
   }, [search, noteList, searchAttempt]);
-  /** Open the source root without remounting it when only support tabs change. */
-  async function openRoot(id: string) {
-    setInitialMessage(undefined);
-    try {
-      const t = await api<Thread>(`/threads/${id}`);
-      if (t.id !== t.rootThreadId) {
-        await openRoot(t.rootThreadId);
-        openThread(t);
-        return;
-      }
-      setRoot(t);
-      setView("chats");
-      setMobileNav(false);
-      history.replaceState(null, "", `/workspace/?thread=${id}`);
-    } catch (e) {
-      setError(errorText(e));
-    }
+  /** Navigate first; the URL-owned loader resolves the root and any requested subthread. */
+  function openRoot(id: string) {
+    router.push(chatsHref(id), { scroll: false });
+    finishNavigation();
   }
   useEffect(() => {
     let alive = true;
@@ -297,30 +315,16 @@ function WorkspaceContent() {
         setProjects(p.items);
         setConnections(c.items);
         setConnectionId(c.items[0]?.id ?? "");
-        const params = new URLSearchParams(location.search);
-        const noteId = params.get("note");
-        if (params.get("area") === "notes" || noteId) {
-          setView("notes");
-          setLibraryNoteId(noteId);
-          const folderId = noteId
-            ? n.items.find((note) => note.id === noteId)?.folderId
-            : params.get("folder");
-          const inBases = !!folderId || params.get("section") === "bases";
-          setLibrarySection(inBases ? "bases" : "home");
-          setFolder(
-            f.items.some((entry) => entry.id === folderId)
-              ? (folderId ?? null)
-              : null,
-          );
-        } else {
-          const id = params.get("thread");
-          if (id) await openRoot(id);
-        }
       })
       .catch((e) => {
         if (!alive) return;
-        if (e instanceof ApiError && e.status === 401) location.replace("/");
-        else setBootError(errorText(e));
+        if (e instanceof ApiError && e.status === 401) {
+          sessionStorage.setItem(
+            "swartz-login-return",
+            location.pathname + location.search,
+          );
+          location.replace("/");
+        } else setBootError(errorText(e));
       })
       .finally(() => {
         if (alive) setBooting(false);
@@ -337,6 +341,111 @@ function WorkspaceContent() {
       window.removeEventListener("beforeunload", beforeUnload);
     };
   }, [bootAttempt]);
+  /** Resolve direct and historical addresses, ignoring late responses from a superseded route. */
+  useEffect(() => {
+    if (booting || !user || view !== "chats") return;
+    const id = locationState.thread;
+    setRouteError("");
+    setRouteMissing(false);
+    if (!id) {
+      setRoot(null);
+      setResolvedThread(null);
+      setInitialMessage(undefined);
+      return;
+    }
+    if (root?.id !== id) setInitialMessage(undefined);
+    let alive = true;
+    void api<Thread>(`/threads/${encodeURIComponent(id)}`)
+      .then(async (thread) => {
+        const parent =
+          thread.id === thread.rootThreadId
+            ? thread
+            : await api<Thread>(`/threads/${thread.rootThreadId}`);
+        if (!alive) return;
+        setRoot(parent);
+        setResolvedThread(id);
+        if (thread.id !== parent.id) {
+          setThreadCache((cache) => ({ ...cache, [thread.id]: thread }));
+          openTab({ kind: "thread", id: thread.id, title: thread.title });
+        }
+      })
+      .catch((error) => {
+        if (!alive) return;
+        setRouteMissing(error instanceof ApiError && error.status === 404);
+        setRouteError(errorText(error));
+        setResolvedThread(id);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [booting, !!user, view, locationState.thread, routeAttempt]);
+  /** Resolve legacy collection links and keep a chat's address aligned with its actual project. */
+  useEffect(() => {
+    if (booting || !user || view !== "chats" || locationState.invalid) return;
+    const threadId = locationState.thread;
+    if (threadId && (resolvedThread !== threadId || routeError || !currentRoot))
+      return;
+    const project = threadId
+      ? (currentRoot!.projectId ?? "ungrouped")
+      : projectFilter;
+    if (locationState.project !== project) {
+      router.replace(chatsHref(threadId, project), { scroll: false });
+    }
+  }, [
+    booting,
+    !!user,
+    view,
+    locationState.invalid,
+    locationState.thread,
+    locationState.project,
+    resolvedThread,
+    routeError,
+    currentRoot,
+    projectFilter,
+    router,
+  ]);
+  const currentFolder = folders.find((item) => item.id === folder);
+  const missingFolder = view === "notes" && !!folder && !currentFolder;
+  const missingProject =
+    view === "chats" &&
+    !!locationState.project &&
+    !["all", "ungrouped"].includes(locationState.project) &&
+    !projects.some((item) => item.id === locationState.project);
+  const chatLoading =
+    view === "chats" &&
+    !!locationState.thread &&
+    resolvedThread !== locationState.thread;
+  const chatTitle = locationState.thread
+    ? ((root && threads.find((item) => item.id === root.id)?.title) ??
+      root?.title)
+    : undefined;
+  const pageTitle = locationState.invalid
+    ? "Page not found"
+    : view === "notes"
+      ? libraryNoteId
+        ? currentNote?.title || "Note"
+        : missingFolder
+          ? "Notebook unavailable"
+          : (currentFolder?.title ??
+            (locationState.directory ? "Notebooks" : "Notes"))
+      : missingProject
+        ? "Project unavailable"
+        : routeError
+          ? "Chat unavailable"
+          : chatLoading
+            ? "Loading chat"
+            : (chatTitle ?? selectedProject?.title ?? "New chat");
+  useEffect(() => {
+    document.title = `${pageTitle} · Swartz`;
+  }, [pageTitle, routeKey]);
+  /** Restore the original deep link after OAuth returns to the static workspace entry. */
+  useEffect(() => {
+    if (booting || !user) return;
+    const target = sessionStorage.getItem("swartz-login-return");
+    sessionStorage.removeItem("swartz-login-return");
+    if (!routeKey && target?.startsWith("/workspace/?"))
+      router.replace(target, { scroll: false });
+  }, [booting, !!user]);
   useEffect(() => {
     setModelsError("");
     if (!connectionId) {
@@ -421,46 +530,23 @@ function WorkspaceContent() {
   }
   /** Open the independent note editor; the shared draft store also serves conversation-side views. */
   function openLibraryNote(note: Pick<Note, "id" | "title" | "folderId">) {
-    setLibraryNoteId(note.id);
-    setFolder(note.folderId);
-    setLibrarySection(note.folderId ? "bases" : "home");
-    setSearch("");
-    setView("notes");
-    setMobileNav(false);
-    history.replaceState(null, "", `/workspace/?area=notes&note=${note.id}`);
+    router.push(noteHref(note.id), { scroll: false });
+    finishNavigation();
     recordNoteUse(note.id);
   }
   /** Navigate the library independently of open support tabs; autosave remains owned by the draft store. */
   function openLibraryFolder(id: string | null) {
-    setLibrarySection(id ? "bases" : "home");
-    setLibraryNoteId(null);
-    setFolder(id);
-    setSearch("");
-    setMobileNav(false);
-    history.replaceState(
-      null,
-      "",
-      `/workspace/?area=notes${id ? `&folder=${id}` : ""}`,
-    );
+    router.push(notesHref(id), { scroll: false });
+    finishNavigation();
   }
-  /** Enter the notebook directory without selecting a note or a notebook. */
+  /** Enter the notebook collection as an ordinary history entry. */
   function openNotebooks() {
-    setLibrarySection("bases");
-    setMobileNav(false);
-    setLibraryNoteId(null);
-    setFolder(null);
-    setSearch("");
-    history.replaceState(null, "", "/workspace/?area=notes&section=bases");
+    router.push(notebooksHref, { scroll: false });
+    finishNavigation();
   }
-  /** Search notes in the current content scope while keeping navigation stable. */
+  /** Replace high-frequency search edits while preserving a shareable collection address. */
   function searchLibrary(value: string) {
-    setSearch(value);
-    setLibraryNoteId(null);
-    history.replaceState(
-      null,
-      "",
-      `/workspace/?area=notes${folder ? `&folder=${folder}` : ""}`,
-    );
+    router.replace(notesHref(folder, value), { scroll: false });
   }
   /** Persist account-level usage separately from reading and autosaving the note body. */
   function recordNoteUse(id: string) {
@@ -497,7 +583,10 @@ function WorkspaceContent() {
   function deleted(id: string) {
     setRefreshVersion((v) => v + 1);
     setTabs((current) => current.filter((t) => t.id !== id));
-    if (root?.id === id) setRoot(null);
+    if (root?.id === id) {
+      setRoot(null);
+      router.replace(chatsHref(null, projectFilter), { scroll: false });
+    }
     refreshThreads();
     refreshRelated();
   }
@@ -514,10 +603,12 @@ function WorkspaceContent() {
       setInitialMessage(message);
       if (message) setNewPrompt("");
       setRoot(t);
-      setView("chats");
       setMobileNav(false);
       refreshThreads();
-      history.replaceState(null, "", `/workspace/?thread=${t.id}`);
+      setResolvedThread(t.id);
+      router.push(chatsHref(t.id, t.projectId ?? "ungrouped"), {
+        scroll: false,
+      });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -537,10 +628,10 @@ function WorkspaceContent() {
       ),
     );
   }
-  /** Move the current root; the server resolves child membership through that root. */
-  async function moveProject(projectId: string | null) {
-    if (!root || movingProject) return;
-    const id = root.id;
+  /** Move the chosen root from its action menu; only follow the move when that chat is open. */
+  async function moveProject(thread: Thread, projectId: string | null) {
+    if (movingProject) return;
+    const id = thread.id;
     setMovingProject(true);
     setError("");
     try {
@@ -549,6 +640,14 @@ function WorkspaceContent() {
         body: JSON.stringify({ projectId }),
       });
       applyMembership(id, updated.projectId);
+      if (currentRoot?.id === id) {
+        router.replace(
+          chatsHref(locationState.thread, updated.projectId ?? "ungrouped"),
+          {
+            scroll: false,
+          },
+        );
+      }
       refreshThreads();
     } catch (error) {
       setError(errorText(error));
@@ -566,9 +665,10 @@ function WorkspaceContent() {
       action: async () => {
         await api(`/projects/${project.id}`, { method: "DELETE" });
         setProjects((items) => items.filter((item) => item.id !== project.id));
-        setProjectFilter((current) =>
-          current === project.id ? "ungrouped" : current,
-        );
+        if (projectFilter === project.id)
+          router.replace(chatsHref(locationState.thread, "ungrouped"), {
+            scroll: false,
+          });
         const clear = (thread: Thread) =>
           thread.projectId === project.id
             ? { ...thread, projectId: null }
@@ -838,9 +938,19 @@ function WorkspaceContent() {
                   label="Chats"
                   side="right"
                   aria-current={view === "chats" ? "page" : undefined}
-                  onClick={() => selectArea("chats")}
+                  asChild
                 >
-                  <IconBrandAnthropic size={20} />
+                  <Link
+                    href={
+                      view === "chats"
+                        ? chatsHref(locationState.thread, locationState.project)
+                        : lastAreaHref.current.chats
+                    }
+                    scroll={false}
+                    onNavigate={finishNavigation}
+                  >
+                    <IconBrandAnthropic size={20} />
+                  </Link>
                 </IconButton>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -850,9 +960,19 @@ function WorkspaceContent() {
                   label="Notes"
                   side="right"
                   aria-current={view === "notes" ? "page" : undefined}
-                  onClick={() => selectArea("notes")}
+                  asChild
                 >
-                  <IconBrandWikipedia size={20} />
+                  <Link
+                    href={
+                      view === "notes"
+                        ? `/workspace/?${routeKey}`
+                        : lastAreaHref.current.notes
+                    }
+                    scroll={false}
+                    onNavigate={finishNavigation}
+                  >
+                    <IconBrandWikipedia size={20} />
+                  </Link>
                 </IconButton>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -966,49 +1086,21 @@ function WorkspaceContent() {
               <ProjectNavigation
                 projects={projects}
                 selected={projectFilter}
-                onSelect={setProjectFilter}
+                threads={threads}
+                activeThread={
+                  !chatLoading && !routeError ? (currentRoot?.id ?? null) : null
+                }
+                onRenameChat={(thread) => setRenamingThread({ ...thread })}
+                onDeleteChat={(thread) => void deleteThread(thread)}
+                onMoveChat={(thread, projectId) =>
+                  void moveProject(thread, projectId)
+                }
+                movingProject={movingProject}
+                onNavigate={finishNavigation}
                 onEdit={(project) => setProjectEditor({ project })}
                 onDelete={deleteProject}
               />
-              <p className="section-label">
-                Chats <span>{visibleThreads.length}</span>
-              </p>
-              {visibleThreads.length === 0 && (
-                <Empty className="nav-empty">
-                  <EmptyDescription>No chats yet</EmptyDescription>
-                </Empty>
-              )}
-              {visibleThreads.map((t) => (
-                <div
-                  key={t.id}
-                  className={`nav-row ${root?.id === t.id ? "selected" : ""}`}
-                >
-                  <Button
-                    variant="ghost"
-                    className="nav-label"
-                    onClick={() => void openRoot(t.id)}
-                  >
-                    <span>{t.title}</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="row-action"
-                    aria-label={`Rename chat ${t.title}`}
-                    onClick={() => setRenamingThread({ ...t })}
-                  >
-                    <IconPencil size={14} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="row-action"
-                    aria-label={`Delete chat ${t.title}`}
-                    onClick={() => void deleteThread(t)}
-                  >
-                    <IconTrash size={14} />
-                  </Button>
-                </div>
-              ))}
-              {root && related.length > 0 && (
+              {currentRoot && !chatLoading && related.length > 0 && (
                 <>
                   <p className="section-label">
                     Related subthreads <span>{related.length}</span>
@@ -1048,13 +1140,19 @@ function WorkspaceContent() {
                       <Button
                         variant="ghost"
                         className="justify-start"
-                        onClick={() => openLibraryFolder(null)}
+                        asChild
                         aria-current={
                           librarySection === "home" ? "page" : undefined
                         }
                       >
-                        <IconHome size={16} />
-                        <span>Home</span>
+                        <Link
+                          href={notesHref()}
+                          scroll={false}
+                          onNavigate={finishNavigation}
+                        >
+                          <IconHome size={16} />
+                          <span>Home</span>
+                        </Link>
                       </Button>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -1066,13 +1164,19 @@ function WorkspaceContent() {
                       <Button
                         variant="ghost"
                         className="justify-start"
-                        onClick={openNotebooks}
+                        asChild
                         aria-current={
                           librarySection === "bases" ? "page" : undefined
                         }
                       >
-                        <IconFolder size={16} />
-                        <span>Notebooks</span>
+                        <Link
+                          href={notebooksHref}
+                          scroll={false}
+                          onNavigate={finishNavigation}
+                        >
+                          <IconFolder size={16} />
+                          <span>Notebooks</span>
+                        </Link>
                       </Button>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -1110,19 +1214,10 @@ function WorkspaceContent() {
         >
           <div className="primary-pane">
             <header className="workspace-toolbar">
-              <div className="toolbar-leading min-w-0">
-                {root ? (
-                  <ProjectPicker
-                    projects={projects}
-                    projectId={root.projectId}
-                    busy={movingProject}
-                    onChange={(id) => void moveProject(id)}
-                  />
-                ) : selectedProject ? (
-                  <span className="truncate">{selectedProject.title}</span>
-                ) : null}
+              <div className="toolbar-leading min-w-0 chat-heading">
+                <h1 title={pageTitle}>{pageTitle}</h1>
               </div>
-              <div className="toolbar-actions">
+              <ButtonGroup aria-label="Workspace panels">
                 <IconButton
                   label={
                     supportVisible
@@ -1139,12 +1234,12 @@ function WorkspaceContent() {
                   }}
                 >
                   {supportVisible ? (
-                    <IconLayoutSidebarRightCollapse size={17} />
+                    <IconLayoutSidebarRightCollapse className="size-5" />
                   ) : (
-                    <IconLayoutSidebarRightExpand size={17} />
+                    <IconLayoutSidebarRightExpand className="size-5" />
                   )}
                 </IconButton>
-              </div>
+              </ButtonGroup>
             </header>
             {error && (
               <Alert variant="destructive" className="error-bar">
@@ -1154,7 +1249,38 @@ function WorkspaceContent() {
                 </Button>
               </Alert>
             )}
-            {root ? (
+            {locationState.invalid || missingProject || routeError ? (
+              <section className="page-state" role="alert">
+                <h2>
+                  {locationState.invalid
+                    ? "Page not found"
+                    : missingProject
+                      ? "Project unavailable"
+                      : routeMissing
+                        ? "Chat unavailable"
+                        : "Unable to load chat"}
+                </h2>
+                <p>
+                  {locationState.invalid
+                    ? "This workspace address is not recognized."
+                    : missingProject || routeMissing
+                      ? "This object no longer exists or is not accessible."
+                      : routeError}
+                </p>
+                <Button asChild>
+                  <Link href={chatsHref()} scroll={false}>
+                    Ungrouped
+                  </Link>
+                </Button>
+                {routeError && !routeMissing && (
+                  <Button onClick={() => setRouteAttempt((value) => value + 1)}>
+                    Retry
+                  </Button>
+                )}
+              </section>
+            ) : chatLoading ? (
+              <NavigationSkeleton />
+            ) : root ? (
               <ThreadPane
                 key={root.id}
                 thread={root}
@@ -1229,22 +1355,23 @@ function WorkspaceContent() {
                     </div>
                   ))}
                 </TabsList>
-                <Toggle
-                  aria-label="Toggle vertical split"
-                  size="sm"
-                  pressed={split}
-                  className={`split-toggle ${split ? "selected" : ""}`}
-                  disabled={tabs.length < 2 || showingHome}
-                  onPressedChange={setSplit}
-                >
-                  <IconLayoutRows size={17} />
-                </Toggle>
-                <IconButton
-                  label="Collapse support pane"
-                  onClick={() => setSupportVisible(false)}
-                >
-                  <IconLayoutSidebarRightCollapse size={17} />
-                </IconButton>
+                <ButtonGroup aria-label="Support pane layout">
+                  <Toggle
+                    aria-label="Toggle vertical split"
+                    size="sm"
+                    pressed={split}
+                    disabled={tabs.length < 2 || showingHome}
+                    onPressedChange={setSplit}
+                  >
+                    <IconLayoutRows className="size-5" />
+                  </Toggle>
+                  <IconButton
+                    label="Collapse support pane"
+                    onClick={() => setSupportVisible(false)}
+                  >
+                    <IconLayoutSidebarRightCollapse className="size-5" />
+                  </IconButton>
+                </ButtonGroup>
               </div>
               <div className={`support-content ${second ? "split" : ""}`}>
                 <TabsContent
@@ -1337,55 +1464,22 @@ function WorkspaceContent() {
           aria-label="Notes workspace"
         >
           <div className="primary-pane">
-            {(libraryNoteId || folder) && (
-              <header className="workspace-toolbar">
-                <div className="toolbar-leading">
-                  {(libraryNoteId || folder) && (
-                    <nav
-                      className="library-breadcrumb"
-                      aria-label="Note location"
-                    >
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openLibraryFolder(null)}
-                      >
-                        Home
-                      </Button>
-                      {folder && (
-                        <span>
-                          <span aria-hidden="true">/</span>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={openNotebooks}
-                          >
-                            Notebooks
-                          </Button>
-                          <span aria-hidden="true">/</span>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => openLibraryFolder(folder)}
-                          >
-                            {
-                              folders.find((entry) => entry.id === folder)
-                                ?.title
-                            }
-                          </Button>
-                        </span>
-                      )}
-                    </nav>
-                  )}
-                  {libraryNoteId && (
-                    <span className="note-workspace-title">
-                      {notes.get(libraryNoteId)?.note.title ??
-                        noteList.find((note) => note.id === libraryNoteId)
-                          ?.title}
-                    </span>
-                  )}
-                </div>
-              </header>
+            {libraryNoteId && currentNote && (
+              <div className="note-location">
+                <PageBreadcrumbs
+                  items={
+                    folder && currentFolder
+                      ? [
+                          { label: "Notebooks", href: notebooksHref },
+                          {
+                            label: currentFolder.title,
+                            href: notesHref(folder),
+                          },
+                        ]
+                      : [{ label: "Notes", href: notesHref() }]
+                  }
+                />
+              </div>
             )}
             {error && (
               <Alert variant="destructive" className="error-bar">
@@ -1395,10 +1489,29 @@ function WorkspaceContent() {
                 </Button>
               </Alert>
             )}
-            {libraryNoteId ? (
+            {locationState.invalid || missingFolder ? (
+              <section className="page-state" role="alert">
+                <h1>
+                  {locationState.invalid
+                    ? "Page not found"
+                    : "Notebook unavailable"}
+                </h1>
+                <p>
+                  {locationState.invalid
+                    ? "This workspace address is not recognized."
+                    : "This notebook no longer exists or is not accessible."}
+                </p>
+                <Button asChild>
+                  <Link href={notebooksHref} scroll={false}>
+                    Notebooks
+                  </Link>
+                </Button>
+              </section>
+            ) : libraryNoteId ? (
               <NotePane
                 key={libraryNoteId}
                 id={libraryNoteId}
+                primary
                 folders={folders}
                 onChanged={refreshNotes}
                 onOpen={openLibraryNote}
@@ -1416,13 +1529,14 @@ function WorkspaceContent() {
                 searching={searching}
                 error={searchError}
                 onRetry={() => setSearchAttempt((value) => value + 1)}
-                onClearSearch={() => setSearch("")}
-                onOpen={openLibraryNote}
-                onFolder={openLibraryFolder}
+                onClearSearch={() => searchLibrary("")}
+                onVisit={recordNoteUse}
+                onCreate={() => void createNote()}
+                scrollPositions={listScroll.current}
+                scrollKey={routeKey}
                 onCreateFolder={createFolder}
                 onRenameFolder={(entry) => setEditingFolder({ ...entry })}
                 onDeleteFolder={deleteFolder}
-                onChat={() => selectArea("chats")}
               />
             )}
           </div>
@@ -1446,7 +1560,8 @@ function WorkspaceContent() {
               saved,
               ...items.filter((item) => item.id !== saved.id),
             ]);
-            if (!projectEditor.project) setProjectFilter(saved.id);
+            if (!projectEditor.project)
+              router.push(chatsHref(null, saved.id), { scroll: false });
             setProjectEditor(null);
           }}
         />

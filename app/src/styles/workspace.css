@@ -202,6 +202,32 @@ small {
 .nav-row.selected .nav-label {
   font-weight: 600;
 }
+.project-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.project-heading .nav-label {
+  gap: 6px;
+  font-weight: 500;
+}
+.project-conversations {
+  margin-top: 20px;
+}
+.project-conversations .section-label {
+  margin-top: 0;
+}
+.project-conversations .project-conversations-title {
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-empty {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: var(--text-detail);
+}
 .nav-label span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -278,8 +304,7 @@ small {
   gap: 8px;
   flex: none;
 }
-.toolbar-leading,
-.toolbar-actions {
+.toolbar-leading {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -319,12 +344,7 @@ small {
 .working-panes[hidden] {
   display: none;
 }
-.note-workspace-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
+
 .primary-pane {
   flex: 1;
   min-width: 0;
@@ -593,13 +613,6 @@ small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.support-header > .icon-button,
-.support-header > .split-toggle {
-  flex: none;
-  align-self: center;
-  width: 28px;
-  height: 28px;
 }
 .support-content {
   flex: 1;
@@ -1264,24 +1277,64 @@ small {
 .library-empty > svg {
   color: var(--accent-ink);
 }
-.library-breadcrumb,
-.library-breadcrumb > span {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 2px;
+/* Location is secondary to the page title and contains only meaningful ancestor links. */
+.page-breadcrumbs {
+  margin-bottom: 10px;
+  font-size: var(--text-ui);
   color: var(--muted);
 }
-.library-breadcrumb {
-  overflow: auto;
-  flex-shrink: 0;
-  max-width: 65%;
+.page-breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
-.library-breadcrumb button {
-  color: var(--ink);
-  max-width: 160px;
+.page-breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.page-breadcrumbs a {
+  overflow-wrap: anywhere;
+}
+.page-breadcrumbs a:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+.note-location {
+  padding: 12px 20px 0;
+}
+.note-location .page-breadcrumbs {
+  margin-bottom: 0;
+}
+.chat-heading {
+  flex: 1;
+  overflow: hidden;
+}
+.chat-heading h1 {
+  font-size: var(--text-section);
+  font-weight: 600;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.chat-heading > button {
+  flex-shrink: 1;
+}
+.page-state {
+  padding: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+}
+.page-state h1,
+.page-state h2,
+.page-state p {
+  flex-basis: 100%;
 }
 /* The editor title is part of the document surface and uses the same autosave lifecycle. */
 .note-document-title {

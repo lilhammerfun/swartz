@@ -1,6 +1,15 @@
 "use client";
 
 /** Present the library home, notebook directory and note lists without owning editor drafts. */
+import Link from "next/link";
+import { useLayoutEffect, useRef } from "react";
+import PageBreadcrumbs from "@/components/PageBreadcrumbs";
+import {
+  notesHref,
+  noteHref,
+  notebooksHref,
+  chatsHref,
+} from "@/features/workspace/navigation";
 import {
   IconArrowUpRight,
   IconBrandWikipedia,
@@ -57,12 +66,13 @@ export default function NotesHome({
   error,
   onRetry,
   onClearSearch,
-  onOpen,
-  onFolder,
+  onVisit,
+  onCreate,
+  scrollKey,
+  scrollPositions,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
-  onChat,
 }: {
   items: NoteSummary[];
   folders: Folder[];
@@ -76,13 +86,21 @@ export default function NotesHome({
   error: string;
   onRetry: () => void;
   onClearSearch: () => void;
-  onOpen: (note: NoteSummary) => void;
-  onFolder: (id: string | null) => void;
+  onVisit: (id: string) => void;
+  onCreate: () => void;
+  scrollKey: string;
+  scrollPositions: Map<string, number>;
   onCreateFolder: () => void;
   onRenameFolder: (folder: Folder) => void;
   onDeleteFolder: (folder: Folder) => void;
-  onChat: () => void;
 }) {
+  const scrollArea = useRef<HTMLElement>(null);
+  // The workspace scrolls inside this element, so browser document scroll restoration cannot restore it.
+  // Store only offsets, not a second navigation stack or a copy of query state.
+  useLayoutEffect(() => {
+    const element = scrollArea.current;
+    if (element) element.scrollTop = scrollPositions.get(scrollKey) ?? 0;
+  }, [scrollKey, searching, items.length]);
   const term = query.trim();
   const current = folders.find((entry) => entry.id === folderId);
   const directory = section === "bases" && !folderId;
@@ -99,32 +117,59 @@ export default function NotesHome({
   return (
     <section
       className="notes-home"
+      ref={scrollArea}
+      onScroll={(event) =>
+        scrollPositions.set(scrollKey, event.currentTarget.scrollTop)
+      }
       aria-label={
         directory
           ? "Notebooks"
           : term
             ? "Note search results"
-            : (current?.title ?? "Home")
+            : (current?.title ?? "Notes")
       }
     >
+      {current && (
+        <PageBreadcrumbs
+          items={[{ label: "Notebooks", href: notebooksHref }]}
+        />
+      )}
       <header className="library-heading">
-        <div>
-          <h1>
-            {directory
-              ? "Notebooks"
-              : term
-                ? "Search results"
-                : (current?.title ?? "Home")}
-          </h1>
-          {term && <p className="library-summary">“{term}”</p>}
-        </div>
+        <h1>{directory ? "Notebooks" : (current?.title ?? "Notes")}</h1>
         <div className="library-actions">
-          {directory ? (
-            <Button variant="outline" onClick={onCreateFolder}>
-              <IconPlus size={16} />
-              New notebook
-            </Button>
-          ) : null}
+          <Button
+            variant="default"
+            onClick={directory ? onCreateFolder : onCreate}
+          >
+            <IconPlus size={16} />
+            {directory ? "New notebook" : "New note"}
+          </Button>
+          {current && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Notebook actions"
+                >
+                  <IconDots size={16} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onRenameFolder(current)}>
+                  <IconPencil size={16} />
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => onDeleteFolder(current)}
+                >
+                  <IconTrash size={16} />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </header>
 
@@ -153,10 +198,16 @@ export default function NotesHome({
                 variant="outline"
                 className="recent-note"
                 key={note.id}
-                onClick={() => onOpen(note)}
+                asChild
               >
-                <IconBrandWikipedia size={18} />
-                <strong>{note.title || "Untitled note"}</strong>
+                <Link
+                  href={noteHref(note.id)}
+                  scroll={false}
+                  onNavigate={() => onVisit(note.id)}
+                >
+                  <IconBrandWikipedia size={18} />
+                  <strong>{note.title || "Untitled note"}</strong>
+                </Link>
               </Button>
             ))}
           </div>
@@ -176,15 +227,17 @@ export default function NotesHome({
                     <Button
                       variant="outline"
                       className="library-folder"
-                      onClick={() => onFolder(entry.id)}
+                      asChild
                     >
-                      <IconFolder size={22} />
-                      <span>
-                        <strong>{entry.title}</strong>
-                        <small>
-                          {count} {count === 1 ? "note" : "notes"}
-                        </small>
-                      </span>
+                      <Link href={notesHref(entry.id)} scroll={false}>
+                        <IconFolder size={22} />
+                        <span>
+                          <strong>{entry.title}</strong>
+                          <small>
+                            {count} {count === 1 ? "note" : "notes"}
+                          </small>
+                        </span>
+                      </Link>
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -275,32 +328,38 @@ export default function NotesHome({
                     <Button
                       variant="ghost"
                       className="library-note-row"
-                      onClick={() => onOpen(note)}
+                      asChild
                     >
-                      <span className="library-note-content">
-                        <IconBrandWikipedia size={19} />
-                        <span>
-                          <strong>{note.title || "Untitled note"}</strong>
-                          {preview(note) && (
-                            <span className="note-excerpt">
-                              {preview(note)}
-                            </span>
+                      <Link
+                        href={noteHref(note.id)}
+                        scroll={false}
+                        onNavigate={() => onVisit(note.id)}
+                      >
+                        <span className="library-note-content">
+                          <IconBrandWikipedia size={19} />
+                          <span>
+                            <strong>{note.title || "Untitled note"}</strong>
+                            {preview(note) && (
+                              <span className="note-excerpt">
+                                {preview(note)}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="library-note-folder">
+                          {folders.find((entry) => entry.id === note.folderId)
+                            ?.title ?? "Unfiled"}
+                        </span>
+                        <span className="library-note-date">
+                          {note.lastUsedAt ? (
+                            <time dateTime={note.lastUsedAt}>
+                              {usageDate(note.lastUsedAt)}
+                            </time>
+                          ) : (
+                            "—"
                           )}
                         </span>
-                      </span>
-                      <span className="library-note-folder">
-                        {folders.find((entry) => entry.id === note.folderId)
-                          ?.title ?? "Unfiled"}
-                      </span>
-                      <span className="library-note-date">
-                        {note.lastUsedAt ? (
-                          <time dateTime={note.lastUsedAt}>
-                            {usageDate(note.lastUsedAt)}
-                          </time>
-                        ) : (
-                          "—"
-                        )}
-                      </span>
+                      </Link>
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -350,9 +409,11 @@ export default function NotesHome({
                 </EmptyDescription>
               </EmptyHeader>
               {!term && !folderId && (
-                <Button variant="outline" onClick={onChat}>
-                  Go to chats
-                  <IconArrowUpRight size={16} />
+                <Button variant="outline" asChild>
+                  <Link href={chatsHref()} scroll={false}>
+                    Go to chats
+                    <IconArrowUpRight size={16} />
+                  </Link>
                 </Button>
               )}
             </Empty>

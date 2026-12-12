@@ -11,7 +11,13 @@ export default function Login() {
   useEffect(() => {
     setFailed(new URLSearchParams(location.search).has("error"));
     api("/session")
-      .then(() => location.replace("/workspace/"))
+      .then(() => {
+        const target = sessionStorage.getItem("swartz-login-return");
+        sessionStorage.removeItem("swartz-login-return");
+        location.replace(
+          target?.startsWith("/workspace/?") ? target : "/workspace/",
+        );
+      })
       .catch(() => {});
   }, []);
   return (
