@@ -170,7 +170,7 @@ export default function ChatComposer({
           ) : (
             <InputGroupButton
               type="submit"
-              variant="outline"
+              variant="default"
               size={recovering ? "sm" : "icon-sm"}
               disabled={!canSend}
               aria-label={

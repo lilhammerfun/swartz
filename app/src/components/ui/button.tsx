@@ -9,7 +9,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default:
+          "bg-primary text-primary-foreground hover:bg-[var(--action-hover)] active:bg-[var(--action-pressed)]",
         destructive:
           "bg-destructive text-primary-foreground hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive dark:focus-visible:ring-destructive/40",
         outline:
@@ -62,4 +63,19 @@ function Button({
   );
 }
 
-export { Button, buttonVariants };
+/** Join related controls with one border while preserving each control's focus and state. */
+function ButtonGroup({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      role="group"
+      data-slot="button-group"
+      className={cn(
+        "button-group border border-border dark:border-input",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Button, ButtonGroup, buttonVariants };

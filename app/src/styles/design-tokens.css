@@ -7,7 +7,7 @@
   --font-reading: var(--font-body);
   --font-mono:
     ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  /* Keep navigation and content white; neutral grays distinguish local states and borders. */
+  /* Preserve white reading surfaces; burgundy identifies actions and selected navigation. */
   --surface: #ffffff;
   --panel: #f9f9f9;
   --control: #f0f0f0;
@@ -19,12 +19,14 @@
   --muted: #646464;
   --disabled-ink: #8d8d8d;
   --disabled-surface: #f0f0f0;
-  --action-hover: #292929;
-  --action-pressed: #404040;
-  --accent-ink: var(--ink);
-  --accent-ink-hover: var(--ink);
-  --selected: #f0f0f0;
-  --focus: var(--ink);
+  --action: #9a1750;
+  --action-foreground: #ffffff;
+  --action-hover: #801340;
+  --action-pressed: #5d001e;
+  --accent-ink: #9a1750;
+  --accent-ink-hover: #801340;
+  --selected: #f7eaf0;
+  --focus: #9a1750;
   --positive: #2d460f;
   --positive-surface: #f0f8d9;
   --caution: #7a320f;
@@ -50,23 +52,26 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #171b1f;
-  --panel: #1e2429;
-  --control: #2b343d;
-  --line: #3d4852;
-  --frame-line: #303a43;
-  --divider: #485560;
-  --field-line: #6b7d8c;
+  /* Warm charcoal avoids a blue cast without tinting the reading area burgundy. */
+  --surface: #1b191a;
+  --panel: #232122;
+  --control: #302c2e;
+  --line: #403a3d;
+  --frame-line: #302c2e;
+  --divider: #51484d;
+  --field-line: #786c72;
   --ink: #f2f2f2;
   --muted: #b3b3b3;
   --disabled-ink: #8f8f8f;
   --disabled-surface: #2d2d2d;
-  --action-hover: #dedede;
-  --action-pressed: #c7c7c7;
-  --accent-ink: var(--ink);
-  --accent-ink-hover: var(--ink);
-  --selected: #2b2b2b;
-  --focus: var(--ink);
+  --action: #d98aaa;
+  --action-foreground: #24161c;
+  --action-hover: #e6a0ba;
+  --action-pressed: #c77598;
+  --accent-ink: #e6a0ba;
+  --accent-ink-hover: #f0b8cc;
+  --selected: #3c2630;
+  --focus: #d98aaa;
   --positive: #c4e1a0;
   --positive-surface: #28351e;
   --caution: #ffc19a;
