@@ -63,19 +63,16 @@ function Button({
   );
 }
 
-/** Join related controls with one border while preserving each control's focus and state. */
+/** Group related controls while leaving colors and focus styles to each button. */
 function ButtonGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       role="group"
       data-slot="button-group"
-      className={cn(
-        "button-group border border-border dark:border-input",
-        className,
-      )}
+      className={cn("inline-flex shrink-0 items-center gap-1", className)}
       {...props}
     />
   );
 }
 
-export { Button, ButtonGroup, buttonVariants };
+export { Button, ButtonGroup };

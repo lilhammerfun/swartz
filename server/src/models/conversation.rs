@@ -21,6 +21,12 @@ pub struct RunInput {
     pub prompt: Value,
 }
 
+/// Prefix only the first branch question for the model. The reading view already
+/// shows the origin separately and removes exactly this prefix from that message.
+pub fn passage_prefix(quote: &str) -> String {
+    format!("Selected passage:\n{quote}\n\nMy question:\n")
+}
+
 /// Only root conversations own project membership; subthreads follow their root automatically.
 pub fn require_root_membership(thread: Uuid, root: Uuid) -> crate::models::Result<()> {
     if thread != root {

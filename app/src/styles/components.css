@@ -94,26 +94,3 @@
     outline-offset: 2px;
   }
 }
-
-/* One boundary for related actions; do not clip keyboard focus rings. */
-.button-group {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  align-self: center;
-  border-radius: var(--radius-control);
-  background: var(--surface);
-}
-.button-group > button {
-  border-radius: 0;
-  color: var(--muted);
-}
-.button-group > button:hover,
-.button-group > button:focus-visible,
-.button-group > button[aria-pressed="true"] {
-  color: var(--ink);
-}
-.button-group > button + button {
-  border-left: 1px solid;
-  border-left-color: inherit;
-}

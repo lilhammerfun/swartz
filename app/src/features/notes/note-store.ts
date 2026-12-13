@@ -1,21 +1,44 @@
 /** Note drafts and serial autosave live outside tabs so closing a view cannot discard edits. */
 import { api, ApiError, errorText } from "../../lib/api.ts";
 import type { Note } from "../../lib/types.ts";
+/** Selection in the new Markdown plus the exact document to restore on the first undo. */
+export type Insertion = {
+  /** Document before adding the excerpt, including all original whitespace. */
+  before: string;
+  /** Start of the excerpt in UTF-16 units, excluding its leading blank line. */
+  from: number;
+  /** Exclusive end of the excerpt, before any trailing separator. */
+  to: number;
+};
+/** A single local editing history shared by every view of this note. */
 export type Draft = {
+  /** Latest local text with the last confirmed project and server version. */
   note: Note;
+  /** Local edit counter, independent of the server version. */
   revision: number;
+  /** Last local edit acknowledged by the server. */
   savedRevision: number;
+  /** A conflict requires an explicit choice before further writes. */
   status: "saved" | "saving" | "pending" | "error" | "conflict";
+  /** User-facing explanation of a failed write, if any. */
   error?: string;
 };
 type Save = (note: Note) => Promise<Note>;
+/** Store versions and drafts independently of editor mounts and project switches. */
 export class NoteStore {
+  /** One editable revision per note identity. */
   private drafts = new Map<string, Draft>();
+  /** Active views notified after an immutable snapshot replacement. */
   private listeners = new Set<() => void>();
+  /** Pending debounce timers, cancelled when a save starts or a draft is removed. */
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Document identities with an outstanding write, including project moves. */
   private saving = new Set<string>();
+  /** Save a full document using its last confirmed version. */
   private save: Save;
+  /** Autosave delay after the last local edit, in milliseconds. */
   private delay: number;
+  /** Use the authenticated note API and allow an isolated writer in tests. */
   constructor(
     save: Save = (note) =>
       api<Note>(`/notes/${note.id}`, {
@@ -48,7 +71,7 @@ export class NoteStore {
     }
   }
   /** Replace only the edited fields, then debounce a serialized save. */
-  edit(id: string, patch: Partial<Note>) {
+  edit(id: string, patch: Partial<Pick<Note, "title" | "markdown">>) {
     const d = this.drafts.get(id);
     if (!d) return;
     this.put(id, {
@@ -59,20 +82,42 @@ export class NoteStore {
     });
     if (d.status !== "conflict") this.schedule(id);
   }
-  /** Append once to the latest draft; saving or retrying never repeats this operation. */
-  append(id: string, markdown: string): { from: number; to: number } {
-    const draft = this.drafts.get(id);
-    if (!draft) throw new Error("The note has not loaded yet.");
-    const current = draft.note.markdown;
-    const separator =
-      !current || current.endsWith("\n\n")
+  /** Apply the reviewed location once. A save acknowledgement may advance the
+   * version while previewing, but an edit or move invalidates the preview. */
+  insert(
+    preview: Note,
+    markdown: string,
+    offset = preview.markdown.length,
+  ): Insertion {
+    const live = this.get(preview.id)?.note;
+    const before = preview.markdown;
+    if (
+      !live ||
+      live.projectId !== preview.projectId ||
+      live.markdown !== before ||
+      live.title !== preview.title ||
+      !Number.isInteger(offset) ||
+      offset < 0 ||
+      offset > before.length
+    )
+      throw new Error(
+        "The note changed. Choose it again to review the new text.",
+      );
+    const left = before.slice(0, offset);
+    const right = before.slice(offset);
+    const prefix =
+      !left || left.endsWith("\n\n") ? "" : left.endsWith("\n") ? "\n" : "\n\n";
+    const suffix =
+      !right || right.startsWith("\n\n")
         ? ""
-        : current.endsWith("\n")
+        : right.startsWith("\n")
           ? "\n"
           : "\n\n";
-    const from = current.length + separator.length;
-    this.edit(id, { markdown: current + separator + markdown });
-    return { from, to: from + markdown.length };
+    const from = offset + prefix.length;
+    this.edit(preview.id, {
+      markdown: left + prefix + markdown + suffix + right,
+    });
+    return { before, from, to: from + markdown.length };
   }
   /** Remove a successfully deleted note and prevent queued autosave from reviving it. */
   remove(id: string) {
@@ -81,45 +126,67 @@ export class NoteStore {
     this.drafts.delete(id);
     this.emit();
   }
+  /** Release cached project membership after deletion without discarding unsaved text. */
+  detachProject(projectId: string) {
+    for (const [id, draft] of this.drafts) {
+      if (draft.note.projectId !== projectId) continue;
+      this.put(id, { ...draft, note: { ...draft.note, projectId: null } });
+    }
+  }
   /** Adopt explicit server content only after the user chooses to discard the local draft. */
   reload(note: Note) {
     clearTimeout(this.timers.get(note.id));
     this.put(note.id, { note, revision: 0, savedRevision: 0, status: "saved" });
   }
-  /** Persist one revision; later typing is queued against the returned server version. */
-  async flush(id: string): Promise<void> {
-    clearTimeout(this.timers.get(id));
+  /** Persist the current draft. An explicit move (null means Default) is visible only
+   * after acknowledgement. A failed move is reported to the menu and is never replayed
+   * by a later autosave. Edits made during the request use the returned version. */
+  async flush(id: string, destination?: string | null): Promise<void> {
     const d = this.drafts.get(id);
-    if (
-      !d ||
-      this.saving.has(id) ||
-      d.status === "conflict" ||
-      d.revision === d.savedRevision
-    )
-      return;
+    const moving = destination !== undefined;
+    if (!d || this.saving.has(id) || d.status === "conflict") {
+      if (!moving) return;
+      if (!d) throw new Error("This note is no longer available.");
+      if (d.status === "conflict")
+        throw new Error(
+          "Resolve the note’s version conflict before moving it.",
+        );
+      throw new Error("This note is saving. Try moving it again in a moment.");
+    }
+    if (!moving && d.revision === d.savedRevision) return;
+    clearTimeout(this.timers.get(id));
     this.saving.add(id);
     this.put(id, { ...d, status: "saving", error: undefined });
     try {
-      const saved = await this.save(d.note);
+      const saved = await this.save(
+        moving ? { ...d.note, projectId: destination } : d.note,
+      );
       const current = this.drafts.get(id);
       if (!current) return;
       this.put(id, {
         ...current,
-        note: { ...current.note, version: saved.version },
+        note: {
+          ...current.note,
+          projectId: moving ? saved.projectId : current.note.projectId,
+          version: saved.version,
+        },
         savedRevision: d.revision,
         status: current.revision === d.revision ? "saved" : "pending",
       });
     } catch (error) {
       const current = this.drafts.get(id);
-      if (current)
+      const conflict =
+        error instanceof ApiError && error.code === "version_conflict";
+      if (current && moving && !conflict) {
+        // Preserve the original save state, including any typing during the move.
+        if (current.revision === d.revision) this.put(id, d);
+      } else if (current)
         this.put(id, {
           ...current,
-          status:
-            error instanceof ApiError && error.code === "version_conflict"
-              ? "conflict"
-              : "error",
+          status: conflict ? "conflict" : "error",
           error: errorText(error),
         });
+      if (moving) throw error;
     } finally {
       this.saving.delete(id);
       if (this.drafts.get(id)?.status === "pending") this.schedule(id);

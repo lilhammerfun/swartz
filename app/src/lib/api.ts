@@ -11,13 +11,24 @@ export class ApiError extends Error {
     this.details = details;
   }
 }
-/** Execute once; retrying a generation request is an explicit business action. */
+/** Resolve REST and streaming endpoints relative to the same authenticated origin. */
+export function apiUrl(path: string) {
+  return `/api/v1${path}`;
+}
+/** Bound JSON reads, including the response body. Preserve caller cancellation
+ * and leave writes and long-running model requests under their own lifecycles. */
 export async function api<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, {
+  let signal = options.signal;
+  if (!options.method || options.method === "GET") {
+    const deadline = AbortSignal.timeout(10_000);
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  }
+  const response = await fetch(apiUrl(path), {
     ...options,
+    signal,
     credentials: "same-origin",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -44,11 +55,12 @@ export async function api<T>(
 }
 /** Convert a public error code to a concise action-oriented message. */
 export function errorText(error: unknown): string {
+  if (error instanceof Error && error.name === "TimeoutError")
+    return "The server took too long to respond. Try again.";
   const code = error instanceof ApiError ? error.code : "";
   return (
     (
       {
-        invalid_parent: "A folder cannot be moved into itself or a subfolder.",
         empty_text: "Enter a name or question.",
         unsupported_provider: "This provider does not support API keys yet.",
         unsupported_model:
@@ -56,12 +68,12 @@ export function errorText(error: unknown): string {
         request_failed: "Request failed. Check its status before retrying.",
         project_requires_root:
           "Move the main chat to change its subthreads’ project.",
+        source_not_completed:
+          "Only a completed answer can start a subthread. Refresh the chat and try again.",
         thread_busy:
           "This chat is generating a response. Stop it before sending another message.",
         version_conflict:
           "This note was updated elsewhere. Your draft has been kept.",
-        folder_not_empty:
-          "Move or delete the contents before deleting this folder.",
         not_found: "This item was deleted or is no longer accessible.",
         unauthenticated: "Your session has expired. Sign in again.",
         retry_not_allowed: "This response cannot be retried. Check its status.",
@@ -69,9 +81,10 @@ export function errorText(error: unknown): string {
           "This model connection is unavailable. Check its settings.",
         provider_error:
           "The model request failed. Check your connection and account balance.",
+        invalid_suggestion: "The model did not return an available location.",
         stream_interrupted: "Connection lost. The response status is unknown.",
-        storage_unavailable:
-          "Unable to save. Keep a copy of your content and try again.",
+        storage_unavailable: "The database is unavailable. Please try again.",
+        service_unavailable: "The service is unavailable. Please try again.",
       } as Record<string, string>
     )[code] ??
     (error instanceof Error

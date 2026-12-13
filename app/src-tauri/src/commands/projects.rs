@@ -1,11 +1,5 @@
 //! Tauri adapters for project and library storage operations.
 
-// New business adapters are compiled for review, but not registered in lib.rs yet.
-pub(crate) mod create;
-pub(crate) mod learning;
-pub(crate) mod lifecycle;
-pub(crate) mod queries;
-
 use std::sync::Arc;
 
 use crate::{

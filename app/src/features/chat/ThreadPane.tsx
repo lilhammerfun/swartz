@@ -1,8 +1,10 @@
 "use client";
+/** Show one thread's own messages, run and origin. Inherited history stays on the server. */
 import { Button } from "@/components/ui/button";
 import ChatComposer from "./ChatComposer";
 import MessageText from "./MessageText";
-import type { ModelPickerProps } from "@/features/workspace/ModelPicker";
+import type { ModelPickerProps } from "./ModelPicker";
+import type { ModelChoice } from "./model-options";
 import {
   Message as ChatMessage,
   MessageContent,
@@ -22,36 +24,65 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { ConversationSkeleton } from "@/components/LoadingViews";
-/** One thread owns one visible timeline; inherited context stays server-side and side tabs never merge it. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconArrowUpRight,
   IconCopy,
   IconGitBranch,
   IconBrandWikipedia,
 } from "@tabler/icons-react";
-import { api, ApiError, errorText } from "@/lib/api";
+import {
+  type SendRequest,
+  type InitialMessage,
+  type Timeline,
+  loadTimeline,
+  sendQuestion,
+  updateRun,
+  branchFromMessage,
+  subscribeToRun,
+} from "./api";
+import { ApiError, errorText } from "@/lib/api";
 import type { Thread, Message, Run } from "@/lib/types";
-type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
-const drafts = new Map<string, string>();
-const scrolls = new Map<string, number>();
-/** Capture the prompt and model selected when the user submits from the new-conversation screen. */
-export type InitialMessage = {
+import { answerQuestion, type Excerpt } from "@/features/notes/excerpt";
+// Keep the submitted request with its draft across tab closure. A lost
+// acknowledgement must not turn a status check into a second model call.
+type ChatDraft = {
+  /** Unsent text or the exact question awaiting confirmation. */
   text: string;
-  connectionId: string;
-  modelId: string;
+  /** Original payload until the server acknowledges or rejects this question. */
+  request?: SendRequest;
 };
+const drafts = new Map<string, ChatDraft>();
+const scrolls = new Map<string, number>();
+/** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
 type ThreadPaneProps = {
+  /** Root or branch whose messages this pane renders. */
   thread: Thread;
+  /** Live titles for direct branch links, including a child's first question. */
+  threadCache: Record<string, Thread>;
+  /** Already submitted question transferred from the new-chat screen. */
   initialMessage?: InitialMessage;
+  /** Clear the handoff so reopening a thread never submits it again. */
   onInitialMessageConsumed?: () => void;
+  /** Workspace deletion revision used to refresh source links. */
   refreshVersion: number;
-  focus?: { message: string; revision: number };
-  modelSelection: ModelPickerProps;
+  /** One-shot request to reveal an answer from a branch's View source action. */
+  focus?: { message: string };
+  /** Release the source target once the answer has been revealed. */
+  onFocused: () => void;
+  /** Read the current thread's choice or the saved route of its latest turn. */
+  modelSelection: (threadId: string, last?: Run) => ModelPickerProps;
+  /** Initialize a new branch with this pane's choice, independent of its parent afterwards. */
+  selectModel: (threadId: string, choice: ModelChoice) => void;
+  /** Select a newly created or existing branch in the support pane. */
   onBranch: (thread: Thread) => void;
-  onExcerpt: (text: string) => void;
-  onChanged: () => void;
+  /** Start the picker with this thread's selected model and original source. */
+  onExcerpt: (excerpt: Excerpt) => void;
+  /** Refresh titles and running indicators after an execution transition. */
+  onChanged: (thread: Thread) => void;
+  /** Navigate to the actual parent, which can itself be a branch. */
   onSource: (threadId: string, messageId: string) => void;
+  /** Close inaccessible views without affecting unrelated objects. */
   onDeleted: (id: string) => void;
 };
 /** Give each thread an independent official scroll controller, including support-pane tabs. */
@@ -69,18 +100,20 @@ export default function ThreadPane(props: ThreadPaneProps) {
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
   thread,
+  threadCache,
   initialMessage,
   onInitialMessageConsumed,
   focus,
+  onFocused,
   refreshVersion,
-  modelSelection,
+  modelSelection: selectionFor,
+  selectModel,
   onBranch,
   onExcerpt,
   onChanged,
   onSource,
   onDeleted,
 }: ThreadPaneProps) {
-  const { connectionId, value: modelId } = modelSelection;
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const [timeline, setTimeline] = useState<Timeline>({
     items: [],
@@ -88,40 +121,42 @@ function ThreadContent({
     branches: [],
   });
   const [run, setRun] = useState<Run | null>(null);
-  const [input, setInput] = useState(
-    drafts.get(thread.id) ?? initialMessage?.text ?? "",
+  const [draft, setDraft] = useState<ChatDraft>(
+    () => drafts.get(thread.id) ?? { text: initialMessage?.text ?? "" },
   );
+  const modelSelection = selectionFor(thread.id, timeline.runs.at(-1));
+  const { connectionId, value: modelId } = modelSelection;
   const initialMessageStarted = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [branching, setBranching] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [selection, setSelection] = useState<{
-    message: string;
+    message: Message;
     text: string;
     x: number;
     y: number;
   } | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const reading = useRef<AbortController | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const restorePosition = useRef(true);
   const retryKeys = useRef(new Map<string, string>());
-  const stream = useRef<EventSource | null>(null);
+  const stream = useRef<ReturnType<typeof subscribeToRun> | null>(null);
   const mounted = useRef(true);
   const lastTerminal = useRef("");
-  const pendingRequest = useRef<{
-    key: string;
-    text: string;
-    connection: string;
-    model: string;
-  } | null>(null);
   const active =
     !!run && ["running", "cancelling", "saving"].includes(run.status);
   /** Refresh existing messages; reading never creates a model request. */
   async function load() {
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     setLoadError("");
     try {
-      const data = await api<Timeline>(`/threads/${thread.id}/messages`);
-      if (!mounted.current) return;
+      const data = await loadTimeline(thread.id, controller.signal);
+      if (controller.signal.aborted) return;
       setTimeline(data);
       const current = data.runs.find((r) =>
         ["running", "cancelling"].includes(r.status),
@@ -131,56 +166,45 @@ function ThreadContent({
         subscribe(current.id);
       } else setRun(null);
     } catch (e) {
-      if (!mounted.current) return;
+      if (controller.signal.aborted) return;
       if (e instanceof ApiError && e.status === 404) onDeleted(thread.id);
       else setLoadError(errorText(e));
     } finally {
-      if (mounted.current) setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
   /** Reconnect to snapshots for the same run; browser network errors do not permit regeneration. */
   function subscribe(id: string) {
-    if (stream.current?.url.endsWith(`/${id}/events`)) return;
+    if (!mounted.current || stream.current?.id === id) return;
     stream.current?.close();
-    const events = new EventSource(
-      `/api/v1/threads/${thread.id}/runs/${id}/events`,
-    );
-    stream.current = events;
-    events.addEventListener("run.snapshot", (event) => {
-      const value = JSON.parse((event as MessageEvent).data) as Run;
-      setRun(value);
-      setError("");
-      if (
-        ["succeeded", "failed", "cancelled", "interrupted"].includes(
-          value.status,
-        )
-      ) {
-        events.close();
+    stream.current = subscribeToRun(thread.id, id, {
+      snapshot(value, terminal) {
+        setRun(value);
+        setError("");
+        if (!terminal) return;
         stream.current = null;
         if (lastTerminal.current !== value.id) {
           lastTerminal.current = value.id;
           void load();
-          onChanged();
+          onChanged(thread);
         }
-      }
+      },
+      deleted() {
+        stream.current = null;
+        onDeleted(thread.id);
+      },
+      interrupted() {
+        if (mounted.current)
+          setError("Connection lost. Checking the response status…");
+      },
     });
-    events.addEventListener("thread.deleted", () => {
-      events.close();
-      stream.current = null;
-      onDeleted(thread.id);
-    });
-    events.onerror = () => {
-      if (mounted.current)
-        setError("Connection lost. Checking the response status…");
-    };
   }
   useEffect(() => {
     mounted.current = true;
-    if (initialMessage) drafts.set(thread.id, initialMessage.text);
-    void load();
-
+    if (initialMessage) drafts.set(thread.id, { text: initialMessage.text });
     return () => {
       mounted.current = false;
+      reading.current?.abort();
       stream.current?.close();
       stream.current = null;
       if (viewport.current) scrolls.set(thread.id, viewport.current.scrollTop);
@@ -203,47 +227,51 @@ function ThreadContent({
     )
       return;
     scrollToMessage(focus.message, { align: "center", behavior: "instant" });
-  }, [focus, loading, timeline.items, scrollToMessage]);
-  /** Refresh branch blocks after a workspace deletion without remounting or losing the draft. */
+    onFocused();
+  }, [focus, loading, timeline.items, scrollToMessage, onFocused]);
+  // Initial reads and source-link refreshes share one request. A deletion
+  // should never trigger two reads when this tab is next opened.
   useEffect(() => {
-    if (refreshVersion > 0) void load();
-  }, [refreshVersion]);
+    void load();
+  }, [thread.id, refreshVersion]);
+  /** Keep unsent text in memory while its tab is closed. Never persist it across sign-out. */
+  function updateDraft(next: ChatDraft) {
+    if (next.text) drafts.set(thread.id, next);
+    else drafts.delete(thread.id);
+    if (mounted.current) setDraft(next);
+  }
   /** Preserve an admission key after transport uncertainty, so another click can only recover the same run. */
   async function send(message?: InitialMessage) {
-    const text = message?.text ?? input;
-    const connection = message?.connectionId ?? connectionId;
-    const model = message?.modelId ?? modelId;
+    const text = message?.text ?? draft.text;
+    const connection =
+      draft.request?.connectionId ?? message?.connectionId ?? connectionId;
+    const model = draft.request?.modelId ?? message?.modelId ?? modelId;
     if (loading || busy || active || !text.trim() || !connection || !model)
       return;
     setBusy(true);
     setError("");
-    const request = pendingRequest.current ?? {
-      key: crypto.randomUUID(),
+    const request = draft.request ?? {
+      requestKey: crypto.randomUUID(),
       text,
-      connection,
-      model,
+      connectionId: connection,
+      modelId: model,
     };
-    pendingRequest.current = request;
+    updateDraft({ text, request });
     try {
-      const accepted = await api<Run>(`/threads/${thread.id}/runs`, {
-        method: "POST",
-        body: JSON.stringify({
-          requestKey: request.key,
-          text: request.text,
-          connectionId: request.connection,
-          modelId: request.model,
-        }),
-      });
-      pendingRequest.current = null;
-      setInput("");
-      drafts.delete(thread.id);
+      const accepted = await sendQuestion(thread.id, request);
+      if (drafts.get(thread.id)?.request === request) updateDraft({ text: "" });
+      if (!mounted.current) return;
       setRun(accepted);
       subscribe(accepted.id);
+      onChanged(thread);
       await load();
-      onChanged();
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500)
-        pendingRequest.current = null;
+      if (
+        e instanceof ApiError &&
+        e.status < 500 &&
+        drafts.get(thread.id)?.request === request
+      )
+        updateDraft({ text });
       setError(errorText(e));
     } finally {
       setBusy(false);
@@ -269,19 +297,17 @@ function ThreadContent({
     if (action === "retries" && !retryKeys.current.has(id))
       retryKeys.current.set(id, crypto.randomUUID());
     try {
-      const value = await api<Run>(
-        `/threads/${thread.id}/runs/${id}/${action}`,
-        {
-          method: "POST",
-          body:
-            action === "retries"
-              ? JSON.stringify({ requestKey: retryKeys.current.get(id) })
-              : undefined,
-        },
+      const value = await updateRun(
+        thread.id,
+        id,
+        action,
+        retryKeys.current.get(id),
       );
       retryKeys.current.delete(id);
+      if (!mounted.current) return;
       setRun(value);
       subscribe(value.id);
+      onChanged(thread);
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) retryKeys.current.delete(id);
@@ -290,31 +316,56 @@ function ThreadContent({
       setBusy(false);
     }
   }
-  /** Create a sibling-visible child whose real provenance still points to this answer. */
+  /** Publish the new link only after the server has fixed its history. Opening
+   * the resulting tab never submits a question or replays this request. */
   async function branch(message: Message, text: string) {
+    if (branching || !message.canBranch || !text.trim()) return;
+    setBranching(message.id);
+    setError("");
     try {
-      const child = await api<Thread>(`/threads/${thread.id}/branches`, {
-        method: "POST",
-        body: JSON.stringify({
-          sourceMessageId: message.id,
-          selectedText: text,
-        }),
-      });
+      const child = await branchFromMessage(thread.id, message.id, text);
+      if (!mounted.current) return;
       setSelection(null);
       window.getSelection()?.removeAllRanges();
+      setTimeline((current) => ({
+        ...current,
+        branches: [
+          child,
+          ...current.branches.filter((item) => item.id !== child.id),
+        ],
+      }));
+      if (connectionId && modelId)
+        selectModel(child.id, { connectionId, modelId });
       onBranch(child);
-      await load();
-      onChanged();
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setBranching(null);
     }
   }
-  /** Accept selections within one assistant answer independently of branch eligibility, not across multiple messages. */
-  function selected(message: Message, event: React.MouseEvent<HTMLElement>) {
+  /** Only a whole answer offers to include its question. Never expand a selected passage. */
+  function excerpt(message: Message, passage?: string) {
+    onExcerpt({
+      projectId: thread.projectId,
+      connectionId,
+      modelId,
+      text: passage ?? message.text,
+      question:
+        passage === undefined
+          ? answerQuestion(message, timeline.runs, timeline.items)
+          : undefined,
+    });
+  }
+  /** A passage belongs to exactly one answer, including a nested thread's answer. */
+  function selected(
+    message: Message,
+    event: React.SyntheticEvent<HTMLElement>,
+  ) {
     const value = window.getSelection();
     if (
       message.kind !== "assistant" ||
       !value ||
+      !value.rangeCount ||
       !value.toString().trim() ||
       !event.currentTarget.contains(value.anchorNode) ||
       !event.currentTarget.contains(value.focusNode)
@@ -324,12 +375,38 @@ function ThreadContent({
     }
     const rect = value.getRangeAt(0).getBoundingClientRect();
     setSelection({
-      message: message.id,
+      message,
       text: value.toString(),
-      x: Math.min(rect.left, window.innerWidth - 310),
-      y: Math.max(8, rect.top - 44),
+      x: rect.left,
+      y: rect.top,
     });
   }
+  // The toolbar can wrap in narrow panes. Measure the rendered actions instead
+  // of assuming a fixed width, and dismiss a selection when reading resumes.
+  useLayoutEffect(() => {
+    const element = toolbar.current;
+    if (!element || !selection) return;
+    const { width, height } = element.getBoundingClientRect();
+    element.style.left = `${Math.max(8, Math.min(selection.x, window.innerWidth - width - 8))}px`;
+    element.style.top = `${Math.max(8, selection.y - height - 4)}px`;
+    /** Allow pointer actions inside the toolbar before dismissing the selection. */
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && element?.contains(event.target))
+        return;
+      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      setSelection(null);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", dismiss);
+    document.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", dismiss);
+      document.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [selection]);
   return (
     <section className="thread-pane" aria-label={thread.title}>
       {(thread.selectedText || thread.sourceThreadId) && (
@@ -390,7 +467,12 @@ function ThreadContent({
                         </BubbleContent>
                       </Bubble>
                     ) : (
-                      <div onMouseUp={(event) => selected(message, event)}>
+                      <div
+                        onPointerUp={(event) => selected(message, event)}
+                        onKeyUp={(event) => {
+                          if (event.key === "Shift") selected(message, event);
+                        }}
+                      >
                         <MessageText>{message.text}</MessageText>
                       </div>
                     )}
@@ -407,17 +489,23 @@ function ThreadContent({
                         </Button>
                         <Button
                           variant="outline"
-                          onClick={() => onExcerpt(message.text)}
+                          disabled={!message.text.trim()}
+                          onClick={() => excerpt(message)}
                         >
                           <IconBrandWikipedia size={14} />
                           Add to note
                         </Button>
-                        {message.canBranch && (
+                        {message.canBranch && message.text.trim() && (
                           <Button
                             variant="ghost"
+                            disabled={!!branching}
                             onClick={() => void branch(message, message.text)}
                           >
-                            <IconGitBranch size={14} />
+                            {branching === message.id ? (
+                              <Spinner />
+                            ) : (
+                              <IconGitBranch size={14} />
+                            )}
                             Start subthread
                           </Button>
                         )}
@@ -425,6 +513,7 @@ function ThreadContent({
                     )}
                     {timeline.branches
                       .filter((b) => b.sourceMessageId === message.id)
+                      .map((b) => threadCache[b.id] ?? b)
                       .map((b) => (
                         <Button
                           variant="ghost"
@@ -433,8 +522,25 @@ function ThreadContent({
                           onClick={() => onBranch(b)}
                         >
                           <IconGitBranch size={16} />
-                          <strong>{b.title}</strong>
-                          <span>Related subthreads</span>
+                          <span className="min-w-0 flex-1">
+                            <strong>{b.title}</strong>
+                            {b.selectedText &&
+                              !b.selectedText.trim().startsWith(b.title) && (
+                                <span
+                                  aria-hidden="true"
+                                  className="block truncate text-xs text-muted-foreground"
+                                >
+                                  {b.selectedText.trim().slice(0, 120)}
+                                </span>
+                              )}
+                          </span>
+                          {b.activeRunId && (
+                            <small>
+                              {b.activeRunStatus === "cancelling"
+                                ? "Stopping"
+                                : "Generating"}
+                            </small>
+                          )}
                           <IconArrowUpRight size={14} />
                         </Button>
                       ))}
@@ -535,11 +641,8 @@ function ThreadContent({
         </Alert>
       )}
       <ChatComposer
-        value={input}
-        onChange={(value) => {
-          setInput(value);
-          drafts.set(thread.id, value);
-        }}
+        value={draft.text}
+        onChange={(text) => updateDraft({ text })}
         onSend={() => void send()}
         onStop={() => {
           if (run) void act(run.id, "stop");
@@ -547,14 +650,16 @@ function ThreadContent({
         busy={busy}
         loading={loading || !!loadError}
         runStatus={run?.status}
-        recovering={!!pendingRequest.current}
+        recovering={!!draft.request}
         isBranch={!!thread.sourceThreadId}
         modelSelection={modelSelection}
       />
       {selection && (
         <div
+          ref={toolbar}
+          role="group"
+          aria-label="Selected answer actions"
           className="selection-toolbar"
-          style={{ left: selection.x, top: selection.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
           <Button
@@ -570,7 +675,7 @@ function ThreadContent({
           <Button
             variant="outline"
             onClick={() => {
-              onExcerpt(selection.text);
+              excerpt(selection.message, selection.text);
               setSelection(null);
               window.getSelection()?.removeAllRanges();
             }}
@@ -578,16 +683,11 @@ function ThreadContent({
             <IconBrandWikipedia size={14} />
             Add to note
           </Button>
-          {timeline.items.find((message) => message.id === selection.message)
-            ?.canBranch && (
+          {selection.message.canBranch && (
             <Button
               variant="outline"
-              onClick={() => {
-                const m = timeline.items.find(
-                  (m) => m.id === selection.message,
-                );
-                if (m) void branch(m, selection.text);
-              }}
+              disabled={!!branching}
+              onClick={() => void branch(selection.message, selection.text)}
             >
               <IconGitBranch size={14} />
               Follow up

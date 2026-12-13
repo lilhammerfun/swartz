@@ -1,14 +1,24 @@
 /** Public API views deliberately omit native context snapshots and model credentials. */
+/** A root or subthread identity shared by source links, project navigation and open tabs. */
 export type Thread = {
+  /** Stable identity, also used as the support tab key for a child. */
   id: string;
+  /** User-chosen title or the server's current short title. */
   title: string;
+  /** Root grouping for all related branches, equal to id for a main conversation. */
   rootThreadId: string;
   /** Current root project; subthreads expose their root’s membership. */
   projectId: string | null;
+  /** Immediate parent, which may itself be a subthread. Null for a root. */
   sourceThreadId: string | null;
+  /** The parent's final answer at which history was frozen, absent for a root. */
   sourceMessageId: string | null;
+  /** User-selected passage or full source answer. Roots have no origin. */
   selectedText: string | null;
+  /** A currently executing request on this thread, independent of its parent. */
   activeRunId?: string | null;
+  /** Persistent state for the active run shown on source links and in related lists. */
+  activeRunStatus?: "running" | "cancelling" | null;
 };
 export type Message = {
   id: string;
@@ -21,6 +31,10 @@ export type Message = {
 export type Run = {
   id: string;
   threadId: string;
+  /** Saved routing pair for this turn. Progress-only events may omit both fields. */
+  connectionId?: string;
+  /** Provider-native ID, interpreted only within the saved connection. */
+  modelId?: string;
   userMessageId?: string;
   status: string;
   canRetry: boolean;
@@ -34,19 +48,14 @@ export type Note = {
   title: string;
   markdown: string;
   lastUsedAt?: string | null;
-  folderId: string | null;
+  /** The project is the notebook. Null denotes notes outside a project. */
+  projectId: string | null;
   version: number;
 };
 /** List entries contain a bounded source preview, never a complete editable document. */
 export type NoteSummary = Omit<Note, "markdown"> & {
   /** First 240 source characters; empty when the saved note has no body. */
   preview: string;
-};
-export type Folder = {
-  id: string;
-  title: string;
-  parentId: string | null;
-  version: number;
 };
 export type Connection = {
   id: string;
@@ -56,7 +65,7 @@ export type Connection = {
 };
 export type Tab = { kind: "thread" | "note"; id: string; title: string };
 
-/** Personal chat grouping; background is current shared context, never message history. */
+/** Shared grouping for chats and notes; background is current shared context, never message history. */
 export type Project = {
   /** Stable project identity scoped to the authenticated account. */
   id: string;

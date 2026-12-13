@@ -1,42 +1,27 @@
 "use client";
+/** Edit a note's title and Markdown while the shared draft owns autosave. */
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { NativeSelectOption } from "@/components/ui/native-select";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
-/** Editor views subscribe to persistent drafts; switching or closing tabs does not own autosave. */
 import { useEffect, useSyncExternalStore, useState } from "react";
-import Link from "next/link";
-import { notesHref } from "@/features/workspace/navigation";
 import { api, ApiError, errorText } from "@/lib/api";
-import type { Note, Folder } from "@/lib/types";
-import { notes } from "./note-store";
+import type { Note } from "@/lib/types";
+import { notes, type Insertion } from "./note-store";
 import MarkdownEditor from "./MarkdownEditor";
 import { useConfirmation } from "@/components/ui/controls";
-import { IconDots } from "@tabler/icons-react";
 /** Edit a saved note while the shared draft store owns autosave beyond this tab's lifetime. */
 export default function NotePane({
   id,
-  folders,
   onChanged,
   onOpen,
   focus,
   onFocused,
-  primary = false,
 }: {
   id: string;
-  primary?: boolean;
-  folders: Folder[];
   onChanged: () => void;
   onOpen: (note: Note) => void;
-  focus?: { from: number; to: number };
+  focus?: Insertion;
   onFocused?: () => void;
 }) {
   const draft = useSyncExternalStore(
@@ -104,13 +89,6 @@ export default function NotePane({
         {unavailable
           ? "This note no longer exists or is not accessible."
           : `Unable to load note: ${error}`}
-        {primary && (
-          <Button asChild>
-            <Link href={notesHref()} scroll={false}>
-              Notes
-            </Link>
-          </Button>
-        )}
         {!unavailable && (
           <Button
             variant="ghost"
@@ -169,7 +147,7 @@ export default function NotePane({
         documentHeading={
           <div
             role="heading"
-            aria-level={primary ? 1 : 2}
+            aria-level={2}
             aria-label={draft.note.title || "Untitled note"}
           >
             <Input
@@ -182,41 +160,6 @@ export default function NotePane({
               }
             />
           </div>
-        }
-        toolbarActions={
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label="Note settings"
-              >
-                <IconDots size={16} />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              aria-label="Note settings"
-              className="note-settings"
-            >
-              <Label htmlFor={`note-folder-${id}`}>Notebook</Label>
-              <NativeSelect
-                id={`note-folder-${id}`}
-                value={draft.note.folderId ?? ""}
-                onChange={(event) =>
-                  notes.edit(id, { folderId: event.target.value || null })
-                }
-              >
-                <NativeSelectOption value="">Unfiled</NativeSelectOption>
-                {folders.map((folder) => (
-                  <NativeSelectOption key={folder.id} value={folder.id}>
-                    {folder.title}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </PopoverContent>
-          </Popover>
         }
         value={draft.note.markdown}
         onChange={(markdown) => notes.edit(id, { markdown })}

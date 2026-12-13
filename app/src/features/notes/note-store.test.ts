@@ -8,9 +8,82 @@ const initial: Note = {
   id: "note",
   title: "Notes",
   markdown: "old",
-  folderId: null,
+  projectId: null,
   version: 1,
 };
+test("a move saves the draft once and applies the confirmed project to later typing", async () => {
+  const writes: Note[] = [];
+  const store = new NoteStore(async (note) => {
+    writes.push(note);
+    return { ...note, version: note.version + 1 };
+  }, 60_000);
+  store.seed(initial);
+  store.edit(initial.id, { markdown: "draft" });
+  const moving = store.flush(initial.id, "next");
+  assert.equal(store.get(initial.id)?.note.projectId, null);
+  store.edit(initial.id, { markdown: "typed while moving" });
+  await moving;
+  await store.flush(initial.id);
+  await store.flush(initial.id, null);
+  assert.deepEqual(writes, [
+    { ...initial, projectId: "next", markdown: "draft" },
+    {
+      ...initial,
+      projectId: "next",
+      markdown: "typed while moving",
+      version: 2,
+    },
+    { ...initial, projectId: null, markdown: "typed while moving", version: 3 },
+  ]);
+  assert.equal(store.get(initial.id)?.note.projectId, null);
+  assert.equal(store.hasUnsaved(), false);
+  store.clear();
+});
+
+test("a failed move keeps the draft in its original project and never replays on autosave", async () => {
+  const writes: Note[] = [];
+  const store = new NoteStore(async (note) => {
+    writes.push(note);
+    if (note.projectId === "gone") throw new ApiError("not_found", 404);
+    return { ...note, version: note.version + 1 };
+  }, 60_000);
+  store.seed(initial);
+  store.edit(initial.id, { markdown: "keep" });
+  await assert.rejects(store.flush(initial.id, "gone"), /not_found/);
+  assert.equal(store.get(initial.id)?.note.projectId, null);
+  assert.equal(store.hasUnsaved(), true);
+  await store.flush(initial.id);
+  assert.deepEqual(writes[1], { ...initial, markdown: "keep" });
+  store.clear();
+});
+
+test("a stale move cannot overwrite a newer note or hide a version conflict", async () => {
+  const store = new NoteStore(async () => {
+    throw new ApiError("version_conflict", 409);
+  });
+  store.seed(initial);
+  await assert.rejects(store.flush(initial.id, "next"), /version_conflict/);
+  assert.equal(store.get(initial.id)?.status, "conflict");
+  assert.deepEqual(store.get(initial.id)?.note, initial);
+  await assert.rejects(store.flush(initial.id, "next"), /Resolve/);
+  store.clear();
+});
+
+test("deleting a project keeps pending writing and releases only its notes", async () => {
+  const saved: Note[] = [];
+  const store = new NoteStore(async (note) => {
+    saved.push(note);
+    return { ...note, version: note.version + 1 };
+  }, 60_000);
+  store.seed({ ...initial, projectId: "first" });
+  store.seed({ ...initial, id: "other", projectId: "second" });
+  store.edit("note", { markdown: "in progress" });
+  store.detachProject("first");
+  await store.flush("note");
+  assert.deepEqual(saved, [{ ...initial, markdown: "in progress" }]);
+  assert.equal(store.get("other")?.note.projectId, "second");
+  store.clear();
+});
 test("typing during save preserves new text and uses the returned version", async () => {
   let resolve!: (note: Note) => void;
   const requests: Note[] = [];
@@ -97,7 +170,10 @@ test("excerpt append uses the current unsaved draft and retry saves it only once
   store.seed(initial);
   store.edit("note", { markdown: "my unsaved writing" });
   store.seed({ ...initial, markdown: "stale read" });
-  const range = store.append("note", "## Selected answer\n\nExplanation");
+  const range = store.insert(
+    store.get("note")!.note,
+    "## Selected answer\n\nExplanation",
+  );
   const expected = "my unsaved writing\n\n## Selected answer\n\nExplanation";
   assert.equal(store.get("note")?.note.markdown, expected);
   assert.equal(
@@ -127,7 +203,7 @@ test("append during an in-flight save survives and uses the new server version",
   store.seed(initial);
   store.edit("note", { markdown: "draft" });
   const saving = store.flush("note");
-  store.append("note", "answer");
+  store.insert(store.get("note")!.note, "answer");
   resolve({ ...requests[0], version: 2 });
   await saving;
   const next = store.flush("note");
@@ -147,7 +223,7 @@ test("appending to a conflicted draft retains the conflict instead of overwritin
   store.seed(initial);
   store.edit("note", { markdown: "mine" });
   await store.flush("note");
-  store.append("note", "excerpt");
+  store.insert(store.get("note")!.note, "excerpt");
   await store.flush("note");
   assert.equal(calls, 1);
   assert.equal(store.get("note")?.status, "conflict");

@@ -1,6 +1,10 @@
 "use client";
-/** Reuse the account's project list to move a root and all its related subthreads together. */
+/** Share project identities and destinations across navigation, chats and notes. */
+import { createAvatar } from "@dicebear/core";
+import * as initials from "@dicebear/initials";
 import { IconFolder } from "@tabler/icons-react";
+import { useMemo } from "react";
+import { Avatar, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
@@ -11,7 +15,66 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Project } from "@/lib/types";
 
-/** Offer project destinations inside a chat action menu, marking its actual membership. */
+/** Generate the monogram locally so project names never leave the workspace. */
+export function ProjectAvatar({ project }: { project?: Project }) {
+  const title = project?.title;
+  const src = useMemo(
+    () =>
+      createAvatar(initials, {
+        seed: title ?? "Default",
+        backgroundColor: title
+          ? ["d58b33", "4779ba", "258470", "97549b", "ba5963"]
+          : ["71717a"],
+        fontWeight: 600,
+      }).toDataUri(),
+    [title],
+  );
+  return (
+    <Avatar aria-hidden="true" className="size-5 rounded-[8px]">
+      <AvatarImage src={src} alt="" />
+    </Avatar>
+  );
+}
+
+/** Use the same ungrouped value for switching projects and moving items. */
+export function ProjectOptions({
+  projects,
+  projectId,
+  onChange,
+}: {
+  projects: Project[];
+  projectId: string | null;
+  onChange: (id: string | null) => void;
+}) {
+  return (
+    <DropdownMenuRadioGroup
+      value={projectId ?? "ungrouped"}
+      onValueChange={(id) => {
+        if (id !== (projectId ?? "ungrouped"))
+          onChange(id === "ungrouped" ? null : id);
+      }}
+    >
+      <DropdownMenuRadioItem value="ungrouped" showIndicator={false}>
+        <ProjectAvatar />
+        Default
+      </DropdownMenuRadioItem>
+      {projects.map((project) => (
+        <DropdownMenuRadioItem
+          key={project.id}
+          value={project.id}
+          showIndicator={false}
+        >
+          <ProjectAvatar project={project} />
+          <span className="truncate" title={project.title}>
+            {project.title}
+          </span>
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  );
+}
+
+/** Show the current project and allow an explicit move when another destination exists. */
 export default function ProjectPicker({
   projects,
   projectId,
@@ -20,9 +83,10 @@ export default function ProjectPicker({
 }: {
   projects: Project[];
   projectId: string | null;
-  busy: boolean;
+  busy?: boolean;
   onChange: (id: string | null) => void;
 }) {
+  if (!projects.length) return null;
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger disabled={busy}>
@@ -30,23 +94,12 @@ export default function ProjectPicker({
         Move to project…
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
-        <DropdownMenuLabel>Move chat to</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={projectId ?? "ungrouped"}
-          onValueChange={(id) => {
-            if (id !== (projectId ?? "ungrouped"))
-              onChange(id === "ungrouped" ? null : id);
-          }}
-        >
-          <DropdownMenuRadioItem value="ungrouped">
-            Ungrouped
-          </DropdownMenuRadioItem>
-          {projects.map((project) => (
-            <DropdownMenuRadioItem key={project.id} value={project.id}>
-              {project.title}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        <DropdownMenuLabel>Move to</DropdownMenuLabel>
+        <ProjectOptions
+          projects={projects}
+          projectId={projectId}
+          onChange={onChange}
+        />
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );

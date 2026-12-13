@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/logo.png" alt="Swartz 标志" width="96" height="96" />
+  <img src="app/public/logo.png" alt="Swartz 标志" width="96" height="96" />
 </p>
 
 # Swartz

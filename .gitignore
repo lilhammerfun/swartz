@@ -8,8 +8,6 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-dist
-dist-ssr
 *.local
 
 # Editor directories and files
@@ -27,15 +25,6 @@ dist-ssr
 .env
 .env.*
 !.env.example
-
-# Generated route types
-.react-router/
-
-# Local worktrees and logo design drafts
-.worktrees/
-design/logo/
-human/
-AGENTS.md
 
 # Web and Rust server build outputs
 .next/

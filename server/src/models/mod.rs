@@ -1,5 +1,6 @@
 //! Shared business errors and execution input; HTTP and SQL representations belong to their boundaries.
 pub mod conversation;
+pub mod project;
 use serde_json::Value;
 
 /// Business failures retain safe public codes; infrastructure sources stay on the server.
@@ -30,5 +31,3 @@ pub fn nonempty(text: &str) -> Result<()> {
         Ok(())
     }
 }
-
-pub mod project;

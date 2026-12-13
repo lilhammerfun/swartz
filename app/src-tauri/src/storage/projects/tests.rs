@@ -1,3 +1,5 @@
+//! Exercise project persistence against isolated copies of the native library fixture.
+
 use std::{
     fs,
     path::PathBuf,
@@ -9,10 +11,7 @@ use serde_json::{Value, json};
 use super::ProjectStore;
 use crate::models::projects::{ExplorationStatus, ProjectDetail};
 
-const PROJECT_DATA: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/mock-data/backend-interview.json"
-));
+const PROJECT_DATA: &str = include_str!("../../../tests/fixtures/backend-interview.json");
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 #[test]

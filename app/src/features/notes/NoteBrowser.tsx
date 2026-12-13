@@ -1,12 +1,7 @@
 "use client";
 /** Shared note discovery for navigation and explicit excerpt targets; selecting is delegated to the caller. */
-import { useEffect, useId, useState } from "react";
-import {
-  IconBrandWikipedia,
-  IconFolder,
-  IconChevronRight,
-  IconPlus,
-} from "@tabler/icons-react";
+import { useId, useState } from "react";
+import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,79 +11,42 @@ import {
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
 import { NavigationSkeleton } from "@/components/LoadingViews";
-import { api, errorText } from "@/lib/api";
-import type { Folder, NoteSummary } from "@/lib/types";
+import { useNoteSearch } from "./useNoteSearch";
+import type { NoteSummary } from "@/lib/types";
 
-/** Browse the account's recent notes or directory, with literal title and body search through the existing API. */
+/** Browse recent or all notes in this project, including when choosing an excerpt destination. */
 export default function NoteBrowser({
   items,
-  folders,
+  projectId,
   disabled = false,
   onChoose,
   onCreate,
 }: {
   items: NoteSummary[];
-  folders: Folder[];
+  projectId: string | null;
   disabled?: boolean;
   onChoose: (note: NoteSummary) => void;
-  onCreate: (folderId: string | null) => void;
+  onCreate: () => void;
 }) {
   const id = useId();
   const [mode, setMode] = useState("recent");
-  const [folderId, setFolderId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{
-    query: string;
-    items: NoteSummary[];
-  } | null>(null);
-  const [failure, setFailure] = useState<{
-    query: string;
-    message: string;
-  } | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const term = query.trim();
-  // Return to the directory root if the currently browsed folder was removed elsewhere in the workspace.
-  useEffect(() => {
-    if (folderId && !folders.some((folder) => folder.id === folderId))
-      setFolderId(null);
-  }, [folderId, folders]);
-  useEffect(() => {
-    if (!term) return;
-    let alive = true;
-    setResult(null);
-    setFailure(null);
-    const timer = setTimeout(() => {
-      void api<{ items: NoteSummary[] }>(`/notes?q=${encodeURIComponent(term)}`)
-        .then((data) => {
-          if (alive) setResult({ query: term, items: data.items });
-        })
-        .catch((error) => {
-          if (alive) setFailure({ query: term, message: errorText(error) });
-        });
-    }, 200);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [term, items, attempt]);
-  const error = failure?.query === term ? failure.message : "";
-  const searching = !!term && result?.query !== term && !error;
+  const {
+    searching,
+    searchResults,
+    searchError: error,
+    retry,
+  } = useNoteSearch(projectId, term, items, 200);
   const visible = term
-    ? result?.query === term
-      ? result.items
-      : []
+    ? searchResults
     : mode === "recent"
       ? items
           .filter((note) => note.lastUsedAt)
           .toSorted(
             (a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!),
           )
-      : items.filter((note) => note.folderId === folderId);
-  const children =
-    mode === "folders" && !term
-      ? folders.filter((folder) => folder.parentId === folderId)
-      : [];
-  const currentFolder = folders.find((folder) => folder.id === folderId);
+      : items;
   return (
     <section className="note-browser" aria-label="Find a note">
       <div className="note-browser-tools">
@@ -102,11 +60,7 @@ export default function NoteBrowser({
           onChange={(event) => setQuery(event.target.value)}
           disabled={disabled}
         />
-        <Button
-          variant="outline"
-          disabled={disabled}
-          onClick={() => onCreate(mode === "folders" ? folderId : null)}
-        >
+        <Button variant="outline" disabled={disabled} onClick={onCreate}>
           <IconPlus size={15} />
           New note
         </Button>
@@ -122,23 +76,8 @@ export default function NoteBrowser({
             <NativeSelectOption value="recent">
               Recently used
             </NativeSelectOption>
-            <NativeSelectOption value="folders">Notebooks</NativeSelectOption>
+            <NativeSelectOption value="all">All notes</NativeSelectOption>
           </NativeSelect>
-          {mode === "folders" && currentFolder && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setFolderId(currentFolder.parentId)}
-              disabled={disabled}
-            >
-              Back
-            </Button>
-          )}
-          {mode === "folders" && (
-            <span className="muted truncate">
-              {currentFolder?.title ?? "Notebooks"}
-            </span>
-          )}
         </div>
       )}
       {searching ? (
@@ -146,28 +85,12 @@ export default function NoteBrowser({
       ) : error ? (
         <Alert variant="destructive" className="error-bar">
           {error}
-          <Button
-            variant="outline"
-            onClick={() => setAttempt((value) => value + 1)}
-          >
+          <Button variant="outline" onClick={retry}>
             Retry
           </Button>
         </Alert>
       ) : (
         <div className="note-browser-list">
-          {children.map((folder) => (
-            <Button
-              variant="outline"
-              className="note-browser-row"
-              key={folder.id}
-              disabled={disabled}
-              onClick={() => setFolderId(folder.id)}
-            >
-              <IconFolder size={16} />
-              <span>{folder.title}</span>
-              <IconChevronRight size={14} />
-            </Button>
-          ))}
           {visible.map((note) => (
             <Button
               variant="outline"
@@ -178,24 +101,16 @@ export default function NoteBrowser({
             >
               <IconBrandWikipedia size={16} />
               <span>{note.title}</span>
-              {(term || mode === "recent") && (
-                <small>
-                  {folders.find((folder) => folder.id === note.folderId)
-                    ?.title ?? "Unfiled"}
-                </small>
-              )}
             </Button>
           ))}
-          {!visible.length && !children.length && (
+          {!visible.length && (
             <Empty className="nav-empty">
               <EmptyDescription>
                 {term
                   ? "No notes found"
                   : mode === "recent"
                     ? "No recently used notes"
-                    : currentFolder
-                      ? "No notes in this notebook"
-                      : "No notebooks yet"}
+                    : "No notes yet"}
               </EmptyDescription>
             </Empty>
           )}

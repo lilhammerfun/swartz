@@ -1,8 +1,10 @@
 /* Shared color and typography roles for controls, navigation and reading surfaces. */
+@import "allo-font/allo.css";
+
 :root {
   color-scheme: light;
   --font-body:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Allo", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
   --font-reading: var(--font-body);
   --font-mono:
@@ -47,7 +49,6 @@
   --text-ui: 13px;
   --text-detail: 12px;
   --control-height: 32px;
-  --toolbar-height: 40px;
   --reading-width: 760px;
 }
 :root[data-theme="dark"] {

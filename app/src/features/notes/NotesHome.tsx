@@ -1,27 +1,17 @@
 "use client";
 
-/** Present the library home, notebook directory and note lists without owning editor drafts. */
+/** Show recent notes, search results and documents from the selected project. */
 import Link from "next/link";
 import { useLayoutEffect, useRef } from "react";
-import PageBreadcrumbs from "@/components/PageBreadcrumbs";
+import { noteHref } from "@/features/workspace/navigation";
 import {
-  notesHref,
-  noteHref,
-  notebooksHref,
-  chatsHref,
-} from "@/features/workspace/navigation";
-import {
-  IconArrowUpRight,
   IconBrandWikipedia,
-  IconFolder,
   IconPlus,
   IconSearch,
   IconClock,
   IconDots,
-  IconPencil,
   IconTrash,
 } from "@tabler/icons-react";
-import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -37,7 +27,8 @@ import {
 } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
 import { NavigationSkeleton } from "@/components/LoadingViews";
-import type { Folder, NoteSummary } from "@/lib/types";
+import type { NoteSummary, Project } from "@/lib/types";
+import ProjectPicker from "@/features/projects/ProjectPicker";
 
 /** Show a compact source preview; empty notes stay visibly empty rather than receiving invented summaries. */
 function preview(note: NoteSummary) {
@@ -52,47 +43,37 @@ function usageDate(value: string) {
   }).format(new Date(value));
 }
 
-/** Keep navigation destinations distinct: home discovers notes, the directory lists notebooks, and a notebook lists its notes. */
+/** Show the selected project's collection or results for the sidebar query. */
 export default function NotesHome({
   items,
-  folders,
-  folderId,
-  section,
-  onSearch,
+  projects,
+  onMove,
+  onClearSearch,
   onDelete,
   results,
   query,
   searching,
   error,
   onRetry,
-  onClearSearch,
   onVisit,
   onCreate,
   scrollKey,
   scrollPositions,
-  onCreateFolder,
-  onRenameFolder,
-  onDeleteFolder,
 }: {
   items: NoteSummary[];
-  folders: Folder[];
-  folderId: string | null;
-  section: "home" | "bases";
-  onSearch: (value: string) => void;
+  projects: Project[];
+  onMove: (note: NoteSummary, destination: string | null) => void;
+  onClearSearch: () => void;
   onDelete: (note: NoteSummary) => void;
   results: NoteSummary[];
   query: string;
   searching: boolean;
   error: string;
   onRetry: () => void;
-  onClearSearch: () => void;
-  onVisit: (id: string) => void;
+  onVisit: (note: NoteSummary) => void;
   onCreate: () => void;
   scrollKey: string;
   scrollPositions: Map<string, number>;
-  onCreateFolder: () => void;
-  onRenameFolder: (folder: Folder) => void;
-  onDeleteFolder: (folder: Folder) => void;
 }) {
   const scrollArea = useRef<HTMLElement>(null);
   // The workspace scrolls inside this element, so browser document scroll restoration cannot restore it.
@@ -102,18 +83,11 @@ export default function NotesHome({
     if (element) element.scrollTop = scrollPositions.get(scrollKey) ?? 0;
   }, [scrollKey, searching, items.length]);
   const term = query.trim();
-  const current = folders.find((entry) => entry.id === folderId);
-  const directory = section === "bases" && !folderId;
   const recent = items
     .filter((note) => note.lastUsedAt)
     .toSorted((a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!))
     .slice(0, 3);
-  const visible = term
-    ? results
-    : folderId
-      ? items.filter((note) => note.folderId === folderId)
-      : items;
-  const home = section === "home" && !term;
+  const visible = term ? results : items;
   return (
     <section
       className="notes-home"
@@ -121,70 +95,17 @@ export default function NotesHome({
       onScroll={(event) =>
         scrollPositions.set(scrollKey, event.currentTarget.scrollTop)
       }
-      aria-label={
-        directory
-          ? "Notebooks"
-          : term
-            ? "Note search results"
-            : (current?.title ?? "Notes")
-      }
+      aria-label={term ? "Note search results" : "Notes"}
     >
-      {current && (
-        <PageBreadcrumbs
-          items={[{ label: "Notebooks", href: notebooksHref }]}
-        />
-      )}
       <header className="library-heading">
-        <h1>{directory ? "Notebooks" : (current?.title ?? "Notes")}</h1>
-        <div className="library-actions">
-          <Button
-            variant="default"
-            onClick={directory ? onCreateFolder : onCreate}
-          >
-            <IconPlus size={16} />
-            {directory ? "New notebook" : "New note"}
-          </Button>
-          {current && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label="Notebook actions"
-                >
-                  <IconDots size={16} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onRenameFolder(current)}>
-                  <IconPencil size={16} />
-                  Rename
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => onDeleteFolder(current)}
-                >
-                  <IconTrash size={16} />
-                  Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        <h1 className="sr-only">Notes</h1>
+        <Button variant="default" onClick={onCreate}>
+          <IconPlus data-icon="inline-start" />
+          New note
+        </Button>
       </header>
 
-      {!directory && (
-        <div className="search-field library-search">
-          <IconSearch size={15} />
-          <Input
-            aria-label="Search notes"
-            placeholder={folderId ? "Search this notebook" : "Search notes"}
-            value={query}
-            onChange={(event) => onSearch(event.target.value)}
-          />
-        </div>
-      )}
-      {home && recent.length > 0 && (
+      {!term && recent.length > 0 && (
         <section aria-label="Recently used" className="library-section">
           <div className="library-section-heading">
             <h2>
@@ -203,7 +124,10 @@ export default function NotesHome({
                 <Link
                   href={noteHref(note.id)}
                   scroll={false}
-                  onNavigate={() => onVisit(note.id)}
+                  onNavigate={(event) => {
+                    event.preventDefault();
+                    onVisit(note);
+                  }}
                 >
                   <IconBrandWikipedia size={18} />
                   <strong>{note.title || "Untitled note"}</strong>
@@ -214,212 +138,118 @@ export default function NotesHome({
         </section>
       )}
 
-      {directory && (
-        <section aria-label="Notebook list" className="library-section">
-          {folders.length > 0 ? (
-            <div className="library-folder-grid">
-              {folders.map((entry) => {
-                const count = items.filter(
-                  (note) => note.folderId === entry.id,
-                ).length;
-                return (
-                  <div className="library-base-entry" key={entry.id}>
-                    <Button
-                      variant="outline"
-                      className="library-folder"
-                      asChild
-                    >
-                      <Link href={notesHref(entry.id)} scroll={false}>
-                        <IconFolder size={22} />
-                        <span>
-                          <strong>{entry.title}</strong>
-                          <small>
-                            {count} {count === 1 ? "note" : "notes"}
-                          </small>
-                        </span>
-                      </Link>
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="icon-sm"
-                          className="library-base-actions"
-                          aria-label={`Actions for ${entry.title}`}
-                        >
-                          <IconDots size={16} />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onSelect={() => onRenameFolder(entry)}
-                        >
-                          <IconPencil size={16} />
-                          Rename
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => onDeleteFolder(entry)}
-                        >
-                          <IconTrash size={16} />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <Empty className="library-empty">
-              <IconFolder size={32} />
-              <EmptyHeader>
-                <EmptyTitle>No notebooks yet</EmptyTitle>
-                <EmptyDescription>
-                  Create a notebook to group related notes.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-        </section>
-      )}
-
-      {!directory && (
-        <section
-          aria-label={term ? "Matching notes" : "Note list"}
-          className="library-section"
-        >
-          <div className="library-section-heading">
-            <h2>
-              <IconBrandWikipedia size={16} />
-              {term ? "Matching notes" : folderId ? "Notes" : "All notes"}
-              {!searching && !error && (
-                <span className="library-count">{visible.length}</span>
-              )}
-            </h2>
-            {term && (
-              <Button variant="outline" size="sm" onClick={onClearSearch}>
-                Clear search
-              </Button>
+      <section
+        aria-label={term ? "Matching notes" : "Note list"}
+        className="library-section"
+      >
+        <div className="library-section-heading">
+          <h2>
+            <IconBrandWikipedia size={16} />
+            {term ? "Matching notes" : "All notes"}
+            {!searching && !error && (
+              <span className="library-count">{visible.length}</span>
             )}
-          </div>
-          {searching ? (
-            <NavigationSkeleton />
-          ) : error ? (
-            <Alert variant="destructive" className="error-bar">
-              {error}
-              <Button variant="outline" onClick={onRetry}>
-                Retry search
-              </Button>
-            </Alert>
-          ) : visible.length > 0 ? (
-            <div
-              className="library-note-list"
-              data-scoped={!!folderId || undefined}
-            >
-              <div className="library-list-columns" aria-hidden="true">
-                <span>Name</span>
-                <span className="library-note-folder">Notebook</span>
-                <span>Recently used</span>
-              </div>
-              <ul>
-                {visible.map((note) => (
-                  <li key={note.id} className="library-document-entry">
-                    <Button
-                      variant="ghost"
-                      className="library-note-row"
-                      asChild
+          </h2>
+          {term && (
+            <Button variant="outline" size="sm" onClick={onClearSearch}>
+              Clear search
+            </Button>
+          )}
+        </div>
+        {searching ? (
+          <NavigationSkeleton />
+        ) : error ? (
+          <Alert variant="destructive" className="error-bar">
+            {error}
+            <Button variant="outline" onClick={onRetry}>
+              {term ? "Retry search" : "Retry notes"}
+            </Button>
+          </Alert>
+        ) : visible.length > 0 ? (
+          <div className="library-note-list">
+            <div className="library-list-columns" aria-hidden="true">
+              <span>Name</span>
+              <span>Recently used</span>
+            </div>
+            <ul>
+              {visible.map((note) => (
+                <li key={note.id} className="library-document-entry">
+                  <Button variant="ghost" className="library-note-row" asChild>
+                    <Link
+                      href={noteHref(note.id)}
+                      scroll={false}
+                      onNavigate={(event) => {
+                        event.preventDefault();
+                        onVisit(note);
+                      }}
                     >
-                      <Link
-                        href={noteHref(note.id)}
-                        scroll={false}
-                        onNavigate={() => onVisit(note.id)}
-                      >
-                        <span className="library-note-content">
-                          <IconBrandWikipedia size={19} />
-                          <span>
-                            <strong>{note.title || "Untitled note"}</strong>
-                            {preview(note) && (
-                              <span className="note-excerpt">
-                                {preview(note)}
-                              </span>
-                            )}
-                          </span>
-                        </span>
-                        <span className="library-note-folder">
-                          {folders.find((entry) => entry.id === note.folderId)
-                            ?.title ?? "Unfiled"}
-                        </span>
-                        <span className="library-note-date">
-                          {note.lastUsedAt ? (
-                            <time dateTime={note.lastUsedAt}>
-                              {usageDate(note.lastUsedAt)}
-                            </time>
-                          ) : (
-                            "—"
+                      <span className="library-note-content">
+                        <IconBrandWikipedia size={19} />
+                        <span>
+                          <strong>{note.title || "Untitled note"}</strong>
+                          {preview(note) && (
+                            <span className="note-excerpt">
+                              {preview(note)}
+                            </span>
                           )}
                         </span>
-                      </Link>
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Actions for ${note.title || "Untitled note"}`}
-                        >
-                          <IconDots size={16} />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => onDelete(note)}
-                        >
-                          <IconTrash size={14} />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <Empty className="library-empty">
-              {term ? (
-                <IconSearch size={28} />
-              ) : (
-                <IconBrandWikipedia size={32} />
-              )}
-              <EmptyHeader>
-                <EmptyTitle>
-                  {term
-                    ? "No matching notes"
-                    : folderId
-                      ? "No notes in this notebook yet"
-                      : "No notes yet"}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {term
-                    ? "Try another keyword or clear the search."
-                    : folderId
-                      ? "Create your first note in this notebook."
-                      : "Create a note or select text in a chat and choose Add to note."}
-                </EmptyDescription>
-              </EmptyHeader>
-              {!term && !folderId && (
-                <Button variant="outline" asChild>
-                  <Link href={chatsHref()} scroll={false}>
-                    Go to chats
-                    <IconArrowUpRight size={16} />
-                  </Link>
-                </Button>
-              )}
-            </Empty>
-          )}
-        </section>
-      )}
+                      </span>
+                      <span className="library-note-date">
+                        {note.lastUsedAt ? (
+                          <time dateTime={note.lastUsedAt}>
+                            {usageDate(note.lastUsedAt)}
+                          </time>
+                        ) : (
+                          "—"
+                        )}
+                      </span>
+                    </Link>
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Actions for ${note.title || "Untitled note"}`}
+                      >
+                        <IconDots size={16} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <ProjectPicker
+                        projects={projects}
+                        projectId={note.projectId}
+                        onChange={(destination) => onMove(note, destination)}
+                      />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => onDelete(note)}
+                      >
+                        <IconTrash size={14} />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <Empty className="library-empty">
+            {term ? <IconSearch size={28} /> : <IconBrandWikipedia size={32} />}
+            <EmptyHeader>
+              <EmptyTitle>
+                {term ? "No matching notes" : "No notes yet"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {term
+                  ? "Try another keyword or clear the search."
+                  : "Create a note or select text in a chat and choose Add to note."}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </section>
     </section>
   );
 }

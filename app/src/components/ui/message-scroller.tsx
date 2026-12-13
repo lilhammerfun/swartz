@@ -5,8 +5,6 @@ import * as React from "react";
 import {
   MessageScroller as MessageScrollerPrimitive,
   useMessageScroller,
-  useMessageScrollerScrollable,
-  useMessageScrollerVisibility,
 } from "@shadcn/react/message-scroller";
 import { cn } from "@/lib/utils";
 import { IconArrowDown as ArrowDownIcon } from "@tabler/icons-react";
@@ -132,6 +130,4 @@ export {
   MessageScrollerItem,
   MessageScrollerButton,
   useMessageScroller,
-  useMessageScrollerScrollable,
-  useMessageScrollerVisibility,
 };

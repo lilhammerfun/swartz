@@ -25,9 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import ModelPicker, {
-  type ModelPickerProps,
-} from "@/features/workspace/ModelPicker";
+import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
@@ -63,8 +61,7 @@ export default function ChatComposer({
     !loading &&
     !active &&
     !!value.trim() &&
-    !!modelSelection.connectionId &&
-    !!modelSelection.value;
+    (recovering || (!!modelSelection.connectionId && !!modelSelection.value));
   const stopping = runStatus === "cancelling" || runStatus === "saving";
   return (
     <form
@@ -85,6 +82,7 @@ export default function ChatComposer({
           className="min-h-20 max-h-52 p-3"
           value={value}
           disabled={busy}
+          readOnly={recovering}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
             if (

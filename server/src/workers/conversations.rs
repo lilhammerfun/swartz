@@ -1,21 +1,16 @@
 //! Own background Rig streams, cancellation, bounded live snapshots and retryable result persistence.
 use crate::{
     AppState,
-    clients::llm,
     models::{
         Error, Result,
         conversation::{Outcome, RunInput},
     },
-    services::{connections, conversations},
+    services::conversations,
     storage,
 };
-use futures::{FutureExt, StreamExt};
-use rig::{
-    agent::MultiTurnStreamItem,
-    streaming::{Item, StreamEvent},
-};
+use futures::FutureExt;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -82,7 +77,7 @@ pub async fn spawn(state: AppState, user: Uuid, thread: Uuid, id: Uuid, input: R
         }
     });
 }
-/// Drive Rig once; a dropped browser never reaches this cancellation branch.
+/// Reconcile an early stop before execution and cancel only on an explicit signal.
 async fn execute(
     state: &AppState,
     user: Uuid,
@@ -109,57 +104,17 @@ async fn execute(
         output.error = Some("storage_unavailable".into());
         return output;
     }
-    let key = match connections::key(state, user, input.connection_id, &input.provider_id).await {
-        Ok(key) => key,
-        Err(_) => {
-            output.error = Some("connection_unavailable".into());
-            output.generated = Some(false);
-            return output;
-        }
+    let progress = |text: &str, revision: i64| {
+        live.updates.send_replace(json!({
+            "id": id, "threadId": thread, "status": "running",
+            "partialOutput": [text], "revision": revision, "canRetry": false
+        }));
     };
-    // Read at execution time, including retries; never add mutable background to saved message history.
-    let background = match storage::projects::background(&state.pool, user, thread).await {
-        Ok(background) => background,
-        Err(_) => {
-            output.error = Some("storage_unavailable".into());
-            output.generated = Some(false);
-            return output;
-        }
-    };
-    let mut stream = match llm::stream(
-        input,
-        background.as_deref(),
-        key,
-        rig::http_client::ReqwestClient::from(state.http.clone()),
-    ) {
-        Ok(s) => s,
-        Err(_) => {
-            output.error = Some("unsupported_model".into());
-            output.generated = Some(false);
-            return output;
-        }
-    };
-    let mut revision = 0i64;
-    let mut saved = Instant::now();
-    let mut final_seen = false;
-    loop {
-        tokio::select! {
-            biased;
-            _=live.cancel.cancelled()=>{output.error=Some("cancelled".into());break;},
-            item=stream.next()=>match item {
-                Some(Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text{text,..}))))=>{
-                    output.text.push_str(&text);output.generated=Some(true);revision+=1;
-                    live.updates.send_replace(json!({"id":id,"threadId":thread,"status":"running","partialOutput":[output.text],"revision":revision,"canRetry":false}));
-                    if saved.elapsed().as_secs()>=1 {if storage::conversations::progress(&state.pool,id,&output.text,revision).await.is_err(){tracing::warn!(run_id=%id,"Could not save stream progress");}saved=Instant::now();}
-                },
-                Some(Ok(MultiTurnStreamItem::FinalResponse(response)))=>{output.text=response.output();output.messages=response.messages;output.generated=Some(true);final_seen=true;},
-                Some(Err(error))=>{if output.generated.is_none() && llm::definitely_rejected(&error) {output.generated=Some(false);} output.error=Some("provider_error".into());break;},
-                None=>{if !final_seen{output.error=Some("stream_interrupted".into());}break;},
-                _=>{}
-            }
-        }
+    tokio::select! {
+        biased;
+        _ = live.cancel.cancelled() => output.error = Some("cancelled".into()),
+        _ = conversations::generate(state, user, thread, id, input, &mut output, progress) => {}
     }
-    // Transport failures remain unknown; explicit pre-generation rejections permit a user retry.
     output
 }
 /// Retry persistence of the existing output only; never dispatch another model call.
@@ -174,11 +129,7 @@ pub async fn save(state: &AppState, user: Uuid, thread: Uuid, id: Uuid) -> Resul
         .as_ref()
         .ok_or(Error::Conflict("result_unavailable"))?;
     conversations::complete(state, user, thread, id, outcome).await?;
-    let view = storage::conversations::run_views(&state.pool, thread)
-        .await?
-        .into_iter()
-        .find(|v| v["id"] == id.to_string())
-        .ok_or(Error::NotFound)?;
+    let view = storage::conversations::run_view(&state.pool, thread, id).await?;
     live.updates.send_replace(view);
     *pending = None;
     state.runs.entries.lock().await.remove(&id);

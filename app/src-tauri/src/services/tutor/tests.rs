@@ -15,6 +15,18 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+const PROJECT_DATA: &str = include_str!("../../../tests/fixtures/backend-interview.json");
+
+/// Load an independent library for each test and return the project selected by the tutor.
+fn project_fixture() -> (Value, String) {
+    let projects: Value = serde_json::from_str(PROJECT_DATA).unwrap();
+    let id = projects["projects"][0]["project"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (projects, id)
+}
+
 static NEXT_FILES: AtomicU64 = AtomicU64::new(0);
 
 /// Own isolated native files and remove them after the Tutor releases its store.
@@ -357,15 +369,7 @@ async fn project_context_and_history_come_from_rust_while_model_choices_stay_per
         Response::Answer("Fresh project answer"),
     ]);
     let tutor = service(&files, connection);
-    let mut projects: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/mock-data/backend-interview.json"
-    )))
-    .unwrap();
-    let project_id = projects["projects"][0]["project"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (mut projects, project_id) = project_fixture();
     projects["projects"][0]["goal"]["content"] = json!("Understand original ownership.");
     fs::write(files.0.join("projects.json"), projects.to_string()).unwrap();
     let mut first = request("project-one", "Explain the original quote");
@@ -483,16 +487,8 @@ async fn rejected_retry_preserves_saved_partial_output_and_can_later_succeed() {
         Response::Answer("Retried answer"),
     ]);
     let tutor = Arc::new(service(&files, connection.clone()));
-    let original_projects = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/mock-data/backend-interview.json"
-    ));
-    let mut projects: Value = serde_json::from_str(original_projects).unwrap();
-    let project_id = projects["projects"][0]["project"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fs::write(files.0.join("projects.json"), original_projects).unwrap();
+    let (mut projects, project_id) = project_fixture();
+    fs::write(files.0.join("projects.json"), PROJECT_DATA).unwrap();
     let mut earlier = request("budget", "Earlier question");
     earlier.target = ConversationTarget::Project {
         project_id: project_id.clone(),
@@ -559,7 +555,7 @@ async fn rejected_retry_preserves_saved_partial_output_and_can_later_succeed() {
         serde_json::to_value(&restored[0]).unwrap(),
         serde_json::to_value(&cancelled.session).unwrap()
     );
-    fs::write(files.0.join("projects.json"), original_projects).unwrap();
+    fs::write(files.0.join("projects.json"), PROJECT_DATA).unwrap();
     let result = tutor.run("main", retry, sink()).await.unwrap();
     assert!(matches!(result.outcome, TutorOutcome::Completed { .. }));
     assert_eq!(result.session.messages.len(), 4);
@@ -634,16 +630,8 @@ async fn application_context_limits_are_used_before_any_chat_is_saved() {
         ..ContextConfig::default()
     };
     let tutor = service_with_context(&files, connection, config);
-    let projects = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/mock-data/backend-interview.json"
-    ));
-    let data: Value = serde_json::from_str(projects).unwrap();
-    let project_id = data["projects"][0]["project"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fs::write(files.0.join("projects.json"), projects).unwrap();
+    let (_, project_id) = project_fixture();
+    fs::write(files.0.join("projects.json"), PROJECT_DATA).unwrap();
     let mut project = request("limited-project", "Explain the project");
     project.target = ConversationTarget::Project { project_id };
     let error = tutor
@@ -678,16 +666,8 @@ async fn project_history_preserves_hidden_start_learning_input() {
         Response::Answer("Next explanation"),
     ]);
     let tutor = service(&files, connection);
-    let projects = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/mock-data/backend-interview.json"
-    ));
-    let data: Value = serde_json::from_str(projects).unwrap();
-    let project_id = data["projects"][0]["project"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fs::write(files.0.join("projects.json"), projects).unwrap();
+    let (_, project_id) = project_fixture();
+    fs::write(files.0.join("projects.json"), PROJECT_DATA).unwrap();
     let mut start = request("introduction", "unused");
     start.target = ConversationTarget::Project {
         project_id: project_id.clone(),

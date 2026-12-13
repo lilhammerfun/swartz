@@ -17,18 +17,14 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let pool = PgPoolOptions::new()
         .max_connections(12)
+        // Bound the wait for a connection when PostgreSQL is unavailable. This
+        // does not limit the duration of a query or a running model response.
+        .acquire_timeout(std::time::Duration::from_secs(5))
         .connect(&config.database_url)
         .await?;
     storage::migrate(&pool).await?;
     // Hold a database lock for this process: startup recovery is only valid for a single executor.
-    let mut instance = pool.acquire().await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(17422,1)")
-        .fetch_one(&mut *instance)
-        .await?;
-    anyhow::ensure!(
-        locked,
-        "Another Swartz executor is already using this database"
-    );
+    let instance = storage::acquire_executor_lock(&pool).await?;
     storage::conversations::interrupt_abandoned(&pool).await?;
     let addr = config.listen_addr.clone();
     let web = config.web_dir.clone();

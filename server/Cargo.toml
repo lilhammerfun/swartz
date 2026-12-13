@@ -13,6 +13,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 futures = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "form"] }
 rig = { version = "=0.46.0", default-features = false, features = ["reqwest", "agent"] }
 serde = { version = "1", features = ["derive"] }
@@ -26,3 +27,6 @@ tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+rig = { version = "=0.46.0", default-features = false, features = ["test-utils"] }

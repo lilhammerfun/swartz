@@ -50,15 +50,10 @@ export function NoteSkeleton() {
   );
 }
 
-/** Show the stable shell while authentication and initial navigation data are unresolved. */
+/** Keep the workspace geometry stable until the session check completes. */
 export function WorkspaceSkeleton() {
   return (
     <main className="workspace" role="status" aria-label="Loading workspace">
-      <div className="primary-rail skeleton-lines" aria-hidden="true">
-        <Skeleton className="size-8" />
-        <Skeleton className="mt-4 size-8" />
-        <Skeleton className="size-8" />
-      </div>
       <div className="boot-navigation" aria-hidden="true">
         <NavigationSkeleton />
       </div>

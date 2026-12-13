@@ -1,7 +1,5 @@
 //! Business chat identities, inputs and views; authoritative messages and turns live in Rig Conversation.
 
-pub(crate) mod sessions;
-
 use crate::models::model::ModelRequestOptions;
 use serde::{Deserialize, Serialize};
 

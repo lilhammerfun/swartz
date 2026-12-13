@@ -1,4 +1,4 @@
-//! Project SQL and root-chat membership; every public lookup is scoped to its owner.
+//! Project SQL and membership of notes and root chats; every public lookup is scoped to its owner.
 use crate::models::{Error, Result, project::Project};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -47,7 +47,7 @@ pub async fn destination(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<
     Ok(())
 }
 
-/// Lock the project before detaching roots; repeated deletion remains safe for the same owner.
+/// Lock the project before detaching content; repeated deletion remains safe for the same owner.
 pub async fn lock_for_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM swartz.projects WHERE owner_id=$1 AND id=$2 FOR UPDATE",
@@ -60,8 +60,14 @@ pub async fn lock_for_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Res
     Ok(())
 }
 
-/// Detach every root, including deleted roots, without touching messages, subthreads or runs.
-pub async fn detach_chats(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<()> {
+/// Release membership without rewriting document revisions. A stale editor cannot
+/// reattach a removed project because saves lock a live destination first.
+pub async fn detach_content(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<()> {
+    sqlx::query("UPDATE swartz.notes SET project_id=NULL WHERE owner_id=$1 AND project_id=$2")
+        .bind(user)
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
     sqlx::query("UPDATE swartz.threads SET project_id=NULL WHERE owner_id=$1 AND project_id=$2")
         .bind(user)
         .bind(id)

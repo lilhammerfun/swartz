@@ -32,7 +32,8 @@ import {
   redo,
   isolateHistory,
 } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import type { Insertion } from "./note-store";
 import {
   syntaxTree,
   syntaxHighlighting,
@@ -126,7 +127,6 @@ export default function MarkdownEditor({
   value,
   onChange,
   onSave,
-  toolbarActions,
   documentHeading,
   focus,
   onFocused,
@@ -134,9 +134,8 @@ export default function MarkdownEditor({
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
-  toolbarActions?: ReactNode;
   documentHeading?: ReactNode;
-  focus?: { from: number; to: number };
+  focus?: Insertion;
   onFocused?: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -152,9 +151,10 @@ export default function MarkdownEditor({
     const view = new EditorView({
       parent: container.current,
       state: EditorState.create({
-        doc: focus ? value.slice(0, focus.from) : value,
+        // Recreate the pre-insertion text even when this tab was previously closed.
+        doc: focus?.before ?? value,
         extensions: [
-          markdown(),
+          markdown({ base: markdownLanguage }),
           history(),
           keymap.of([
             {
@@ -195,7 +195,7 @@ export default function MarkdownEditor({
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === value) return;
-    // Preserve unchanged text, selection mapping and undo history when another action appends a fragment.
+    // Keep both sides of a middle insertion and isolate it as one undoable edit.
     let from = 0;
     while (
       from < current.length &&
@@ -301,9 +301,6 @@ export default function MarkdownEditor({
             <IconArrowForwardUp size={16} />
           </IconButton>
         </div>
-        {toolbarActions && (
-          <div className="editor-note-actions">{toolbarActions}</div>
-        )}
       </div>
       <div className="markdown-editor">
         {documentHeading}

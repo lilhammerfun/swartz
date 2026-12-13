@@ -238,25 +238,32 @@ export function useConfirmation() {
   };
 }
 
-/** Persist the visual theme without changing any account or server preferences. */
-export function ThemeButton() {
+/** Share the active theme between the quick toggle and this browser's settings. */
+export function useTheme() {
   const [dark, setDark] = useState(false);
   useEffect(() => {
     setDark(document.documentElement.dataset.theme === "dark");
   }, []);
+  /** Apply the choice immediately, even when the browser blocks local storage. */
+  function applyTheme(next: boolean) {
+    const theme = next ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    setDark(next);
+    try {
+      localStorage.setItem("swartz-theme", theme);
+    } catch {
+      /* Appearance remains usable when storage is unavailable. */
+    }
+  }
+  return { dark, applyTheme };
+}
+
+/** Let visitors switch themes before signing in. */
+export function ThemeButton({ dark, applyTheme }: ReturnType<typeof useTheme>) {
   return (
     <IconButton
       label={dark ? "Switch to light mode" : "Switch to dark mode"}
-      onClick={() => {
-        const next = !dark;
-        document.documentElement.dataset.theme = next ? "dark" : "light";
-        setDark(next);
-        try {
-          localStorage.setItem("swartz-theme", next ? "dark" : "light");
-        } catch {
-          /* Appearance remains usable when storage is unavailable. */
-        }
-      }}
+      onClick={() => applyTheme(!dark)}
     >
       {dark ? <IconSun size={17} /> : <IconMoon size={17} />}
     </IconButton>

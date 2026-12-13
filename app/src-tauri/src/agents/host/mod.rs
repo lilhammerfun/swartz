@@ -4,7 +4,7 @@
 mod conversations;
 mod replies;
 
-use crate::agents::profiles::tutor::context::PreparedInput;
+use crate::agents::tutor::context::PreparedInput;
 use crate::{config::ContextConfig, models::conversations::*};
 use async_channel::{Receiver, Sender};
 use futures::StreamExt;

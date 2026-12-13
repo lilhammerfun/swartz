@@ -1,8 +1,8 @@
 //! Thread, message and run persistence; all live reads enforce the owning thread's visibility.
-use crate::models::{Error, Result};
+use crate::models::{Error, Result, conversation::passage_prefix};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 /// Internal thread row includes immutable context, never sent wholesale to the browser.
@@ -69,13 +69,112 @@ pub async fn thread(
         .await?
         .ok_or(Error::NotFound)
 }
-/// List either root conversations or all related subthreads, excluding tombstones.
-pub async fn list(pool: &PgPool, user: Uuid, root: Option<Uuid>) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'title',t.title,'rootThreadId',t.root_thread_id,'sourceThreadId',t.source_thread_id,'sourceMessageId',t.source_message_id,'selectedText',t.selected_text,'updatedAt',t.updated_at,'projectId',root.project_id) FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id WHERE t.owner_id=$1 AND t.deleted_at IS NULL AND (($2::uuid IS NULL AND t.id=t.root_thread_id) OR ($2 IS NOT NULL AND t.root_thread_id=$2 AND t.id<>$2)) ORDER BY t.updated_at DESC,t.id DESC").bind(user).bind(root).fetch_all(pool).await?)
+/// Serialize forks with subtree deletion without fetching the inherited history
+/// twice. The caller re-reads the source after acquiring its root's lock.
+pub async fn lock_root(db: &mut PgConnection, user: Uuid, source: Uuid) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT root.id FROM swartz.threads t
+         JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
+         WHERE t.owner_id=$1 AND t.id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL
+         FOR UPDATE OF root",
+    )
+    .bind(user)
+    .bind(source)
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::NotFound)?;
+    Ok(())
+}
+
+/// Use the same live identity for links, tabs and lists. The project belongs to
+/// the root, but each thread has its own execution slot.
+const THREAD_VIEW: &str = "
+    SELECT jsonb_build_object(
+        'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
+        'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
+        'selectedText', t.selected_text, 'createdAt', t.created_at, 'updatedAt', t.updated_at,
+        'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus', active.status
+    )
+    FROM swartz.threads t
+    JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
+    LEFT JOIN swartz.runs active ON active.thread_id=t.id AND active.status IN ('running','cancelling')
+    WHERE t.deleted_at IS NULL AND root.deleted_at IS NULL AND t.owner_id=";
+
+/// All detail and list queries start from the same live, owner-scoped projection.
+fn thread_query(user: Uuid) -> QueryBuilder<'static, Postgres> {
+    let mut query = QueryBuilder::new(THREAD_VIEW);
+    query.push_bind(user);
+    query
+}
+
+/// The sidebar, related list and source answer use different thread relationships.
+pub enum ThreadList {
+    /// Main conversations across all projects when no filter is supplied.
+    Roots,
+    /// Main conversations belonging to this project.
+    Project(Uuid),
+    /// Main conversations without a project (Default).
+    Ungrouped,
+    /// All descendants of the supplied root, independent of depth.
+    Related(Uuid),
+    /// Only direct branches of a source thread, optionally for one answer.
+    Children(Uuid, Option<Uuid>),
+}
+
+/// Apply provenance and keyset filters in PostgreSQL. The complete timeline
+/// requests all direct children, while list endpoints supply a page size.
+pub async fn list(
+    pool: &PgPool,
+    user: Uuid,
+    scope: ThreadList,
+    before: Option<(DateTime<Utc>, Uuid)>,
+    limit: Option<i64>,
+) -> Result<Vec<Value>> {
+    let mut query = thread_query(user);
+    match scope {
+        ThreadList::Roots | ThreadList::Project(_) | ThreadList::Ungrouped => {
+            query.push(" AND t.id=t.root_thread_id");
+            if let ThreadList::Project(id) = scope {
+                query.push(" AND t.project_id=").push_bind(id);
+            } else if matches!(scope, ThreadList::Ungrouped) {
+                query.push(" AND t.project_id IS NULL");
+            }
+        }
+        ThreadList::Related(root) => {
+            query
+                .push(" AND t.id<>t.root_thread_id AND t.root_thread_id=")
+                .push_bind(root);
+        }
+        ThreadList::Children(source, message) => {
+            query.push(" AND t.source_thread_id=").push_bind(source);
+            if let Some(id) = message {
+                query.push(" AND t.source_message_id=").push_bind(id);
+            }
+        }
+    }
+    if let Some((time, id)) = before {
+        query
+            .push(" AND (t.updated_at,t.id)<(")
+            .push_bind(time)
+            .push(",")
+            .push_bind(id)
+            .push(")");
+    }
+    query.push(" ORDER BY t.updated_at DESC,t.id DESC");
+    if let Some(limit) = limit {
+        query.push(" LIMIT ").push_bind(limit);
+    }
+    Ok(query.build_query_scalar().fetch_all(pool).await?)
 }
 /// Return a thread's readable identity and current active run.
 pub async fn view(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'title',t.title,'rootThreadId',t.root_thread_id,'sourceThreadId',t.source_thread_id,'sourceMessageId',t.source_message_id,'selectedText',t.selected_text,'projectId',root.project_id,'activeRunId',(SELECT r.id FROM swartz.runs r WHERE r.thread_id=t.id AND r.status IN ('running','cancelling'))) FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL").bind(id).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)
+    thread_query(user)
+        .push(" AND t.id=")
+        .push_bind(id)
+        .build_query_scalar()
+        .fetch_optional(pool)
+        .await?
+        .ok_or(Error::NotFound)
 }
 /// Insert a root or child thread with its complete fixed prefix in one row.
 pub async fn insert(
@@ -118,16 +217,79 @@ pub async fn history(db: &mut PgConnection, thread: Uuid, through: i64) -> Resul
 }
 /// Read rendered messages through a live owned thread, keeping hidden inherited context server-side.
 pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>> {
-    let records:Vec<(Uuid,i64,String,Value,Option<Uuid>,bool)>=sqlx::query_as("SELECT m.id,m.seq,m.kind,m.native_message,m.run_id,coalesce(r.status='succeeded' AND r.result_message_id=m.id,false) FROM swartz.messages m JOIN swartz.threads t ON t.id=m.thread_id LEFT JOIN swartz.runs r ON r.id=m.run_id WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL ORDER BY m.seq")
-        .bind(id).bind(user).fetch_all(pool).await?;
-    records.into_iter().map(|(id,seq,kind,native,run,can_branch)|{
-        let message:rig::message::Message=serde_json::from_value(native).map_err(anyhow::Error::from)?;
-        Ok(json!({"id":id,"seq":seq,"kind":kind,"text":match &message { rig::message::Message::Assistant(answer) => answer.text(), _ => message.rag_text().unwrap_or_default() },"runId":run,"canBranch":can_branch}))
-    }).collect()
+    let records =
+        sqlx::query_as::<_, (Uuid, i64, String, Value, Option<Uuid>, bool, Option<String>)>(
+            "SELECT m.id, m.seq, m.kind, m.native_message, m.run_id,
+                coalesce(r.status='succeeded' AND r.result_message_id=m.id, false),
+                CASE WHEN m.seq=1 THEN t.selected_text END
+         FROM swartz.messages m
+         JOIN swartz.threads t ON t.id=m.thread_id
+         LEFT JOIN swartz.runs r ON r.id=m.run_id
+         WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL ORDER BY m.seq",
+        )
+        .bind(id)
+        .bind(user)
+        .fetch_all(pool)
+        .await?;
+    records
+        .into_iter()
+        .map(|(id, seq, kind, native, run, can_branch, quote)| {
+            let message: rig::message::Message =
+                serde_json::from_value(native).map_err(anyhow::Error::from)?;
+            let text = match &message {
+                rig::message::Message::Assistant(answer) => answer.text(),
+                _ => message.rag_text().unwrap_or_default(),
+            };
+            // The origin is already visible above the conversation. Keep the
+            // complete native message in history for retries and nested forks.
+            let display = quote
+                .as_deref()
+                .and_then(|quote| text.strip_prefix(&passage_prefix(quote)))
+                .unwrap_or(&text);
+            Ok(json!({
+                "id":id, "seq":seq, "kind":kind, "text":display,
+                "runId":run, "canBranch":can_branch
+            }))
+        })
+        .collect()
 }
+/// Return the non-secret routing pair so a reopened thread can offer its last model.
+/// Only an unanswered failure with no conflicting attempt is eligible for retry.
+const RUN_VIEW: &str = "
+    SELECT jsonb_build_object(
+        'id', r.id, 'threadId', r.thread_id, 'userMessageId', r.user_message_id,
+        'connectionId', r.request_snapshot->>'connectionId', 'modelId', r.request_snapshot->>'modelId',
+        'retryOf', r.retry_of, 'status', r.status, 'partialOutput', r.partial_output,
+        'revision', r.revision, 'resultMessageId', r.result_message_id, 'errorCode', r.error_code,
+        'canRetry', r.status = 'failed' AND r.answer_generated IS FALSE AND NOT EXISTS (
+            SELECT 1 FROM swartz.runs x
+            WHERE x.thread_id = r.thread_id AND (
+                x.status IN ('running', 'cancelling') OR
+                (x.user_message_id = r.user_message_id AND x.status = 'succeeded')
+            )
+        )
+    )
+    FROM swartz.runs r
+    WHERE r.thread_id = $1 AND ($2::uuid IS NULL OR r.id = $2)
+    ORDER BY r.started_at, r.id";
+
 /// Read all runs for one timeline so failures remain attached to their original questions.
 pub async fn run_views(pool: &PgPool, thread: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'threadId',r.thread_id,'userMessageId',r.user_message_id,'retryOf',r.retry_of,'status',r.status,'partialOutput',r.partial_output,'revision',r.revision,'resultMessageId',r.result_message_id,'errorCode',r.error_code,'canRetry',r.status='failed' AND r.answer_generated IS FALSE AND NOT EXISTS(SELECT 1 FROM swartz.runs x WHERE x.thread_id=r.thread_id AND (x.status IN ('running','cancelling') OR (x.user_message_id=r.user_message_id AND x.status='succeeded')))) FROM swartz.runs r WHERE r.thread_id=$1 ORDER BY r.started_at,r.id").bind(thread).fetch_all(pool).await?)
+    Ok(sqlx::query_scalar(RUN_VIEW)
+        .bind(thread)
+        .bind(None::<Uuid>)
+        .fetch_all(pool)
+        .await?)
+}
+
+/// Read a single run within the caller's authorized thread without loading the entire timeline.
+pub async fn run_view(pool: &PgPool, thread: Uuid, id: Uuid) -> Result<Value> {
+    sqlx::query_scalar(RUN_VIEW)
+        .bind(thread)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(Error::NotFound)
 }
 /// Read a run within the already authorized thread; lock ordering is thread then run.
 pub async fn run(db: &mut PgConnection, thread: Uuid, id: Uuid) -> Result<Run> {

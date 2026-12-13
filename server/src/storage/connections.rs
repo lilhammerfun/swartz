@@ -18,9 +18,18 @@ pub struct Credential {
 pub async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'providerId',provider_id,'label',label,'keySuffix',key_suffix,'updatedAt',updated_at) FROM swartz.model_connections WHERE owner_id=$1 ORDER BY created_at,id").bind(user).fetch_all(pool).await?)
 }
-/// Fetch credentials only after applying the caller's ownership predicate.
-pub async fn credential(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Credential> {
-    sqlx::query_as("SELECT owner_id,provider_id,encrypted_api_key FROM swartz.model_connections WHERE owner_id=$1 AND id=$2").bind(user).bind(id).fetch_optional(pool).await?.ok_or(Error::NotFound)
+/// Read an owned connection. Admission uses its existing transaction so concurrent
+/// questions never wait for a second pool slot while holding a thread lock.
+pub async fn credential(db: impl sqlx::PgExecutor<'_>, user: Uuid, id: Uuid) -> Result<Credential> {
+    sqlx::query_as(
+        "SELECT owner_id,provider_id,encrypted_api_key FROM swartz.model_connections
+         WHERE owner_id=$1 AND id=$2",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::NotFound)
 }
 /// Insert an encrypted connection; the generated identity binds AEAD associated data.
 pub async fn insert(

@@ -1,7 +1,7 @@
 //! Read, create, import and update native chat records on the AgentHost thread.
 //! Rig owns the logs; prepared changes are committed only after context preparation succeeds.
 
-use crate::agents::profiles::tutor::context::{self, PreparedContext, PreparedInput};
+use crate::agents::tutor::context::{self, PreparedContext, PreparedInput};
 use crate::storage::conversations as store;
 use crate::{config::ContextConfig, models::conversations::*};
 use rig::conversation::Entry;
