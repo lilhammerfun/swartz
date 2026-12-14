@@ -1,7 +1,7 @@
 "use client";
 
 /** Open existing subthreads and project notes without leaving the current chat. */
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
   createReactComponent,
   IconBrandWikipedia,
@@ -104,7 +104,7 @@ function OverviewGroup<T extends Thread | NoteSummary>({
   );
 }
 
-/** Selecting a row uses the same tab and URL handling as the support home. */
+/** Match the pane toggle's active style while the overview menu is open. */
 export default function ChatOverview({
   subthreads,
   notes,
@@ -114,6 +114,7 @@ export default function ChatOverview({
   notes: Collection<NoteSummary>;
   active?: string;
 }) {
+  const [open, setOpen] = useState(false);
   const selectedThread = useRef<Thread | null>(null);
 
   /** Release the menu's focus trap before opening a prompt. Escape still returns to the trigger. */
@@ -126,14 +127,14 @@ export default function ChatOverview({
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="ghost"
+          variant={open ? "default" : "ghost"}
           size="icon-sm"
           aria-label="Subthreads and notes"
           title="Subthreads and notes"
-          className="icon-button aria-expanded:bg-primary/15"
+          className="icon-button"
         >
           <SummaryIcon aria-hidden="true" />
         </Button>
