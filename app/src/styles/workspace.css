@@ -266,7 +266,7 @@ small {
 .support-header {
   min-height: var(--control-height);
   margin: var(--spacing) 12px;
-  background: var(--selected);
+  background: var(--surface);
   justify-content: flex-end;
 }
 .workspace-toolbar {

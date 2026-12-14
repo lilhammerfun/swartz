@@ -49,7 +49,7 @@ jobs:
           retention-days: 14
 
   deploy:
-    if: github.ref == 'refs/heads/feat/web-learning' && github.event_name != 'pull_request'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: web
     runs-on: ubuntu-24.04
     environment:
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat/web-learning" --jq .object.sha)
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then echo "Superseded by $head"; exit 0; fi
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/swartz
