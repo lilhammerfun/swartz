@@ -48,15 +48,23 @@ export default function Login() {
         <ThemeButton {...theme} />
       </div>
       <div className="login-card">
-        <div className="flex items-center gap-2.5 text-lg font-semibold">
-          <img
-            src="/logo.png"
-            className="size-9 rounded-sm"
-            width="36"
-            height="36"
-            alt=""
-          />
-          Swartz
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 text-lg font-semibold">
+            <img
+              src="/logo.png"
+              className="size-9 rounded-sm"
+              width="36"
+              height="36"
+              alt=""
+            />
+            Swartz
+          </div>
+          <a
+            href="/about/"
+            className="text-sm font-medium text-[var(--accent-ink)] underline-offset-4 hover:underline"
+          >
+            About Swartz
+          </a>
         </div>
         <header className="grid gap-2">
           <h1>Sign in or register</h1>

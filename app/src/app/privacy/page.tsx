@@ -13,16 +13,43 @@ export default function Privacy() {
     <PolicyPage title="Privacy Policy">
       <p>This policy covers the Swartz service at openswartz.dev.</p>
       <section>
-        <h2>Sign-in information</h2>
+        <h2>Google data we access and use</h2>
         <p>
-          When you choose Google, Swartz requests your Google account ID and
-          verified email address. We store the ID to recognize your account and
-          the email address to identify it in your profile. We discard the
-          access token after checking your identity. Swartz cannot read your
-          Gmail or Drive files. We do not sell Google account data, use it for
-          advertising or AI training, or include it in model or search requests
-          as part of sign-in.
+          If you choose Google to register, sign in or link an account, Swartz
+          requests only the openid and email permissions. Google returns your
+          unique account identifier, email address and whether that address is
+          verified. We require a verified address. We use the identifier to find
+          your account and the email to identify the connected account in your
+          profile. This access does not let us read your Gmail, Drive files or
+          contacts.
         </p>
+      </section>
+      <section>
+        <h2>How we protect and share Google data</h2>
+        <p>
+          Swartz exchanges the sign-in code with Google over HTTPS. We use the
+          access token to check your identity and do not save it. We store your
+          Google identifier and email in our server database. Our hosting and
+          backup infrastructure processes these records to run and restore the
+          service. We do not sell Google user data, use it for advertising, send
+          it to AI or search providers as part of sign-in, or use it to train AI
+          models. Text you choose to put into a chat is handled as workspace
+          content, as explained below.
+        </p>
+      </section>
+      <section>
+        <h2>Retention and your choices</h2>
+        <p>
+          We keep your Google identifier and email while your account exists.
+          You can revoke Swartz access in your Google Account. Revoking access
+          or signing out does not remove stored information. To request deletion
+          of your Google data or your entire Swartz account, contact{" "}
+          <SupportEmail />. We may need to verify your identity. Copies may
+          remain in backups until those backups are replaced.
+        </p>
+      </section>
+      <section>
+        <h2>Sign-in information</h2>
         <p>
           GitHub sign-in uses your GitHub ID, username and public name. Your
           browser may fetch your avatar from GitHub. For email sign-in or
