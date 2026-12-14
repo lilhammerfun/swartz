@@ -23,6 +23,10 @@ export type Draft = {
   /** User-facing explanation of a failed write, if any. */
   error?: string;
 };
+/** Measure embedded image writes against the same JSON sent to the note API. */
+export function notePayload(note: Note) {
+  return JSON.stringify({ ...note, expectedVersion: note.version });
+}
 type Save = (note: Note) => Promise<Note>;
 /** Store versions and drafts independently of editor mounts and project switches. */
 export class NoteStore {
@@ -43,7 +47,7 @@ export class NoteStore {
     save: Save = (note) =>
       api<Note>(`/notes/${note.id}`, {
         method: "PUT",
-        body: JSON.stringify({ ...note, expectedVersion: note.version }),
+        body: notePayload(note),
       }),
     delay = 800,
   ) {

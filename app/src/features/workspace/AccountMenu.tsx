@@ -1,16 +1,14 @@
 "use client";
 /** Account actions shared by the expanded sidebar, rail and mobile drawer. */
 import Link from "next/link";
-import { SidebarFooter, useSidebar } from "@/components/ui/sidebar";
-import { IconButton, type useTheme } from "@/components/ui/controls";
+import { SidebarFooter } from "@/components/ui/sidebar";
+import type { useTheme } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
   IconSettings,
   IconMoon,
   IconSun,
   IconLogout,
-  IconChevronLeft,
-  IconChevronRight,
 } from "@tabler/icons-react";
 import type { Account } from "@/features/auth/session";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -29,7 +27,7 @@ export function AccountAvatar({
   size,
 }: {
   login: string;
-  size?: "default" | "lg";
+  size?: React.ComponentProps<typeof Avatar>["size"];
 }) {
   return (
     <Avatar size={size} aria-hidden="true">
@@ -57,13 +55,9 @@ export default function AccountMenu({
   finishNavigation: () => void;
   logout: () => Promise<void>;
 }) {
-  const {
-    open,
-    isMobile,
-    openMobile,
-    toggleSidebar: toggleNavigation,
-  } = useSidebar();
-  const sidebarExpanded = isMobile ? openMobile : open;
+  // GitHub profiles without a public name use the login as their display name.
+  const name = user.displayName.trim();
+  const showName = name && name !== user.login;
   return (
     <SidebarFooter className="workspace-utilities">
       <DropdownMenu>
@@ -73,13 +67,22 @@ export default function AccountMenu({
             className="account-trigger"
             aria-label={`${user.login} · Account menu`}
           >
-            <AccountAvatar login={user.login} />
+            <AccountAvatar login={user.login} size="sm" />
             <span className="truncate">{user.login}</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" className="w-48">
-          <DropdownMenuLabel className="truncate">
-            {user.displayName}
+          <DropdownMenuLabel>
+            {showName && <div className="truncate">{name}</div>}
+            <div
+              className={
+                showName
+                  ? "truncate text-xs font-normal text-muted-foreground"
+                  : "truncate"
+              }
+            >
+              @{user.login}
+            </div>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
@@ -103,14 +106,6 @@ export default function AccountMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton
-        label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-        aria-expanded={sidebarExpanded}
-        side="top"
-        onClick={toggleNavigation}
-      >
-        {sidebarExpanded ? <IconChevronLeft /> : <IconChevronRight />}
-      </IconButton>
     </SidebarFooter>
   );
 }

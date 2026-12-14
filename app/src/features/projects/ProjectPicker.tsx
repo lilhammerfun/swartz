@@ -15,13 +15,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Project } from "@/lib/types";
 
-/** Generate the monogram locally so project names never leave the workspace. */
+/** Generate one initial locally for the header, switcher and move menus. */
 export function ProjectAvatar({ project }: { project?: Project }) {
   const title = project?.title;
   const src = useMemo(
     () =>
       createAvatar(initials, {
         seed: title ?? "Default",
+        chars: 1,
         backgroundColor: title
           ? ["d58b33", "4779ba", "258470", "97549b", "ba5963"]
           : ["71717a"],

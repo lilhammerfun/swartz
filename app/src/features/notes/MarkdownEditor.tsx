@@ -1,143 +1,62 @@
 "use client";
 /** CodeMirror keeps Markdown as the document; inactive syntax is styled in place for reading. */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { IconX } from "@tabler/icons-react";
+import { Alert } from "@/components/ui/alert";
+import type { Note } from "@/lib/types";
+import { EditorToolbar } from "./editor/EditorToolbar";
+import { ImageDialog } from "./editor/ImageDialog";
 import {
-  IconH2,
-  IconBold,
-  IconItalic,
-  IconQuote,
-  IconList,
-  IconLink,
-  IconCode,
-  IconArrowBackUp,
-  IconArrowForwardUp,
-} from "@tabler/icons-react";
-import { Separator } from "@/components/ui/separator";
+  imageData,
+  imageEditor,
+  placeImage,
+  type SelectedImage,
+  type NoteImage,
+} from "./editor/images";
+import { formatKeys } from "./editor/commands";
+import { blockPreview } from "./editor/blocks";
+import { liveMarkdown } from "./editor/preview";
 import { IconButton } from "@/components/ui/controls";
-import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
-import {
-  EditorView,
-  Decoration,
-  ViewPlugin,
-  keymap,
-  placeholder,
-  type DecorationSet,
-  type ViewUpdate,
-} from "@codemirror/view";
+import { Annotation, EditorState } from "@codemirror/state";
+import { EditorView, keymap, placeholder } from "@codemirror/view";
 import {
   defaultKeymap,
   history,
   historyKeymap,
-  undo,
-  redo,
   isolateHistory,
 } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import type { Insertion } from "./note-store";
-import {
-  syntaxTree,
-  syntaxHighlighting,
-  defaultHighlightStyle,
-} from "@codemirror/language";
-
+const DrawingDialog = dynamic(() => import("./editor/DrawingDialog"), {
+  ssr: false,
+});
 const externalReplacement = Annotation.define<boolean>();
-
-/** Decorate semantic spans while exposing source punctuation on the active line. */
-function decorations(view: EditorView): DecorationSet {
-  const spans: { from: number; to: number; value: Decoration }[] = [];
-  const active = view.state.doc.lineAt(view.state.selection.main.head);
-  syntaxTree(view.state).iterate({
-    enter(node) {
-      const line = view.state.doc.lineAt(node.from);
-      const editing = view.hasFocus && active.number === line.number;
-      if (/^ATXHeading[1-6]$/.test(node.name))
-        spans.push({
-          from: line.from,
-          to: line.from,
-          value: Decoration.line({
-            class: `md-heading md-h${node.name.slice(-1)}`,
-          }),
-        });
-      if (node.name === "StrongEmphasis")
-        spans.push({
-          from: node.from,
-          to: node.to,
-          value: Decoration.mark({ class: "md-strong" }),
-        });
-      if (node.name === "Emphasis")
-        spans.push({
-          from: node.from,
-          to: node.to,
-          value: Decoration.mark({ class: "md-em" }),
-        });
-      if (node.name === "InlineCode")
-        spans.push({
-          from: node.from,
-          to: node.to,
-          value: Decoration.mark({ class: "md-code" }),
-        });
-      if (node.name === "Blockquote")
-        spans.push({
-          from: line.from,
-          to: line.from,
-          value: Decoration.line({ class: "md-quote" }),
-        });
-      if (
-        !editing &&
-        ["HeaderMark", "EmphasisMark", "CodeMark", "QuoteMark"].includes(
-          node.name,
-        )
-      )
-        spans.push({
-          from: node.from,
-          to: node.to,
-          value: Decoration.mark({ class: "md-syntax" }),
-        });
-    },
-  });
-  spans.sort(
-    (a, b) =>
-      a.from - b.from || a.value.startSide - b.value.startSide || a.to - b.to,
-  );
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const item of spans) builder.add(item.from, item.to, item.value);
-  return builder.finish();
-}
-const liveMarkdown = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = decorations(view);
-    }
-    update(update: ViewUpdate) {
-      if (
-        update.docChanged ||
-        update.selectionSet ||
-        update.viewportChanged ||
-        update.focusChanged
-      )
-        this.decorations = decorations(update.view);
-    }
-  },
-  { decorations: (plugin) => plugin.decorations },
-);
 
 /** Mount one editor per note view and update content only when an external replacement is requested. */
 export default function MarkdownEditor({
-  value,
+  note,
   onChange,
   onSave,
   documentHeading,
   focus,
   onFocused,
 }: {
-  value: string;
+  note: Note;
   onChange: (value: string) => void;
   onSave: () => void;
   documentHeading?: ReactNode;
   focus?: Insertion;
   onFocused?: () => void;
 }) {
+  const value = note.markdown;
+  const latestNote = useRef(note);
+  latestNote.current = note;
+  const [expanded, setExpanded] = useState(false);
+  const [editingCell, setEditingCell] = useState(false);
+  const [image, setImage] = useState<SelectedImage>();
+  const [drawing, setDrawing] = useState(false);
+  const [error, setError] = useState("");
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const change = useRef(onChange);
@@ -146,6 +65,28 @@ export default function MarkdownEditor({
   save.current = onSave;
   const focused = useRef(onFocused);
   focused.current = onFocused;
+  /** Do not let a slow file read overwrite typing that followed a paste or picker action. */
+  async function insertImage(file: File) {
+    const view = editor.current;
+    if (!view) return;
+    const { doc, selection } = view.state;
+    try {
+      const src = await imageData(file);
+      if (view !== editor.current) return;
+      if (doc !== view.state.doc)
+        throw new Error("The note changed. Insert the image again.");
+      placeImage(
+        view,
+        latestNote.current,
+        { src, alt: file.name.replace(/\.[^.]+$/, "") },
+        selection.main,
+      );
+      view.focus();
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to insert the image.");
+    }
+  }
   useEffect(() => {
     if (!container.current) return;
     const view = new EditorView({
@@ -164,10 +105,21 @@ export default function MarkdownEditor({
                 return true;
               },
             },
+            ...formatKeys,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
-          syntaxHighlighting(defaultHighlightStyle),
+          imageEditor.of(setImage),
+          blockPreview,
+          EditorView.domEventHandlers({
+            paste(event) {
+              const file = event.clipboardData?.files[0];
+              if (!file?.type.startsWith("image/")) return false;
+              event.preventDefault();
+              void insertImage(file);
+              return true;
+            },
+          }),
           EditorView.lineWrapping,
           placeholder("Start writing or paste something from a chat…"),
           liveMarkdown,
@@ -235,77 +187,103 @@ export default function MarkdownEditor({
     });
     return () => cancelAnimationFrame(frame);
   }, [focus]);
-  /** Wrap selected source text so toolbar formatting remains ordinary editable Markdown. */
-  function wrap(before: string, after = "") {
+  useEffect(() => {
+    if (!expanded) return;
+    /** Escape dismisses an open popup before it leaves the expanded editor. */
+    function exit(event: KeyboardEvent) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector('[role="dialog"],[role="menu"]')
+      )
+        setExpanded(false);
+    }
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, [expanded]);
+  /** Replace one preview or insert the new drawing at the saved CodeMirror selection. */
+  function applyImage(next: NoteImage) {
     const view = editor.current;
     if (!view) return;
-    const { from, to } = view.state.selection.main;
-    const selected = view.state.sliceDoc(from, to);
-    view.dispatch({
-      changes: { from, to, insert: before + selected + after },
-      selection: { anchor: from + before.length, head: to + before.length },
-    });
-    view.focus();
+    if (image && image.doc !== view.state.doc)
+      throw new Error("The note changed. Reopen the image to edit it.");
+    placeImage(view, note, next, image ?? view.state.selection.main, !!image);
+    setDrawing(false);
+    setImage(undefined);
+    setError("");
+  }
+  /** Export the current unsaved draft on the device, without changing its saved revision. */
+  async function download(type: "md" | "docx") {
+    try {
+      const blob =
+        type === "md"
+          ? new Blob([value], { type: "text/markdown;charset=utf-8" })
+          : await (
+              await import("./editor/word")
+            ).wordDocument(value, note.title);
+      const anchor = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      anchor.href = url;
+      anchor.download =
+        (note.title.trim() || "Untitled note").replace(/[\\/:*?"<>|]/g, "_") +
+        "." +
+        type;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setError("");
+    } catch {
+      setError("Unable to download this note. Try again.");
+    }
   }
   return (
     <>
-      <div
-        className="editor-toolbar"
-        role="toolbar"
-        aria-label="Markdown formatting"
-      >
-        <div className="editor-format-actions">
-          <IconButton label="Heading 2" onClick={() => wrap("## ")}>
-            <IconH2 size={16} />
+      <EditorToolbar
+        editor={editor}
+        editingCell={editingCell}
+        expanded={expanded}
+        onExpand={() => setExpanded(!expanded)}
+        onImage={insertImage}
+        onDraw={() => setDrawing(true)}
+        onDownload={download}
+      />
+      {error && (
+        <Alert variant="destructive" className="error-bar">
+          {error}
+          <IconButton label="Dismiss" onClick={() => setError("")}>
+            <IconX />
           </IconButton>
-          <IconButton label="Bold" onClick={() => wrap("**", "**")}>
-            <IconBold size={16} />
-          </IconButton>
-          <IconButton label="Italic" onClick={() => wrap("*", "*")}>
-            <IconItalic size={16} />
-          </IconButton>
-          <Separator orientation="vertical" className="toolbar-divider" />
-          <IconButton label="Quote" onClick={() => wrap("> ")}>
-            <IconQuote size={16} />
-          </IconButton>
-          <IconButton label="List" onClick={() => wrap("- ")}>
-            <IconList size={16} />
-          </IconButton>
-          <IconButton label="Link" onClick={() => wrap("[", "](https://)")}>
-            <IconLink size={16} />
-          </IconButton>
-          <IconButton label="Inline code" onClick={() => wrap("`", "`")}>
-            <IconCode size={16} />
-          </IconButton>
-          <Separator orientation="vertical" className="toolbar-divider" />
-          <IconButton
-            label="Undo"
-            onClick={() => {
-              if (editor.current) {
-                undo(editor.current);
-                editor.current.focus();
-              }
-            }}
-          >
-            <IconArrowBackUp size={16} />
-          </IconButton>
-          <IconButton
-            label="Redo"
-            onClick={() => {
-              if (editor.current) {
-                redo(editor.current);
-                editor.current.focus();
-              }
-            }}
-          >
-            <IconArrowForwardUp size={16} />
-          </IconButton>
-        </div>
-      </div>
+        </Alert>
+      )}
       <div className="markdown-editor">
         {documentHeading}
-        <div className="markdown-body" ref={container} />
+        <div
+          className="markdown-body"
+          ref={container}
+          onFocusCapture={(event) =>
+            setEditingCell(event.target instanceof HTMLTextAreaElement)
+          }
+          onBlurCapture={() => setEditingCell(false)}
+        />
       </div>
+      {drawing ? (
+        <DrawingDialog
+          image={image}
+          onApply={applyImage}
+          onClose={() => {
+            setDrawing(false);
+            setImage(undefined);
+          }}
+        />
+      ) : (
+        image && (
+          <ImageDialog
+            image={image}
+            onApply={applyImage}
+            onDraw={() => setDrawing(true)}
+            onClose={() => setImage(undefined)}
+          />
+        )
+      )}
     </>
   );
 }

@@ -2,6 +2,7 @@
 import { api } from "../../lib/api.ts";
 import type { Note, NoteSummary } from "../../lib/types.ts";
 import { markdownBlocks, type Block, type Excerpt } from "./excerpt.ts";
+import { imageCaptions } from "./image-captions.ts";
 import { notes } from "./note-store.ts";
 
 /** A placement is valid only for the immutable text displayed in the preview. */
@@ -54,7 +55,9 @@ function changedOutlines(items: NoteSummary[], projectId: string | null) {
     const { markdown, title } = draft.note;
     drafts[item.id] = {
       title,
-      preview: Array.from(markdown.slice(0, 480)).slice(0, 240).join(""),
+      preview: Array.from(imageCaptions(markdown.slice(0, 480)))
+        .slice(0, 240)
+        .join(""),
       headings: markdownBlocks(markdown)
         .filter((block) => block.heading)
         .map((block) => block.snippet),

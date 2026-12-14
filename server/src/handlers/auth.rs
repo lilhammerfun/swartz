@@ -64,7 +64,7 @@ async fn callback(
                 header::SET_COOKIE,
                 set_cookie(&state, "swartz_session", &token, 30 * 24 * 3600),
             )],
-            Redirect::to("/workspace/"),
+            Redirect::to("/chat/"),
         )
             .into_response(),
         Err(_) => Redirect::to("/?error=login_failed").into_response(),

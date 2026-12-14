@@ -1,0 +1,134 @@
+/** Exercise selection against the same sanitized syntax tree as completed chat answers. */
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import type { ElementContent, Root } from "hast";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { defaultRehypePlugins, Streamdown } from "streamdown";
+import {
+  answerBlock,
+  branchBlock,
+  markdownSlice,
+  quoteSlice,
+  selectedBlocks,
+  toggleBlock,
+  wrapAnswer,
+} from "./answer-markdown.ts";
+
+/** Collect the nodes passed to AnswerBody so offsets are checked against real source. */
+function parse(source: string) {
+  let nodes: ElementContent[] = [];
+  /** Capture the sanitized tree after wrapping and before React renders it. */
+  function collect() {
+    return (tree: Root) => {
+      const body = tree.children[0];
+      if (body.type === "element") nodes = body.children;
+    };
+  }
+  renderToStaticMarkup(
+    createElement(Streamdown, {
+      mode: "static",
+      controls: { table: false },
+      rehypePlugins: [
+        ...Object.values(defaultRehypePlugins),
+        wrapAnswer,
+        collect,
+      ],
+      children: source,
+    }),
+  );
+  return nodes;
+}
+
+test("block multi-selection preserves reading order, exact gaps and Markdown syntax", () => {
+  const heading = "# Heading";
+  const paragraph = "**one** and [two](https://example.org)";
+  const code = "```ts\nconst n = 2;\n```";
+  const table = "| n | 2n |\n|---|---:|\n| 1 | 2 |";
+  const source = [heading, paragraph, code, table].join("\n\n\n") + "\n";
+  const blocks = parse(source).map(answerBlock);
+  assert.equal(blocks.length, 4);
+  const indexes = toggleBlock(toggleBlock([], 3), 1);
+  assert.deepEqual(indexes, [1, 3]);
+  assert.deepEqual(selectedBlocks(source, blocks, indexes), {
+    markdown: paragraph + "\n\n" + table,
+    passages: ["one and two", "n\t2n\n1\t2"],
+    sourceBlockStart: source.indexOf(table),
+    canFollowUp: true,
+  });
+  assert.equal(
+    selectedBlocks(source, blocks, [1, 2]).markdown,
+    paragraph + "\n\n\n" + code,
+  );
+  const all = toggleBlock(indexes, 0, 3);
+  assert.deepEqual(all, [0, 1, 2, 3]);
+  assert.deepEqual(toggleBlock(all, 1), [0, 2, 3]);
+  const complete = selectedBlocks(source, blocks, all);
+  assert.equal(complete.markdown, source);
+  assert.equal(complete.canFollowUp, false);
+});
+
+test("selection uses the correct occurrence, preserving complete spans and cutting partial words cleanly", () => {
+  const source = "hello **one** and [two](https://example.org) one `code`.";
+  const [node] = parse(source);
+  assert.equal(markdownSlice(source, node, 2, 8), "llo **one**");
+  assert.equal(markdownSlice(source, node, 5, 8), "**one**");
+  assert.equal(quoteSlice(node, 5, 8), "one");
+  assert.equal(
+    markdownSlice(source, node, 6, 14),
+    "ne and [two](https://example.org)",
+  );
+  assert.equal(markdownSlice(source, node, 11, 13), "tw");
+  assert.equal(markdownSlice(source, node, 14, 17), "one");
+  assert.equal(quoteSlice(node, 6, 14), "ne and two");
+  assert.equal(markdownSlice(source, node, 17, 21), "`code`");
+});
+
+test("follow-ups stay below the last selected block even with repeated quotes and emoji", () => {
+  const source = "## 📐\n\n**same**\n\nexample\n\nsame\n\nend";
+  const blocks = parse(source).map(answerBlock);
+  const selection = selectedBlocks(source, blocks, [1, 3]);
+  assert.equal(selection.sourceBlockStart, source.lastIndexOf("same"));
+  assert.equal(branchBlock(blocks, selection.sourceBlockStart, "same"), 3);
+  assert.equal(branchBlock(blocks, 0, "📐"), 0);
+  assert.equal(branchBlock(blocks, null, "same\n\nexample"), 2);
+  assert.equal(branchBlock(blocks, null, "same\n\nsame"), 3);
+  assert.equal(branchBlock(blocks, null, "example\nsame"), 3);
+  assert.equal(branchBlock(blocks, null, "unmatched old quote"), 4);
+});
+
+test("a partial selection keeps source escapes, entities, and Unicode characters", () => {
+  const source = "a 📐 &amp; \\*word\\* b";
+  const [node] = parse(source);
+  assert.equal(markdownSlice(source, node, 1, 10), "📐 &amp; \\*word\\*");
+});
+
+test("tables, quotes, lists and fenced code stay intact as individual blocks", () => {
+  const parts = [
+    "- first\n- **second**",
+    "> question?",
+    "| one | two |\n| --- | --- |\n| three | four |",
+    "```ts\nconst value = 100;\n```",
+  ];
+  const source = parts.join("\n\n");
+  const nodes = parse(source);
+  const blocks = nodes.map(answerBlock);
+  assert.deepEqual(
+    nodes.map((_, i) => selectedBlocks(source, blocks, [i]).markdown),
+    parts,
+  );
+  assert.equal(markdownSlice(source, nodes[2], 3, 6), "two");
+  assert.equal(markdownSlice(source, nodes[3], 5, 10), "value");
+});
+
+test("partial rows keep only the original separators between selected cells", () => {
+  const source =
+    "| one | two | three |\n| --- | :-: | --- |\n| four | five | six |";
+  const [table] = parse(source);
+  assert.equal(markdownSlice(source, table, 0, 6), "one | two");
+  assert.equal(markdownSlice(source, table, 13, 20), "ur | five | s");
+  assert.equal(
+    markdownSlice(source, table, 3, 16),
+    "two | three |\n| --- | :-: | --- |\n| four | f",
+  );
+});

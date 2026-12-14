@@ -88,8 +88,15 @@ async fn capabilities(
 ) -> Result<Json<Value>> {
     let c = storage::connections::credential(&s.pool, u, id).await?;
     llm::validate_provider(&c.provider_id).map_err(|_| Error::Invalid("unsupported_provider"))?;
+    let mut tools = vec!["note_search", "note_read", "note_create", "subagent"];
+    if s.config.terminal_image.is_some() {
+        tools.push("bash");
+    }
+    if s.config.tavily_api_key.is_some() {
+        tools.extend(["web_search", "web_fetch"]);
+    }
     Ok(Json(
-        json!({"models":llm::models(&c.provider_id),"tools":[]}),
+        json!({"models":llm::models(&c.provider_id),"tools":tools}),
     ))
 }
 

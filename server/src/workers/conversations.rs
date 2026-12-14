@@ -60,13 +60,12 @@ pub async fn spawn(state: AppState, user: Uuid, thread: Uuid, id: Uuid, input: R
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|_| Outcome {
-                    messages: vec![],
                     text: live.updates.borrow()["partialOutput"][0]
                         .as_str()
                         .unwrap_or_default()
                         .to_owned(),
                     error: Some("execution_interrupted".into()),
-                    generated: None,
+                    ..Default::default()
                 });
         *live.pending.lock().await = Some(outcome);
         if save(&state, user, thread, id).await.is_err() {
@@ -86,12 +85,7 @@ async fn execute(
     input: &RunInput,
     live: &LiveRun,
 ) -> Outcome {
-    let mut output = Outcome {
-        messages: vec![],
-        text: String::new(),
-        error: None,
-        generated: None,
-    };
+    let mut output = Outcome::default();
     let status = async {
         let mut db = state.pool.acquire().await?;
         storage::conversations::run(&mut db, thread, id).await
@@ -104,16 +98,25 @@ async fn execute(
         output.error = Some("storage_unavailable".into());
         return output;
     }
-    let progress = |text: &str, revision: i64| {
-        live.updates.send_replace(json!({
-            "id": id, "threadId": thread, "status": "running",
-            "partialOutput": [text], "revision": revision, "canRetry": false
-        }));
+    let progress = |output: &Outcome, revision: i64| {
+        let mut snapshot = output.live_activity();
+        snapshot["id"] = json!(id);
+        snapshot["threadId"] = json!(thread);
+        snapshot["status"] = json!("running");
+        snapshot["partialOutput"] = json!([output.text]);
+        snapshot["revision"] = json!(revision);
+        snapshot["canRetry"] = json!(false);
+        live.updates.send_replace(snapshot);
     };
     tokio::select! {
         biased;
         _ = live.cancel.cancelled() => output.error = Some("cancelled".into()),
         _ = conversations::generate(state, user, thread, id, input, &mut output, progress) => {}
+    }
+    for tool in &mut output.activity.tools {
+        if tool.status == "running" {
+            tool.status = "interrupted".into();
+        }
     }
     output
 }

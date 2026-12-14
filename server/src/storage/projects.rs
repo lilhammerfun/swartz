@@ -83,9 +83,13 @@ pub async fn soft_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<
     Ok(())
 }
 
-/// Read the latest background through the root for both root chats and any depth of subthread.
+/// Resolve the notebook and latest background together through the root for both root chats and any depth of subthread.
 /// Missing or deleted threads fail; an ungrouped chat or empty project background returns None.
-pub async fn background(pool: &PgPool, user: Uuid, thread: Uuid) -> Result<Option<String>> {
-    sqlx::query_scalar("SELECT nullif(btrim(p.background),'') FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id LEFT JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=root.owner_id AND p.deleted_at IS NULL WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL")
+pub async fn chat_context(
+    pool: &PgPool,
+    user: Uuid,
+    thread: Uuid,
+) -> Result<(Option<Uuid>, Option<String>)> {
+    sqlx::query_as("SELECT root.project_id, nullif(btrim(p.background),'') FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id LEFT JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=root.owner_id AND p.deleted_at IS NULL WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL")
         .bind(thread).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)
 }

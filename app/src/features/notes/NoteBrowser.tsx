@@ -14,22 +14,31 @@ import { NavigationSkeleton } from "@/components/LoadingViews";
 import { useNoteSearch } from "./useNoteSearch";
 import type { NoteSummary } from "@/lib/types";
 
-/** Browse recent or all notes in this project, including when choosing an excerpt destination. */
+/** Use the recorded usage order for both the library and the chat's note shortcuts. */
+export function recentNotes(items: NoteSummary[]) {
+  return items
+    .filter((note) => note.lastUsedAt)
+    .toSorted((a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!));
+}
+
+/** The chat home already lists recent notes, so its picker can start with all project notes. */
 export default function NoteBrowser({
   items,
   projectId,
+  defaultMode = "recent",
   disabled = false,
   onChoose,
   onCreate,
 }: {
   items: NoteSummary[];
   projectId: string | null;
+  defaultMode?: "recent" | "all";
   disabled?: boolean;
   onChoose: (note: NoteSummary) => void;
   onCreate: () => void;
 }) {
   const id = useId();
-  const [mode, setMode] = useState("recent");
+  const [mode, setMode] = useState<string>(defaultMode);
   const [query, setQuery] = useState("");
   const term = query.trim();
   const {
@@ -41,11 +50,7 @@ export default function NoteBrowser({
   const visible = term
     ? searchResults
     : mode === "recent"
-      ? items
-          .filter((note) => note.lastUsedAt)
-          .toSorted(
-            (a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!),
-          )
+      ? recentNotes(items)
       : items;
   return (
     <section className="note-browser" aria-label="Find a note">
@@ -100,7 +105,7 @@ export default function NoteBrowser({
               onClick={() => onChoose(note)}
             >
               <IconBrandWikipedia size={16} />
-              <span>{note.title}</span>
+              <span>{note.title || "Untitled note"}</span>
             </Button>
           ))}
           {!visible.length && (

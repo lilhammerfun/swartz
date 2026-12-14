@@ -161,7 +161,7 @@ export default function NotePane({
             />
           </div>
         }
-        value={draft.note.markdown}
+        note={draft.note}
         onChange={(markdown) => notes.edit(id, { markdown })}
         onSave={() => void notes.flush(id)}
       />

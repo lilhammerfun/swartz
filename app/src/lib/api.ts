@@ -70,6 +70,8 @@ export function errorText(error: unknown): string {
           "Move the main chat to change its subthreads’ project.",
         source_not_completed:
           "Only a completed answer can start a subthread. Refresh the chat and try again.",
+        invalid_passage:
+          "Select part of a single answer to follow up. Use the main chat for the whole answer.",
         thread_busy:
           "This chat is generating a response. Stop it before sending another message.",
         version_conflict:
@@ -79,6 +81,14 @@ export function errorText(error: unknown): string {
         retry_not_allowed: "This response cannot be retried. Check its status.",
         connection_unavailable:
           "This model connection is unavailable. Check its settings.",
+        tools_unsupported:
+          "Choose a model that supports tools or turn them off for this question.",
+        terminal_unavailable:
+          "The Bash sandbox is unavailable. Turn off Terminal and try again.",
+        web_unavailable: "Web access is not configured on this server.",
+        effort_unsupported: "Choose Auto or an effort supported by this model.",
+        invalid_attachment:
+          "Attach up to 8 UTF-8 text files, at most 256 KB in total.",
         provider_error:
           "The model request failed. Check your connection and account balance.",
         invalid_suggestion: "The model did not return an available location.",

@@ -28,6 +28,7 @@ test("a retry uses the original question and leaves answer Markdown and selectio
     text: "**Answer**",
     runId: "retry",
     canBranch: true,
+    helpful: null,
   };
   const question = {
     ...answer,

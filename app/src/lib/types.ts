@@ -13,8 +13,14 @@ export type Thread = {
   sourceThreadId: string | null;
   /** The parent's final answer at which history was frozen, absent for a root. */
   sourceMessageId: string | null;
-  /** User-selected passage or full source answer. Roots have no origin. */
+  /** Quoted source passage. Roots have no origin. */
   selectedText: string | null;
+  /** UTF-16 offset of the last selected source block, absent for older quotes. */
+  sourceBlockStart?: number | null;
+  /** A bounded excerpt of the actual first question, independent of the thread title. */
+  questionPreview?: string;
+  /** Plain text from the first question's successful final answer only. */
+  answerPreview?: string;
   /** A currently executing request on this thread, independent of its parent. */
   activeRunId?: string | null;
   /** Persistent state for the active run shown on source links and in related lists. */
@@ -27,8 +33,38 @@ export type Message = {
   text: string;
   runId: string | null;
   canBranch: boolean;
+  helpful: boolean | null;
+};
+/** Only public links supplied by a provider citation or a completed web tool. */
+export type Source = { url: string; title: string; description: string };
+/** Call identity links live progress and its terminal result, including parallel calls. */
+export type ToolActivity = {
+  id: string;
+  name: string;
+  input: string;
+  output?: string;
+  exitCode?: number;
+  truncated?: boolean;
+  status: "running" | "completed" | "failed" | "interrupted";
+  decision?: "denied" | "approved";
+  noteId?: string;
 };
 export type Run = {
+  tools?: ToolActivity[];
+  /** Visible assistant text keyed by the first tool of each batch. */
+  leadIns?: Record<string, string>;
+  sources?: Source[];
+  reasoningSummary?: string;
+  usage?: {
+    input?: number;
+    output?: number;
+    total?: number;
+    partial?: boolean;
+  };
+  context?: { used: number; limit: number };
+  attachments?: string[];
+  resultMessageId?: string;
+  notebookId?: string | null;
   id: string;
   threadId: string;
   /** Saved routing pair for this turn. Progress-only events may omit both fields. */

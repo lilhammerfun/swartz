@@ -27,20 +27,19 @@ export function useModelSelection() {
   const catalogs = useQueries({
     queries: ordered.map(({ id }) => ({
       queryKey: ["catalog", id],
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        (
-          await api<{ models: ModelGroup["models"] }>(
-            "/model-connections/" + id + "/capabilities",
-            { signal },
-          )
-        ).models,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api<Pick<ModelGroup, "models" | "tools">>(
+          "/model-connections/" + id + "/capabilities",
+          { signal },
+        ),
     })),
   });
   const groups: ModelGroup[] = ordered.map((connection, index) => {
     const catalog = catalogs[index];
     return {
       connection,
-      models: catalog.data ?? [],
+      models: catalog.data?.models ?? [],
+      tools: catalog.data?.tools,
       loading: catalog.isFetching,
       error: catalog.error ? errorText(catalog.error) : undefined,
     };

@@ -20,20 +20,30 @@ export function threadSubtree(id: string, threads: Thread[]) {
   return removed;
 }
 
-/** Keep the project's note collection and its optional search in a shareable link. */
-export const notesHref = (
+/** The signed-in routes exported by Next and accepted as local sign-in destinations. */
+export const workspaceAreas = ["chat", "notes", "settings"] as const;
+
+/** Build a canonical link, omitting the default project and empty query strings. */
+function href(area: (typeof workspaceAreas)[number], params: URLSearchParams) {
+  return `/${area}/${params.size ? `?${params}` : ""}`;
+}
+
+/** Keep a notebook search and the selected note together when the link is reopened. */
+export function notesHref(
   project?: string | null,
   query?: string,
   note?: string | null,
-) => {
-  const params = new URLSearchParams({ area: "notes" });
+) {
+  const params = new URLSearchParams();
   if (project && project !== "ungrouped") params.set("project", project);
   if (note) params.set("note", note);
   if (query) params.set("q", query);
-  return `/workspace/?${params}`;
-};
+  return href("notes", params);
+}
+
 /** A note keeps its own identity when renamed or moved to another project. */
 export const noteHref = (id: string) => notesHref(null, undefined, id);
+
 /** The first category is the default landing page for account settings. */
 export const settingsPages = [
   { id: "profile", title: "Profile" },
@@ -42,53 +52,46 @@ export const settingsPages = [
 ] as const;
 export type SettingsCategory = (typeof settingsPages)[number];
 
-/** Keep settings links within the static workspace without including form values. */
+/** Settings URLs never include form values or account identifiers. */
 export function settingsHref(
   section: SettingsCategory["id"] = settingsPages[0].id,
 ) {
-  return `/workspace/?area=settings&section=${section}`;
+  const params = new URLSearchParams();
+  if (section !== settingsPages[0].id) params.set("section", section);
+  return href("settings", params);
 }
 
-/** Project identifies the navigation group; membership changes only through the business API. */
-export const chatsHref = (thread?: string | null, project?: string | null) => {
+/** A branch uses its own thread ID and inherits the root's project. */
+export function chatsHref(thread?: string | null, project?: string | null) {
   const params = new URLSearchParams();
   if (thread) params.set("thread", thread);
-  if (project) params.set("project", project);
-  return `/workspace/${params.size ? `?${params}` : ""}`;
-};
-/** Reject unknown views instead of silently presenting a different page as a successful match. */
-export function workspaceLocation(params: URLSearchParams) {
-  const note = params.get("note") || null;
-  const area = params.get("area");
+  if (project && project !== "ungrouped") params.set("project", project);
+  return href("chat", params);
+}
+
+/** Select the view from its path, never from an unrelated query parameter. */
+export function workspaceLocation(
+  pathname: string,
+  params: Pick<URLSearchParams, "get">,
+) {
+  const path = pathname.replace(/\/$/, "");
   const view =
-    area === "settings"
-      ? "settings"
-      : area === "notes" || note
-        ? "notes"
-        : "chats";
-  const section = params.get("section");
+    path === "/settings" ? "settings" : path === "/notes" ? "notes" : "chats";
+  const section = params.get("section") ?? settingsPages[0].id;
   const settingsPage =
     view === "settings"
-      ? settingsPages.find(
-          (page) => page.id === (section ?? settingsPages[0].id),
-        )
+      ? settingsPages.find((page) => page.id === section)
       : undefined;
   return {
     view,
     settingsPage,
-    note,
-    thread: params.get("thread") || null,
-    // Existing notebook links keep working because migration preserves their IDs.
-    project:
-      params.get("project") ?? (view === "notes" ? params.get("folder") : null),
-    query: params.get("q") ?? "",
-    // Legacy directory links lead to the same overview as the Notes shortcut.
+    note: view === "notes" ? params.get("note") || null : null,
+    thread: view === "chats" ? params.get("thread") || null : null,
+    project: view === "settings" ? null : params.get("project"),
+    query: view === "notes" ? (params.get("q") ?? "") : "",
     invalid:
       view === "settings"
         ? !settingsPage
-        : !!(
-            (area && area !== "notes" && area !== "chats") ||
-            (section && section !== "bases")
-          ),
+        : path !== "/chat" && path !== "/notes",
   } as const;
 }

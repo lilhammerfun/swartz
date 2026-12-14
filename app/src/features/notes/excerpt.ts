@@ -1,5 +1,6 @@
 /** Build an exact chat excerpt and stable insertion choices from the editor's Markdown dialect. */
 import { markdownLanguage } from "@codemirror/lang-markdown";
+import { imageCaptions } from "./image-captions.ts";
 import type { Message, Run } from "../../lib/types.ts";
 import type { ModelChoice } from "../chat/model-options.ts";
 
@@ -7,7 +8,7 @@ import type { ModelChoice } from "../chat/model-options.ts";
 export type Excerpt = ModelChoice & {
   /** Frozen project scope of the source chat, including Default. */
   projectId: string | null;
-  /** Answer Markdown or the exact rendered text selected by the user. */
+  /** Original Markdown for the full answer, a text range or the selected blocks. */
   text: string;
   /** Only complete answers can include their own question. */
   question?: string;
@@ -44,7 +45,7 @@ export function markdownBlocks(source: string): Block[] {
   const blocks: Block[] = [];
   const tree = markdownLanguage.parser.parse(source);
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
-    const raw = source.slice(node.from, node.to).trim();
+    const raw = imageCaptions(source.slice(node.from, node.to)).trim();
     const start = Array.from(raw.slice(0, 480)).slice(0, 240).join("");
     const end = Array.from(raw.slice(-240)).slice(-120).join("");
     blocks.push({

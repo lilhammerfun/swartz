@@ -60,8 +60,12 @@ async fn move_project(
 struct Branch {
     /// Final answer from a successfully completed run in the source thread.
     pub source_message_id: Uuid,
-    /// Nonempty selected text quoted in the new thread's first question.
-    pub selected_text: String,
+    /// A single contiguous selection in the rendered answer.
+    selected_text: Option<String>,
+    /// Visible passages in answer order, without the unselected blocks between them.
+    selected_passages: Option<Vec<String>>,
+    /// UTF-16 offset of the last selected block in the immutable source Markdown.
+    source_block_start: Option<i32>,
 }
 /// Thread lists use the same stable ordering, including ties between updates.
 #[derive(Deserialize)]
@@ -183,14 +187,55 @@ async fn messages(
         "items":items, "runs":runs, "branches":branches, "nextBeforeSeq":null
     })))
 }
-/// Fork from a final answer using the actual source thread's full protocol prefix.
+/// A single choice replaces the previous vote on the same answer.
+#[derive(Deserialize)]
+struct Feedback {
+    /// True means helpful and false means not helpful. DELETE clears either choice.
+    helpful: bool,
+}
+
+/// Record only this account's feedback without sending a prompt or changing the model history.
+async fn rate_answer(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((thread, message)): Path<(Uuid, Uuid)>,
+    Json(vote): Json<Feedback>,
+) -> Result<StatusCode> {
+    store::answer_feedback(&s.pool, user, thread, message, Some(vote.helpful)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Withdraw the vote without deleting the answer.
+async fn clear_feedback(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((thread, message)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    store::answer_feedback(&s.pool, user, thread, message, None).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Both selection modes point at one answer and create a single child thread.
 async fn branch(
     State(s): State<AppState>,
     User(u): User,
     Path(id): Path<Uuid>,
     Json(i): Json<Branch>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let child = service::branch(&s, u, id, i.source_message_id, &i.selected_text).await?;
+    let passages = match (i.selected_text, i.selected_passages) {
+        (Some(text), None) => vec![text],
+        (None, Some(passages)) => passages,
+        _ => return Err(Error::Invalid("invalid_passage")),
+    };
+    let child = service::branch(
+        &s,
+        u,
+        id,
+        i.source_message_id,
+        &passages,
+        i.source_block_start,
+    )
+    .await?;
     Ok((
         StatusCode::CREATED,
         Json(store::view(&s.pool, u, child).await?),
@@ -233,6 +278,10 @@ pub(super) fn router() -> axum::Router<AppState> {
         )
         .route("/threads/{id}/messages", axum::routing::get(messages))
         .route(
+            "/threads/{thread}/messages/{message}/feedback",
+            axum::routing::put(rate_answer).delete(clear_feedback),
+        )
+        .route(
             "/threads/{id}/branches",
             axum::routing::get(branches).post(branch),
         )
@@ -253,6 +302,10 @@ pub(super) fn router() -> axum::Router<AppState> {
         .route(
             "/threads/{thread}/runs/{id}/save",
             axum::routing::post(runs::save),
+        )
+        .route(
+            "/threads/{thread}/runs/{id}/note",
+            axum::routing::post(runs::decide_note),
         )
         .route(
             "/threads/{thread}/runs/{id}/events",

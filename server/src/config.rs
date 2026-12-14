@@ -17,6 +17,10 @@ pub struct Config {
     pub github_redirect_uri: String,
     /// Persistent 32-byte API-key encryption key; never regenerated or rotated implicitly.
     pub encryption_key: [u8; 32],
+    /// Enables explicitly requested web tools. Only the server sends this secret to Tavily.
+    pub tavily_api_key: Option<String>,
+    /// Trusted local Docker image with Bash and GNU timeout. Absence disables terminal access.
+    pub terminal_image: Option<String>,
     /// Next.js static-export directory served on the Rust API origin.
     pub web_dir: String,
 }
@@ -37,6 +41,12 @@ impl Config {
             github_redirect_uri: required("GITHUB_REDIRECT_URI")?,
             encryption_key,
             public_origin,
+            tavily_api_key: std::env::var("TAVILY_API_KEY")
+                .ok()
+                .filter(|key| !key.trim().is_empty()),
+            terminal_image: std::env::var("SWARTZ_TERMINAL_IMAGE")
+                .ok()
+                .filter(|image| !image.trim().is_empty()),
             web_dir: std::env::var("WEB_DIR").unwrap_or("app/out".into()),
         })
     }

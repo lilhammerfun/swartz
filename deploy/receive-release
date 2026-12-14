@@ -12,7 +12,9 @@ trap 'rm -rf -- "$stage"' EXIT
 tar --extract --gzip --file=- --directory="$stage" --no-same-owner --no-same-permissions
 test -x "$stage/bin/swartz-server"
 test -s "$stage/app/out/index.html"
-test -s "$stage/app/out/workspace/index.html"
+for area in chat notes settings; do
+  test -s "$stage/app/out/$area/index.html"
+done
 chmod -R u=rwX,go=rX "$stage"
 target="releases/$revision"
 previous=$(readlink current || true)

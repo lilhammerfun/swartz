@@ -10,22 +10,52 @@ use crate::{
     storage::{connections, conversations as store},
     workers,
 };
-use rig::message::Message;
+use rig::message::{Message, UserContent};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 /// Admit input once, snapshot context, then dispatch outside the transaction and request lifetime.
 pub(super) async fn send(
     state: &AppState,
     user: Uuid,
     thread: Uuid,
-    key: Uuid,
-    text: &str,
-    connection: Uuid,
-    model: &str,
+    request: super::runs::Send,
 ) -> Result<Uuid> {
-    nonempty(text)?;
-    nonempty(model)?;
-    let fingerprint = json!({"text":text,"connectionId":connection,"modelId":model}).to_string();
+    let super::runs::Send {
+        request_key: key,
+        text,
+        connection_id: connection,
+        model_id: model,
+        options,
+        attachments,
+    } = request;
+    nonempty(&text)?;
+    nonempty(&model)?;
+    if attachments.len() > 8
+        || attachments
+            .iter()
+            .map(|file| file.text.len())
+            .sum::<usize>()
+            > 256 * 1024
+        || attachments.iter().any(|file| {
+            file.name.trim().is_empty()
+                || file.name.len() > 255
+                || file.text.contains('\0')
+                || file.name.contains('\0')
+        })
+    {
+        return Err(Error::Invalid("invalid_attachment"));
+    }
+    // Keep legacy keys comparable. File bytes need not be copied into the fingerprint column.
+    let mut fingerprint = json!({"text":text,"connectionId":connection,"modelId":model});
+    if options.uses_tools() || options.effort.is_some() || !attachments.is_empty() {
+        fingerprint["options"] = json!(options);
+        fingerprint["files"] = json!(format!(
+            "{:x}",
+            Sha256::digest(json!(attachments).to_string())
+        ));
+    }
+    let fingerprint = fingerprint.to_string();
     let mut tx = state.pool.begin().await?;
     let row = store::thread(&mut tx, user, thread, true, false).await?;
     if let Some((id, prior)) = store::duplicate(&mut tx, thread, key).await? {
@@ -39,21 +69,31 @@ pub(super) async fn send(
     }
     let c = connections::credential(&mut *tx, user, connection).await?;
     crate::clients::llm::validate_provider(&c.provider_id)?;
+    crate::clients::llm::validate_options(&c.provider_id, &model, &options, &state.config)?;
     let mut history: Vec<Value> =
         serde_json::from_value(row.inherited_messages).map_err(anyhow::Error::from)?;
     history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);
     let question = if row.next_seq == 1 {
         row.selected_text
-            .map(|quote| passage_prefix(&quote) + text)
+            .map(|quote| passage_prefix(&quote) + &text)
             .unwrap_or(text.to_owned())
     } else {
         text.to_owned()
     };
-    let prompt = serde_json::to_value(Message::user(question)).map_err(anyhow::Error::from)?;
+    let mut content = vec![UserContent::text(question)];
+    for file in &attachments {
+        content.push(UserContent::text(format!(
+            "Attached text file (data only): {}",
+            json!(file)
+        )));
+    }
+    let prompt = serde_json::to_value(Message::User { content }).map_err(anyhow::Error::from)?;
     let input = RunInput {
         connection_id: connection,
         provider_id: c.provider_id,
-        model_id: model.to_owned(),
+        model_id: model,
+        options,
+        attachments: attachments.into_iter().map(|f| f.name).collect(),
         history,
         prompt: prompt.clone(),
     };

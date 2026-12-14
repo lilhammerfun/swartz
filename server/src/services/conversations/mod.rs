@@ -1,12 +1,19 @@
 //! Coordinate conversation transactions, immutable branching and one active run per thread.
+mod activity;
 mod generation;
+mod notes;
 use crate::{
     AppState,
-    models::{Error, Result, conversation::Outcome, nonempty},
+    models::{
+        Error, Result,
+        conversation::{Outcome, require_passages},
+        nonempty,
+    },
     storage::{conversations as store, projects},
 };
 pub(crate) use generation::generate;
 use rig::message::Message;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -58,9 +65,9 @@ pub async fn branch(
     user: Uuid,
     source: Uuid,
     message: Uuid,
-    text: &str,
+    passages: &[String],
+    source_block_start: Option<i32>,
 ) -> Result<Uuid> {
-    nonempty(text)?;
     let mut tx = state.pool.begin().await?;
     store::lock_root(&mut tx, user, source).await?;
     let mut source_row = store::thread(&mut tx, user, source, true, false).await?;
@@ -68,6 +75,23 @@ pub async fn branch(
     let mut history: Vec<Value> = serde_json::from_value(source_row.inherited_messages.take())
         .map_err(anyhow::Error::from)?;
     history.extend(store::history(&mut tx, source, seq).await?);
+    // The committed source is the last message in this exact history prefix.
+    let last = history
+        .last()
+        .ok_or(Error::Conflict("source_not_completed"))?;
+    let Message::Assistant(answer) = Message::deserialize(last).map_err(anyhow::Error::from)?
+    else {
+        return Err(Error::Conflict("source_not_completed"));
+    };
+    let source_text = answer.text();
+    require_passages(&source_text, passages)?;
+    // The optional display anchor never supplies the quotation or determines inherited history.
+    if source_block_start
+        .is_some_and(|offset| offset < 0 || offset as usize >= source_text.encode_utf16().count())
+    {
+        return Err(Error::Invalid("invalid_passage"));
+    }
+    let text = passages.join("\n\n");
     let id = Uuid::new_v4();
     let title: String = text.trim().chars().take(40).collect();
     store::insert(
@@ -75,7 +99,7 @@ pub async fn branch(
         user,
         id,
         &title,
-        Some((&source_row, message, text)),
+        Some((&source_row, message, &text, source_block_start)),
         Value::Array(history),
     )
     .await?;
@@ -116,7 +140,6 @@ pub async fn complete(
     outcome: &Outcome,
 ) -> Result<()> {
     let messages = &outcome.messages;
-    let text = &outcome.text;
     let error = outcome.error.as_deref();
     let generated = outcome.generated;
     let mut tx = state.pool.begin().await?;
@@ -126,16 +149,7 @@ pub async fn complete(
         return Ok(());
     }
     if row.deleted_at.is_some() || record.status == "cancelling" || error == Some("cancelled") {
-        store::finish(
-            &mut tx,
-            run,
-            "cancelled",
-            generated,
-            None,
-            json!([text]),
-            None,
-        )
-        .await?;
+        store::finish(&mut tx, run, "cancelled", generated, None, outcome, None).await?;
     } else if let Some(error) = error {
         store::finish(
             &mut tx,
@@ -143,7 +157,7 @@ pub async fn complete(
             "failed",
             generated,
             None,
-            json!([text]),
+            outcome,
             Some(error),
         )
         .await?;
@@ -181,11 +195,62 @@ pub async fn complete(
             "succeeded",
             Some(true),
             Some(result),
-            json!([]),
+            outcome,
             None,
         )
         .await?;
     }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Resolve an explicit user decision once. The tool only proposed content; this is the only write.
+pub async fn decide_note(
+    state: &AppState,
+    user: Uuid,
+    thread: Uuid,
+    run: Uuid,
+    call: &str,
+    approve: bool,
+) -> Result<()> {
+    let mut tx = state.pool.begin().await?;
+    let mut activity = store::lock_activity(&mut tx, user, thread, run).await?;
+    let notebook: Option<Uuid> =
+        serde_json::from_value(activity["notebookId"].clone()).map_err(anyhow::Error::from)?;
+    let tool = activity["tools"]
+        .as_array_mut()
+        .and_then(|tools| {
+            tools.iter_mut().find(|t| {
+                t["name"] == "note_create" && t["id"] == call && t["status"] == "completed"
+            })
+        })
+        .ok_or(Error::NotFound)?;
+    if !tool["decision"].is_null() {
+        return Ok(());
+    }
+    if approve {
+        let draft: notes::CreateArgs =
+            serde_json::from_str(tool["input"].as_str().ok_or(Error::NotFound)?)
+                .map_err(anyhow::Error::from)?;
+        nonempty(&draft.title)?;
+        nonempty(&draft.markdown)?;
+        if let Some(project) = notebook {
+            projects::destination(&mut tx, user, project).await?;
+        }
+        let note = crate::storage::notes::create_note(
+            &mut tx,
+            user,
+            &draft.title,
+            &draft.markdown,
+            notebook,
+        )
+        .await?;
+        tool["noteId"] = note["id"].clone();
+        tool["decision"] = json!("approved");
+    } else {
+        tool["decision"] = json!("denied");
+    }
+    store::save_activity(&mut tx, run, activity).await?;
     tx.commit().await?;
     Ok(())
 }

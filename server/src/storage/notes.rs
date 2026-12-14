@@ -4,6 +4,57 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 const NOTE: &str = "jsonb_build_object('id',id,'title',title,'markdown',markdown,'projectId',project_id,'version',version,'createdAt',created_at,'updatedAt',updated_at,'lastUsedAt',last_used_at)";
+/// Model calls share the chat's notebook boundary. Null selects only ungrouped notes.
+const CHAT_NOTES: &str = "n.owner_id=$1 AND n.project_id IS NOT DISTINCT FROM $2::uuid
+    AND n.deleted_at IS NULL AND (n.project_id IS NULL OR EXISTS (
+        SELECT 1 FROM swartz.projects p WHERE p.id=n.project_id AND p.owner_id=n.owner_id
+        AND p.deleted_at IS NULL))";
+
+/// Search literal text in the current notebook and limit the rows and text sent to the model.
+pub(crate) async fn search_for_chat(
+    pool: &PgPool,
+    user: Uuid,
+    project: Option<Uuid>,
+    query: &str,
+) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('id',id,'title',left(title,240),'preview',left(markdown,240))
+         FROM swartz.notes n WHERE {CHAT_NOTES}
+         AND (strpos(lower(title),lower($3))>0 OR strpos(lower(markdown),lower($3))>0)
+         ORDER BY updated_at DESC,id DESC LIMIT 10"
+    ))
+    .bind(user)
+    .bind(project)
+    .bind(query)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Read a page without touching usage metadata. Postgres counts characters from one;
+/// the tool uses zero-based character offsets so a page never splits a UTF-8 sequence.
+pub(crate) async fn read_for_chat(
+    pool: &PgPool,
+    user: Uuid,
+    project: Option<Uuid>,
+    id: Uuid,
+    offset: i32,
+    page_size: i32,
+) -> Result<Option<Value>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('id',id,'title',left(title,240),
+             'markdown',substr(markdown,$4+1,$5),
+             'nextOffset',CASE WHEN length(markdown)>$4+$5 THEN $4+$5 END)
+         FROM swartz.notes n WHERE {CHAT_NOTES} AND id=$3"
+    ))
+    .bind(user)
+    .bind(project)
+    .bind(id)
+    .bind(offset)
+    .bind(page_size)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Load only live documents in this notebook for local outline extraction.
 /// A null project always means Default, including when the account has other projects.
 pub async fn placement_candidates(

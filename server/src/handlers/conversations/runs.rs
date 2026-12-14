@@ -13,7 +13,7 @@ use axum::{
     http::StatusCode,
     response::sse::{Event, KeepAlive, Sse},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{convert::Infallible, time::Duration};
 use uuid::Uuid;
@@ -22,13 +22,28 @@ use uuid::Uuid;
 /// One question carries a stable admission key and an account-owned model selection.
 pub(super) struct Send {
     /// Idempotency key that must remain stable when retransmitting the same request.
-    request_key: Uuid,
+    pub(super) request_key: Uuid,
     /// Question body; whitespace-only input is rejected.
-    text: String,
+    pub(super) text: String,
     /// Current account's saved model connection; the request carries no API key.
-    connection_id: Uuid,
+    pub(super) connection_id: Uuid,
     /// Provider-native model ID used with the connection's provider to call Rig.
-    model_id: String,
+    pub(super) model_id: String,
+    /// Tool access and optional reasoning level for this question only.
+    #[serde(default)]
+    pub(super) options: crate::models::conversation::RunOptions,
+    /// Small UTF-8 files are additional text parts in the user message.
+    #[serde(default)]
+    pub(super) attachments: Vec<Attachment>,
+}
+
+/// File contents are never written to the server's filesystem.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Attachment {
+    /// Original file name for display and identification by the model.
+    pub(super) name: String,
+    /// Decoded UTF-8 body provided as data to this conversation's model.
+    pub(super) text: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,16 +59,7 @@ pub(super) async fn send(
     Path(id): Path<Uuid>,
     Json(i): Json<Send>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let run = super::admission::send(
-        &s,
-        u,
-        id,
-        i.request_key,
-        &i.text,
-        i.connection_id,
-        &i.model_id,
-    )
-    .await?;
+    let run = super::admission::send(&s, u, id, i).await?;
     Ok((StatusCode::ACCEPTED, Json(run_view(&s, u, id, run).await?)))
 }
 /// Read the latest persisted or process-live run snapshot after authorizing its thread.
@@ -71,6 +77,26 @@ async fn run_view(s: &AppState, u: Uuid, thread: Uuid, id: Uuid) -> Result<Value
         view["status"] = persisted_status;
     }
     Ok(view)
+}
+/// Decide on a recorded draft. The client cannot change the author, body or destination.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NoteDecision {
+    /// Tool call belonging to the authorized, completed run.
+    call_id: String,
+    /// A positive decision creates the note in the same transaction as the recorded decision.
+    approve: bool,
+}
+
+/// Return the authoritative run directly from storage even if final SSE publication is pending.
+pub(super) async fn decide_note(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((thread, id)): Path<(Uuid, Uuid)>,
+    Json(input): Json<NoteDecision>,
+) -> Result<Json<Value>> {
+    service::decide_note(&s, user, thread, id, &input.call_id, input.approve).await?;
+    Ok(Json(store::run_view(&s.pool, thread, id).await?))
 }
 /// Query a run without causing model execution.
 pub(super) async fn get_run(

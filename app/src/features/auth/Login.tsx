@@ -2,6 +2,7 @@
 /** GitHub login is the sole app identity entry; provider keys are configured after login. */
 import { useEffect, useState } from "react";
 import { takeWorkspaceLink } from "./session";
+import { chatsHref } from "@/features/workspace/navigation";
 import { api, apiUrl, ApiError, errorText } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
@@ -20,7 +21,7 @@ export default function Login() {
     api("/session", { signal: controller.signal })
       .then(() => {
         if (controller.signal.aborted) return;
-        location.replace(takeWorkspaceLink() ?? "/workspace/");
+        location.replace(takeWorkspaceLink() ?? chatsHref());
       })
       .catch((error) => {
         if (

@@ -1,4 +1,5 @@
 //! Shared business errors and execution input; HTTP and SQL representations belong to their boundaries.
+pub mod activity;
 pub mod conversation;
 pub mod project;
 use serde_json::Value;

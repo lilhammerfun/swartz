@@ -7,6 +7,12 @@ import {
   IconPaperclip,
   IconPlayerStop,
   IconPlus,
+  IconBook,
+  IconWorld,
+  IconRobot,
+  IconTerminal2,
+  IconCheck,
+  IconX,
 } from "@tabler/icons-react";
 import {
   InputGroup,
@@ -25,12 +31,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Attachments, ContextUsage } from "./ChatElements";
+import type { PromptDraft } from "./api";
+import { attachTextFiles, promptCapabilities } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
-  value,
-  onChange,
+  draft,
+  onDraftChange,
   onSend,
   onStop,
   busy,
@@ -39,9 +48,11 @@ export default function ChatComposer({
   recovering,
   isBranch,
   modelSelection,
+  context,
 }: {
-  value: string;
-  onChange: (value: string) => void;
+  /** The question owns its text, tool permissions, reasoning level and attachments. */
+  draft: PromptDraft;
+  onDraftChange: (draft: PromptDraft) => void;
   onSend: () => void;
   onStop?: () => void;
   busy: boolean;
@@ -50,15 +61,81 @@ export default function ChatComposer({
   recovering: boolean;
   isBranch: boolean;
   modelSelection: ModelPickerProps;
+  /** Only display known usage and model limits. */
+  context?: { used: number; limit: number };
 }) {
   const form = useRef<HTMLFormElement>(null);
-  // Preview state stays local until the run API supports reasoning effort.
-  const [effort, setEffort] = useState("Auto");
+  const [reading, setReading] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const { text: value, options = {}, attachments: files = [] } = draft;
+  const caps = promptCapabilities(
+    modelSelection.groups,
+    modelSelection.connectionId,
+    modelSelection.value,
+  );
+  const titles = (level: string) =>
+    level.charAt(0).toUpperCase() + level.slice(1);
+  const efforts = ["Auto", ...caps.efforts.map(titles)];
+  const effort = titles(options.effort ?? "auto");
+  const locked = busy || recovering || reading;
+  const tools = [
+    {
+      id: "notebook",
+      title: "Notebook",
+      icon: IconBook,
+      detail: "Search this project’s notes and propose a draft.",
+    },
+    {
+      id: "web",
+      title: "Web",
+      icon: IconWorld,
+      detail: caps.webConfigured
+        ? "Send queries and URLs to Tavily."
+        : "Requires a server-side Tavily key.",
+    },
+    {
+      id: "subagent",
+      title: "Subagent",
+      icon: IconRobot,
+      detail: "Delegate a task to a separate, billable call on this model.",
+    },
+    {
+      id: "terminal",
+      title: "Terminal",
+      icon: IconTerminal2,
+      detail: caps.terminalConfigured
+        ? "Run Bash in a fresh offline container. No access to local files."
+        : "Requires a configured Bash sandbox.",
+    },
+  ] as const;
+  const selected = tools.filter((t) => options[t.id]);
+  /** Apply changes only to this question. A repeat admission retains the exact original options. */
+  function setOptions(next: PromptDraft["options"]) {
+    onDraftChange({ ...draft, options: next });
+  }
+  /** Read text locally and keep the existing draft intact if any new file fails to decode. */
+  async function addFiles(files: File[]) {
+    if (!files.length) return;
+    setReading(true);
+    setFileError("");
+    try {
+      const added = await attachTextFiles(draft.attachments ?? [], files);
+      onDraftChange({ ...draft, attachments: added });
+    } catch (error) {
+      setFileError(
+        error instanceof Error ? error.message : "Unable to read this file.",
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+  const fileInput = useRef<HTMLInputElement>(null);
   const active =
     !!runStatus && ["running", "cancelling", "saving"].includes(runStatus);
   const canSend =
     !busy &&
     !loading &&
+    !reading &&
     !active &&
     !!value.trim() &&
     (recovering || (!!modelSelection.connectionId && !!modelSelection.value));
@@ -72,18 +149,72 @@ export default function ChatComposer({
         if (canSend) onSend();
       }}
     >
+      {fileError && (
+        <div className="mb-2 text-sm text-destructive" role="alert">
+          {fileError}
+        </div>
+      )}
+      <input
+        type="file"
+        hidden
+        multiple
+        ref={fileInput}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          void addFiles(files);
+          event.currentTarget.value = "";
+        }}
+      />
       <InputGroup
         className="bg-background dark:bg-background"
         aria-label="Ask a question"
       >
+        {files.length > 0 && (
+          <InputGroupAddon align="block-start">
+            <Attachments
+              names={files.map((file) => file.name)}
+              onRemove={
+                locked
+                  ? undefined
+                  : (index) => {
+                      onDraftChange({
+                        ...draft,
+                        attachments: files.filter((_, i) => i !== index),
+                      });
+                    }
+              }
+            />
+          </InputGroupAddon>
+        )}
+        {selected.length > 0 && (
+          <InputGroupAddon align="block-start" className="flex-wrap gap-1.5">
+            {selected.map(({ id, title, icon: Icon }) => (
+              <InputGroupButton
+                type="button"
+                key={id}
+                variant="secondary"
+                size="sm"
+                aria-label={"Remove " + title}
+                disabled={locked}
+                onClick={() => setOptions({ ...options, [id]: false })}
+              >
+                <Icon />
+                {title}
+                <IconX />
+              </InputGroupButton>
+            ))}
+          </InputGroupAddon>
+        )}
         <InputGroupTextarea
           aria-label="Ask a question"
           placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
           className="min-h-20 max-h-52 p-3"
           value={value}
-          disabled={busy}
+          disabled={busy || reading}
           readOnly={recovering}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) =>
+            onDraftChange({ ...draft, text: event.target.value })
+          }
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -103,31 +234,88 @@ export default function ChatComposer({
                 variant="outline"
                 size="icon-sm"
                 aria-label="Add to prompt"
-                disabled={busy || recovering}
+                disabled={locked}
               >
                 <IconPlus />
               </InputGroupButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top">
-              <DropdownMenuItem disabled>
+            <DropdownMenuContent
+              align="start"
+              side="top"
+              className="w-72 max-w-[calc(100vw-2rem)]"
+            >
+              <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
                 <IconPaperclip />
-                Attach files
+                <span className="grid gap-0.5">
+                  Attach files
+                  <span className="text-xs text-muted-foreground">
+                    UTF-8 text · 8 files · 256 KB total
+                  </span>
+                </span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                Attachments are not available yet.
-              </DropdownMenuLabel>
+              <DropdownMenuLabel>Tools for this question</DropdownMenuLabel>
+              {!caps.supportsTools && (
+                <DropdownMenuLabel className="whitespace-normal text-xs font-normal text-muted-foreground">
+                  Select a model with tool support.
+                </DropdownMenuLabel>
+              )}
+              {tools.map(({ id, title, icon: Icon, detail }) => (
+                <DropdownMenuItem
+                  key={id}
+                  aria-label={
+                    options[id]
+                      ? title + ", selected. Remove for this question"
+                      : title
+                  }
+                  disabled={!caps[id] && !options[id]}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    setOptions({ ...options, [id]: !options[id] });
+                  }}
+                >
+                  <Icon />
+                  <span className="grid flex-1 gap-0.5 whitespace-normal">
+                    {title}
+                    <span className="text-xs text-muted-foreground">
+                      {detail}
+                    </span>
+                  </span>
+                  {options[id] && <IconCheck className="ml-auto" />}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <ModelPicker {...modelSelection} disabled={busy || recovering} />
+          {context && <ContextUsage {...context} />}
+          <ModelPicker
+            {...modelSelection}
+            disabled={locked}
+            onSelect={(choice) => {
+              const next = promptCapabilities(
+                modelSelection.groups,
+                choice.connectionId,
+                choice.modelId,
+              );
+              setOptions({
+                notebook: options.notebook && next.notebook,
+                web: options.web && next.web,
+                subagent: options.subagent && next.subagent,
+                terminal: options.terminal && next.terminal,
+                effort:
+                  options.effort && next.efforts.includes(options.effort)
+                    ? options.effort
+                    : undefined,
+              });
+              modelSelection.onSelect(choice);
+            }}
+          />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <InputGroupButton
                 variant="outline"
                 size="sm"
-                aria-label={`Effort: ${effort} (preview only)`}
-                title="Preview only; not applied to messages"
-                disabled={busy || recovering}
+                aria-label={"Effort: " + effort}
+                disabled={locked}
               >
                 Effort {effort}
                 <IconChevronDown />
@@ -135,17 +323,26 @@ export default function ChatComposer({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top">
               <DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={effort} onValueChange={setEffort}>
-                {["Auto", "Low", "Medium", "High"].map((option) => (
+              <DropdownMenuRadioGroup
+                value={effort}
+                onValueChange={(level) =>
+                  setOptions({
+                    ...options,
+                    effort: level === "Auto" ? undefined : level.toLowerCase(),
+                  })
+                }
+              >
+                {efforts.map((option) => (
                   <DropdownMenuRadioItem key={option} value={option}>
                     {option}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                Preview only; not applied to messages.
-              </DropdownMenuLabel>
+              {efforts.length === 1 && (
+                <DropdownMenuLabel className="max-w-52 whitespace-normal text-xs font-normal text-muted-foreground">
+                  This model does not list adjustable effort levels.
+                </DropdownMenuLabel>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           {active ? (

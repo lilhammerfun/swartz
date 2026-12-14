@@ -1,5 +1,8 @@
 //! Use Rig's catalog and registered provider protocols; the caller must supply an account key.
-use crate::models::{Error, Result, conversation::RunInput};
+use crate::models::{
+    Error, Result,
+    conversation::{RunInput, RunOptions},
+};
 use rig::{
     AgentBuilder,
     catalog::Catalog,
@@ -34,9 +37,40 @@ pub fn models(provider: &str) -> Vec<Value> {
     Catalog::builtin()
         .iter()
         .filter(|m| m.provider.vendor() == provider && m.input.text && !m.deprecated)
-        .map(|m| json!({"id":m.id,"label":m.display_name}))
+        .map(|m| {
+            json!({"id":m.id,"label":m.display_name,"tools":m.tools,
+            "efforts":m.reasoning.levels().unwrap_or_default()})
+        })
         .collect()
 }
+/// Validate explicit controls before admitting a billable request. Leave custom text models usable.
+pub fn validate_options(
+    provider: &str,
+    model: &str,
+    options: &RunOptions,
+    config: &crate::config::Config,
+) -> Result<()> {
+    let catalog = Catalog::builtin();
+    let resolved = catalog.resolve(&format!("{provider}/{model}")).ok();
+    if options.web && config.tavily_api_key.is_none() {
+        return Err(Error::Invalid("web_unavailable"));
+    }
+    if options.terminal && config.terminal_image.is_none() {
+        return Err(Error::Invalid("terminal_unavailable"));
+    }
+    if options.uses_tools() && !resolved.as_ref().is_some_and(|m| m.spec.tools) {
+        return Err(Error::Invalid("tools_unsupported"));
+    }
+    if let Some(level) = options.effort
+        && !resolved
+            .and_then(|m| m.spec.reasoning.levels())
+            .is_some_and(|levels| levels.contains(&level))
+    {
+        return Err(Error::Invalid("effort_unsupported"));
+    }
+    Ok(())
+}
+
 /// Ask the selected text model to pick a numbered alternative. Provider text
 /// cannot supply a document identifier, an arbitrary offset or replacement Markdown.
 pub async fn choose_location(
@@ -87,17 +121,39 @@ pub fn stream(
     background: Option<&str>,
     key: String,
     transport: ConnectOptions,
+    configure: impl FnOnce(AgentBuilder) -> AgentBuilder,
 ) -> Result<rig::agent::StreamingResult> {
     validate_provider(&input.provider_id)?;
     let reference = format!("{}/{}", input.provider_id, input.model_id);
     let model = Catalog::builtin()
         .connect_with(reference.as_str(), transport.api_key(key))
         .map_err(|_| Error::Invalid("unsupported_model"))?;
-    let mut builder = AgentBuilder::new(model);
+    let mut builder = AgentBuilder::new(model.clone());
+    if input.options.subagent {
+        // Rig delegates only the task prompt. The child has no tools, history or ability to recurse.
+        let reviewer = AgentBuilder::new(model)
+            .name("subagent")
+            .description("Delegate a self-contained explanation, calculation or independent review. Include all necessary facts in the prompt.")
+            .preamble("Independently solve the delegated task. Give a concise result and supporting evidence in the requested language. You have no tools or prior conversation.")
+            .build()
+            .into_tool()
+            .map_err(anyhow::Error::from)?;
+        builder = builder.dynamic_tool(reviewer);
+    }
     if let Some(background) = background {
         builder = builder.preamble(background);
     }
-    let agent = builder.build();
+    if let Some(level) = input.options.effort {
+        builder = builder.options(rig::completion::GenerationOptions::new().reasoning(level));
+        // The Responses API only supplies a public summary on request. Keep Auto and other vendors unchanged.
+        if input.provider_id == "openai" {
+            use rig::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
+            builder = builder.provider_option(
+                OpenAiOptions::default().reasoning_summary(ReasoningSummary::Auto),
+            );
+        }
+    }
+    let agent = configure(builder).build();
     let history: Vec<Message> = input
         .history
         .iter()
@@ -107,7 +163,13 @@ pub fn stream(
         .map_err(anyhow::Error::from)?;
     let prompt: Message =
         serde_json::from_value(input.prompt.clone()).map_err(anyhow::Error::from)?;
-    Ok(agent.prompt(prompt).history(history).stream())
+    let run = agent.prompt(prompt).history(history);
+    // Rig defaults to one model call. Tool results need a subsequent call to produce the answer.
+    Ok(if input.options.uses_tools() {
+        run.max_turns(12).stream()
+    } else {
+        run.stream()
+    })
 }
 
 /// A provider rejecting a request before generation differs from an unknown transport outcome.

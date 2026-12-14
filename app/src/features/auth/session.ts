@@ -1,4 +1,6 @@
 /** Client-only session navigation for the static login and workspace routes. */
+import { workspaceAreas } from "../workspace/navigation.ts";
+
 /** Read-only profile attributes supplied by the authenticated GitHub session. */
 export type Account = { displayName: string; login: string };
 
@@ -15,5 +17,7 @@ export function redirectToLogin() {
 export function takeWorkspaceLink() {
   const target = sessionStorage.getItem("swartz-login-return");
   sessionStorage.removeItem("swartz-login-return");
-  return target?.startsWith("/workspace/?") ? target : null;
+  if (!target) return null;
+  const path = target.split("?", 1)[0];
+  return workspaceAreas.some((area) => path === `/${area}/`) ? target : null;
 }

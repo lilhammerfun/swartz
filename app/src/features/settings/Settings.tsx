@@ -3,18 +3,12 @@
 /** Personal settings share the workspace shell and derive their selection from the URL. */
 import Link from "next/link";
 import type { ComponentProps } from "react";
-import {
-  IconChevronLeft,
-  IconPlug,
-  IconSun,
-  IconUser,
-} from "@tabler/icons-react";
+import { IconPlug, IconSun, IconUser } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
 import type { useTheme } from "@/components/ui/controls";
 import { AccountAvatar } from "@/features/workspace/AccountMenu";
@@ -28,31 +22,41 @@ import {
 
 const icons = { connections: IconPlug, appearance: IconSun, profile: IconUser };
 
-/** Use ordinary links so reload, back and opening a category in a new tab all agree. */
+/** Use the same category links for the icon rail, expanded sidebar and mobile drawer. */
 export function SettingsNavigation({
   current,
   onNavigate,
+  compact = false,
 }: {
   current?: SettingsCategory;
   onNavigate: () => void;
+  compact?: boolean;
 }) {
   return (
-    <nav aria-label="Settings">
+    <nav
+      aria-label="Settings"
+      className={compact ? "primary-navigation" : undefined}
+    >
       <SidebarMenu>
         {settingsPages.map(({ id, title }) => {
           const Icon = icons[id];
           const selected = current?.id === id;
           return (
             <SidebarMenuItem key={id}>
-              <SidebarMenuButton asChild isActive={selected}>
+              <SidebarMenuButton
+                asChild
+                isActive={selected}
+                tooltip={compact ? title : undefined}
+              >
                 <Link
                   href={settingsHref(id)}
                   scroll={false}
+                  aria-label={compact ? title : undefined}
                   aria-current={selected ? "page" : undefined}
                   onNavigate={onNavigate}
                 >
                   <Icon />
-                  <span>{title}</span>
+                  {!compact && <span>{title}</span>}
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -63,7 +67,7 @@ export function SettingsNavigation({
   );
 }
 
-/** Keep the category visible at every width and add a drawer opener in compact layouts. */
+/** The sidebar owns category navigation at every width, including the mobile rail. */
 export function SettingsPage({
   page,
   account,
@@ -75,19 +79,10 @@ export function SettingsPage({
   theme: ReturnType<typeof useTheme>;
   connections: ComponentProps<typeof Connections>;
 }) {
-  const { isMobile, open, toggleSidebar } = useSidebar();
-  const compact = isMobile || !open;
   return (
     <section className="settings-page" aria-labelledby="settings-title">
       <div className="settings-content">
         <header className="settings-heading">
-          {/* Keep the drawer opener mounted across category changes for focus restoration. */}
-          {compact && (
-            <Button variant="ghost" className="-ml-2.5" onClick={toggleSidebar}>
-              <IconChevronLeft data-icon="inline-start" />
-              <span className="max-[420px]:sr-only">Settings</span>
-            </Button>
-          )}
           <h1 id="settings-title">{page?.title ?? "Page not found"}</h1>
         </header>
         {!page && (

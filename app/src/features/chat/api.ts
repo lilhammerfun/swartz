@@ -4,9 +4,21 @@ import type { Message, Thread, Run } from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 
-/** Capture the prompt and model selected when the user submits from the new-conversation screen. */
-export type InitialMessage = {
+/** Per-question controls travel with the draft and its admission key, never with a global account. */
+export type PromptDraft = {
   text: string;
+  attachments?: { name: string; text: string }[];
+  options?: {
+    notebook?: boolean;
+    web?: boolean;
+    subagent?: boolean;
+    terminal?: boolean;
+    effort?: string;
+  };
+};
+
+/** Capture the prompt and model selected when the user submits from the new-conversation screen. */
+export type InitialMessage = PromptDraft & {
   connectionId: string;
   modelId: string;
 };
@@ -54,6 +66,20 @@ export function loadTimeline(thread: string, signal?: AbortSignal) {
   return api<Timeline>(`/threads/${thread}/messages`, { signal });
 }
 
+/** Replace or withdraw just one vote, independently of the conversation's generation lifecycle. */
+export function saveFeedback(
+  thread: string,
+  message: string,
+  helpful: boolean | null,
+) {
+  return api<void>(
+    `/threads/${thread}/messages/${message}/feedback`,
+    helpful === null
+      ? { method: "DELETE" }
+      : { method: "PUT", body: JSON.stringify({ helpful }) },
+  );
+}
+
 /** Submit one question to the server. The UI owns key retention and explicit retries. */
 export function sendQuestion(thread: string, request: SendRequest) {
   return api<Run>(`/threads/${thread}/runs`, {
@@ -75,15 +101,33 @@ export function updateRun(
   });
 }
 
-/** Preserve the selected message identity and exact passage when starting a branch. */
+/** Decide only on the stored proposal; the browser never submits a replacement body. */
+export function decideNote(
+  thread: string,
+  id: string,
+  callId: string,
+  approve: boolean,
+) {
+  return api<Run>(`/threads/${thread}/runs/${id}/note`, {
+    method: "POST",
+    body: JSON.stringify({ callId, approve }),
+  });
+}
+
+/** Keep separate passages distinct until the server verifies their order in the answer. */
 export function branchFromMessage(
   thread: string,
   sourceMessageId: string,
-  selectedText: string,
+  selection: string | string[],
+  sourceBlockStart?: number,
 ) {
+  const passage =
+    typeof selection === "string"
+      ? { selectedText: selection }
+      : { selectedPassages: selection };
   return api<Thread>(`/threads/${thread}/branches`, {
     method: "POST",
-    body: JSON.stringify({ sourceMessageId, selectedText }),
+    body: JSON.stringify({ sourceMessageId, sourceBlockStart, ...passage }),
   });
 }
 

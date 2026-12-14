@@ -86,6 +86,24 @@ test("branching uses the immediate parent and reopening only reads the saved tim
   ]);
 });
 
+test("a multi-block follow-up sends separate passages from one answer", async (t) => {
+  const selectedPassages = ["First paragraph", "Conclusion"];
+  const request = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string, init: RequestInit) => {
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        sourceMessageId: "answer",
+        sourceBlockStart: 105,
+        selectedPassages,
+      });
+      return Response.json({ id: "branch" }, { status: 201 });
+    },
+  );
+  await branchFromMessage("chat", "answer", selectedPassages, 105);
+  assert.equal(request.mock.callCount(), 1);
+});
+
 test("an unavailable branch point surfaces the server rejection without resubmitting", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ error: { code: "source_not_completed" } }, { status: 409 }),
