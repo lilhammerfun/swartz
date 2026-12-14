@@ -1,0 +1,103 @@
+/* Shared color and typography roles for controls, navigation and reading surfaces. */
+@import "allo-font/allo.css";
+
+:root {
+  color-scheme: light;
+  --font-body:
+    "Allo", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue",
+    sans-serif;
+  --font-reading: var(--font-body);
+  --font-mono:
+    ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  /* Preserve white reading surfaces; burgundy identifies actions and selected navigation. */
+  --surface: #ffffff;
+  --panel: #f9f9f9;
+  --control: #f0f0f0;
+  --line: #e8e8e8;
+  --frame-line: #f0f0f0;
+  --divider: #d9d9d9;
+  --field-line: #cecece;
+  --ink: #202020;
+  --muted: #646464;
+  --disabled-ink: #8d8d8d;
+  --disabled-surface: #f0f0f0;
+  --action: #9a1750;
+  --action-foreground: #ffffff;
+  --action-hover: #801340;
+  --action-pressed: #5d001e;
+  --accent-ink: #9a1750;
+  --accent-ink-hover: #801340;
+  --selected: #f7eaf0;
+  --focus: #9a1750;
+  --positive: #2d460f;
+  --positive-surface: #f0f8d9;
+  --caution: #7a320f;
+  --caution-surface: #fff0e8;
+  --negative: #8a242f;
+  --negative-surface: #fcebed;
+  --popover-shadow: #0000001c;
+  --dialog-shadow: #00000038;
+  --scrim: #00000055;
+  --radius-surface: 0px;
+  --radius-inset: 0px;
+  --radius-control: 0px;
+  --radius-detail: 0px;
+  --radius-pill: 999px;
+  --text-title: 22px;
+  --text-section: 14px;
+  --text-body: 14px;
+  --text-ui: 13px;
+  --text-detail: 12px;
+  --control-height: 32px;
+  --reading-width: 760px;
+  /* Heading levels are shared by the note's live preview and its outline. */
+  --note-heading-1: #2563eb;
+  --note-heading-2: #be123c;
+  --note-heading-3: #047857;
+  --note-heading-4: #7e22ce;
+  --note-heading-5: #b45309;
+  --note-heading-6: #0e7490;
+  --note-text: #37352f;
+  --note-code: #f7f7f5;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* Warm charcoal avoids a blue cast without tinting the reading area burgundy. */
+  --surface: #1b191a;
+  --panel: #232122;
+  --control: #302c2e;
+  --line: #403a3d;
+  --frame-line: #302c2e;
+  --divider: #51484d;
+  --field-line: #786c72;
+  --ink: #f2f2f2;
+  --muted: #b3b3b3;
+  --disabled-ink: #8f8f8f;
+  --disabled-surface: #2d2d2d;
+  --action: #d98aaa;
+  --action-foreground: #24161c;
+  --action-hover: #e6a0ba;
+  --action-pressed: #c77598;
+  --accent-ink: #e6a0ba;
+  --accent-ink-hover: #f0b8cc;
+  --selected: #3c2630;
+  --focus: #d98aaa;
+  --positive: #c4e1a0;
+  --positive-surface: #28351e;
+  --caution: #ffc19a;
+  --caution-surface: #402a20;
+  --negative: #ffb1b9;
+  --negative-surface: #40252a;
+  --popover-shadow: #00000055;
+  --dialog-shadow: #00000088;
+  --scrim: #00000099;
+  --note-heading-1: #60a5fa;
+  --note-heading-2: #fb7185;
+  --note-heading-3: #34d399;
+  --note-heading-4: #c084fc;
+  --note-heading-5: #fbbf24;
+  --note-heading-6: #22d3ee;
+  --note-text: var(--ink);
+  --note-code: var(--control);
+}

@@ -1,27 +1,27 @@
 "use client";
+/** Hover-Card primitives for AI Elements. Adapted from https://ui.shadcn.com/r/styles/radix-nova/hover-card.json (MIT). */
 
-/** Reuse shadcn/Radix hover previews; primitives handle opening, dismissal, and collisions. */
-import type * as React from "react";
-import { cn } from "cn";
+import * as React from "react";
+import { cn } from "@/lib/utils";
 import { HoverCard as HoverCardPrimitive } from "radix-ui";
 
-/** Manage the preview lifecycle for pointer hover and keyboard focus. */
-function HoverCard(
-  props: React.ComponentProps<typeof HoverCardPrimitive.Root>,
-) {
+/** Coordinate the trigger and preview across the portal. */
+function HoverCard({
+  ...props
+}: React.ComponentProps<typeof HoverCardPrimitive.Root>) {
   return <HoverCardPrimitive.Root data-slot="hover-card" {...props} />;
 }
 
-/** Use an existing link or button as the preview trigger without changing its action. */
-function HoverCardTrigger(
-  props: React.ComponentProps<typeof HoverCardPrimitive.Trigger>,
-) {
+/** Use the link or control as the preview target. */
+function HoverCardTrigger({
+  ...props
+}: React.ComponentProps<typeof HoverCardPrimitive.Trigger>) {
   return (
     <HoverCardPrimitive.Trigger data-slot="hover-card-trigger" {...props} />
   );
 }
 
-/** Show a brief content preview using the shared overlay surface and placement conventions. */
+/** Position a preview within the viewport. */
 function HoverCardContent({
   className,
   align = "center",
@@ -29,13 +29,13 @@ function HoverCardContent({
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
   return (
-    <HoverCardPrimitive.Portal>
+    <HoverCardPrimitive.Portal data-slot="hover-card-portal">
       <HoverCardPrimitive.Content
         data-slot="hover-card-content"
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          "z-50 w-64 origin-(--radix-hover-card-content-transform-origin) rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "z-50 w-64 origin-(--radix-hover-card-content-transform-origin) rounded-lg bg-background p-2.5 text-sm text-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
           className,
         )}
         {...props}

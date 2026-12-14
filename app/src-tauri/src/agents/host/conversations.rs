@@ -1,7 +1,7 @@
 //! Read, create, import and update native chat records on the AgentHost thread.
 //! Rig owns the logs; prepared changes are committed only after context preparation succeeds.
 
-use crate::agents::profiles::tutor::context::{self, PreparedContext, PreparedInput};
+use crate::agents::tutor::context::{self, PreparedContext, PreparedInput};
 use crate::storage::conversations as store;
 use crate::{config::ContextConfig, models::conversations::*};
 use rig::conversation::Entry;
@@ -40,7 +40,7 @@ pub(super) fn create(world: &mut World, input: CreateChat) -> Result<Entity, Str
     }
     let id = input.id.clone();
     let conversation = new_conversation(input)?;
-    Ok(world.spawn((Agent, AgentId(id), conversation)).id())
+    Ok(spawn_root(world, (AgentId(id), conversation)).id())
 }
 
 /// Build an unattached chat from a validated identity; rejected preparation creates no saved record.
@@ -158,7 +158,7 @@ pub(super) fn import_legacy(world: &mut World, legacy: ChatSnapshot) -> Result<(
         prepared.push((session.id, conversation));
     }
     for (id, conversation) in prepared {
-        world.spawn((Agent, AgentId(id), Conversation(conversation)));
+        spawn_root(world, (AgentId(id), Conversation(conversation)));
     }
     Ok(())
 }
@@ -250,9 +250,7 @@ pub(super) fn begin_run(
                 .ok_or("Missing conversation.")? = conversation;
             agent
         }
-        None => world
-            .spawn((Agent, AgentId(request.session_id.clone()), conversation))
-            .id(),
+        None => spawn_root(world, (AgentId(request.session_id.clone()), conversation)).id(),
     };
     Ok(ConversationRun {
         agent,

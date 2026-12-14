@@ -18,6 +18,9 @@
   font-display: swap;
 }
 :root {
+  --action: #9a1750;
+  --action-hover: #801340;
+  --action-pressed: #5d001e;
   color-scheme: light;
   background: #fff;
   color: #222;
@@ -56,6 +59,7 @@ a:focus-visible {
   margin-inline: auto;
 }
 .masthead,
+.site-links,
 .portrait figcaption {
   font-family:
     ui-sans-serif,
@@ -70,6 +74,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding-block: 30px;
 }
 .wordmark {
@@ -86,11 +92,60 @@ a:focus-visible {
   font-size: 12px;
   color: #666;
 }
-.masthead nav a {
+.masthead nav a,
+.site-links a {
   text-decoration: none;
 }
-.source-link span {
-  margin-left: 4px;
+.language-short {
+  display: none;
+}
+.launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding-inline: 16px;
+  background: var(--action);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.launch:hover {
+  background: var(--action-hover);
+  color: #fff;
+}
+.launch:active {
+  background: var(--action-pressed);
+}
+.launch:focus-visible {
+  outline-color: var(--action);
+  outline-offset: 3px;
+}
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding-block: 28px 36px;
+  border-top: 1px solid #e6e6e6;
+  font-size: 12px;
+  color: #666;
+}
+.site-links a:hover {
+  text-decoration: underline;
+}
+.source-link {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.source-link img {
+  height: auto;
+}
+.source-link:is(:hover, :focus-visible) {
+  background: #f5f5f5;
+  outline-color: var(--action);
 }
 .hero {
   display: grid;
@@ -101,7 +156,7 @@ a:focus-visible {
 }
 h1 {
   font-weight: 400;
-  font-size: 64px;
+  font-size: clamp(53px, 9vw, 64px);
   line-height: 1.15;
   letter-spacing: -0.04em;
   margin: 0;
@@ -203,16 +258,23 @@ h1 {
   .masthead {
     padding-block: 23px;
   }
+  .wordmark {
+    font-size: clamp(18px, 5.6vw, 25px);
+  }
   .masthead nav {
-    gap: 20px;
+    gap: clamp(10px, 3vw, 20px);
     font-size: 11px;
+  }
+  .launch {
+    padding-inline: clamp(10px, 3vw, 16px);
+    font-size: 12px;
   }
   .hero {
     display: block;
     padding-block: 26px 36px;
   }
   h1 {
-    font-size: 53px;
+    font-size: clamp(40px, 14vw, 53px);
   }
   .hero-quote {
     margin-top: 18px;
@@ -243,5 +305,16 @@ h1 {
   }
   .prose blockquote {
     padding-left: 17px;
+  }
+}
+@media (max-width: 400px) {
+  .language-name {
+    display: none;
+  }
+  .language-short {
+    display: inline;
+  }
+  .site-links {
+    gap: 12px 18px;
   }
 }

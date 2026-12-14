@@ -1,0 +1,55 @@
+(openswartz_web) {
+	encode zstd gzip
+	@assets path /_next/static/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@shell not path /api/* /_next/static/*
+	header @shell Cache-Control "no-cache"
+	header X-Content-Type-Options nosniff
+}
+
+openswartz.dev {
+	import access_log openswartz.dev
+	import openswartz_web
+
+	# Preserve the entire workspace address, including a note search or chat selection.
+	@workspace path /chat /chat/* /notes /notes/* /settings /settings/* /workspace /workspace/*
+	redir @workspace https://app.openswartz.dev{uri} 308
+	redir /en /en/ 308
+	redir /index.html / 308
+	redir /en/index.html /en/ 308
+
+	# The review URLs and their shared Next assets stay on the original host.
+	@public path /about /about/* /privacy /privacy/* /terms /terms/* /_next/* /logo.png /icon.png /api/v1/health/live /api/v1/health/ready
+	handle @public {
+		reverse_proxy 172.17.0.1:17422
+	}
+	@api path /api /api/*
+	handle @api {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"error":{"code":"not_found","message":"not_found","details":null}}` 404
+	}
+	handle {
+		rewrite * /site{path}
+		reverse_proxy 172.17.0.1:17422
+	}
+}
+
+app.openswartz.dev {
+	import access_log app.openswartz.dev
+	import openswartz_web
+
+	@public path /about /about/* /privacy /privacy/* /terms /terms/*
+	redir @public https://openswartz.dev{uri} 308
+	redir /site https://openswartz.dev/ 308
+	handle_path /site/* {
+		redir https://openswartz.dev{uri} 308
+	}
+	handle {
+		reverse_proxy 172.17.0.1:17422
+	}
+}
+
+www.openswartz.dev {
+	redir https://openswartz.dev{uri} 308
+}

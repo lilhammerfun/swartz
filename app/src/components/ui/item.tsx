@@ -1,10 +1,13 @@
+"use client";
+/** Item primitives for AI Elements. Adapted from https://ui.shadcn.com/r/styles/radix-nova/item.json (MIT). */
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { Slot } from "radix-ui";
 
 import { Separator } from "@/components/ui/separator";
 
+/** Present related items as a list. */
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -19,6 +22,7 @@ function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Divide adjacent items using the shared separator. */
 function ItemSeparator({
   className,
   ...props
@@ -45,7 +49,7 @@ const itemVariants = cva(
       size: {
         default: "gap-2.5 px-3 py-2.5",
         sm: "gap-2.5 px-3 py-2.5",
-        xs: "gap-2 px-2.5 py-2 in-data-[slot=dropdown-menu-content]:p-0",
+        xs: "gap-2 px-2.5 py-2 in-data-[slot=dropdown-menu-content]:p-0 in-data-[slot=menu-content]:p-0",
       },
     },
     defaultVariants: {
@@ -55,6 +59,7 @@ const itemVariants = cva(
   },
 );
 
+/** Group an object description with its available actions. */
 function Item({
   className,
   variant = "default",
@@ -92,6 +97,7 @@ const itemMediaVariants = cva(
   },
 );
 
+/** Align the leading thumbnail or status icon. */
 function ItemMedia({
   className,
   variant = "default",
@@ -107,6 +113,7 @@ function ItemMedia({
   );
 }
 
+/** Let item details shrink before the actions wrap. */
 function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -120,6 +127,7 @@ function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Identify the object or decision in this row. */
 function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -133,6 +141,7 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Give supporting details without displacing the title. */
 function ItemDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
     <p
@@ -146,6 +155,7 @@ function ItemDescription({ className, ...props }: React.ComponentProps<"p">) {
   );
 }
 
+/** Place actions next to the decision they affect. */
 function ItemActions({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -156,6 +166,7 @@ function ItemActions({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Keep a full-width heading above item content. */
 function ItemHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -169,6 +180,7 @@ function ItemHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Keep secondary details below the item actions. */
 function ItemFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

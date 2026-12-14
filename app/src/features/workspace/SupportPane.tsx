@@ -1,0 +1,119 @@
+"use client";
+/** Layout for project-scoped notes and subthreads beside the primary conversation. */
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/controls";
+import {
+  IconMessageCircle,
+  IconBrandWikipedia,
+  IconLayoutRows,
+  IconX,
+} from "@tabler/icons-react";
+import type { Tab } from "@/lib/types";
+
+/** Show the chat home only when no tabs remain. Keep inactive editors mounted. */
+export default function SupportPane({
+  tabs: projectTabs,
+  active,
+  visible: supportVisible,
+  onSelect: selectSupport,
+  onClose: closeTab,
+  renderTab,
+  titleFor,
+  children,
+}: {
+  tabs: Tab[];
+  active?: string;
+  visible: boolean;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  renderTab: (tab: Tab) => ReactNode;
+  titleFor: (tab: Tab) => string;
+  children: ReactNode;
+}) {
+  const [split, setSplit] = useState(false);
+  const selectedTab = useRef<HTMLDivElement>(null);
+  // A new tab should reveal its title even when earlier tabs fill the strip.
+  useEffect(() => {
+    if (supportVisible)
+      selectedTab.current?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+  }, [supportVisible, active, projectTabs.length]);
+  useEffect(() => {
+    if (projectTabs.length < 2) setSplit(false);
+  }, [projectTabs.length]);
+  const second = split
+    ? projectTabs.findLast((t) => t.id !== active)
+    : undefined;
+
+  return (
+    <Tabs
+      value={active ?? ""}
+      onValueChange={selectSupport}
+      id="support-pane"
+      className="support-pane"
+      hidden={!supportVisible}
+      aria-label="Notes and subthreads"
+    >
+      {projectTabs.length > 0 && (
+        <div className="support-header">
+          <TabsList className="tabs" aria-label="Support pane tabs">
+            {projectTabs.map((tab) => (
+              <div
+                className={`tab ${active === tab.id ? "selected" : ""}`}
+                key={tab.id}
+                ref={active === tab.id ? selectedTab : undefined}
+              >
+                <TabsTrigger value={tab.id}>
+                  {tab.kind === "note" ? (
+                    <IconBrandWikipedia size={14} />
+                  ) : (
+                    <IconMessageCircle size={14} />
+                  )}
+                  <span>{titleFor(tab)} </span>
+                </TabsTrigger>
+                <Button
+                  variant="ghost"
+                  aria-label={`Close ${titleFor(tab)}`}
+                  onClick={() => closeTab(tab.id)}
+                >
+                  <IconX size={12} />
+                </Button>
+              </div>
+            ))}
+          </TabsList>
+          {projectTabs.length > 1 && (
+            <IconButton
+              label="Stack two tabs"
+              variant={split ? "default" : "ghost"}
+              aria-pressed={split}
+              onClick={() => setSplit(!split)}
+            >
+              <IconLayoutRows />
+            </IconButton>
+          )}
+        </div>
+      )}
+      <div className={`support-content ${second ? "split" : ""}`}>
+        {!projectTabs.length && supportVisible && children && (
+          <div className="tab-content support-home">{children}</div>
+        )}
+        {projectTabs.map((tab) => (
+          <TabsContent
+            forceMount
+            value={tab.id}
+            className="tab-content"
+            key={tab.id}
+            hidden={tab.id !== active && tab.id !== second?.id}
+            style={{ order: tab.id === second?.id ? 0 : 1 }}
+          >
+            {renderTab(tab)}
+          </TabsContent>
+        ))}
+      </div>
+    </Tabs>
+  );
+}

@@ -1,0 +1,118 @@
+/** Public API views deliberately omit native context snapshots and model credentials. */
+/** A root or subthread identity shared by source links, project navigation and open tabs. */
+export type Thread = {
+  /** Stable identity, also used as the support tab key for a child. */
+  id: string;
+  /** User-chosen title or the server's current short title. */
+  title: string;
+  /** Root grouping for all related branches, equal to id for a main conversation. */
+  rootThreadId: string;
+  /** Current root project; subthreads expose their root’s membership. */
+  projectId: string | null;
+  /** Immediate parent, which may itself be a subthread. Null for a root. */
+  sourceThreadId: string | null;
+  /** The parent's final answer at which history was frozen, absent for a root. */
+  sourceMessageId: string | null;
+  /** Quoted source passage. Roots have no origin. */
+  selectedText: string | null;
+  /** UTF-16 offset of the last selected source block, absent for older quotes. */
+  sourceBlockStart?: number | null;
+  /** A bounded excerpt of the actual first question, independent of the thread title. */
+  questionPreview?: string;
+  /** Plain text from the first question's successful final answer only. */
+  answerPreview?: string;
+  /** A currently executing request on this thread, independent of its parent. */
+  activeRunId?: string | null;
+  /** Persistent state for the active run shown on source links and in related lists. */
+  activeRunStatus?: "running" | "cancelling" | null;
+};
+export type Message = {
+  id: string;
+  seq: number;
+  kind: string;
+  text: string;
+  runId: string | null;
+  canBranch: boolean;
+  helpful: boolean | null;
+};
+/** Only public links supplied by a provider citation or a completed web tool. */
+export type Source = { url: string; title: string; description: string };
+/** Call identity links live progress and its terminal result, including parallel calls. */
+export type ToolActivity = {
+  id: string;
+  name: string;
+  input: string;
+  output?: string;
+  exitCode?: number;
+  truncated?: boolean;
+  status: "running" | "completed" | "failed" | "interrupted";
+  decision?: "denied" | "approved";
+  noteId?: string;
+};
+export type Run = {
+  tools?: ToolActivity[];
+  /** Visible assistant text keyed by the first tool of each batch. */
+  leadIns?: Record<string, string>;
+  sources?: Source[];
+  reasoningSummary?: string;
+  usage?: {
+    input?: number;
+    output?: number;
+    total?: number;
+    partial?: boolean;
+  };
+  context?: { used: number; limit: number };
+  attachments?: string[];
+  resultMessageId?: string;
+  notebookId?: string | null;
+  id: string;
+  threadId: string;
+  /** Saved routing pair for this turn. Progress-only events may omit both fields. */
+  connectionId?: string;
+  /** Provider-native ID, interpreted only within the saved connection. */
+  modelId?: string;
+  userMessageId?: string;
+  status: string;
+  canRetry: boolean;
+  partialOutput: string[];
+  revision: number;
+  errorCode?: string;
+  saveFailed?: boolean;
+};
+export type Note = {
+  id: string;
+  title: string;
+  markdown: string;
+  lastUsedAt?: string | null;
+  /** The project is the notebook. Null denotes notes outside a project. */
+  projectId: string | null;
+  version: number;
+};
+/** List entries contain a bounded source preview, never a complete editable document. */
+export type NoteSummary = Omit<Note, "markdown"> & {
+  /** First 240 source characters; empty when the saved note has no body. */
+  preview: string;
+};
+export type Connection = {
+  /** Owner-scoped identity used for model requests. */
+  id: string;
+  /** Optional user label or provider name. */
+  label: string;
+  /** Rig catalog vendor that determines the request format. */
+  providerId: string;
+  /** Public HTTPS gateway root. Direct connections use the provider default. */
+  baseUrl?: string | null;
+  /** Masked identifier. The full credential is write-only. */
+  keySuffix: string;
+};
+export type Tab = { kind: "thread" | "note"; id: string; title: string };
+
+/** Shared grouping for chats and notes; background is current shared context, never message history. */
+export type Project = {
+  /** Stable project identity scoped to the authenticated account. */
+  id: string;
+  /** User-supplied display name. */
+  title: string;
+  /** Optional shared instructions; an empty string adds no context. */
+  background: string;
+};

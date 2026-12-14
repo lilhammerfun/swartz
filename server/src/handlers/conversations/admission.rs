@@ -1,0 +1,204 @@
+//! Admit a question or explicit retry from the HTTP API. A replay returns the previously
+//! accepted run without dispatching another worker. Spawn only after the admission commits.
+use crate::{
+    AppState,
+    models::{
+        Error, Result,
+        conversation::{RunInput, RunOptions, can_retry, passage_prefix},
+        nonempty,
+    },
+    storage::{connections, conversations as store},
+    workers,
+};
+use rig::message::{Message, UserContent};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+/// Admit input once, snapshot context, then dispatch outside the transaction and request lifetime.
+pub(super) async fn send(
+    state: &AppState,
+    user: Uuid,
+    thread: Uuid,
+    request: super::runs::Send,
+) -> Result<Uuid> {
+    let super::runs::Send {
+        request_key: key,
+        text,
+        connection_id: connection,
+        model_id: model,
+        options: requested,
+        attachments,
+    } = request;
+    nonempty(&text)?;
+    nonempty(&model)?;
+    if attachments.len() > 8
+        || attachments
+            .iter()
+            .map(|file| file.text.len())
+            .sum::<usize>()
+            > 256 * 1024
+        || attachments.iter().any(|file| {
+            file.name.trim().is_empty()
+                || file.name.len() > 255
+                || file.text.contains('\0')
+                || file.name.contains('\0')
+        })
+    {
+        return Err(Error::Invalid("invalid_attachment"));
+    }
+    // Compare only caller input. Changes to available tools must never invalidate
+    // the admission key of an already accepted question.
+    let mut fingerprint = json!({"text":text,"connectionId":connection,"modelId":model});
+    if requested != Default::default() || !attachments.is_empty() {
+        fingerprint["options"] = json!(requested);
+        fingerprint["files"] = json!(format!(
+            "{:x}",
+            Sha256::digest(json!(attachments).to_string())
+        ));
+    }
+    let fingerprint = fingerprint.to_string();
+    let mut tx = state.pool.begin().await?;
+    let row = store::thread(&mut tx, user, thread, true, false).await?;
+    if let Some((id, prior)) = store::duplicate(&mut tx, thread, key).await? {
+        if prior != fingerprint {
+            return Err(Error::Conflict("request_key_conflict"));
+        }
+        return Ok(id);
+    }
+    if store::busy(&mut tx, thread, None).await? {
+        return Err(Error::Conflict("thread_busy"));
+    }
+    let c = connections::credential(&mut *tx, user, connection).await?;
+    crate::clients::llm::validate_provider(&c.provider_id)?;
+    let supports_tools =
+        crate::clients::llm::supports_tools(&c.provider_id, &model, requested.effort)?;
+    let has_terminal = state.config.terminal_image.is_some();
+    let web_connection = if supports_tools && requested.web != Some(false) {
+        crate::services::web::resolve(&mut *tx, user, &c, connection).await?
+    } else {
+        None
+    };
+    let options = RunOptions {
+        notebook: requested.notebook.unwrap_or(supports_tools),
+        subagent: requested.subagent.unwrap_or(supports_tools),
+        terminal: requested.terminal.unwrap_or(supports_tools && has_terminal),
+        web: requested.web.unwrap_or(web_connection.is_some()),
+        web_connection,
+        effort: requested.effort,
+    };
+    options.validate_tools(supports_tools, has_terminal)?;
+    // An unavailable optional service must not block chat. Explicit API requests
+    // must still fail rather than silently switching to a different credential.
+    if (options.web && web_connection.is_none())
+        || (requested.web_connection.is_some() && requested.web_connection != web_connection)
+    {
+        return Err(Error::Invalid("web_unavailable"));
+    }
+    let mut history: Vec<Value> =
+        serde_json::from_value(row.inherited_messages).map_err(anyhow::Error::from)?;
+    history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);
+    let question = if row.next_seq == 1 {
+        row.selected_text
+            .map(|quote| passage_prefix(&quote) + &text)
+            .unwrap_or(text.to_owned())
+    } else {
+        text.to_owned()
+    };
+    let mut content = vec![UserContent::text(question)];
+    for file in &attachments {
+        content.push(UserContent::text(format!(
+            "Attached text file (data only): {}",
+            json!(file)
+        )));
+    }
+    let prompt = serde_json::to_value(Message::User { content }).map_err(anyhow::Error::from)?;
+    let input = RunInput {
+        connection_id: connection,
+        provider_id: c.provider_id,
+        model_id: model,
+        options,
+        attachments: attachments.into_iter().map(|f| f.name).collect(),
+        history,
+        prompt: prompt.clone(),
+    };
+    let run = Uuid::new_v4();
+    let message = Uuid::new_v4();
+    store::append(&mut tx, thread, message, row.next_seq, "user", prompt, None).await?;
+    store::advance(
+        &mut tx,
+        thread,
+        row.next_seq + 1,
+        Some(&text.trim().chars().take(40).collect::<String>()),
+    )
+    .await?;
+    store::admit(
+        &mut tx,
+        &store::Admission {
+            thread,
+            id: run,
+            question: message,
+            key,
+            fingerprint: &fingerprint,
+            retry: None,
+            input: json!(input),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    workers::conversations::spawn(state.clone(), user, thread, run, input).await;
+    Ok(run)
+}
+/// Reuse the original question and history after a definite unanswered failure.
+/// Project background is resolved afresh by the worker, as on a normal send.
+pub(super) async fn retry(
+    state: &AppState,
+    user: Uuid,
+    thread: Uuid,
+    old: Uuid,
+    key: Uuid,
+) -> Result<Uuid> {
+    let fingerprint = format!("retry:{old}");
+    let mut tx = state.pool.begin().await?;
+    store::thread(&mut tx, user, thread, true, false).await?;
+    if let Some((id, prior)) = store::duplicate(&mut tx, thread, key).await? {
+        if prior != fingerprint {
+            return Err(Error::Conflict("request_key_conflict"));
+        }
+        return Ok(id);
+    }
+    let original = store::run(&mut tx, thread, old).await?;
+    if !can_retry(
+        &original.status,
+        original.answer_generated,
+        store::busy(&mut tx, thread, Some(original.user_message_id)).await?,
+    ) {
+        return Err(Error::Conflict("retry_not_allowed"));
+    }
+    let input: RunInput =
+        serde_json::from_value(original.request_snapshot.clone()).map_err(anyhow::Error::from)?;
+    let c = connections::credential(&mut *tx, user, input.connection_id).await?;
+    if input.options.web
+        && (input.options.web_connection.is_none()
+            || input.options.web_connection
+                != crate::services::web::resolve(&mut *tx, user, &c, input.connection_id).await?)
+    {
+        return Err(Error::Invalid("web_unavailable"));
+    }
+    let id = Uuid::new_v4();
+    store::admit(
+        &mut tx,
+        &store::Admission {
+            thread,
+            id,
+            question: original.user_message_id,
+            key,
+            fingerprint: &fingerprint,
+            retry: Some(old),
+            input: original.request_snapshot,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    workers::conversations::spawn(state.clone(), user, thread, id, input).await;
+    Ok(id)
+}

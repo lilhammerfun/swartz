@@ -1,11 +1,11 @@
-/** Compose attachment content and actions; use shared overflow detection for full names. */
+"use client";
+/** Attachment primitives for AI Elements. Adapted from https://ui.shadcn.com/r/styles/radix-nova/attachment.json (MIT). */
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { Slot } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
-import { OverflowTooltip } from "@/components/ui/tooltip";
 
 const attachmentVariants = cva(
   "group/attachment relative flex w-fit max-w-full min-w-0 shrink-0 flex-wrap rounded-xl border bg-card text-card-foreground transition-colors focus-within:ring-1 focus-within:ring-ring/50 has-[>a,>button]:hover:bg-muted/50 data-[state=error]:border-destructive/30 data-[state=idle]:border-dashed",
@@ -25,6 +25,7 @@ const attachmentVariants = cva(
   },
 );
 
+/** Display the file state supplied by the composer or a saved message. */
 function Attachment({
   className,
   state = "done",
@@ -63,6 +64,7 @@ const attachmentMediaVariants = cva(
   },
 );
 
+/** Fit an icon or thumbnail to the attachment orientation. */
 function AttachmentMedia({
   className,
   variant = "icon",
@@ -78,6 +80,7 @@ function AttachmentMedia({
   );
 }
 
+/** Allow long filenames to shrink beside the action buttons. */
 function AttachmentContent({
   className,
   ...props
@@ -94,16 +97,14 @@ function AttachmentContent({
   );
 }
 
-/** Show the full name only when truncated, without duplicate native title tooltips. */
+/** Truncate a filename without changing its accessible text. */
 function AttachmentTitle({
   className,
-  title,
   ...props
 }: React.ComponentProps<"span">) {
-  const label = (
+  return (
     <span
       data-slot="attachment-title"
-      data-overflow-text
       className={cn(
         "block max-w-full min-w-0 truncate font-medium group-data-[state=processing]/attachment:shimmer group-data-[state=uploading]/attachment:shimmer",
         className,
@@ -111,15 +112,9 @@ function AttachmentTitle({
       {...props}
     />
   );
-  return title ? (
-    <OverflowTooltip content={title} side="top">
-      {label}
-    </OverflowTooltip>
-  ) : (
-    label
-  );
 }
 
+/** Display file metadata or a processing error. */
 function AttachmentDescription({
   className,
   ...props
@@ -137,6 +132,7 @@ function AttachmentDescription({
   );
 }
 
+/** Keep actions above the optional preview hit area. */
 function AttachmentActions({
   className,
   ...props
@@ -153,6 +149,7 @@ function AttachmentActions({
   );
 }
 
+/** Provide a compact action independent of the preview trigger. */
 function AttachmentAction({
   className,
   variant,
@@ -170,6 +167,7 @@ function AttachmentAction({
   );
 }
 
+/** Cover the attachment with a keyboard-accessible preview target. */
 function AttachmentTrigger({
   className,
   asChild = false,
@@ -190,6 +188,7 @@ function AttachmentTrigger({
   );
 }
 
+/** Scroll files horizontally without widening the composer. */
 function AttachmentGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

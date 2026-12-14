@@ -1,0 +1,1381 @@
+//! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
+//! together. Only GitHub login and the external provider are replaced with fixtures.
+use crate::{clients::llm, config::Config, models::identity::Identity, services::auth, storage};
+use reqwest::{Client, Method, StatusCode, header};
+use rig::{
+    providers::registry::ConnectOptions,
+    test_utils::{MockHttpResponse, SequencedHttpClient},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::time::Duration;
+use uuid::Uuid;
+
+/// A private session pointing at the test's loopback listener.
+struct Account {
+    /// Requests carry this account's session and the application's origin.
+    client: Client,
+    /// Versioned base URL of the test server.
+    api: String,
+}
+
+impl Account {
+    /// Seed a session without relying on a GitHub credential or browser.
+    async fn new(pool: &PgPool, origin: &str, id: i64) -> Self {
+        let owner = storage::auth::upsert(
+            pool,
+            &Identity::GitHub {
+                id,
+                login: format!("student-{id}"),
+                name: None,
+            },
+        )
+        .await
+        .unwrap();
+        let token = auth::token();
+        storage::auth::create_session(pool, owner, &auth::digest(&token))
+            .await
+            .unwrap();
+        let mut headers = header::HeaderMap::new();
+        headers.insert(header::ORIGIN, origin.parse().unwrap());
+        headers.insert(
+            header::COOKIE,
+            format!("swartz_session={token}").parse().unwrap(),
+        );
+        let client = Client::builder()
+            .no_proxy()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        Self {
+            client,
+            api: format!("{origin}/api/v1"),
+        }
+    }
+
+    /// Check the public status as well as the payload, including business failures.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+        expected: StatusCode,
+    ) -> Value {
+        let mut request = self.client.request(method, format!("{}{path}", self.api));
+        if !body.is_null() {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, expected, "{path} returned {text}");
+        if text.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).unwrap()
+        }
+    }
+
+    /// Read a persisted resource or one of its projections.
+    async fn get(&self, path: &str) -> Value {
+        self.request(Method::GET, path, Value::Null, StatusCode::OK)
+            .await
+    }
+
+    /// Check that removal succeeds without echoing a deleted resource.
+    async fn delete(&self, path: &str) {
+        self.request(Method::DELETE, path, Value::Null, StatusCode::NO_CONTENT)
+            .await;
+    }
+
+    /// Read other accounts' resources and tombstones through the same public path.
+    async fn assert_missing(&self, path: &str) {
+        self.request(Method::GET, path, Value::Null, StatusCode::NOT_FOUND)
+            .await;
+    }
+
+    /// Create a domain object and return its public identity.
+    async fn create(&self, path: &str, body: Value) -> String {
+        self.request(Method::POST, path, body, StatusCode::CREATED)
+            .await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Admit a new question without waiting for its background execution.
+    async fn submit(&self, thread: &str, connection: &str, text: &str) -> String {
+        let path = format!("/threads/{thread}/runs");
+        let run = self
+            .request(
+                Method::POST,
+                &path,
+                question(connection, text),
+                StatusCode::ACCEPTED,
+            )
+            .await;
+        format!("{path}/{}", run["id"].as_str().unwrap())
+    }
+
+    /// Submit a question through the real worker and wait for its terminal SSE snapshot.
+    async fn ask(&self, thread: &str, connection: &str, text: &str) -> Value {
+        let path = self.submit(thread, connection, text).await;
+        self.completed(&path).await
+    }
+
+    /// Open the event stream independently of the request that admitted the run.
+    async fn events(&self, run_path: &str) -> reqwest::Response {
+        self.client
+            .get(format!("{}{run_path}/events", self.api))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+    }
+
+    /// Verify that both a subscriber and a later read observe a saved response.
+    async fn completed(&self, run_path: &str) -> Value {
+        let events = self.events(run_path).await.text().await.unwrap();
+        assert!(events.contains("event: run.snapshot"), "{events}");
+        let result = self.get(run_path).await;
+        assert_eq!(result["status"], "succeeded", "{result}");
+        assert!(events.contains("\"status\":\"succeeded\""), "{events}");
+        result
+    }
+}
+
+/// Hold up model execution at the project-background read in this disposable
+/// database. Releasing the transaction allows generation without a timing race.
+async fn pause_execution(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut paused = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE swartz.projects IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *paused)
+        .await
+        .unwrap();
+    paused
+}
+
+/// Allocate one admission key per new submission, independently of subscriptions.
+fn question(connection: &str, text: &str) -> Value {
+    json!({
+        "requestKey": Uuid::new_v4(), "text": text,
+        "connectionId": connection, "modelId": llm::models("groq")[0]["id"]
+    })
+}
+
+/// Supply deterministic chat-completion events at Rig's own transport boundary.
+fn answer(text: &str) -> MockHttpResponse {
+    let chunk = json!({"id":"fixture","object":"chat.completion.chunk","created":1,
+        "model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":null}]});
+    let end = json!({"id":"fixture","object":"chat.completion.chunk","created":1,
+        "model":"fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+    MockHttpResponse::success_typed(
+        format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+        "text/event-stream",
+    )
+}
+
+/// Run the authenticated API with a mock model and optional sandbox configuration.
+/// The sandbox starts only when the model actually requests Bash.
+async fn test_server(
+    pool: &PgPool,
+    model: &SequencedHttpClient,
+    terminal_image: Option<&str>,
+) -> (tokio::task::JoinHandle<()>, Account, Account) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut config = Config::test(&origin);
+    config.terminal_image = terminal_image.map(str::to_owned);
+    let mut state = crate::state(config, pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, crate::router(state)).await.unwrap();
+    });
+    let user = Account::new(pool, &origin, 1).await;
+    let other = Account::new(pool, &origin, 2).await;
+    (server, user, other)
+}
+
+/// Inspect the tool definitions that reached the provider, independent of registration order.
+fn tool_names(body: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Script one model round with real provider event framing and separately reported token counts.
+fn notebook_turn(delta: Value, finish: &str, input: u64) -> MockHttpResponse {
+    let chunk = json!({"id":"fixture","object":"chat.completion.chunk","created":1,
+        "model":"deepseek-flash","choices":[{"index":0,"delta":delta,"finish_reason":null}]});
+    let end = json!({"id":"fixture","object":"chat.completion.chunk","created":1,
+        "model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":finish}],
+        "usage":{"prompt_tokens":input,"completion_tokens":10,"total_tokens":input+10}});
+    MockHttpResponse::success_typed(
+        format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+        "text/event-stream",
+    )
+}
+
+/// Exercise saved destinations through Rig without sending credentials outside the test.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn gateway_connection(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("OK"),
+        answer("Hello"),
+        MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private upstream body".into()),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let base = "https://gateway.example.com/infer/v1";
+    let id = user
+        .create(
+            "/model-connections",
+            json!({
+                "providerId":"deepseek","baseUrl":format!("{base}/"),"apiKey":"gateway-fixture"
+            }),
+        )
+        .await;
+    let path = format!("/model-connections/{id}");
+    let test = format!("{path}/test");
+    let request = json!({"modelId":"company/deepseek"});
+    let saved = user.get("/model-connections").await;
+    assert_eq!(saved["items"][0]["baseUrl"], base);
+    assert!(!saved.to_string().contains("gateway-fixture"));
+    assert!(user.get(&format!("{path}/capabilities")).await["webConnection"].is_null());
+    user.request(
+        Method::PUT,
+        "/web-settings",
+        json!({"provider":"deepseek","connectionId":id}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    other
+        .request(Method::POST, &test, request.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"baseUrl":""}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"label":"Work"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(Method::POST, &test, request.clone(), StatusCode::NO_CONTENT)
+        .await;
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let run = user
+        .request(
+            Method::POST,
+            &runs,
+            json!({"requestKey":Uuid::new_v4(),
+        "text":"Hi","connectionId":id,"modelId":request["modelId"]}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    user.completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    let error = user
+        .request(
+            Method::POST,
+            &test,
+            request,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error["error"]["code"], "provider_auth");
+    assert!(!error.to_string().contains("private upstream body"));
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    for sent in requests {
+        assert_eq!(sent.uri, format!("{base}/chat/completions"));
+        assert_eq!(sent.headers["authorization"], "Bearer gateway-fixture");
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["model"], "company/deepseek");
+        assert!(tool_names(&body).is_empty());
+        assert_eq!(body["stream"], true);
+    }
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"baseUrl":"","apiKey":"direct-fixture"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        user.get(&format!("{path}/capabilities")).await["webConnection"]["connectionId"],
+        id
+    );
+    server.abort();
+}
+
+/// Ordinary questions get the configured tools every turn. An accepted send keeps its
+/// original identity when settings change, while a new question uses the new provider.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn automatic_chat_tools(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Hello"), answer("Next"), answer("Ready")]);
+    let (server, user, _) = test_server(&pool, &model, Some("sandbox-fixture")).await;
+    let id = user.create("/model-connections",
+        json!({"providerId":"deepseek","baseUrl":"https://gateway.example.com/v1","apiKey":"fixture"})).await;
+    let ds = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"direct-fixture"}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let first = json!({"requestKey":Uuid::new_v4(), "connectionId":id,
+        "modelId":rig::providers::deepseek::DEEPSEEK_V4_PRO, "text":"Hi"});
+    let run = user
+        .request(Method::POST, &runs, first.clone(), StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    assert!(saved["tools"].as_array().unwrap().is_empty());
+    user.request(
+        Method::PUT,
+        "/web-settings",
+        json!({"provider":"deepseek","connectionId":ds}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let replay = user
+        .request(Method::POST, &runs, first.clone(), StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(run["id"], replay["id"]);
+
+    for options in [
+        json!({"effort":"high"}),
+        json!({"web":false,"terminal":false}),
+    ] {
+        let mut follow_up = first.clone();
+        follow_up["requestKey"] = json!(Uuid::new_v4());
+        follow_up["options"] = options;
+        let accepted = user
+            .request(Method::POST, &runs, follow_up, StatusCode::ACCEPTED)
+            .await;
+        user.completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+            .await;
+    }
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let body = |i: usize| serde_json::from_slice::<Value>(&requests[i].body).unwrap();
+    assert_eq!(
+        tool_names(&body(0)),
+        [
+            "bash",
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent"
+        ]
+    );
+    assert_eq!(
+        tool_names(&body(1)),
+        [
+            "bash",
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
+    assert_eq!(body(1)["reasoning_effort"], "high");
+    assert_eq!(
+        tool_names(&body(2)),
+        ["note_create", "note_read", "note_search", "subagent"]
+    );
+    server.abort();
+}
+
+/// Web access is account scoped and an explicitly pinned connection cannot be silently replaced.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn personal_web_settings(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Ready")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let key = "fixture-search-1234";
+    let deepseek = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"model-one"}),
+        )
+        .await;
+    let second = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"model-two"}),
+        )
+        .await;
+    let groq = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"other-model"}),
+        )
+        .await;
+    let settings = "/web-settings";
+    let model_caps = format!("/model-connections/{groq}/capabilities");
+    let ds_caps = format!("/model-connections/{deepseek}/capabilities");
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"],
+        json!({"provider":"deepseek","connectionId":deepseek})
+    );
+    let caps = user.get(&model_caps).await;
+    assert!(caps["webConnection"].is_null());
+    let model_id = caps["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["tools"] == true)
+        .unwrap()["id"]
+        .clone();
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let mut input = json!({"requestKey":Uuid::new_v4(),"connectionId":groq,"modelId":model_id,
+        "text":"Research this topic","options":{"web":true}});
+    let error = user
+        .request(
+            Method::POST,
+            &runs,
+            input.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error["error"]["code"], "web_unavailable");
+    let pick = json!({"provider":"deepseek","connectionId":second});
+    other
+        .request(Method::PUT, settings, pick.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"deepseek","connectionId":groq}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily"}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily","apiKey":key}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let saved = user.get(settings).await;
+    assert_eq!(saved["tavilyKeySuffix"], "1234");
+    assert_eq!(saved["selected"]["provider"], "tavily");
+    assert!(!saved.to_string().contains(key));
+    assert_eq!(
+        other.get(settings).await,
+        json!({"selected":null,"tavilyKeySuffix":null})
+    );
+    assert_eq!(
+        user.get(&model_caps).await["webConnection"],
+        saved["selected"]
+    );
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"]["connectionId"],
+        deepseek
+    );
+    let encrypted: Vec<u8> =
+        sqlx::query_scalar("SELECT encrypted_tavily_key FROM swartz.web_settings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !encrypted
+            .windows(key.len())
+            .any(|bytes| bytes == key.as_bytes())
+    );
+    input["options"]["webConnection"] = saved["selected"].clone();
+    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
+        .await;
+    assert_eq!(user.get(&model_caps).await["webConnection"], pick);
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"]["connectionId"],
+        deepseek
+    );
+    let stale = user
+        .request(
+            Method::POST,
+            &runs,
+            input.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(stale["error"]["code"], "web_unavailable");
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let accepted = user
+        .request(Method::POST, &runs, input, StatusCode::ACCEPTED)
+        .await;
+    let result = user
+        .completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+        .await;
+    assert!(!result.to_string().contains(key));
+    let snapshot: Value = sqlx::query_scalar("SELECT request_snapshot FROM swartz.runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(snapshot["options"]["webConnection"], saved["selected"]);
+    assert!(!snapshot.to_string().contains(key));
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"none"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
+    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
+        .await;
+    user.delete("/web-settings/tavily").await;
+    assert_eq!(
+        user.get(settings).await,
+        json!({"selected":pick,"tavilyKeySuffix":null})
+    );
+    user.delete(&format!("/model-connections/{second}")).await;
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
+    server.abort();
+}
+
+/// Exercise two actual tool dispatches and approve a draft only once through the owner's API.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn notebook_tool_approval(pool: PgPool) {
+    let search = json!({"query":"radius"});
+    let draft = json!({"title":"Diameter","markdown":"Diameter is twice the radius."});
+    let call = |id: &str, name: &str, args: &Value| {
+        json!({"role":"assistant","content": format!("Before {name}."),"tool_calls":[{
+            "id":id,"type":"function","index":0,"function":{"name":name,"arguments":args.to_string()}
+        }]})
+    };
+    let response = "Review the proposed note.";
+    let model = SequencedHttpClient::new([
+        notebook_turn(call("lookup", "note_search", &search), "tool_calls", 100),
+        notebook_turn(call("draft", "note_create", &draft), "tool_calls", 200),
+        notebook_turn(json!({"role":"assistant","content":response}), "stop", 300),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({
+                "providerId":"deepseek","apiKey":"fixture-only"
+            }),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Geometry","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let source = user
+        .create(
+            "/notes",
+            json!({"title":"Radius","projectId":project,"markdown":"The radius is 3 cm."}),
+        )
+        .await;
+    let text = "Search my notes and draft a new definition.";
+    let runs = format!("/threads/{thread}/runs");
+    let request = json!({
+        "requestKey": Uuid::new_v4(),
+        "connectionId": connection,
+        "modelId": rig::providers::deepseek::DEEPSEEK_FLASH,
+        "text": text,
+        "options": {"effort":"high"},
+        "attachments": [{"name":"lesson.md","text":"Use metric units."}]
+    });
+    let run = user
+        .request(Method::POST, &runs, request.clone(), StatusCode::ACCEPTED)
+        .await;
+    let mut changed = request.clone();
+    changed["attachments"][0]["text"] = json!("A different file.");
+    user.request(Method::POST, &runs, changed, StatusCode::CONFLICT)
+        .await;
+    assert_eq!(
+        user.request(Method::POST, &runs, request, StatusCode::ACCEPTED)
+            .await["id"],
+        run["id"]
+    );
+    let path = format!("{runs}/{}", run["id"].as_str().unwrap());
+    let saved = user.completed(&path).await;
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["items"].as_array().unwrap().len(), 2);
+    assert_eq!(timeline["items"][0]["text"], text);
+    assert_eq!(timeline["items"][1]["text"], response);
+    assert_eq!(timeline["runs"][0]["tools"], saved["tools"]);
+    assert_eq!(
+        saved["leadIns"],
+        json!({"0":"Before note_search.", "1":"Before note_create."})
+    );
+    assert_eq!(timeline["runs"][0]["leadIns"], saved["leadIns"]);
+    assert_eq!(saved["attachments"], json!(["lesson.md"]));
+    assert_eq!(saved["usage"], json!({"input":600,"output":30,"total":630}));
+    assert_eq!(saved["context"]["used"], 300);
+    assert!(saved["context"]["limit"].as_u64().unwrap() > 300);
+    let tools = saved["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    for (tool, name, args) in [
+        (&tools[0], "note_search", &search),
+        (&tools[1], "note_create", &draft),
+    ] {
+        assert_eq!(tool["name"], name);
+        assert_eq!(tool["status"], "completed");
+        assert_eq!(
+            serde_json::from_str::<Value>(tool["input"].as_str().unwrap()).unwrap(),
+            *args
+        );
+    }
+    assert!(tools[0]["output"].as_str().unwrap().contains(&source));
+    assert!(
+        tools[1]["output"]
+            .as_str()
+            .unwrap()
+            .contains("pending_approval")
+    );
+
+    // Both tool results must reach the model before the final response.
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let body = |index: usize| serde_json::from_slice::<Value>(&requests[index].body).unwrap();
+    assert!(
+        body(0)["messages"]
+            .to_string()
+            .contains("Use metric units.")
+    );
+    assert_eq!(body(0)["reasoning_effort"], "high");
+    for (index, expected) in [(1, source.as_str()), (2, "pending_approval")] {
+        let request = body(index);
+        let result = request["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(result["role"], "tool");
+        assert_eq!(result["tool_call_id"], ["lookup", "draft"][index - 1]);
+        assert!(result["content"].to_string().contains(expected), "{result}");
+    }
+
+    let approval = format!("{path}/note");
+    let decision = json!({"callId":tools[1]["id"],"approve":true});
+    other
+        .request(
+            Method::POST,
+            &approval,
+            decision.clone(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    let notes = format!("/notes?projectId={project}&q=Diameter");
+    assert_eq!(user.get(&notes).await["items"], json!([]));
+    let (first, repeated) = tokio::join!(
+        user.request(Method::POST, &approval, decision.clone(), StatusCode::OK),
+        user.request(Method::POST, &approval, decision, StatusCode::OK),
+    );
+    let approved = &first["tools"][1];
+    assert_eq!(approved["decision"], "approved");
+    assert_eq!(approved, &repeated["tools"][1]);
+    let note_id = approved["noteId"].as_str().unwrap();
+    let list = user.get(&notes).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list["items"][0]["id"], note_id);
+    assert_eq!(
+        user.get(&format!("/notes/{note_id}")).await["markdown"],
+        draft["markdown"]
+    );
+    assert_eq!(model.requests().len(), 3);
+    server.abort();
+}
+
+/// Apply project membership before the cursor so other projects never consume a sidebar page.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn project_chat_pages(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("unused")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let project = user
+        .create("/projects", json!({"title":"Geometry","background":""}))
+        .await;
+    let first = user.create("/threads", json!({"projectId":project})).await;
+    let second = user.create("/threads", json!({"projectId":project})).await;
+    let ungrouped = user.create("/threads", json!({})).await;
+    let path = format!("/threads?projectId={project}&limit=1");
+    let page = user.get(&path).await;
+    assert_eq!(page["items"][0]["id"], second);
+    let cursor = page["nextCursor"].as_str().unwrap();
+    let older = user.get(&format!("{path}&cursor={cursor}")).await;
+    assert_eq!(older["items"][0]["id"], first);
+    assert!(older["nextCursor"].is_null());
+    assert_eq!(other.get(&path).await["items"], json!([]));
+    let default = user.get("/threads?root=true").await;
+    assert_eq!(default["items"].as_array().unwrap().len(), 1);
+    assert_eq!(default["items"][0]["id"], ungrouped);
+    assert_eq!(
+        user.get("/threads").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    user.request(
+        Method::GET,
+        &format!("{path}&root=true"),
+        Value::Null,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    server.abort();
+}
+
+/// Exercise excerpt suggestions through real account and project boundaries before writing a note.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn excerpt_placement(pool: PgPool) {
+    let model = SequencedHttpClient::new([1, 2, 0, 99].map(|index| {
+        MockHttpResponse::success(
+            json!({"id":"fixture", "object":"chat.completion", "created":1,
+            "model":"fixture","choices":[{"index":0,"message":{"role":"assistant",
+            "content":json!({"index":index}).to_string()},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+            .to_string(),
+        )
+    }));
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"fixture-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Geometry","background":"Private background"}),
+        )
+        .await;
+    let note = user
+        .create(
+            "/notes",
+            json!({"title":"Circles", "projectId":project, "markdown":"## Radius\n\nDefinition"}),
+        )
+        .await;
+    let unrelated = user
+        .create(
+            "/notes",
+            json!({"title":"Outside", "markdown":"Hidden body"}),
+        )
+        .await;
+    let foreign = other
+        .create("/notes", json!({"title":"Private note"}))
+        .await;
+    let mut input = json!({"connectionId":connection, "modelId":llm::models("groq")[0]["id"],
+        "projectId":project,"step":"note","excerpt":"Diameter is twice the radius.",
+        "drafts":{&note:{"title":"Unsaved title","preview":"Draft","headings":["## Radius"]},
+                  &unrelated:{"title":"Outside","preview":"Hidden draft","headings":[]}}});
+    let path = "/notes/suggest";
+    let original = user.get(&format!("/notes/{note}")).await;
+    other
+        .request(Method::POST, path, input.clone(), StatusCode::NOT_FOUND)
+        .await;
+    let chosen = user
+        .request(Method::POST, path, input.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(chosen["noteId"], note);
+    let mut position = json!({"connectionId":connection, "modelId":input["modelId"],"excerpt":input["excerpt"],
+        "projectId":project, "step":"position", "blocks":["## Radius","Draft definition","## Area"]});
+    for id in [&foreign, &unrelated] {
+        position["noteId"] = json!(id);
+        user.request(Method::POST, path, position.clone(), StatusCode::NOT_FOUND)
+            .await;
+    }
+    position["noteId"] = json!(note);
+    let location = user
+        .request(Method::POST, path, position.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(location["index"], 2);
+    input["projectId"] = Value::Null;
+    input["drafts"] = json!({});
+    assert_eq!(
+        user.request(Method::POST, path, input, StatusCode::OK)
+            .await,
+        json!({"noteId":null})
+    );
+    let invalid = user
+        .request(
+            Method::POST,
+            path,
+            position,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(invalid["error"]["code"], "invalid_suggestion");
+    assert_eq!(original, user.get(&format!("/notes/{note}")).await);
+    let requests = model.requests();
+    assert_eq!(requests.len(), 4);
+    let first = String::from_utf8_lossy(&requests[0].body);
+    assert!(first.contains("Unsaved title") && first.contains("Radius"));
+    assert!(!first.contains("Hidden") && !first.contains("Private") && !first.contains(&note));
+    let default = String::from_utf8_lossy(&requests[2].body);
+    assert!(
+        default.contains("Hidden body")
+            && !default.contains("Circles")
+            && !default.contains("Private note")
+    );
+    server.abort();
+}
+
+/// A branch uses its source for history, its root for project context and its
+/// own identity for questions. Reading, moving and deleting must not regenerate.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn subthread_lifecycle(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("A circle has a radius and a diameter."),
+        answer("Later root answer"),
+        answer("The diameter is twice the radius."),
+        answer("Nested answer"),
+        answer("After deletion"),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"fixture-only"}),
+        )
+        .await;
+    let child_connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","label":"Research","apiKey":"branch-fixture"}),
+        )
+        .await;
+    let capabilities = format!("/model-connections/{child_connection}/capabilities");
+    other.assert_missing(&capabilities).await;
+    let models = user.get(&capabilities).await;
+    let flash = rig::providers::deepseek::DEEPSEEK_FLASH;
+    assert!(
+        models["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == flash)
+    );
+    assert!(
+        !user
+            .get("/model-connections")
+            .await
+            .to_string()
+            .contains("branch-fixture")
+    );
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Geometry","background":"Initial background"}),
+        )
+        .await;
+    let root = user.create("/threads", json!({"projectId":project})).await;
+    let note = user
+        .create(
+            "/notes",
+            json!({"projectId":project,"markdown":"Independent note"}),
+        )
+        .await;
+    let first = user.ask(&root, &connection, "Describe a circle.").await;
+    let later = user.ask(&root, &connection, "Later root question").await;
+    let branch_path = format!("/threads/{root}/branches");
+    let source = json!({"sourceMessageId":first["resultMessageId"],"selectedText":"a radius"});
+    let invalid = user
+        .request(
+            Method::POST,
+            &branch_path,
+            json!({"sourceMessageId":first["userMessageId"], "selectedText":"Describe"}),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(invalid["error"]["code"], "source_not_completed");
+    other
+        .request(
+            Method::POST,
+            &branch_path,
+            source.clone(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    for invalid_text in ["A circle has a radius and a diameter.", "Later root answer"] {
+        let rejected = user
+            .request(
+                Method::POST,
+                &branch_path,
+                json!({"sourceMessageId": first["resultMessageId"], "selectedText": invalid_text}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        assert_eq!(rejected["error"]["code"], "invalid_passage");
+    }
+    for parts in [
+        json!(["a diameter", "a radius"]),
+        json!(["A circle has a radius", "and a diameter."]),
+        json!(["a radius", "Later root answer"]),
+    ] {
+        let rejected = user
+            .request(
+                Method::POST,
+                &branch_path,
+                json!({"sourceMessageId":first["resultMessageId"], "selectedPassages":parts}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        assert_eq!(rejected["error"]["code"], "invalid_passage");
+    }
+    let child = user.create(&branch_path, source).await;
+    let sibling = user
+        .create(
+            &branch_path,
+            json!({
+                "sourceMessageId": first["resultMessageId"],
+                "selectedPassages":["a radius", "a diameter"],
+                "sourceBlockStart":0
+            }),
+        )
+        .await;
+    assert_ne!(child, sibling);
+    let quoted = user.get(&format!("/threads/{sibling}")).await;
+    assert_eq!(quoted["selectedText"], "a radius\n\na diameter");
+    assert_eq!(quoted["sourceBlockStart"], 0);
+    assert!(quoted["questionPreview"].is_null());
+    let child_path = format!("/threads/{child}");
+    other.assert_missing(&child_path).await;
+    let empty = user.get(&format!("{child_path}/messages")).await;
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["runs"], json!([]));
+    assert_eq!(model.requests().len(), 2);
+    let related = format!("/threads/{root}/related-threads");
+    let paused = pause_execution(&pool).await;
+    let runs = format!("{child_path}/runs");
+    let body = json!({
+        "text":"What is the ratio?", "requestKey":Uuid::new_v4(),
+        "connectionId":child_connection, "modelId":flash
+    });
+    let run = user
+        .request(Method::POST, &runs, body.clone(), StatusCode::ACCEPTED)
+        .await;
+    let run_path = format!("{runs}/{}", run["id"].as_str().unwrap());
+    let mut events = user.events(&run_path).await;
+    let snapshot = events.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&snapshot).contains("\"running\""));
+    drop(events);
+    let active = user.get(&related).await;
+    let active_child = active["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == child)
+        .unwrap();
+    assert_eq!(active_child["activeRunId"], run["id"]);
+    assert_eq!(active_child["activeRunStatus"], "running");
+    assert_eq!(active_child["questionPreview"], "What is the ratio?");
+    assert!(active_child["answerPreview"].is_null());
+    let recovered = user
+        .request(Method::POST, &runs, body, StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(recovered["id"], run["id"]);
+    let busy = user
+        .request(
+            Method::POST,
+            &runs,
+            question(&connection, "Another question"),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(busy["error"]["code"], "thread_busy");
+    let pending = user.get(&format!("{child_path}/messages")).await;
+    assert_eq!(pending["items"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["items"][0]["canBranch"], false);
+    assert_eq!(pending["runs"][0]["id"], run["id"]);
+
+    // Siblings can run concurrently. Stopping one leaves the other subscribed
+    // to its own execution and does not publish an answer for the stopped turn.
+    let parallel = user
+        .submit(&sibling, &connection, "Cancel this question")
+        .await;
+    user.request(
+        Method::POST,
+        &format!("{parallel}/stop"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    let stopped = user.events(&parallel).await.text().await.unwrap();
+    assert!(stopped.contains("\"status\":\"cancelled\""), "{stopped}");
+    assert!(user.get(&parallel).await["resultMessageId"].is_null());
+    assert_eq!(user.get(&run_path).await["status"], "running");
+    paused.rollback().await.unwrap();
+    let response = user.completed(&run_path).await;
+    assert!(user.get(&child_path).await["activeRunId"].is_null());
+    let nested = user
+        .create(
+            &format!("{child_path}/branches"),
+            json!({
+                "sourceMessageId":response["resultMessageId"], "selectedText":"twice the radius"
+            }),
+        )
+        .await;
+    let root_view = user.get(&format!("/threads/{root}/messages")).await;
+    assert_eq!(root_view["items"].as_array().unwrap().len(), 4);
+    assert_eq!(root_view["branches"].as_array().unwrap().len(), 2);
+    let first_turn = root_view["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["id"] == child)
+        .unwrap();
+    assert_eq!(first_turn["questionPreview"], "What is the ratio?");
+    assert_eq!(
+        first_turn["answerPreview"],
+        "The diameter is twice the radius."
+    );
+    assert!(first_turn["sourceBlockStart"].is_null());
+    let stopped_turn = root_view["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["id"] == sibling)
+        .unwrap();
+    assert_eq!(stopped_turn["questionPreview"], "Cancel this question");
+    assert!(stopped_turn["answerPreview"].is_null());
+    let direct = format!(
+        "{branch_path}?sourceMessageId={}&limit=1",
+        first["resultMessageId"].as_str().unwrap()
+    );
+    let page = user.get(&direct).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let next = format!("{direct}&cursor={}", page["nextCursor"].as_str().unwrap());
+    let second = user.get(&next).await;
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    assert!(second["nextCursor"].is_null());
+    assert_ne!(page["items"][0]["id"], second["items"][0]["id"]);
+    assert_eq!(page["items"][0]["sourceThreadId"], root);
+    assert_eq!(second["items"][0]["sourceThreadId"], root);
+    other.assert_missing(&next).await;
+    let unrelated = format!(
+        "{branch_path}?sourceMessageId={}",
+        later["resultMessageId"].as_str().unwrap()
+    );
+    assert_eq!(user.get(&unrelated).await["items"], json!([]));
+    let rejected = user
+        .request(
+            Method::GET,
+            &format!("{related}?cursor=invalid"),
+            Value::Null,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(rejected["error"]["code"], "invalid_cursor");
+    let reopened = user.get(&format!("{child_path}/messages")).await;
+    assert_eq!(reopened["runs"][0]["connectionId"], child_connection);
+    assert_eq!(reopened["runs"][0]["modelId"], flash);
+    assert_eq!(first["connectionId"], connection);
+    assert!(reopened["runs"][0].get("requestSnapshot").is_none());
+    assert_eq!(reopened["items"].as_array().unwrap().len(), 2);
+    assert_eq!(reopened["items"][0]["text"], "What is the ratio?");
+    assert_eq!(reopened["items"][1]["canBranch"], true);
+    assert_eq!(reopened["branches"][0]["id"], nested);
+    assert_eq!(reopened["branches"][0]["sourceThreadId"], child);
+    let renamed = user
+        .request(
+            Method::PATCH,
+            &child_path,
+            json!({"title":"Diameter ratio"}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(renamed["title"], "Diameter ratio");
+    assert_eq!(renamed["sourceMessageId"], first["resultMessageId"]);
+    assert_eq!(
+        user.get(&related).await["items"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(
+        user.get("/threads").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(model.requests().len(), 3);
+
+    let destination = user
+        .create(
+            "/projects",
+            json!({"title":"Math","background":"New background"}),
+        )
+        .await;
+    let membership = json!({"projectId":destination});
+    user.request(
+        Method::PUT,
+        &format!("{child_path}/project"),
+        membership.clone(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        &format!("/threads/{root}/project"),
+        membership,
+        StatusCode::OK,
+    )
+    .await;
+    let nested_path = format!("/threads/{nested}");
+    let moved = user.get(&nested_path).await;
+    assert_eq!(moved["rootThreadId"], root);
+    assert_eq!(moved["projectId"], destination);
+    assert_eq!(
+        user.get(&format!("/notes/{note}")).await["projectId"],
+        project
+    );
+    user.ask(&nested, &connection, "Explain the factor.").await;
+    let moved_note = user
+        .create("/notes", json!({"projectId":destination, "title":"Radius"}))
+        .await;
+    assert_eq!(user.get("/notes?q=Radius").await["items"], json!([]));
+    assert_eq!(
+        user.get(&format!("/notes?projectId={destination}&q=Radius"))
+            .await["items"][0]["id"],
+        moved_note
+    );
+    user.delete(&format!("/projects/{destination}")).await;
+    assert_eq!(
+        user.get("/notes?q=Radius").await["items"][0]["id"],
+        moved_note
+    );
+    assert!(user.get(&nested_path).await["projectId"].is_null());
+    user.ask(&nested, &connection, "Give an example.").await;
+
+    // Inspect what Rig actually sent, including the frozen source cutoff and the new project.
+    let requests = model.requests();
+    assert_eq!(requests.len(), 5);
+    let bodies: Vec<Value> = requests
+        .iter()
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    let child_input = bodies[2]["messages"].to_string();
+    assert_eq!(requests[0].headers["authorization"], "Bearer fixture-only");
+    assert_eq!(
+        requests[2].headers["authorization"],
+        "Bearer branch-fixture"
+    );
+    assert_eq!(bodies[2]["model"], flash);
+    assert_eq!(
+        tool_names(&bodies[2]),
+        [
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
+    assert_eq!(requests[3].headers["authorization"], "Bearer fixture-only");
+    assert!(child_input.contains("Describe a circle.") && child_input.contains("a diameter."));
+    assert!(child_input.contains("Initial background") && !child_input.contains("Later root"));
+    assert_eq!(child_input.matches("Selected passage:").count(), 1);
+    let nested_input = bodies[3]["messages"].to_string();
+    assert!(
+        nested_input.contains("Describe a circle.") && nested_input.contains("What is the ratio?")
+    );
+    assert!(nested_input.contains("The diameter is twice the radius."));
+    assert!(!nested_input.contains("Later root") && !nested_input.contains("Initial background"));
+    assert!(nested_input.contains("New background"));
+    let follow_up = bodies[4]["messages"].to_string();
+    assert!(!follow_up.contains("New background") && !follow_up.contains("Initial background"));
+    assert_eq!(follow_up.matches("Selected passage:").count(), 2);
+
+    // Removing a branch during a nested turn closes that stream and makes the
+    // subtree unavailable. Repeating removal cannot affect a sibling.
+    let paused = pause_execution(&pool).await;
+    let active_nested = user
+        .submit(&nested, &connection, "Remove during generation")
+        .await;
+    let events = user.events(&active_nested).await;
+    user.delete(&child_path).await;
+    let removed = events.text().await.unwrap();
+    assert!(removed.contains("event: thread.deleted"), "{removed}");
+    paused.rollback().await.unwrap();
+    user.delete(&child_path).await;
+    user.assert_missing(&nested_path).await;
+    user.assert_missing(&active_nested).await;
+    let remaining = user.get(&related).await;
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["items"][0]["id"], sibling);
+    user.delete(&format!("/threads/{root}")).await;
+    user.assert_missing(&format!("/threads/{sibling}")).await;
+    assert_eq!(
+        user.get(&format!("/notes/{note}")).await["markdown"],
+        "Independent note"
+    );
+    assert_eq!(model.requests().len(), 5);
+    server.abort();
+}
+
+/// Delegate through Rig's actual agent tool, then rate only the saved final answer.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn delegated_answer_and_feedback(pool: PgPool) {
+    let task = "Independently compute 6 times 7.";
+    let model = SequencedHttpClient::new([
+        notebook_turn(
+            json!({"role":"assistant","reasoning_content":"private fixture","tool_calls":[{
+                "id":"review","index":0,"type":"function",
+                "function":{"name":"subagent","arguments":json!({"prompt":task}).to_string()}
+            }]}),
+            "tool_calls",
+            50,
+        ),
+        MockHttpResponse::success(
+            json!({
+                "id":"child", "object":"chat.completion", "created":1,
+                "model":"deepseek-flash", "choices":[{"index":0,"message":{
+                    "role":"assistant","content":"The product is 42."},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}
+            })
+            .to_string(),
+        ),
+        notebook_turn(
+            json!({"role":"assistant","content":"Six sevens make 42."}),
+            "stop",
+            80,
+        ),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let mut request = json!({
+        "requestKey": Uuid::new_v4(), "text":"Check my answer using a second opinion.",
+        "connectionId":connection, "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
+        "options":{"terminal":true}
+    });
+    let rejected = user
+        .request(
+            Method::POST,
+            &runs,
+            request.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(rejected["error"]["code"], "terminal_unavailable");
+    request.as_object_mut().unwrap().remove("options");
+    let accepted = user
+        .request(Method::POST, &runs, request.clone(), StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(saved["tools"][0]["input"], task);
+    assert_eq!(saved["tools"][0]["output"], "The product is 42.", "{saved}");
+    assert_eq!(saved["tools"][0]["status"], "completed");
+    assert_eq!(saved["usage"]["partial"], true);
+    assert!(saved.get("leadIns").is_none());
+    assert!(saved.get("reasoningSummary").is_none());
+    assert!(!saved.to_string().contains("private fixture"));
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let body = |index: usize| serde_json::from_slice::<Value>(&requests[index].body).unwrap();
+    assert_eq!(
+        tool_names(&body(0)),
+        [
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
+    assert_eq!(tool_names(&body(2)), tool_names(&body(0)));
+    // Automatic effort leaves both settings up to the provider.
+    assert!(body(0).get("thinking").is_none());
+    assert!(body(0).get("reasoning_effort").is_none());
+    let child = body(1);
+    assert!(child["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(child["messages"].to_string().contains(task));
+    assert!(!child["messages"].to_string().contains("a second opinion"));
+    assert!(
+        body(2)["messages"]
+            .to_string()
+            .contains("The product is 42.")
+    );
+    request["options"] = json!({"subagent":false});
+    user.request(Method::POST, &runs, request, StatusCode::CONFLICT)
+        .await;
+
+    let path = format!("/threads/{thread}/messages");
+    let messages = user.get(&path).await;
+    assert_eq!(messages["items"].as_array().unwrap().len(), 2);
+    let feedback = |index: usize| {
+        format!(
+            "{path}/{}/feedback",
+            messages["items"][index]["id"].as_str().unwrap()
+        )
+    };
+    let up = json!({"helpful":true});
+    other
+        .request(Method::PUT, &feedback(1), up.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(Method::PUT, &feedback(0), up, StatusCode::NOT_FOUND)
+        .await;
+    for helpful in [true, true, false] {
+        user.request(
+            Method::PUT,
+            &feedback(1),
+            json!({"helpful":helpful}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert_eq!(user.get(&path).await["items"][1]["helpful"], helpful);
+    }
+    other
+        .request(
+            Method::DELETE,
+            &feedback(1),
+            Value::Null,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    assert_eq!(user.get(&path).await["items"][1]["helpful"], false);
+    user.delete(&feedback(1)).await;
+    assert!(user.get(&path).await["items"][1]["helpful"].is_null());
+    assert_eq!(model.requests().len(), 3);
+    server.abort();
+}

@@ -1,8 +1,6 @@
 node_modules/
-dist/
-dist-ssr/
+.next/
+out/
 src-tauri/target/
 src-tauri/gen/
-third-party/
-.react-router/
 pnpm-lock.yaml

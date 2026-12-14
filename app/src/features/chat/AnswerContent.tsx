@@ -1,0 +1,79 @@
+"use client";
+/** Share one rendering path for a streaming answer, saved Markdown and interrupted output. */
+import { Spinner } from "@/components/ui/spinner";
+import type { Run, Thread } from "@/lib/types";
+import MessageText from "./MessageText";
+import { RunDetails } from "./RunDetails";
+import { AnswerSelection, type Passage } from "./AnswerBody";
+
+/** Use a temporary waiting cue only while the next model turn has no visible content. */
+function pendingLabel(run: Run, text: string) {
+  if (run.status === "cancelling") return "Stopping…";
+  if (run.status === "saving" && !run.saveFailed) return "Saving…";
+  if (
+    run.status === "running" &&
+    !text.trim() &&
+    !run.reasoningSummary &&
+    !run.tools?.some((tool) => tool.status === "running")
+  )
+    return "Thinking…";
+  return null;
+}
+
+/** Only the answer body is a source for excerpts and subthreads. */
+export function AnswerContent({
+  run,
+  text = run?.partialOutput?.join("") ?? "",
+  streaming = false,
+  selection,
+  onPassage,
+  branches = [],
+  onBranch,
+}: {
+  run?: Run;
+  text?: string;
+  streaming?: boolean;
+  selection?: Passage;
+  onPassage?: (value: Passage | null) => void;
+  branches?: Thread[];
+  onBranch?: (thread: Thread) => void;
+}) {
+  const status = streaming && run ? pendingLabel(run, text) : null;
+  return (
+    <>
+      {run && <RunDetails run={run} />}
+      {text && (
+        <AnswerSelection.Provider
+          value={
+            onPassage && onBranch
+              ? {
+                  source: text,
+                  selection,
+                  onChange: onPassage,
+                  branches,
+                  onBranch,
+                }
+              : null
+          }
+        >
+          <MessageText
+            streaming={streaming}
+            sources={run?.sources}
+            selectable={!!onPassage && !!onBranch}
+          >
+            {text}
+          </MessageText>
+        </AnswerSelection.Provider>
+      )}
+      {status && (
+        <div
+          role="status"
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+        >
+          <Spinner aria-hidden="true" />
+          {status}
+        </div>
+      )}
+    </>
+  );
+}

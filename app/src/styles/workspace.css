@@ -1,0 +1,1512 @@
+/* One visual system for navigation, conversation, editing and account settings. */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: var(--font-body);
+  font-variation-settings: "ROND" 35;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: var(--text-body);
+  font-synthesis: none;
+}
+/* Control appearance and states belong to the shadcn primitives. */
+.icon-button[data-variant="ghost"] {
+  flex: none;
+  color: var(--ink);
+}
+.icon-button[data-variant="ghost"]:hover {
+  color: var(--ink);
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  font-weight: 600;
+}
+.muted,
+small {
+  color: var(--muted);
+}
+.eyebrow {
+  color: var(--muted);
+  font-size: var(--text-detail);
+  line-height: 1.5;
+}
+.error {
+  color: var(--negative);
+}
+.error-bar {
+  padding: 10px 12px;
+  margin: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--negative-surface);
+  color: var(--negative);
+  font-size: var(--text-detail);
+  line-height: 1.6;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.error-bar button {
+  margin-left: auto;
+  color: inherit;
+}
+.loading {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  color: var(--muted);
+}
+/* Full-height columns share one edge-to-edge shell, separated by structural borders. */
+.workspace {
+  display: flex;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  padding: 0;
+}
+.workspace-sidebar {
+  /* Keep navigation hover states neutral below the project header. */
+  --sidebar-accent: var(--control);
+  --sidebar-accent-foreground: var(--ink);
+  flex: none;
+  width: var(--sidebar-width);
+  border-right: 1px solid var(--line);
+}
+.workspace-toolbar,
+.support-header,
+.settings-heading,
+.page-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.settings-heading,
+.page-breadcrumbs {
+  min-height: calc(var(--control-height) + 2 * var(--spacing));
+  padding-block: var(--spacing);
+}
+.chat-heading {
+  font-size: var(--text-section);
+  font-weight: 600;
+  line-height: 20px;
+}
+.primary-navigation {
+  --nav-inset: 10px;
+  --nav-icon: 20px;
+  min-width: 0;
+  padding: var(--spacing) 12px;
+}
+/* Dropdown and popover triggers replace data-slot but preserve the sidebar role. */
+.primary-navigation [data-sidebar="menu-button"] {
+  height: var(--control-height);
+  padding-inline: var(--nav-inset);
+  gap: var(--nav-inset);
+  font-weight: 500;
+}
+.primary-navigation [data-sidebar="menu-button"] svg {
+  width: var(--nav-icon);
+  height: var(--nav-icon);
+}
+.primary-navigation .navigation-header {
+  background: var(--action);
+  color: var(--action-foreground);
+  font-weight: 600;
+}
+.primary-navigation .navigation-header:is(:hover, [data-state="open"]) {
+  background: var(--action-hover);
+}
+.primary-navigation .navigation-header:active {
+  background: var(--action-pressed);
+}
+.primary-navigation .navigation-header svg:last-child:not(:only-child) {
+  width: 16px;
+  height: 16px;
+}
+.workspace-utilities {
+  flex: none;
+  margin-top: auto;
+  flex-direction: row;
+  align-items: center;
+  padding: 8px 12px;
+  gap: 4px;
+}
+.account-trigger {
+  flex: 1;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 4px 8px;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.account-trigger[data-state="open"] {
+  background: var(--panel);
+}
+.workspace-sidebar[data-compact] {
+  width: 64px;
+  align-items: center;
+}
+.workspace-sidebar[data-compact] .primary-navigation {
+  width: var(--control-height);
+  padding-inline: 0;
+}
+.workspace-sidebar[data-compact]
+  .primary-navigation
+  [data-slot="sidebar-menu-item"]
+  > :is(a, button) {
+  width: var(--control-height);
+  height: var(--control-height);
+  justify-content: center;
+  padding: 0;
+}
+.workspace-sidebar[data-compact] .workspace-utilities {
+  flex-direction: column;
+  padding: 8px 0 12px;
+}
+.workspace-sidebar[data-compact] .account-trigger {
+  flex: none;
+  width: var(--control-height);
+  justify-content: center;
+  padding: 0;
+}
+.workspace-sidebar[data-compact] .account-trigger > .truncate {
+  display: none;
+}
+.nav-content {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 12px;
+  gap: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--field-line) transparent;
+}
+.nav-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-control);
+  min-height: var(--control-height);
+  margin-bottom: 2px;
+}
+.nav-row:hover {
+  background: var(--panel);
+}
+.primary-navigation [aria-current="page"],
+.nav-content [data-active="true"],
+.nav-row.selected {
+  background: var(--panel);
+  /* Paint the marker inside the row without shifting labels or covering focus rings. */
+  background-image: linear-gradient(
+    to right,
+    var(--accent-ink) 2px,
+    transparent 2px
+  );
+  color: var(--accent-ink);
+}
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 7px 10px;
+  font-weight: 400;
+}
+.nav-label:hover {
+  background: transparent !important;
+}
+.nav-row.selected .nav-label {
+  font-weight: 600;
+}
+.nav-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-label > svg {
+  color: var(--ink);
+}
+.row-action {
+  opacity: 0;
+  color: var(--ink);
+}
+.nav-row:hover .row-action,
+.nav-row:focus-within .row-action,
+.row-action[data-state="open"] {
+  opacity: 1;
+}
+.section-label {
+  color: var(--muted);
+  font-size: var(--text-detail);
+  font-weight: 500;
+  margin: 0 10px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.main-workspace {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+/* Align both toolbars with the project switcher and reserve solid color for active controls. */
+.workspace-toolbar,
+.support-header {
+  min-height: var(--control-height);
+  margin: var(--spacing) 12px;
+  background: var(--surface);
+  justify-content: flex-end;
+}
+.workspace-toolbar {
+  padding-inline-start: 12px;
+  gap: 8px;
+}
+:is(.workspace-toolbar, .support-header)
+  .icon-button[data-variant="ghost"]:hover,
+.tab:not(.selected) > button:hover {
+  background-color: color-mix(in srgb, var(--action) 10%, transparent);
+}
+.chat-heading {
+  margin-right: auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-picker {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 208px;
+  margin-left: auto;
+}
+.model-combobox {
+  min-width: 0;
+  max-width: 100%;
+}
+.model-combobox span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working-panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+}
+/* Switching areas hides their controls without discarding conversation or editor state. */
+.primary-pane[hidden],
+.working-panes[hidden] {
+  display: none;
+}
+
+.primary-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.thread-pane {
+  container: thread / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+/* The active document or conversation fills the space below its own toolbar. */
+.primary-pane > .thread-pane {
+  flex: 1;
+  height: auto;
+}
+.thread-origin {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 20px 0;
+}
+.text-button {
+  color: var(--ink);
+  font-size: var(--text-detail);
+  min-height: 26px;
+  padding: 3px 6px;
+}
+.origin-quote {
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-left: 2px solid var(--accent-ink);
+  border-radius: 0 var(--radius-detail) var(--radius-detail) 0;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-detail);
+  line-height: 1.7;
+  max-height: 100px;
+  overflow: auto;
+  white-space: pre-wrap;
+  flex: none;
+}
+.messages-content {
+  --answer-gutter: var(--control-height);
+  --reading-inset: max(24px, calc((100% - var(--reading-width)) / 2));
+  padding: 28px var(--reading-inset);
+  padding-inline-start: max(
+    calc(var(--answer-gutter) + var(--spacing)),
+    var(--reading-inset)
+  );
+}
+.prose {
+  font-family: var(--font-reading);
+  font-size: var(--text-body);
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.prose p {
+  margin: 0 0 12px;
+}
+.prose p:last-child {
+  margin-bottom: 0;
+}
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.5;
+  margin: 24px 0 12px;
+  font-weight: 600;
+}
+.prose h1 {
+  font-size: 23px;
+}
+.prose h2 {
+  font-size: 20px;
+}
+.prose h3 {
+  font-size: 17px;
+}
+.prose code {
+  font-family: var(--font-mono);
+}
+.prose blockquote {
+  border-left: 2px solid var(--divider);
+  margin: 16px 0;
+  padding-left: 16px;
+  color: var(--muted);
+}
+.prose a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.prose img {
+  max-width: 100%;
+}
+/* Stack the quote, question and disclosure below the source so the question
+   keeps the full text width even when a second pane is open. */
+.branch-preview {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  padding: 8px 10px 2px;
+  min-width: 0;
+  margin-block-start: 8px;
+  border-inline-start: 2px solid var(--divider);
+  background: var(--panel);
+  font-family: var(--font-body);
+  line-height: 1.55;
+  font-size: var(--text-detail);
+}
+.branch-preview[data-state="open"] {
+  border-inline-start-color: var(--accent-ink);
+}
+.branch-icon {
+  color: var(--accent-ink);
+}
+.branch-preview > .branch-quote,
+.branch-open,
+.branch-more,
+.branch-excerpt {
+  grid-column: 2;
+}
+.branch-quote {
+  display: flex;
+  min-width: 0;
+  color: var(--muted);
+}
+.branch-quote > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.branch-open,
+.branch-more {
+  justify-self: start;
+  padding-inline: 0;
+}
+.branch-open {
+  height: auto;
+  min-height: var(--control-height);
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  font-size: var(--text-ui);
+}
+.branch-question {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.branch-more,
+.branch-status,
+.branch-open > svg,
+.branch-preview[data-draft] .branch-open {
+  color: var(--muted);
+  font-size: var(--text-detail);
+}
+@container thread (width > 480px) {
+  .branch-preview[data-draft] {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    padding-block: 2px;
+  }
+  .branch-preview[data-draft] .branch-open {
+    grid-column: 3;
+  }
+}
+@container thread (max-width: 480px) {
+  .branch-open:has(.branch-status) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .branch-status {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}
+.branch-more[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.branch-excerpt {
+  padding-block: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.branch-reply {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: var(--text-ui);
+}
+.run-feedback {
+  margin: 12px 0;
+  color: var(--caution);
+}
+.run-feedback button {
+  font-size: var(--text-detail);
+  border-color: var(--line);
+  margin-left: 8px;
+}
+/* Keep the jump action on the composer's trailing edge at every pane width. */
+.thread-pane,
+.new-conversation {
+  --composer-inset: max(24px, calc((100% - var(--reading-width)) / 2));
+}
+.composer {
+  margin: 12px var(--composer-inset) 20px;
+  flex: none;
+  container: composer / inline-size;
+}
+/* A chat and a subthread can have different widths in the same viewport.
+   Let the model label yield space to the fixed-size controls on either side. */
+.composer-toolbar {
+  flex-wrap: nowrap;
+}
+.composer-effort .effort-icon {
+  display: none;
+}
+@container composer (max-width: 540px) {
+  .composer-action {
+    width: var(--control-height);
+    padding-inline: 0;
+  }
+  .composer-action > span {
+    display: none;
+  }
+}
+@container composer (max-width: 440px) {
+  .composer-toolbar :is(.composer-context, .model-combobox, .composer-effort) {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+@container composer (max-width: 390px) {
+  .composer-context > svg {
+    display: none;
+  }
+  .composer-toolbar .composer-context {
+    padding-inline: 2px;
+  }
+  .composer-toolbar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}
+/* Keep the selected model and effort legible before falling back to icons. */
+@container composer (max-width: 355px) {
+  .composer-effort > svg:last-child,
+  .composer-toolbar:has(.composer-context) .model-combobox > svg:last-child {
+    display: none;
+  }
+  .composer-toolbar :is(.composer-context, .model-combobox, .composer-effort) {
+    font-size: var(--text-detail);
+  }
+  .composer-toolbar .composer-context {
+    padding-inline: 0;
+  }
+}
+@container composer (max-width: 290px) {
+  .composer-effort > span {
+    display: none;
+  }
+  .composer-effort .effort-icon {
+    display: block;
+  }
+  .composer-effort {
+    width: var(--control-height);
+  }
+}
+/* The first prompt is the primary action before a conversation has been created. */
+.new-conversation {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: auto;
+}
+/* Shared content roles keep loading and empty states aligned with their destination. */
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.boot-navigation {
+  width: 216px;
+  flex: none;
+  border-right: 1px solid var(--line);
+  padding-top: 52px;
+}
+.nav-skeleton {
+  padding: 12px;
+}
+.note-skeleton {
+  padding: 12px 28px;
+}
+
+.nav-empty {
+  padding: 12px 8px;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+}
+.nav-empty [data-slot="empty-description"] {
+  font-size: var(--text-detail);
+}
+/* Support tabs represent opened notes and branches; hiding the pane does not close them. */
+.support-pane {
+  gap: 0;
+  width: 46%;
+  min-width: 340px;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--divider);
+  background: var(--surface);
+}
+.support-pane[hidden] {
+  display: none;
+}
+.tabs {
+  width: auto;
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  justify-content: flex-start;
+  display: flex;
+  align-self: stretch;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 0;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  min-width: min(112px, 100%);
+  max-width: 210px;
+  flex: 0 1 180px;
+}
+.tab.selected {
+  background: var(--action);
+  color: var(--action-foreground);
+}
+.tab > button {
+  min-width: 0;
+  padding: 0 7px;
+  min-height: 28px;
+  color: inherit;
+  font-size: var(--text-detail);
+}
+.tab > [data-slot="tabs-trigger"],
+.tab > [data-slot="tabs-trigger"][data-state="active"] {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+.tab.selected > button:last-child:hover {
+  background: var(--action-hover);
+}
+.tab > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.tab > button:first-child {
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  justify-content: flex-start;
+  border-radius: var(--radius-control) 0 0 0;
+}
+.tab > button:last-child {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin-right: 4px;
+}
+.tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.support-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tab-content {
+  flex: 1;
+  min-height: 0;
+}
+.tab-content[hidden] {
+  display: none;
+}
+.support-content.split > .tab-content:not([hidden]) {
+  height: 50%;
+  border-bottom: 1px solid var(--divider);
+}
+/* Keep the answer readable when two branch views share the pane height. */
+.support-content.split .thread-origin {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+.support-content.split .origin-quote {
+  flex: 1;
+  min-width: 0;
+  max-height: 48px;
+  padding-block: 4px;
+}
+.support-content.split .composer textarea {
+  min-height: 44px;
+  max-height: 12dvh;
+}
+.support-pane .messages-content {
+  --reading-inset: 20px;
+  padding-block: 20px;
+}
+.support-pane .thread-pane {
+  --composer-inset: 16px;
+}
+.support-pane .composer {
+  margin-block: 8px 16px;
+}
+.note-pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The scroller clips each message. Include the whole gutter and both highlight
+   edges inside its bounds, keeping the original reading column for the text. */
+.messages-content > [data-slot="message-scroller-item"]:has(.answer-body) {
+  margin-inline: calc(-1 * (var(--answer-gutter) + var(--spacing)))
+    calc(-1 * var(--spacing));
+  padding-inline: var(--spacing);
+}
+.message.assistant:has(.answer-body) > [data-slot="message-content"],
+.answer-block {
+  display: grid;
+  grid-template-columns: var(--answer-gutter) minmax(0, 1fr);
+  column-gap: 0;
+  align-items: start;
+}
+.message.assistant:has(.answer-body) > [data-slot="message-content"] > * {
+  grid-column: 2;
+}
+.message.assistant > [data-slot="message-content"] > .prose:has(.answer-body) {
+  grid-column: 1 / -1;
+}
+/* Extend the highlight into the reading inset so selection never reflows the text. */
+.answer-block > .answer-block-content {
+  grid-row: 1;
+  grid-column: 2;
+  min-width: 0;
+  margin-inline: calc(-1 * var(--spacing));
+  padding-inline: var(--spacing);
+}
+.answer-block-content > :first-child {
+  margin-block: 0;
+}
+/* Keep the list's inter-item spacing without adding padding above its first line. */
+.answer-block-content > :is(ul, ol) > li:first-child {
+  padding-block-start: 0;
+}
+.answer-block-content > :is(ul, ol) > li:last-child {
+  padding-block-end: 0;
+}
+.answer-block > .answer-gutter {
+  grid-area: 1 / 1;
+  margin-inline-start: calc(-1 * var(--spacing));
+  /* The whole gutter stays clickable. Only the first line positions the icon. */
+  align-self: stretch;
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  /* Inset the highlight without shrinking the hit target or moving the text. */
+  border-inline: var(--spacing) solid transparent;
+  background-clip: padding-box;
+  font: inherit;
+  padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2)) 0 0;
+  color: var(--muted);
+  opacity: 0;
+  transition-property: opacity, color;
+}
+.answer-block:has(> .answer-block-content:hover) > .answer-gutter,
+.answer-block > .answer-gutter:is(:hover, :focus-visible),
+.answer-body[data-selecting] .answer-gutter {
+  opacity: 1;
+}
+.answer-block[data-selected] > :is(.answer-gutter, .answer-block-content) {
+  background-color: var(--selected);
+}
+.answer-block[data-selected] > .answer-gutter {
+  color: var(--accent-ink);
+}
+.answer-block > .answer-gutter:hover {
+  background-color: color-mix(in srgb, var(--accent-ink) 10%, var(--selected));
+}
+@media (hover: none), (pointer: coarse) {
+  .answer-block .answer-gutter {
+    opacity: 1;
+  }
+}
+.selection-toolbar {
+  z-index: 25;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: 3px 3px 0 var(--line);
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 16px);
+}
+.selection-toolbar[data-mode="text"] {
+  position: fixed;
+}
+.selection-toolbar[data-mode="blocks"] {
+  align-self: center;
+  flex: none;
+  max-width: calc(100% - 24px);
+  margin: 4px 12px;
+}
+.selection-count {
+  padding-inline: 8px;
+  font-size: var(--text-detail);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.selection-toolbar button {
+  font-size: var(--text-detail);
+}
+.selection-toolbar .follow-up {
+  color: var(--accent-ink);
+}
+/* A narrow support tab can share a wide window with the source thread. */
+@container thread (max-width: 490px) {
+  .selection-toolbar[data-mode="blocks"] .copy-label {
+    display: none;
+  }
+  .selection-toolbar[data-mode="blocks"] button {
+    padding-inline: 6px;
+  }
+  .selection-count {
+    padding-inline: 4px;
+  }
+}
+@container thread (max-width: 360px) {
+  .selection-count .count-label,
+  .selection-toolbar[data-mode="blocks"] .follow-up > svg,
+  .selection-toolbar[data-mode="blocks"] .note-action > svg {
+    display: none;
+  }
+}
+/* Business forms only set content dimensions; shadcn owns modal surfaces and focus. */
+.dialog-content {
+  max-width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialog-header h2,
+.confirm-dialog h2 {
+  font-size: var(--text-section);
+  font-weight: 600;
+}
+.dialog-description {
+  font-size: var(--text-ui);
+  line-height: 1.65;
+  color: var(--muted);
+}
+.dialog-form {
+  display: grid;
+  gap: 16px;
+}
+/* The drawing canvas owns its toolbar labels and absolutely positioned checkboxes. */
+:is(.dialog-content, .connection-form):where(:not(.note-drawing)) label {
+  display: grid;
+  gap: 7px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+:is(.dialog-content, .connection-form):where(:not(.note-drawing))
+  :is([data-slot="native-select-wrapper"], input, select) {
+  width: 100%;
+  font-weight: 400;
+}
+.dialog-content .error-bar,
+.settings-page .error-bar {
+  margin: 0;
+}
+.dialog-actions,
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Settings use the workspace sidebar and a single scrolling column for the selected category. */
+.settings-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 40px) clamp(16px, 4vw, 56px) 48px;
+}
+.settings-content {
+  max-width: 640px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.settings-heading {
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.settings-heading h1 {
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.settings-content h2 {
+  font-size: var(--text-section);
+  font-weight: 600;
+}
+.settings-content .muted {
+  font-size: var(--text-ui);
+  line-height: 1.6;
+}
+.settings-content > p {
+  margin-bottom: 20px;
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 24px;
+}
+.connection-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 64px 16px;
+  background: var(--panel);
+}
+.login-theme {
+  position: absolute;
+  right: 20px;
+  top: 20px;
+}
+.login-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  width: min(440px, 100%);
+  padding: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+.login h1 {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.6px;
+}
+.login .login-button {
+  width: 100%;
+  height: 40px;
+  gap: 10px;
+  font-size: 14px;
+  border-radius: var(--radius-control);
+}
+.login .google-button {
+  /* Keep the artwork inside the border, including while the button is hovered. */
+  border: 1px solid transparent;
+  background: #f2f2f2;
+  color: #1f1f1f;
+  font:
+    500 14px/20px "Google Sans",
+    Arial,
+    sans-serif;
+  gap: 0;
+  padding: 0 12px 0 2px;
+}
+.login .google-button:hover,
+.login .google-button:focus-visible {
+  border-color: #747775;
+}
+@media (max-width: 1100px) {
+  .support-pane {
+    min-width: 300px;
+    width: 48%;
+  }
+  .messages-content {
+    --reading-inset: 24px;
+    padding-block: 24px;
+  }
+  .thread-pane,
+  .new-conversation {
+    --composer-inset: 20px;
+  }
+  .composer {
+    margin-block: 10px 16px;
+  }
+}
+@media (max-width: 960px) {
+  /* Keep the primary toggle reachable above the full-width pane. */
+  .working-panes:has(> .support-pane:not([hidden])) {
+    flex-direction: column;
+  }
+  .working-panes:has(> .support-pane:not([hidden])) > .primary-pane {
+    flex: none;
+  }
+  .working-panes:has(> .support-pane:not([hidden]))
+    > .primary-pane
+    > :not(.workspace-toolbar) {
+    display: none;
+  }
+  .support-pane {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    border-left: 0;
+  }
+}
+@media (max-width: 640px) {
+  .settings-heading h1 {
+    font-size: 18px;
+  }
+  .settings-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .workspace-sidebar[data-compact] {
+    width: 52px;
+  }
+  .workspace-toolbar,
+  .support-header {
+    margin-inline: 8px;
+  }
+  .workspace-toolbar {
+    padding-inline-start: 8px;
+    gap: 4px;
+  }
+  .boot-navigation {
+    width: 52px;
+  }
+  .row-action {
+    opacity: 1;
+  }
+  .thread-pane,
+  .new-conversation {
+    --composer-inset: 12px;
+  }
+  .composer {
+    margin-block: 8px 12px;
+  }
+  .messages-content {
+    --reading-inset: 16px;
+    padding-block: 20px;
+  }
+  .login-card {
+    padding: 28px 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Notes belong to the project. Conversations and drafts belong to this chat. */
+.support-home {
+  container: support / inline-size;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.support-home > section {
+  margin-inline: clamp(16px, 5cqi, 32px);
+  padding-block: clamp(20px, 5cqi, 32px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.support-home > section + section {
+  border-top: 1px solid var(--line);
+}
+.support-home h3,
+.related-detail,
+.draft-action {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.support-home h2 {
+  font-size: 18px;
+  line-height: 24px;
+}
+.support-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.support-shortcuts > button {
+  gap: 10px;
+  height: 56px;
+  font-size: var(--text-body);
+  border-color: var(--divider);
+}
+.support-shortcuts > button:hover {
+  border-color: var(--accent-ink);
+}
+.support-shortcuts > button > svg,
+.related-empty svg,
+.related-open > svg {
+  color: var(--accent-ink);
+}
+.support-home h3 {
+  font-size: var(--text-ui);
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.support-list ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.support-list li {
+  margin: 0;
+}
+.support-list li:has(.related-open) {
+  padding-inline-end: 4px;
+}
+.support-list li + li:has(.related-open) {
+  border-top: 1px solid var(--frame-line);
+}
+.related-open {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 12px 10px;
+  align-items: flex-start;
+  text-align: start;
+  gap: 12px;
+  white-space: normal;
+}
+.related-open:hover {
+  background: transparent;
+}
+.related-open > svg {
+  margin-top: 3px;
+}
+.related-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-detail);
+  font-weight: 400;
+  line-height: 1.55;
+}
+.related-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+.related-open:is(:hover, :focus-visible) .related-title {
+  color: var(--accent-ink);
+}
+.draft-action {
+  align-self: center;
+  gap: 2px;
+  font-size: var(--text-detail);
+  color: var(--accent-ink);
+}
+.related-empty {
+  min-height: 200px;
+  background: var(--panel);
+}
+@container support (max-width: 400px) {
+  .support-home h2 {
+    font-size: 16px;
+  }
+  .support-shortcuts {
+    gap: 8px;
+  }
+  .support-shortcuts > button {
+    height: 44px;
+    font-size: var(--text-ui);
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .related-open {
+    padding-inline: 0;
+    gap: 8px;
+  }
+  .support-list .row-action {
+    opacity: 1;
+  }
+}
+.note-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.note-browser-tools,
+.note-browser-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.note-browser-tools input {
+  min-width: 0;
+  flex: 1;
+}
+.note-browser-navigation {
+  font-size: var(--text-detail);
+}
+.note-browser-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.note-browser-row {
+  width: 100%;
+  justify-content: flex-start;
+  font-weight: 400;
+  min-width: 0;
+  text-align: left;
+}
+.note-browser-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dialog-content.excerpt-dialog {
+  max-width: min(520px, calc(100vw - 32px));
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.excerpt-dialog .note-browser-list {
+  max-height: 26dvh;
+  overflow: auto;
+}
+.excerpt-dialog label.excerpt-question,
+.excerpt-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.excerpt-dialog .excerpt-question input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action);
+}
+.excerpt-target {
+  justify-content: space-between;
+}
+.excerpt-target strong {
+  display: block;
+  font-weight: 600;
+}
+.excerpt-suggest,
+.excerpt-context {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.excerpt-caption,
+.excerpt-context p {
+  color: var(--muted);
+  font-size: var(--text-detail);
+  line-height: 1.5;
+}
+.excerpt-context p {
+  padding-inline: 14px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.excerpt-preview {
+  margin: 0;
+  max-height: min(160px, 22dvh);
+  overflow: auto;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent-ink);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text-ui);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* Recent notes and the project's note cards share the same reading width. */
+.notes-home {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 clamp(16px, 4vw, 56px) 48px;
+  scrollbar-width: thin;
+}
+.notes-home > * {
+  max-width: 1080px;
+  margin-inline: auto;
+}
+.library-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.library-search svg {
+  position: absolute;
+  left: var(--nav-inset, 10px);
+  color: var(--muted);
+  pointer-events: none;
+}
+.library-search input {
+  /* Include the input border in the same text inset as the navigation links. */
+  padding-left: calc(2 * var(--nav-inset, 10px) + var(--nav-icon, 20px) - 1px);
+  background: var(--panel);
+}
+.library-search input:not(:focus) {
+  border-color: transparent;
+}
+.primary-navigation .library-search:hover input:not(:focus) {
+  background: var(--control);
+}
+.library-section {
+  margin-top: 28px;
+}
+.library-section-heading,
+.library-section-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.library-section-heading {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.library-section-heading h2 {
+  font-size: var(--text-section);
+}
+.library-count {
+  color: var(--muted);
+  font-size: var(--text-detail);
+  font-weight: 400;
+}
+/* Keep a single result the same width as a card in a full row. */
+.note-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.note-card {
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: stretch;
+  gap: 8px;
+  height: 100%;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+a.note-card:hover {
+  border-color: var(--accent-ink);
+  background: var(--panel);
+}
+.note-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  /* Reserve space for the separate actions button over the link. */
+  padding-right: 32px;
+}
+.note-card-heading > svg {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+.note-card strong {
+  font-family: var(--font-reading);
+  font-weight: 600;
+}
+.note-card [data-slot="item-description"] {
+  font-family: var(--font-reading);
+}
+.note-card time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: var(--text-detail);
+  color: var(--muted);
+}
+.library-empty {
+  border: 1px dashed var(--divider);
+  min-height: 260px;
+}
+.library-empty > svg {
+  color: var(--accent-ink);
+}
+/* Location is secondary to the page title and contains only meaningful ancestor links. */
+.page-breadcrumbs {
+  font-size: var(--text-ui);
+  color: var(--muted);
+}
+.page-breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.page-breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.page-breadcrumbs a {
+  overflow-wrap: anywhere;
+}
+.page-breadcrumbs a:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+.page-state {
+  padding: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+}
+.page-state h1,
+.page-state h2,
+.page-state p {
+  flex-basis: 100%;
+}

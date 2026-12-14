@@ -1,7 +1,7 @@
 //! Load existing model and project dependencies and submit teaching operations to the in-process ECS thread.
 //! Tauri holds only a thread handle; Rig owns execution, retries, stopping and session logs.
 
-use crate::agents::{AgentHost, WindowLifetime, profiles::tutor::context};
+use crate::agents::{AgentHost, WindowLifetime, tutor::context};
 pub(crate) use crate::agents::{EventSink, TutorEvent, TutorResult};
 use crate::{
     clients::llm::ModelConnection, config::ContextConfig, models::conversations::*,

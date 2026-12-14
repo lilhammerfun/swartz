@@ -1,9 +1,5 @@
 //! Learning projects, their materials, and library organization.
 
-// Existing reader/storage DTOs below remain compatible until the new operations are connected.
-pub(crate) mod learning;
-pub(crate) mod project;
-
 use serde::{Deserialize, Serialize};
 
 /// IDs are opaque strings; project and node IDs must not be derived from titles.

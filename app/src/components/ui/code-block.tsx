@@ -1,11 +1,12 @@
 "use client";
+/** Code-Block primitives for AI Elements. Adapted from https://ui.shadcn.com/r/styles/radix-nova/code-block.json (MIT). */
 
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
-import { CheckIcon, CopyIcon } from "@/components/ui/icons";
+import { IconCheck, IconCopy } from "@tabler/icons-react";
 
 const codeBlockVariants = cva(
   "group/code-block relative flex w-full min-w-0 flex-col overflow-hidden rounded-lg text-sm has-[>[data-slot=code-block-content]:focus-visible]:ring-3 has-[>[data-slot=code-block-content]:focus-visible]:ring-ring/50 data-[size=sm]:text-xs",
@@ -24,6 +25,7 @@ const codeBlockVariants = cva(
   },
 );
 
+/** Group code, optional metadata and actions in one surface. */
 function CodeBlock({
   className,
   variant = "default",
@@ -42,6 +44,7 @@ function CodeBlock({
   );
 }
 
+/** Place the language or file name beside code actions. */
 function CodeBlockHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -55,6 +58,7 @@ function CodeBlockHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Keep long titles inside the header. */
 function CodeBlockTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -68,6 +72,7 @@ function CodeBlockTitle({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/** Show actions in the header or overlay them on unlabelled code. */
 function CodeBlockActions({
   className,
   ...props
@@ -84,6 +89,7 @@ function CodeBlockActions({
   );
 }
 
+/** Copy the original code and acknowledge a successful clipboard write. */
 function CodeBlockCopyButton({
   value,
   variant = "ghost",
@@ -115,13 +121,13 @@ function CodeBlockCopyButton({
         onClick={(event) => {
           onClick?.(event);
           navigator.clipboard
-            .writeText(value)
+            ?.writeText(value)
             .then(() => setCopied(true))
             .catch(() => {});
         }}
         {...props}
       >
-        {copied ? <CheckIcon /> : <CopyIcon />}
+        {copied ? <IconCheck /> : <IconCopy />}
       </Button>
       <span aria-live="polite" className="sr-only">
         {copied ? "Copied" : ""}
@@ -130,6 +136,7 @@ function CodeBlockCopyButton({
   );
 }
 
+/** Preserve whitespace and optionally number each line of plain text. */
 function CodeBlockContent({
   className,
   children,
@@ -191,6 +198,7 @@ const codeBlockLineVariants = cva(
   },
 );
 
+/** Keep empty lines selectable when line numbers are enabled. */
 function CodeBlockLine({
   className,
   variant = "default",
@@ -218,6 +226,7 @@ function CodeBlockLine({
   );
 }
 
+/** Separate optional output metadata from selectable code. */
 function CodeBlockFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
