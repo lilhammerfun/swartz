@@ -1,8 +1,13 @@
 "use client";
 /** AI Elements Prompt Input composition, connected to the existing run lifecycle and per-thread draft. */
 import { useRef, useState } from "react";
+import Link from "next/link";
+import { settingsHref } from "@/features/workspace/navigation";
+import { providerName } from "./model-options";
 import {
+  IconAdjustmentsHorizontal,
   IconArrowUp,
+  IconRefresh,
   IconChevronDown,
   IconPaperclip,
   IconPlayerStop,
@@ -78,6 +83,7 @@ export default function ChatComposer({
   const efforts = ["Auto", ...caps.efforts.map(titles)];
   const effort = titles(options.effort ?? "auto");
   const locked = busy || recovering || reading;
+  const web = options.webConnection ?? caps.webConnection;
   const tools = [
     {
       id: "notebook",
@@ -89,9 +95,11 @@ export default function ChatComposer({
       id: "web",
       title: "Web",
       icon: IconWorld,
-      detail: caps.webConfigured
-        ? "Send queries and URLs to Tavily."
-        : "Requires a server-side Tavily key.",
+      detail: web
+        ? "Send public queries and URLs to " +
+          providerName(web.provider) +
+          " using your account."
+        : "Choose a provider in Settings → Web search.",
     },
     {
       id: "subagent",
@@ -109,6 +117,17 @@ export default function ChatComposer({
     },
   ] as const;
   const selected = tools.filter((t) => options[t.id]);
+  /** Pin consent to the provider shown here, including when the draft survives a settings change. */
+  function toggleTool(id: (typeof tools)[number]["id"]) {
+    const enabled = !options[id];
+    setOptions({
+      ...options,
+      [id]: enabled,
+      ...(id === "web"
+        ? { webConnection: enabled ? caps.webConnection : undefined }
+        : {}),
+    });
+  }
   /** Apply changes only to this question. A repeat admission retains the exact original options. */
   function setOptions(next: PromptDraft["options"]) {
     onDraftChange({ ...draft, options: next });
@@ -196,10 +215,12 @@ export default function ChatComposer({
                 size="sm"
                 aria-label={"Remove " + title}
                 disabled={locked}
-                onClick={() => setOptions({ ...options, [id]: false })}
+                onClick={() => toggleTool(id)}
               >
                 <Icon />
-                {title}
+                {id === "web" && web
+                  ? title + " · " + providerName(web.provider)
+                  : title}
                 <IconX />
               </InputGroupButton>
             ))}
@@ -227,7 +248,7 @@ export default function ChatComposer({
             }
           }}
         />
-        <InputGroupAddon align="block-end" className="flex-wrap gap-1.5">
+        <InputGroupAddon align="block-end" className="composer-toolbar gap-1.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <InputGroupButton
@@ -271,7 +292,7 @@ export default function ChatComposer({
                   disabled={!caps[id] && !options[id]}
                   onSelect={(event) => {
                     event.preventDefault();
-                    setOptions({ ...options, [id]: !options[id] });
+                    toggleTool(id);
                   }}
                 >
                   <Icon />
@@ -284,6 +305,13 @@ export default function ChatComposer({
                   {options[id] && <IconCheck className="ml-auto" />}
                 </DropdownMenuItem>
               ))}
+              {caps.supportsTools && !caps.webConnection && (
+                <DropdownMenuItem asChild>
+                  <Link href={settingsHref("web")} scroll={false}>
+                    <IconWorld /> Set up web search
+                  </Link>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           {context && <ContextUsage {...context} />}
@@ -296,9 +324,15 @@ export default function ChatComposer({
                 choice.connectionId,
                 choice.modelId,
               );
+              const keepWeb =
+                options.web &&
+                next.web &&
+                options.webConnection?.connectionId ===
+                  next.webConnection?.connectionId;
               setOptions({
                 notebook: options.notebook && next.notebook,
-                web: options.web && next.web,
+                web: keepWeb,
+                webConnection: keepWeb ? next.webConnection : undefined,
                 subagent: options.subagent && next.subagent,
                 terminal: options.terminal && next.terminal,
                 effort:
@@ -314,10 +348,16 @@ export default function ChatComposer({
               <InputGroupButton
                 variant="outline"
                 size="sm"
+                className="composer-effort"
+                title={"Effort: " + effort}
                 aria-label={"Effort: " + effort}
                 disabled={locked}
               >
-                Effort {effort}
+                <IconAdjustmentsHorizontal className="effort-icon" />
+                <span>
+                  <span className="effort-label">Effort </span>
+                  {effort}
+                </span>
                 <IconChevronDown />
               </InputGroupButton>
             </DropdownMenuTrigger>
@@ -349,6 +389,7 @@ export default function ChatComposer({
             <InputGroupButton
               variant="outline"
               size="sm"
+              className="composer-action"
               onClick={onStop}
               disabled={busy || stopping}
               aria-label={
@@ -356,17 +397,21 @@ export default function ChatComposer({
               }
             >
               {stopping ? <Spinner aria-hidden="true" /> : <IconPlayerStop />}
-              {runStatus === "saving"
-                ? "Saving"
-                : stopping
-                  ? "Stopping"
-                  : "Stop"}
+              <span>
+                {runStatus === "saving"
+                  ? "Saving"
+                  : stopping
+                    ? "Stopping"
+                    : "Stop"}
+              </span>
             </InputGroupButton>
           ) : (
             <InputGroupButton
               type="submit"
               variant="default"
               size={recovering ? "sm" : "icon-sm"}
+              className="composer-action"
+              title={recovering ? "Check message status" : undefined}
               disabled={!canSend}
               aria-label={
                 busy
@@ -379,7 +424,10 @@ export default function ChatComposer({
               {busy ? (
                 <Spinner aria-hidden="true" />
               ) : recovering ? (
-                "Check message status"
+                <>
+                  <IconRefresh />
+                  <span>Check message status</span>
+                </>
               ) : (
                 <IconArrowUp />
               )}

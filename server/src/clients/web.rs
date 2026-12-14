@@ -1,5 +1,5 @@
-//! Public-web tools for an opted-in turn. Only Tavily receives outbound requests.
-//! A model-supplied URL is data for Extract, never a destination for the server.
+//! Share search and page-reading tools across the two personal web providers.
+//! Model-supplied URLs are request data, never destinations for this HTTP client.
 
 use reqwest::{Client, RequestBuilder, Url};
 use rig::tool::{Tool, ToolContext, ToolExecutionError};
@@ -10,24 +10,33 @@ use std::time::Duration;
 const SEARCH_LIMIT: usize = 5;
 const ARTICLE_CHARS: usize = 12_000;
 
+/// Short-lived credentials selected for one run. Never serialize or log these values.
+#[derive(Clone)]
+pub(crate) enum WebKey {
+    /// Existing model key, used with the standalone tools API.
+    DeepSeek(String),
+    /// Personal search-only credential.
+    Tavily(String),
+}
+
 /// Search public pages without handing the model a credential or a raw provider response.
 pub(crate) struct WebSearch {
     /// Server HTTP pool configured to reject redirects.
     http: Client,
-    /// Server-only Tavily bearer credential for this run.
-    key: String,
+    /// Owner-scoped bearer credential for this run.
+    key: WebKey,
 }
 
 /// One public search phrase selected by the model.
 #[derive(Deserialize)]
 pub(crate) struct SearchArgs {
-    /// Sent to Tavily as entered, apart from outer whitespace.
+    /// Sent to the selected service as entered, apart from outer whitespace.
     query: String,
 }
 
 impl WebSearch {
     /// Bind the server connection and secret only when the user enables web access.
-    pub(crate) fn new(http: Client, key: String) -> Self {
+    pub(crate) fn new(http: Client, key: WebKey) -> Self {
         Self { http, key }
     }
 }
@@ -45,7 +54,11 @@ impl Tool for WebSearch {
 
     /// The search depth and number of results are controlled by the server.
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})
+        let mut query = json!({"type":"string","minLength":1});
+        if matches!(self.key, WebKey::DeepSeek(_)) {
+            query["maxLength"] = json!(128);
+        }
+        json!({"type":"object","properties":{"query":query},"required":["query"],"additionalProperties":false})
     }
 
     /// Obtain short, linkable results without requesting an additional generated answer.
@@ -54,22 +67,35 @@ impl Tool for WebSearch {
         if query.is_empty() {
             return Err(ToolExecutionError::invalid_args("Provide a search query."));
         }
-        let request = self
-            .http
-            .post("https://api.tavily.com/search")
-            .bearer_auth(&self.key)
-            .json(&json!({"query":query, "max_results":SEARCH_LIMIT, "search_depth":"basic"}));
+        let request = match &self.key {
+            WebKey::DeepSeek(key) => {
+                if query.chars().count() > 128 {
+                    return Err(ToolExecutionError::invalid_args(
+                        "Shorten the search query to 128 characters.",
+                    ));
+                }
+                self.http
+                    .post("https://api.deepseek.com/v1/tools/search")
+                    .bearer_auth(key)
+                    .json(&json!({"query":query,"count":SEARCH_LIMIT}))
+            }
+            WebKey::Tavily(key) => self
+                .http
+                .post("https://api.tavily.com/search")
+                .bearer_auth(key)
+                .json(&json!({"query":query,"max_results":SEARCH_LIMIT,"search_depth":"basic"})),
+        };
         let response = send(request).await?;
         search_results(&response)
     }
 }
 
-/// Read a public article through Tavily Extract, keeping network access off the app host.
+/// Delegate article extraction to a fixed provider endpoint, never to a model-selected host.
 pub(crate) struct WebFetch {
     /// Server HTTP pool configured to reject redirects.
     http: Client,
-    /// Server-only Tavily bearer credential for this run.
-    key: String,
+    /// Owner-scoped bearer credential for this run.
+    key: WebKey,
 }
 
 /// Input for a single article extraction.
@@ -81,7 +107,7 @@ pub(crate) struct FetchArgs {
 
 impl WebFetch {
     /// Bind the server connection and secret only when the user enables web access.
-    pub(crate) fn new(http: Client, key: String) -> Self {
+    pub(crate) fn new(http: Client, key: WebKey) -> Self {
         Self { http, key }
     }
 }
@@ -109,13 +135,29 @@ impl Tool for WebFetch {
                 "Provide a public HTTP or HTTPS URL without credentials.",
             )
         })?;
-        let request = self
-            .http
-            .post("https://api.tavily.com/extract")
-            .bearer_auth(&self.key)
-            .json(&json!({"urls":url.as_str(), "format":"markdown"}));
-        let response = send(request).await?;
-        article(&response)
+        match &self.key {
+            WebKey::DeepSeek(key) => {
+                let response = send(
+                    self.http
+                        .post("https://api.deepseek.com/v1/tools/fetch")
+                        .bearer_auth(key)
+                        .json(&json!({"url":url.as_str()})),
+                )
+                .await?;
+                // DeepSeek returns the title and Markdown without echoing the URL.
+                article(&response, Some(&url))
+            }
+            WebKey::Tavily(key) => {
+                let response = send(
+                    self.http
+                        .post("https://api.tavily.com/extract")
+                        .bearer_auth(key)
+                        .json(&json!({"urls":url.as_str(), "format":"markdown"})),
+                )
+                .await?;
+                article(&response, None)
+            }
+        }
     }
 }
 
@@ -158,8 +200,7 @@ pub(crate) fn web_url(value: &str) -> Option<Url> {
 }
 
 /// Keep just the source fields used by the answer, with a hostname for untitled pages.
-fn source(page: &Value, text: &str) -> Option<Value> {
-    let url = web_url(page["url"].as_str()?)?;
+fn source(page: &Value, url: &Url, text: &str) -> Option<Value> {
     let title = page["title"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -179,23 +220,40 @@ fn search_results(reply: &Value) -> Result<Value, ToolExecutionError> {
     Ok(Value::Array(
         results
             .iter()
-            .filter_map(|item| source(item, item["content"].as_str().unwrap_or_default()))
+            .filter_map(|item| {
+                let url = web_url(item["url"].as_str()?)?;
+                let summary = ["summary", "snippet", "content"]
+                    .into_iter()
+                    .filter_map(|field| item[field].as_str())
+                    .find(|s| !s.trim().is_empty())
+                    .unwrap_or_default();
+                source(item, &url, summary)
+            })
             .take(SEARCH_LIMIT)
             .collect(),
     ))
 }
 
-/// Extract returns a per-URL failure instead of a result for unreadable documents.
-fn article(reply: &Value) -> Result<Value, ToolExecutionError> {
-    let page = &reply["results"][0];
-    let text = page["raw_content"]
+/// Use the requested DeepSeek URL or the source reported by Tavily for a successful extraction.
+fn article(reply: &Value, requested: Option<&Url>) -> Result<Value, ToolExecutionError> {
+    let (page, field, url) = match requested {
+        Some(url) => (reply, "content", url.clone()),
+        None => {
+            let page = &reply["results"][0];
+            let url = page["url"].as_str().and_then(web_url).ok_or_else(|| {
+                ToolExecutionError::provider("Could not extract this page. Try another source.")
+            })?;
+            (page, "raw_content", url)
+        }
+    };
+    let text = page[field]
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| {
             ToolExecutionError::provider("Could not extract this page. Try another source.")
         })?;
-    let mut result =
-        source(page, text).ok_or_else(|| ToolExecutionError::provider("Invalid page source."))?;
+    let mut result = source(page, &url, text)
+        .ok_or_else(|| ToolExecutionError::provider("Invalid page source."))?;
     let content = text.chars().take(ARTICLE_CHARS).collect::<String>();
     result["truncated"] = json!(content.len() != text.len());
     result["content"] = Value::String(content);
@@ -224,18 +282,39 @@ mod tests {
         assert_eq!(search_results(&json!({"results":[]})).unwrap(), json!([]));
     }
 
+    /// Standalone DeepSeek search can return an empty content field; fetch omits the URL.
+    #[test]
+    fn deepseek_results_and_original_source() {
+        let reply = json!({"results":[
+            {"url":"https://example.org/book","summary":"Book","snippet":"Preview","content":""},
+            {"url":"https://example.org/start","summary":"","snippet":"Intro","content":""}
+        ]});
+        let results = search_results(&reply).unwrap();
+        assert_eq!(results[0]["description"], "Book");
+        assert_eq!(results[1]["description"], "Intro");
+        let url = web_url("https://example.org/book").unwrap();
+        let page = article(&json!({"title":"","content":"# Book"}), Some(&url)).unwrap();
+        assert_eq!(page["url"], url.as_str());
+        assert_eq!(page["title"], "example.org");
+        assert_eq!(page["content"], "# Book");
+        assert!(article(&json!({"content":" "}), Some(&url)).is_err());
+    }
+
     /// Preserve Unicode boundaries and surface failed extractions without upstream details.
     #[test]
     fn extraction_bounds_and_failure() {
-        let page = article(&json!({"results":[{"url":"https://example.org/a",
-            "raw_content":"文".repeat(ARTICLE_CHARS + 1)}]}))
+        let page = article(
+            &json!({"results":[{"url":"https://example.org/a",
+            "raw_content":"文".repeat(ARTICLE_CHARS + 1)}]}),
+            None,
+        )
         .unwrap();
         assert_eq!(page["title"], "example.org");
         assert_eq!(page["content"], "文".repeat(ARTICLE_CHARS));
         assert_eq!(page["truncated"], true);
         let failure = json!({"results":[],"failed_results":[{"error":"private detail"}]});
         assert!(
-            !article(&failure)
+            !article(&failure, None)
                 .unwrap_err()
                 .to_string()
                 .contains("private detail")

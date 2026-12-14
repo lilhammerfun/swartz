@@ -1139,6 +1139,7 @@ function WorkspaceContent({ user }: { user: Account }) {
           <SettingsPage
             page={locationState.settingsPage}
             account={user}
+            logout={logout}
             theme={theme}
             connections={connectionSettings}
           />
@@ -1324,9 +1325,6 @@ function WorkspaceContent({ user }: { user: Account }) {
                     <SupportNotes
                       key={projectFilter}
                       projectId={projectId}
-                      projectName={
-                        projectId ? selectedProject?.title : "Default"
-                      }
                       items={projectNotes}
                       loading={notesQuery.isPending}
                       error={
@@ -1338,7 +1336,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                     />
                   )}
                 <RelatedThreads
-                  chatTitle={currentRoot ? chatTitle : undefined}
+                  hasChat={!!currentRoot}
                   items={related.filter(
                     (item) => item.rootThreadId === currentRoot?.id,
                   )}

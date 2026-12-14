@@ -28,7 +28,7 @@ export function useModelSelection() {
     queries: ordered.map(({ id }) => ({
       queryKey: ["catalog", id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api<Pick<ModelGroup, "models" | "tools">>(
+        api<Pick<ModelGroup, "models" | "tools" | "webConnection">>(
           "/model-connections/" + id + "/capabilities",
           { signal },
         ),
@@ -40,6 +40,7 @@ export function useModelSelection() {
       connection,
       models: catalog.data?.models ?? [],
       tools: catalog.data?.tools,
+      webConnection: catalog.data?.webConnection,
       loading: catalog.isFetching,
       error: catalog.error ? errorText(catalog.error) : undefined,
     };
@@ -48,6 +49,7 @@ export function useModelSelection() {
   function refreshConnections() {
     void client.invalidateQueries({ queryKey: ["model-connections"] });
     void client.invalidateQueries({ queryKey: ["catalog"] });
+    void client.invalidateQueries({ queryKey: ["web-settings"] });
   }
   /** Retry only the failed catalog, preserving other choices. */
   function readCatalog(id: string) {

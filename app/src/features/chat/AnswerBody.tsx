@@ -220,9 +220,12 @@ export function AnswerBody({
                 onClick={(event) => toggle(index, event.shiftKey)}
               >
                 {selected ? (
-                  <IconSquareCheckFilled className="size-5" />
+                  <IconSquareCheckFilled
+                    className="size-4"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <IconSquare className="size-5" />
+                  <IconSquare className="size-4" aria-hidden="true" />
                 )}
               </Button>
             )}

@@ -21,22 +21,24 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 
-/** Use the same GitHub image and fallback in the sidebar and profile summary. */
+/** Never pass an email address to the GitHub avatar endpoint. */
 export function AccountAvatar({
-  login,
+  account,
   size,
 }: {
-  login: string;
+  account: Account;
   size?: React.ComponentProps<typeof Avatar>["size"];
 }) {
   return (
     <Avatar size={size} aria-hidden="true">
-      <AvatarImage
-        src={`https://github.com/${encodeURIComponent(login)}.png?size=64`}
-        alt=""
-        referrerPolicy="no-referrer"
-      />
-      <AvatarFallback>{login.slice(0, 1).toUpperCase()}</AvatarFallback>
+      {account.githubLogin && (
+        <AvatarImage
+          src={`https://github.com/${encodeURIComponent(account.githubLogin)}.png?size=64`}
+          alt=""
+          referrerPolicy="no-referrer"
+        />
+      )}
+      <AvatarFallback>{account.login.slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
   );
 }
@@ -67,7 +69,7 @@ export default function AccountMenu({
             className="account-trigger"
             aria-label={`${user.login} · Account menu`}
           >
-            <AccountAvatar login={user.login} size="sm" />
+            <AccountAvatar account={user} size="sm" />
             <span className="truncate">{user.login}</span>
           </Button>
         </DropdownMenuTrigger>
@@ -81,7 +83,8 @@ export default function AccountMenu({
                   : "truncate"
               }
             >
-              @{user.login}
+              {user.githubLogin ? "@" : ""}
+              {user.login}
             </div>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />

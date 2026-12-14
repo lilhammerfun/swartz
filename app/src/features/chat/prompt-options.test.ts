@@ -48,15 +48,24 @@ test("model controls respect both the saved connection and the selected model", 
     terminal: false,
     terminalConfigured: false,
     web: false,
-    webConfigured: false,
+    webConnection: undefined,
     efforts: ["low", "high"],
   });
   const other = {
     ...group,
     connection: { ...connection, id: "other" },
-    tools: ["web_search", "bash"],
+    tools: ["web_search", "web_fetch", "bash"],
+    webConnection: { provider: "tavily" as const, connectionId: "personal" },
   };
   assert.equal(promptCapabilities([group, other], "other", "m").web, true);
+  assert.equal(
+    promptCapabilities([other], "other", "m").webConnection?.provider,
+    "tavily",
+  );
+  assert.equal(
+    promptCapabilities([{ ...other, webConnection: null }], "other", "m").web,
+    false,
+  );
   assert.equal(promptCapabilities([group, other], "c", "m").web, false);
   assert.equal(promptCapabilities([other], "other", "custom").web, false);
   assert.equal(promptCapabilities([group, other], "other", "m").terminal, true);

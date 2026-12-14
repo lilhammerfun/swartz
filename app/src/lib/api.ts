@@ -78,6 +78,16 @@ export function errorText(error: unknown): string {
           "This note was updated elsewhere. Your draft has been kept.",
         not_found: "This item was deleted or is no longer accessible.",
         unauthenticated: "Your session has expired. Sign in again.",
+        invalid_email: "Enter one valid email address.",
+        invalid_code:
+          "This code is incorrect or expired. Use the latest code in the same browser.",
+        too_many_codes:
+          "Too many requests. Wait at least a minute before trying again.",
+        email_delivery_failed:
+          "We couldn’t send your code. Check the address and try again later.",
+        identity_in_use:
+          "This sign-in method is already linked. Sign in with the original method to access that account.",
+        sign_in_again: "Sign in again before linking a new method.",
         retry_not_allowed: "This response cannot be retried. Check its status.",
         connection_unavailable:
           "This model connection is unavailable. Check its settings.",
@@ -85,7 +95,9 @@ export function errorText(error: unknown): string {
           "Choose a model that supports tools or turn them off for this question.",
         terminal_unavailable:
           "The Bash sandbox is unavailable. Turn off Terminal and try again.",
-        web_unavailable: "Web access is not configured on this server.",
+        web_unavailable:
+          "Check Web search in Settings and select Web again for this question.",
+        tavily_key_required: "Enter a valid Tavily API key.",
         effort_unsupported: "Choose Auto or an effort supported by this model.",
         invalid_attachment:
           "Attach up to 8 UTF-8 text files, at most 256 KB in total.",

@@ -100,7 +100,7 @@ pub async fn update(
     .await
 }
 /// Return a short suffix for recognizable credentials without exposing short keys entirely.
-fn suffix(key: &str) -> String {
+pub(crate) fn suffix(key: &str) -> String {
     if key.chars().count() <= 8 {
         String::new()
     } else {

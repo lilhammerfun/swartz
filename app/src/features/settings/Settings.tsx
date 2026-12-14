@@ -3,7 +3,7 @@
 /** Personal settings share the workspace shell and derive their selection from the URL. */
 import Link from "next/link";
 import type { ComponentProps } from "react";
-import { IconPlug, IconSun, IconUser } from "@tabler/icons-react";
+import { IconPlug, IconSun, IconUser, IconWorld } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
@@ -11,16 +11,22 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import type { useTheme } from "@/components/ui/controls";
-import { AccountAvatar } from "@/features/workspace/AccountMenu";
+import SignInMethods from "./SignInMethods";
 import type { Account } from "@/features/auth/session";
 import Connections from "./Connections";
+import WebSettings from "./WebSettings";
 import {
   settingsHref,
   settingsPages,
   type SettingsCategory,
 } from "@/features/workspace/navigation";
 
-const icons = { connections: IconPlug, appearance: IconSun, profile: IconUser };
+const icons = {
+  connections: IconPlug,
+  web: IconWorld,
+  appearance: IconSun,
+  profile: IconUser,
+};
 
 /** Use the same category links for the icon rail, expanded sidebar and mobile drawer. */
 export function SettingsNavigation({
@@ -71,11 +77,13 @@ export function SettingsNavigation({
 export function SettingsPage({
   page,
   account,
+  logout,
   theme,
   connections,
 }: {
   page?: SettingsCategory;
   account: Account;
+  logout: () => Promise<void>;
   theme: ReturnType<typeof useTheme>;
   connections: ComponentProps<typeof Connections>;
 }) {
@@ -91,6 +99,7 @@ export function SettingsPage({
           </Button>
         )}
         {page?.id === "connections" && <Connections {...connections} />}
+        {page?.id === "web" && <WebSettings {...connections} />}
         {page?.id === "appearance" && (
           <div className="settings-row">
             <div>
@@ -127,18 +136,7 @@ export function SettingsPage({
           </div>
         )}
         {page?.id === "profile" && (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-3">
-              <AccountAvatar login={account.login} size="lg" />
-              <dl className="min-w-0">
-                <dt className="sr-only">Display name</dt>
-                <dd className="font-semibold">{account.displayName}</dd>
-                <dt className="sr-only">GitHub username</dt>
-                <dd className="muted">@{account.login}</dd>
-              </dl>
-            </div>
-            <p className="muted">GitHub manages your profile information.</p>
-          </div>
+          <SignInMethods account={account} logout={logout} />
         )}
       </div>
     </section>

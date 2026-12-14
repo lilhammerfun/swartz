@@ -20,6 +20,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Thread } from "@/lib/types";
 import { branchSummary } from "./BranchPreview";
+import SupportList from "@/features/workspace/SupportList";
 import ThreadActions from "./ThreadActions";
 
 /** Keep the question or draft passage prominent. A distinct tab title and a nested
@@ -83,7 +84,7 @@ function RelatedThreadButton({
 /** Retain recency within each group. A child with no submitted question opens its existing
  * composer, and a nested entry names its actual parent even when it is in another group. */
 export default function RelatedThreads({
-  chatTitle,
+  hasChat,
   items: related,
   loading: relatedLoading,
   error: relatedError,
@@ -92,7 +93,7 @@ export default function RelatedThreads({
   onRename,
   onDelete: deleteThread,
 }: {
-  chatTitle?: string;
+  hasChat: boolean;
   items: Thread[];
   loading: boolean;
   error: string;
@@ -115,48 +116,29 @@ export default function RelatedThreads({
 
   return (
     <section className="related-home" aria-label="Subthreads in this chat">
-      <header className="support-heading">
-        <h2>Subthreads</h2>
-        {chatTitle && (
-          <span className="support-context">
-            <IconMessageCircle size={15} aria-hidden="true" />
-            <span className="truncate" title={chatTitle}>
-              {chatTitle}
-            </span>
-          </span>
-        )}
-      </header>
-      {groups.map(
-        ({ label, items }) =>
-          items.length > 0 && (
-            <div className="related-group" key={label}>
-              <h3>
-                {label}
-                <span className="library-count">{items.length}</span>
-              </h3>
-              <ul>
-                {items.map((thread) => (
-                  <li className="nav-row" key={thread.id}>
-                    <RelatedThreadButton
-                      thread={thread}
-                      parent={
-                        thread.sourceThreadId
-                          ? byId.get(thread.sourceThreadId)
-                          : undefined
-                      }
-                      onOpen={openThread}
-                    />
-                    <ThreadActions
-                      thread={thread}
-                      onRename={onRename}
-                      onDelete={deleteThread}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ),
-      )}
+      <h2>Subthreads</h2>
+      {groups.map(({ label, items }) => (
+        <SupportList key={label} title={label} items={items} showCount>
+          {(thread) => (
+            <>
+              <RelatedThreadButton
+                thread={thread}
+                parent={
+                  thread.sourceThreadId
+                    ? byId.get(thread.sourceThreadId)
+                    : undefined
+                }
+                onOpen={openThread}
+              />
+              <ThreadActions
+                thread={thread}
+                onRename={onRename}
+                onDelete={deleteThread}
+              />
+            </>
+          )}
+        </SupportList>
+      ))}
       {relatedError && (
         <Alert variant="destructive" className="error-bar">
           {relatedError}
@@ -185,16 +167,16 @@ export default function RelatedThreads({
       {!relatedLoading && !relatedError && !related.length && (
         <Empty className="related-empty">
           <EmptyHeader>
-            {chatTitle ? (
+            {hasChat ? (
               <IconHighlight size={30} aria-hidden="true" />
             ) : (
               <IconMessageCircle size={30} aria-hidden="true" />
             )}
             <EmptyTitle className="text-base">
-              {chatTitle ? "No subthreads yet" : "No chat selected"}
+              {hasChat ? "No subthreads yet" : "No chat selected"}
             </EmptyTitle>
             <EmptyDescription>
-              {chatTitle ? (
+              {hasChat ? (
                 <>
                   Select text or blocks in an answer and choose{" "}
                   <strong>Follow up</strong> to ask about a passage.

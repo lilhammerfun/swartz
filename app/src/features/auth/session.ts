@@ -1,8 +1,23 @@
 /** Client-only session navigation for the static login and workspace routes. */
+import { api } from "../../lib/api.ts";
 import { workspaceAreas } from "../workspace/navigation.ts";
 
-/** Read-only profile attributes supplied by the authenticated GitHub session. */
-export type Account = { displayName: string; login: string };
+/** Account labels come only from the authenticated session. Google email is display-only. */
+export type Account = {
+  displayName: string;
+  login: string;
+  githubLogin: string | null;
+  email: string | null;
+  googleEmail: string | null;
+};
+
+/** Show only the methods configured for this deployment. No user lookup is involved. */
+export function signInMethods(signal: AbortSignal) {
+  return api<{ github: boolean; google: boolean; email: boolean }>(
+    "/auth/methods",
+    { signal },
+  );
+}
 
 /** Save only the current application path when the server requires a fresh login. */
 export function redirectToLogin() {

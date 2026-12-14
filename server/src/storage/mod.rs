@@ -4,6 +4,7 @@ pub mod connections;
 pub mod conversations;
 pub mod notes;
 pub mod projects;
+pub(crate) mod web;
 
 /// Keep migration bookkeeping in public even when the database role also names a business schema.
 /// Runtime SQL always qualifies swartz tables, so this setting is limited to the migration connection.

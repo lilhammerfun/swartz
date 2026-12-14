@@ -1,7 +1,9 @@
 //! Shared business errors and execution input; HTTP and SQL representations belong to their boundaries.
 pub mod activity;
 pub mod conversation;
+pub mod identity;
 pub mod project;
+pub mod web;
 use serde_json::Value;
 
 /// Business failures retain safe public codes; infrastructure sources stay on the server.
@@ -11,6 +13,8 @@ pub enum Error {
     Invalid(&'static str),
     #[error("{0}")]
     Conflict(&'static str),
+    #[error("too_many_codes")]
+    TooManyCodes,
     #[error("not_found")]
     NotFound,
     #[error("unauthenticated")]

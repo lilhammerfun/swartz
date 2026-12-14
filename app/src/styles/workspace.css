@@ -277,12 +277,12 @@ small {
   display: flex;
   align-items: center;
   min-width: 0;
-  max-width: calc(100% - 42px);
+  max-width: 180px;
   margin-left: auto;
 }
 .model-combobox {
   min-width: 0;
-  max-width: 180px;
+  max-width: 100%;
 }
 .model-combobox span {
   overflow: hidden;
@@ -521,6 +521,53 @@ small {
 .composer {
   margin: 12px var(--composer-inset) 20px;
   flex: none;
+  container: composer / inline-size;
+}
+/* A chat and a subthread can have different widths in the same viewport.
+   Let the model label yield space to the fixed-size controls on either side. */
+.composer-toolbar {
+  flex-wrap: nowrap;
+}
+.composer-effort .effort-icon {
+  display: none;
+}
+@container composer (max-width: 540px) {
+  .composer-action {
+    width: var(--control-height);
+    padding-inline: 0;
+  }
+  .composer-action > span {
+    display: none;
+  }
+}
+@container composer (max-width: 440px) {
+  .composer-effort .effort-label {
+    display: none;
+  }
+  .composer-toolbar :is(.composer-context, .model-combobox, .composer-effort) {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+@container composer (max-width: 360px) {
+  .composer-context > svg {
+    display: none;
+  }
+  .composer-toolbar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}
+@container composer (max-width: 310px) {
+  .composer-effort > :is(span, svg:last-child) {
+    display: none;
+  }
+  .composer-effort .effort-icon {
+    display: block;
+  }
+  .composer-effort {
+    width: var(--control-height);
+  }
 }
 /* The first prompt is the primary action before a conversation has been created. */
 .new-conversation {
@@ -747,11 +794,14 @@ small {
 }
 .answer-block > .answer-gutter {
   grid-area: 1 / 1;
+  /* The whole gutter stays clickable. Only the first line positions the icon. */
   align-self: stretch;
+  align-items: flex-start;
   width: 100%;
   height: auto;
   min-height: 0;
-  padding: 0;
+  font: inherit;
+  padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2)) 0 0;
   color: var(--muted);
   opacity: 0;
   transition-property: opacity, color;
@@ -935,7 +985,8 @@ small {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 64px 16px;
   background: var(--panel);
 }
 .login-theme {
@@ -944,40 +995,40 @@ small {
   top: 20px;
 }
 .login-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
   width: min(440px, 100%);
   padding: 36px;
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
   background: var(--surface);
 }
-.login-card img {
-  border-radius: var(--radius-inset);
-  object-fit: cover;
-  margin-bottom: 24px;
-}
-.login-card .eyebrow {
-  margin-bottom: 10px;
-}
 .login h1 {
-  font-size: 27px;
-  letter-spacing: -0.8px;
+  font-size: 26px;
   font-weight: 600;
-  margin-bottom: 16px;
-}
-.login p {
-  line-height: 1.8;
-  color: var(--muted);
+  line-height: 1.25;
+  letter-spacing: -0.6px;
 }
 .login .login-button {
   width: 100%;
-  margin: 24px 0 16px;
-  min-height: 40px;
+  height: 40px;
+  gap: 10px;
+  font-size: 14px;
   border-radius: var(--radius-control);
 }
-.login small {
-  display: block;
-  font-size: var(--text-detail);
-  text-align: center;
+.login .google-button {
+  background: #f2f2f2;
+  color: #1f1f1f;
+  font:
+    500 14px/20px "Google Sans",
+    Arial,
+    sans-serif;
+  gap: 0;
+  padding: 0 12px 0 2px;
+}
+.login .google-button:hover {
+  box-shadow: inset 0 0 0 1px #747775;
 }
 @media (max-width: 1100px) {
   .support-pane {
@@ -1034,9 +1085,6 @@ small {
     padding-inline: 8px;
     gap: 4px;
   }
-  .model-combobox {
-    max-width: 105px;
-  }
   .boot-navigation {
     width: 52px;
   }
@@ -1083,8 +1131,6 @@ small {
 .support-home > section + section {
   border-top: 1px solid var(--line);
 }
-.support-heading,
-.support-context,
 .support-home h3,
 .related-detail,
 .draft-action {
@@ -1092,23 +1138,9 @@ small {
   gap: 8px;
   align-items: center;
 }
-.support-heading {
-  justify-content: space-between;
-  gap: 16px;
-}
-.support-heading h2 {
-  flex: none;
+.support-home h2 {
   font-size: 18px;
   line-height: 24px;
-}
-.support-context {
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--text-detail);
-}
-.support-context > svg {
-  flex: none;
 }
 .support-shortcuts {
   display: grid;
@@ -1134,23 +1166,18 @@ small {
   color: var(--muted);
   margin-bottom: 8px;
 }
-.support-recent > button {
-  display: flex;
-  justify-content: flex-start;
-  gap: 10px;
-  width: 100%;
-  font-weight: 400;
-}
-.related-group ul {
+.support-list ul {
   list-style: none;
   padding: 0;
   margin: 0;
 }
-.related-group li {
+.support-list li {
   margin: 0;
+}
+.support-list li:has(.related-open) {
   padding-inline-end: 4px;
 }
-.related-group li + li {
+.support-list li + li:has(.related-open) {
   border-top: 1px solid var(--frame-line);
 }
 .related-open {
@@ -1204,7 +1231,7 @@ small {
   background: var(--panel);
 }
 @container support (max-width: 400px) {
-  .support-heading h2 {
+  .support-home h2 {
     font-size: 16px;
   }
   .support-shortcuts {
@@ -1220,7 +1247,7 @@ small {
     padding-inline: 0;
     gap: 8px;
   }
-  .related-group .row-action {
+  .support-list .row-action {
     opacity: 1;
   }
 }

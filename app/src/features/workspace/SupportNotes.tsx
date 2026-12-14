@@ -1,23 +1,21 @@
 "use client";
 /** Give the chat pane direct access to the current project's notebook without leaving the chat. */
 import { useState } from "react";
-import {
-  IconBrandWikipedia,
-  IconFilePlus,
-  IconFolder,
-  IconFolderOpen,
-} from "@tabler/icons-react";
+import { IconFilePlus, IconFolderOpen } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/controls";
 import { Skeleton } from "@/components/ui/skeleton";
-import NoteBrowser, { recentNotes } from "@/features/notes/NoteBrowser";
+import SupportList from "./SupportList";
+import NoteBrowser, {
+  NoteChoice,
+  recentNotes,
+} from "@/features/notes/NoteBrowser";
 import type { NoteSummary } from "@/lib/types";
 
 /** Browse all project notes in the shared picker. Both shortcuts open a normal support tab. */
 export default function SupportNotes({
   projectId,
-  projectName,
   items,
   loading,
   error,
@@ -26,7 +24,6 @@ export default function SupportNotes({
   onCreate,
 }: {
   projectId: string | null;
-  projectName?: string;
   items: NoteSummary[];
   loading: boolean;
   error: string;
@@ -50,18 +47,8 @@ export default function SupportNotes({
   }
 
   return (
-    <section className="support-notes" aria-label="Project notes">
-      <header className="support-heading">
-        <h2>Project notes</h2>
-        {projectName && (
-          <span className="support-context">
-            <IconFolder size={15} aria-hidden="true" />
-            <span className="truncate" title={projectName}>
-              {projectName}
-            </span>
-          </span>
-        )}
-      </header>
+    <section className="support-notes" aria-label="Notes">
+      <h2>Notes</h2>
       <div className="support-shortcuts">
         <Button onClick={create} disabled={creating}>
           <IconFilePlus className="size-5" aria-hidden="true" />
@@ -77,7 +64,7 @@ export default function SupportNotes({
         </Button>
       </div>
       {loading ? (
-        <div role="status" aria-label="Loading project notes">
+        <div role="status" aria-label="Loading notes">
           <Skeleton className="h-5 w-2/3" />
         </div>
       ) : error ? (
@@ -88,23 +75,11 @@ export default function SupportNotes({
           </Button>
         </Alert>
       ) : (
-        recent.length > 0 && (
-          <div className="support-recent">
-            <h3>Recent notes</h3>
-            {recent.map((note) => (
-              <Button
-                variant="ghost"
-                key={note.id}
-                onClick={() => onOpen(note)}
-              >
-                <IconBrandWikipedia aria-hidden="true" />
-                <span className="truncate">
-                  {note.title || "Untitled note"}
-                </span>
-              </Button>
-            ))}
-          </div>
-        )
+        <SupportList title="Recent notes" items={recent}>
+          {(note) => (
+            <NoteChoice variant="ghost" note={note} onChoose={onOpen} />
+          )}
+        </SupportList>
       )}
       {browsing && (
         <Dialog title="Open note" onClose={() => setBrowsing(false)}>

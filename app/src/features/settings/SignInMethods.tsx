@@ -1,0 +1,227 @@
+"use client";
+
+/** The owner explicitly verifies each sign-in method. Matching addresses never merge accounts. */
+import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { IconBrandGithub, IconMail, IconCheck } from "@tabler/icons-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { AccountAvatar } from "@/features/workspace/AccountMenu";
+import { type Account, signInMethods } from "@/features/auth/session";
+import EmailAccess from "@/features/auth/EmailAccess";
+import { api, ApiError, errorText } from "@/lib/api";
+
+/** Only an authenticated POST can start an OAuth link. The server chooses the callback. */
+export default function SignInMethods({
+  account,
+  logout,
+}: {
+  account: Account;
+  logout: () => Promise<void>;
+}) {
+  const client = useQueryClient();
+  const methods = useQuery({
+    queryKey: ["sign-in-methods"],
+    queryFn: ({ signal }) => signInMethods(signal),
+  });
+  const result = useSearchParams().get("link");
+  const [showEmail, setShowEmail] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [again, setAgain] = useState(false);
+  const [notice, setNotice] = useState(
+    result === "success" ? "Sign-in method linked." : "",
+  );
+  const [error, setError] = useState(
+    result === "in_use"
+      ? errorText(new ApiError("identity_in_use", 409))
+      : result === "failed"
+        ? "Linking was cancelled or expired. Try again."
+        : "",
+  );
+
+  /** Preserve the active account and send the user to the provider only after session validation. */
+  async function link(provider: "google" | "github") {
+    setError("");
+    setNotice("");
+    setBusy(provider);
+    try {
+      const { url } = await api<{ url: string }>(
+        "/auth/" + provider + "/link",
+        { method: "POST" },
+      );
+      window.location.assign(url);
+    } catch (failure) {
+      setBusy("");
+      if (failure instanceof ApiError && failure.code === "sign_in_again")
+        setAgain(true);
+      else setError(errorText(failure));
+    }
+  }
+
+  /** The code verified the existing session. Re-read linked labels without navigating away. */
+  function emailLinked() {
+    setBusy("");
+    setShowEmail(false);
+    setNotice("Email linked.");
+    void client.invalidateQueries({ queryKey: ["session"] });
+  }
+  const rows = [
+    {
+      id: "github",
+      name: "GitHub",
+      label: account.githubLogin && "@" + account.githubLogin,
+      icon: <IconBrandGithub className="size-5" />,
+    },
+    {
+      id: "google",
+      name: "Google",
+      label: account.googleEmail,
+      icon: (
+        <img
+          src="/google-signin.png"
+          alt=""
+          width={32}
+          height={32}
+          className="size-8 rounded-sm"
+        />
+      ),
+    },
+    {
+      id: "email",
+      name: "Email",
+      label: account.email,
+      icon: <IconMail className="size-5" />,
+    },
+  ] as const;
+
+  return (
+    <div className="grid gap-6">
+      <div className="flex items-center gap-3">
+        <AccountAvatar account={account} size="lg" />
+        <div className="min-w-0">
+          <div className="font-semibold">{account.displayName}</div>
+          {account.displayName !== account.login && (
+            <div className="muted">
+              {account.githubLogin ? "@" : ""}
+              {account.login}
+            </div>
+          )}
+        </div>
+      </div>
+      <section aria-labelledby="sign-in-methods" className="grid gap-2">
+        <h2 id="sign-in-methods">Sign-in methods</h2>
+        <p className="muted">
+          Link a new method here to keep using this account’s chats, notes and
+          connections. Separate accounts can’t be merged.
+        </p>
+        {notice && (
+          <div
+            className="flex items-center gap-2 py-1 text-sm text-primary"
+            role="status"
+          >
+            <IconCheck className="size-4" />
+            {notice}
+          </div>
+        )}
+        {error && (
+          <Alert variant="destructive" className="error-bar">
+            {error}
+          </Alert>
+        )}
+        {again && (
+          <Alert className="error-bar">
+            Sign in again with your current method, then return to Profile
+            within 15 minutes to link another one.
+            <Button variant="outline" onClick={() => void logout()}>
+              Sign out
+            </Button>
+          </Alert>
+        )}
+        {methods.isPending ? (
+          <div className="grid gap-3 pt-3" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : methods.error ? (
+          <Alert variant="destructive" className="error-bar">
+            {errorText(methods.error)}
+            <Button variant="ghost" onClick={() => void methods.refetch()}>
+              Reload
+            </Button>
+          </Alert>
+        ) : (
+          <ul className="mt-2 divide-y border-y">
+            {rows.map(({ id, name, label, icon }) => {
+              if (id !== "email" && !methods.data[id] && !label) return null;
+              return (
+                <li key={id} className="grid gap-3 py-4">
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-8 shrink-0 items-center justify-center"
+                    >
+                      {icon}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">{name}</div>
+                      {label && <div className="muted">{label}</div>}
+                    </div>
+                    {!methods.data[id] ? (
+                      <span className="text-xs text-muted-foreground">
+                        Not configured
+                      </span>
+                    ) : label ? (
+                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <IconCheck className="size-4" />
+                        Linked
+                      </span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={
+                          !!busy || again || (showEmail && id !== "email")
+                        }
+                        onClick={() => {
+                          if (id === "email") {
+                            setShowEmail(!showEmail);
+                            setNotice("");
+                            setError("");
+                          } else void link(id);
+                        }}
+                      >
+                        {busy === id && <Spinner />}
+                        {id === "email" && showEmail
+                          ? "Cancel"
+                          : "Link " + name}
+                      </Button>
+                    )}
+                  </div>
+                  {id === "email" &&
+                    methods.data.email &&
+                    !label &&
+                    showEmail &&
+                    !again && (
+                      <div className="max-w-sm sm:ml-11">
+                        <EmailAccess
+                          available={methods.data.email}
+                          onLinked={emailLinked}
+                          onSignInAgain={() => {
+                            setShowEmail(false);
+                            setAgain(true);
+                          }}
+                        />
+                      </div>
+                    )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

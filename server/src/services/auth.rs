@@ -1,80 +1,169 @@
-//! Bind OAuth attempts to a browser and create opaque application sessions.
+//! Browser-bound authorization attempts and common sign-in/link completion.
+//! Provider proofs cannot select a Swartz user by a shared email address.
 use crate::{
     AppState, clients,
-    models::{Error, Result},
+    models::{
+        Error, Result,
+        identity::{Identity, Provider},
+    },
     storage,
 };
-use aes_gcm::aead::{OsRng, rand_core::RngCore};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use rand::{RngCore, rngs::OsRng};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
 
-/// Short-lived OAuth attempt, consumed once even on a failed callback.
+/// Short-lived OAuth attempt. The server records issuer and purpose before leaving Swartz.
 pub struct Attempt {
-    /// Raw PKCE verifier used for code exchange; never sent to the browser.
-    pub verifier: String,
+    /// Raw PKCE verifier sent only to the selected issuer at exchange.
+    verifier: String,
     /// Random cookie binding this attempt to the browser that initiated it.
-    pub browser: String,
-    /// Monotonic expiry deadline; a process restart requires a new login attempt.
-    pub expires: Instant,
+    browser: String,
+    /// Monotonic expiry deadline; restarting the single executor requires a fresh attempt.
+    expires: Instant,
+    /// Only the matching callback may redeem this code.
+    provider: Provider,
+    /// Initiating session digest for an explicit link, absent on normal sign-in.
+    pub(crate) link: Option<Vec<u8>>,
 }
 pub type Attempts = HashMap<String, Attempt>;
 
-/// Generate independent cryptographic tokens for sessions, state and PKCE.
+/// A completed link preserves the existing browser session. Sign-in issues a fresh opaque cookie.
+pub(crate) enum Completion {
+    SignedIn(String),
+    Linked,
+}
+
+/// Generate independent cryptographic tokens for sessions, state, browser bindings and PKCE.
 pub fn token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
+
 /// Digest session tokens or PKCE verifiers without retaining the raw session value.
 pub fn digest(value: &str) -> Vec<u8> {
     Sha256::digest(value.as_bytes()).to_vec()
 }
 
-/// Register a ten-minute attempt and construct GitHub's authorization URL with no extra scope.
-pub async fn start(state: &AppState) -> Result<(String, String)> {
+/// Exchange verified proof for a session or attach it to the original live session only.
+pub(crate) async fn complete(
+    state: &AppState,
+    identity: Identity,
+    link: Option<Vec<u8>>,
+    current: Option<Vec<u8>>,
+) -> Result<Completion> {
+    if let Some(hash) = link {
+        if current.as_ref() != Some(&hash) {
+            return Err(Error::Unauthorized);
+        }
+        storage::auth::link(&state.pool, &hash, &identity).await?;
+        return Ok(Completion::Linked);
+    }
+    let user = storage::auth::upsert(&state.pool, &identity).await?;
+    let token = token();
+    storage::auth::create_session(&state.pool, user, &digest(&token)).await?;
+    Ok(Completion::SignedIn(token))
+}
+
+/// Register a ten-minute attempt and create a redirect with issuer-specific minimal scopes.
+pub(crate) async fn start(
+    state: &AppState,
+    provider: Provider,
+    link: Option<Vec<u8>>,
+) -> Result<(String, String)> {
+    let (endpoint, id, redirect) = match provider {
+        Provider::GitHub => (
+            "https://github.com/login/oauth/authorize",
+            &state.config.github_client_id,
+            &state.config.github_redirect_uri,
+        ),
+        Provider::Google => {
+            let google = state.config.google.as_ref().ok_or(Error::NotFound)?;
+            (
+                "https://accounts.google.com/o/oauth2/v2/auth",
+                &google.client_id,
+                &google.redirect_uri,
+            )
+        }
+    };
+    let mut url = reqwest::Url::parse(endpoint).map_err(anyhow::Error::from)?;
+    if provider == Provider::Google {
+        url.query_pairs_mut()
+            .append_pair("scope", "openid email")
+            .append_pair("response_type", "code")
+            .append_pair("prompt", "select_account");
+    }
     let nonce = token();
     let browser = token();
     let verifier = token();
     let challenge = URL_SAFE_NO_PAD.encode(digest(&verifier));
-    let mut attempts = state.attempts.lock().await;
-    attempts.retain(|_, attempt| attempt.expires > Instant::now());
-    attempts.insert(
-        nonce.clone(),
-        Attempt {
-            verifier,
-            browser: browser.clone(),
-            expires: Instant::now() + Duration::from_secs(600),
-        },
-    );
-    let mut url = reqwest::Url::parse("https://github.com/login/oauth/authorize")
-        .map_err(anyhow::Error::from)?;
     url.query_pairs_mut()
-        .append_pair("client_id", &state.config.github_client_id)
-        .append_pair("redirect_uri", &state.config.github_redirect_uri)
+        .append_pair("client_id", id)
+        .append_pair("redirect_uri", redirect)
         .append_pair("state", &nonce)
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
+    let mut attempts = state.attempts.lock().await;
+    attempts.retain(|_, attempt| attempt.expires > Instant::now());
+    attempts.insert(
+        nonce,
+        Attempt {
+            verifier,
+            browser: browser.clone(),
+            provider,
+            link,
+            expires: Instant::now() + Duration::from_secs(600),
+        },
+    );
     Ok((url.to_string(), browser))
 }
-/// Consume a matching callback and issue a new opaque session, never a GitHub token.
-pub async fn finish(state: &AppState, nonce: &str, browser: &str, code: &str) -> Result<String> {
+
+/// Consume state once, including on cancellation. Reject a different issuer or browser.
+pub(crate) async fn consume(
+    state: &AppState,
+    provider: Provider,
+    nonce: &str,
+    browser: &str,
+) -> Result<Attempt> {
     let attempt = state
         .attempts
         .lock()
         .await
         .remove(nonce)
         .ok_or(Error::Unauthorized)?;
-    if attempt.expires <= Instant::now() || attempt.browser != browser {
+    if attempt.expires <= Instant::now()
+        || attempt.browser != browser
+        || attempt.provider != provider
+    {
         return Err(Error::Unauthorized);
     }
-    let identity =
-        clients::github::identity(&state.http, &state.config, code, &attempt.verifier).await?;
-    let user = storage::auth::upsert(&state.pool, &identity).await?;
-    let token = token();
-    storage::auth::create_session(&state.pool, user, &digest(&token)).await?;
-    Ok(token)
+    Ok(attempt)
+}
+
+/// Only a code that passed state, browser and issuer checks is sent for exchange.
+pub(crate) async fn finish(
+    state: &AppState,
+    attempt: Attempt,
+    code: &str,
+    current: Option<Vec<u8>>,
+) -> Result<Completion> {
+    let identity = match attempt.provider {
+        Provider::GitHub => {
+            clients::github::identity(&state.http, &state.config, code, &attempt.verifier).await?
+        }
+        Provider::Google => {
+            clients::google::identity(
+                &state.http,
+                state.config.google.as_ref().ok_or(Error::NotFound)?,
+                code,
+                &attempt.verifier,
+            )
+            .await?
+        }
+    };
+    complete(state, identity, attempt.link, current).await
 }

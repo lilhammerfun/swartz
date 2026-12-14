@@ -50,8 +50,12 @@ export function promptCapabilities(
     terminal: !!model?.tools && !!group?.tools?.includes("bash"),
     terminalConfigured: !!group?.tools?.includes("bash"),
     notebook: !!model?.tools && !!group?.tools?.includes("note_search"),
-    web: !!model?.tools && !!group?.tools?.includes("web_search"),
-    webConfigured: !!group?.tools?.includes("web_search"),
+    web:
+      !!model?.tools &&
+      !!group?.webConnection &&
+      !!group.tools?.includes("web_search") &&
+      !!group.tools.includes("web_fetch"),
+    webConnection: group?.webConnection ?? undefined,
     efforts: model?.efforts ?? [],
   };
 }

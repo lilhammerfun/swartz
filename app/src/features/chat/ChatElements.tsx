@@ -76,7 +76,7 @@ export function ContextUsage({ used, limit }: { used: number; limit: number }) {
           type="button"
           variant="ghost"
           size="sm"
-          className="text-muted-foreground"
+          className="composer-context text-muted-foreground"
           aria-label={"Context: " + label}
         >
           <IconCircleDashed />

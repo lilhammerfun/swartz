@@ -1,10 +1,10 @@
 //! Exchange GitHub authorization codes and read stable user identities without retaining access tokens.
-use crate::config::Config;
+use crate::{config::Config, models::identity::Identity};
 use serde::Deserialize;
 
 /// Authenticated GitHub identity; names are display data, never ownership keys.
 #[derive(Deserialize)]
-pub struct Identity {
+struct Profile {
     /// Stable numeric GitHub user ID, unchanged when the login name changes.
     pub id: i64,
     /// Current GitHub login name, used for display only.
@@ -21,6 +21,7 @@ pub async fn identity(
 ) -> anyhow::Result<Identity> {
     #[derive(Deserialize)]
     struct Token {
+        /// Single-use access to the authenticated profile; never stored in Swartz.
         access_token: String,
     }
     let response = http
@@ -43,7 +44,7 @@ pub async fn identity(
         .json()
         .await
         .map_err(|_| anyhow::anyhow!("GitHub rejected authorization"))?;
-    Ok(http
+    let profile: Profile = http
         .get("https://api.github.com/user")
         .bearer_auth(token.access_token)
         .header("User-Agent", "Swartz")
@@ -52,5 +53,10 @@ pub async fn identity(
         .await?
         .error_for_status()?
         .json()
-        .await?)
+        .await?;
+    Ok(Identity::GitHub {
+        id: profile.id,
+        login: profile.login,
+        name: profile.name,
+    })
 }

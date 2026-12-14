@@ -92,11 +92,12 @@ async fn capabilities(
     if s.config.terminal_image.is_some() {
         tools.push("bash");
     }
-    if s.config.tavily_api_key.is_some() {
+    let web = crate::services::web::resolve(&s.pool, u, &c.provider_id, id).await?;
+    if web.is_some() {
         tools.extend(["web_search", "web_fetch"]);
     }
     Ok(Json(
-        json!({"models":llm::models(&c.provider_id),"tools":tools}),
+        json!({"models":llm::models(&c.provider_id),"tools":tools,"webConnection":web}),
     ))
 }
 

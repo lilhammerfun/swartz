@@ -1,0 +1,257 @@
+//! Passwordless email and provider redirects share one host-only session cookie.
+//! Linking is a separate same-origin POST and cannot be requested via callback parameters.
+use crate::{
+    AppState,
+    middleware::{User, cookie},
+    models::{Error, Result, identity::Provider},
+    services::{
+        auth::{self, Completion},
+        email,
+    },
+    storage,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, header},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// Set a host-only HttpOnly cookie; local HTTP development deliberately omits Secure.
+fn set_cookie(state: &AppState, name: &str, value: &str, age: u32) -> String {
+    format!(
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{}",
+        if state.config.public_origin.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        }
+    )
+}
+
+/// Never expose bearer credentials to the redirect target or the JavaScript client.
+fn session_hash(headers: &HeaderMap) -> Option<Vec<u8>> {
+    cookie(headers, "swartz_session").map(|token| auth::digest(&token))
+}
+
+/// Both link transports require the same recently authenticated browser session.
+async fn link_session(state: &AppState, headers: &HeaderMap) -> Result<Vec<u8>> {
+    let hash = session_hash(headers).ok_or(Error::Unauthorized)?;
+    storage::auth::authorize_link(&state.pool, &hash).await?;
+    Ok(hash)
+}
+
+/// Drop consumed short-lived cookies alongside any newly issued application cookie.
+fn clear_cookie(state: &AppState, response: &mut Response, name: &str) {
+    if let Ok(value) = set_cookie(state, name, "", 0).parse() {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+}
+
+/// Return available methods without revealing any provider configuration or account data.
+async fn methods(State(state): State<AppState>) -> Json<Value> {
+    Json(
+        json!({"github":true,"google":state.config.google.is_some(),"email":state.config.resend.is_some()}),
+    )
+}
+
+/// An anonymous sign-in uses a top-level redirect with no account association.
+async fn start(State(state): State<AppState>, Path(provider): Path<Provider>) -> Result<Response> {
+    let (url, browser) = auth::start(&state, provider, None).await?;
+    Ok((
+        [(
+            header::SET_COOKIE,
+            set_cookie(&state, "swartz_oauth", &browser, 600),
+        )],
+        Redirect::temporary(&url),
+    )
+        .into_response())
+}
+
+/// The settings page navigates only after a successful, same-origin link request.
+async fn link(
+    State(state): State<AppState>,
+    Path(provider): Path<Provider>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = link_session(&state, &headers).await?;
+    let (url, browser) = auth::start(&state, provider, Some(session)).await?;
+    Ok((
+        [(
+            header::SET_COOKIE,
+            set_cookie(&state, "swartz_oauth", &browser, 600),
+        )],
+        Json(json!({"url":url})),
+    )
+        .into_response())
+}
+
+/// OAuth query values are never trusted as identity or logged.
+#[derive(Deserialize)]
+struct Callback {
+    /// Omitted on cancellation; the matching attempt is consumed either way.
+    code: Option<String>,
+    /// Random nonce checked together with the browser binding and issuer.
+    state: Option<String>,
+}
+
+/// Finish sign-in or linking, returning only fixed local destinations and safe error codes.
+async fn callback(
+    State(state): State<AppState>,
+    Path(provider): Path<Provider>,
+    headers: HeaderMap,
+    Query(input): Query<Callback>,
+) -> Response {
+    let attempt = match (input.state, cookie(&headers, "swartz_oauth")) {
+        (Some(nonce), Some(browser)) => {
+            auth::consume(&state, provider, &nonce, &browser).await.ok()
+        }
+        _ => None,
+    };
+    let linking = attempt.as_ref().is_some_and(|a| a.link.is_some());
+    let result = match (attempt, input.code) {
+        (Some(attempt), Some(code)) => {
+            auth::finish(&state, attempt, &code, session_hash(&headers)).await
+        }
+        _ => Err(Error::Unauthorized),
+    };
+    let mut response = match result {
+        Ok(Completion::SignedIn(token)) => (
+            [(
+                header::SET_COOKIE,
+                set_cookie(&state, "swartz_session", &token, 30 * 24 * 3600),
+            )],
+            Redirect::to("/chat/"),
+        )
+            .into_response(),
+        Ok(Completion::Linked) => Redirect::to("/settings/?link=success").into_response(),
+        Err(Error::Conflict("identity_in_use")) => {
+            Redirect::to("/settings/?link=in_use").into_response()
+        }
+        Err(_) if linking => Redirect::to("/settings/?link=failed").into_response(),
+        Err(_) => Redirect::to("/?error=login_failed").into_response(),
+    };
+    clear_cookie(&state, &mut response, "swartz_oauth");
+    response
+}
+
+/// Request one code without testing whether the mailbox belongs to an existing account.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mailbox {
+    /// One bare mailbox; delivery names and lists are rejected.
+    email: String,
+}
+
+/// The response gives only a browser cookie and no indication of any matching account.
+async fn send_code(state: &AppState, address: &str, link: Option<Vec<u8>>) -> Result<Response> {
+    let browser = email::request(state, address, link).await?;
+    Ok((
+        [(
+            header::SET_COOKIE,
+            set_cookie(state, "swartz_code", &browser, 600),
+        )],
+        Json(json!({"ok":true})),
+    )
+        .into_response())
+}
+
+/// Start a registration or login through the same address verification flow.
+async fn request_code(
+    State(state): State<AppState>,
+    Json(body): Json<Mailbox>,
+) -> Result<Response> {
+    send_code(&state, &body.email, None).await
+}
+
+/// Start an explicit mailbox link bound to the current sign-in session.
+async fn link_email(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Mailbox>,
+) -> Result<Response> {
+    let hash = link_session(&state, &headers).await?;
+    send_code(&state, &body.email, Some(hash)).await
+}
+
+/// A code is valid only for its address and the initiating browser.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proof {
+    /// Same mailbox the code was sent to.
+    email: String,
+    /// Six digits as a string to preserve leading zeroes; never logged.
+    code: String,
+    /// The form submitting this proof must match the stored intent, even across tabs.
+    linking: bool,
+}
+
+/// Complete the stored action. A link never changes the browser's active account.
+async fn verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Proof>,
+) -> Result<Response> {
+    let browser = cookie(&headers, "swartz_code").ok_or(Error::Invalid("invalid_code"))?;
+    let result = email::confirm(
+        &state,
+        &body.email,
+        &browser,
+        body.code.trim(),
+        body.linking,
+        session_hash(&headers),
+    )
+    .await?;
+    let mut response = match result {
+        Completion::SignedIn(token) => (
+            [(
+                header::SET_COOKIE,
+                set_cookie(&state, "swartz_session", &token, 30 * 24 * 3600),
+            )],
+            Json(json!({"linked":false})),
+        )
+            .into_response(),
+        Completion::Linked => Json(json!({"linked":true})).into_response(),
+    };
+    clear_cookie(&state, &mut response, "swartz_code");
+    Ok(response)
+}
+
+/// Return the current account for hydration after the static shell loads.
+async fn session(State(state): State<AppState>, User(user): User) -> Result<Json<Value>> {
+    Ok(Json(storage::auth::user(&state.pool, user).await?))
+}
+
+/// Revoke only this browser's session and discard its pending challenges.
+async fn logout(
+    State(state): State<AppState>,
+    _user: User,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if let Some(hash) = session_hash(&headers) {
+        storage::auth::revoke(&state.pool, &hash).await?;
+    }
+    let mut response = Json(json!({"ok":true})).into_response();
+    for name in ["swartz_session", "swartz_oauth", "swartz_code"] {
+        clear_cookie(&state, &mut response, name);
+    }
+    Ok(response)
+}
+
+/// Preserve existing GitHub URLs; no callback accepts a client-controlled redirect or owner ID.
+pub(crate) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/auth/methods", get(methods))
+        .route("/auth/email/start", post(request_code))
+        .route("/auth/email/link", post(link_email))
+        .route("/auth/email/verify", post(verify))
+        .route("/auth/{provider}/start", get(start))
+        .route("/auth/{provider}/link", post(link))
+        .route("/auth/{provider}/callback", get(callback))
+        .route("/auth/logout", post(logout))
+        .route("/session", get(session))
+        .layer(axum::extract::DefaultBodyLimit::max(4096))
+}

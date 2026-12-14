@@ -223,7 +223,7 @@ impl Tool for NoteCreate {
 mod tests {
     //! Check the same notebook boundary for search, guessed IDs and continuation pages.
     use super::*;
-    use crate::{clients::github::Identity, storage};
+    use crate::{models::identity::Identity, storage};
 
     /// Incomplete drafts fail and complete drafts always require explicit approval.
     #[tokio::test]
@@ -251,7 +251,7 @@ mod tests {
     async fn account(pool: &PgPool, id: i64) -> Uuid {
         storage::auth::upsert(
             pool,
-            &Identity {
+            &Identity::GitHub {
                 id,
                 login: format!("student-{id}"),
                 name: None,

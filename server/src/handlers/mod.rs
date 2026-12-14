@@ -1,5 +1,4 @@
 //! HTTP routes, request extraction, response projection and safe error mapping.
-mod auth;
 mod connections;
 mod conversations;
 mod health;
@@ -19,6 +18,7 @@ impl IntoResponse for Error {
             Self::Invalid(code) => (StatusCode::UNPROCESSABLE_ENTITY, code, None),
             Self::Conflict(code) => (StatusCode::CONFLICT, code, None),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found", None),
+            Self::TooManyCodes => (StatusCode::TOO_MANY_REQUESTS, "too_many_codes", None),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthenticated", None),
             Self::VersionConflict(value) => (StatusCode::CONFLICT, "version_conflict", Some(value)),
             Self::Storage(error) => {
@@ -42,7 +42,6 @@ impl IntoResponse for Error {
 pub(crate) fn router() -> axum::Router<crate::AppState> {
     axum::Router::new()
         .merge(health::router())
-        .merge(auth::router())
         .merge(connections::router())
         .merge(projects::router())
         .merge(conversations::router())

@@ -11,8 +11,11 @@ use uuid::Uuid;
 pub struct RunOptions {
     /// Restrict note tools to the authenticated user's current notebook.
     pub notebook: bool,
-    /// Allow the model to send search queries and public URLs to Tavily.
+    /// Permit public web requests through the account's selected connection for this turn.
     pub web: bool,
+    /// The selected web provider and connection ID only; old runs have no personal connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_connection: Option<super::web::WebConnection>,
     /// Allow delegation to a separate, tool-free call on the selected model.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub subagent: bool,

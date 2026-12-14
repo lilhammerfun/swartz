@@ -26,7 +26,7 @@ pub(super) async fn send(
         text,
         connection_id: connection,
         model_id: model,
-        options,
+        mut options,
         attachments,
     } = request;
     nonempty(&text)?;
@@ -70,6 +70,20 @@ pub(super) async fn send(
     let c = connections::credential(&mut *tx, user, connection).await?;
     crate::clients::llm::validate_provider(&c.provider_id)?;
     crate::clients::llm::validate_options(&c.provider_id, &model, &options, &state.config)?;
+    let web_connection = if options.web {
+        Some(
+            crate::services::web::resolve(&mut *tx, user, &c.provider_id, connection)
+                .await?
+                .ok_or(Error::Invalid("web_unavailable"))?,
+        )
+    } else {
+        None
+    };
+    // A form kept open across a settings change must not send the query to a different service.
+    if options.web_connection.is_some() && options.web_connection != web_connection {
+        return Err(Error::Invalid("web_unavailable"));
+    }
+    options.web_connection = web_connection;
     let mut history: Vec<Value> =
         serde_json::from_value(row.inherited_messages).map_err(anyhow::Error::from)?;
     history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);
@@ -152,7 +166,20 @@ pub(super) async fn retry(
     }
     let input: RunInput =
         serde_json::from_value(original.request_snapshot.clone()).map_err(anyhow::Error::from)?;
-    connections::credential(&mut *tx, user, input.connection_id).await?;
+    let c = connections::credential(&mut *tx, user, input.connection_id).await?;
+    if input.options.web
+        && (input.options.web_connection.is_none()
+            || input.options.web_connection
+                != crate::services::web::resolve(
+                    &mut *tx,
+                    user,
+                    &c.provider_id,
+                    input.connection_id,
+                )
+                .await?)
+    {
+        return Err(Error::Invalid("web_unavailable"));
+    }
     let id = Uuid::new_v4();
     store::admit(
         &mut tx,

@@ -1,11 +1,6 @@
 //! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
 //! together. Only GitHub login and the external provider are replaced with fixtures.
-use crate::{
-    clients::{github::Identity, llm},
-    config::Config,
-    services::auth,
-    storage,
-};
+use crate::{clients::llm, config::Config, models::identity::Identity, services::auth, storage};
 use reqwest::{Client, Method, StatusCode, header};
 use rig::{
     providers::registry::ConnectOptions,
@@ -29,7 +24,7 @@ impl Account {
     async fn new(pool: &PgPool, origin: &str, id: i64) -> Self {
         let owner = storage::auth::upsert(
             pool,
-            &Identity {
+            &Identity::GitHub {
                 id,
                 login: format!("student-{id}"),
                 name: None,
@@ -189,18 +184,7 @@ async fn test_server(
 ) -> (tokio::task::JoinHandle<()>, Account, Account) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let config = Config {
-        database_url: String::new(),
-        listen_addr: listener.local_addr().unwrap().to_string(),
-        public_origin: origin.clone(),
-        github_client_id: String::new(),
-        github_client_secret: String::new(),
-        github_redirect_uri: String::new(),
-        encryption_key: [7; 32],
-        tavily_api_key: None,
-        terminal_image: None,
-        web_dir: String::new(),
-    };
+    let config = Config::test(&origin);
     let mut state = crate::state(config, pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
     let server = tokio::spawn(async move {
@@ -222,6 +206,168 @@ fn notebook_turn(delta: Value, finish: &str, input: u64) -> MockHttpResponse {
         format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
         "text/event-stream",
     )
+}
+
+/// Web is opt-in, account scoped and tied to the credential shown before admission.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn personal_web_settings(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Ready")]);
+    let (server, user, other) = test_server(&pool, &model).await;
+    let key = "fixture-search-1234";
+    let deepseek = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"model-one"}),
+        )
+        .await;
+    let second = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"model-two"}),
+        )
+        .await;
+    let groq = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"other-model"}),
+        )
+        .await;
+    let settings = "/web-settings";
+    let model_caps = format!("/model-connections/{groq}/capabilities");
+    let ds_caps = format!("/model-connections/{deepseek}/capabilities");
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"],
+        json!({"provider":"deepseek","connectionId":deepseek})
+    );
+    let caps = user.get(&model_caps).await;
+    assert!(caps["webConnection"].is_null());
+    let model_id = caps["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["tools"] == true)
+        .unwrap()["id"]
+        .clone();
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let mut input = json!({"requestKey":Uuid::new_v4(),"connectionId":groq,"modelId":model_id,
+        "text":"Research this topic","options":{"web":true}});
+    let error = user
+        .request(
+            Method::POST,
+            &runs,
+            input.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error["error"]["code"], "web_unavailable");
+    let pick = json!({"provider":"deepseek","connectionId":second});
+    other
+        .request(Method::PUT, settings, pick.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"deepseek","connectionId":groq}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily"}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily","apiKey":key}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let saved = user.get(settings).await;
+    assert_eq!(saved["tavilyKeySuffix"], "1234");
+    assert_eq!(saved["selected"]["provider"], "tavily");
+    assert!(!saved.to_string().contains(key));
+    assert_eq!(
+        other.get(settings).await,
+        json!({"selected":null,"tavilyKeySuffix":null})
+    );
+    assert_eq!(
+        user.get(&model_caps).await["webConnection"],
+        saved["selected"]
+    );
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"]["connectionId"],
+        deepseek
+    );
+    let encrypted: Vec<u8> =
+        sqlx::query_scalar("SELECT encrypted_tavily_key FROM swartz.web_settings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !encrypted
+            .windows(key.len())
+            .any(|bytes| bytes == key.as_bytes())
+    );
+    input["options"]["webConnection"] = saved["selected"].clone();
+    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
+        .await;
+    assert_eq!(user.get(&model_caps).await["webConnection"], pick);
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"]["connectionId"],
+        deepseek
+    );
+    let stale = user
+        .request(
+            Method::POST,
+            &runs,
+            input.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(stale["error"]["code"], "web_unavailable");
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"tavily"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let accepted = user
+        .request(Method::POST, &runs, input, StatusCode::ACCEPTED)
+        .await;
+    let result = user
+        .completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+        .await;
+    assert!(!result.to_string().contains(key));
+    let snapshot: Value = sqlx::query_scalar("SELECT request_snapshot FROM swartz.runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(snapshot["options"]["webConnection"], saved["selected"]);
+    assert!(!snapshot.to_string().contains(key));
+    user.request(
+        Method::PUT,
+        settings,
+        json!({"provider":"none"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
+    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
+        .await;
+    user.delete("/web-settings/tavily").await;
+    assert_eq!(
+        user.get(settings).await,
+        json!({"selected":pick,"tavilyKeySuffix":null})
+    );
+    user.delete(&format!("/model-connections/{second}")).await;
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
+    server.abort();
 }
 
 /// Exercise two actual tool dispatches and approve a draft only once through the owner's API.
@@ -270,17 +416,6 @@ async fn notebook_tool_approval(pool: PgPool) {
         "options": {"notebook": true,"effort":"high"},
         "attachments": [{"name":"lesson.md","text":"Use metric units."}]
     });
-    let mut unavailable = request.clone();
-    unavailable["options"]["web"] = json!(true);
-    let rejected = user
-        .request(
-            Method::POST,
-            &runs,
-            unavailable,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
-    assert_eq!(rejected["error"]["code"], "web_unavailable");
     let run = user
         .request(Method::POST, &runs, request.clone(), StatusCode::ACCEPTED)
         .await;

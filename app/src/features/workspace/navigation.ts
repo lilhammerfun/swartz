@@ -49,6 +49,7 @@ export const settingsPages = [
   { id: "profile", title: "Profile" },
   { id: "appearance", title: "Appearance" },
   { id: "connections", title: "Model connections" },
+  { id: "web", title: "Web search" },
 ] as const;
 export type SettingsCategory = (typeof settingsPages)[number];
 

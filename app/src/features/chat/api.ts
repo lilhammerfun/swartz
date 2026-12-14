@@ -1,5 +1,6 @@
 /** HTTP contracts for thread history, branching, and server-executed chat turns. */
 import { api, apiUrl } from "../../lib/api.ts";
+import type { WebConnection } from "./model-options.ts";
 import type { Message, Thread, Run } from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
@@ -11,6 +12,7 @@ export type PromptDraft = {
   options?: {
     notebook?: boolean;
     web?: boolean;
+    webConnection?: WebConnection;
     subagent?: boolean;
     terminal?: boolean;
     effort?: string;

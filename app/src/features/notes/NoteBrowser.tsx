@@ -21,6 +21,31 @@ export function recentNotes(items: NoteSummary[]) {
     .toSorted((a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!));
 }
 
+/** Use the same note target in the project picker, excerpt dialog and recent list. */
+export function NoteChoice({
+  note,
+  onChoose,
+  disabled,
+  variant = "outline",
+}: {
+  note: NoteSummary;
+  onChoose: (note: NoteSummary) => void;
+  disabled?: boolean;
+  variant?: "outline" | "ghost";
+}) {
+  return (
+    <Button
+      variant={variant}
+      className="note-browser-row"
+      disabled={disabled}
+      onClick={() => onChoose(note)}
+    >
+      <IconBrandWikipedia size={16} aria-hidden="true" />
+      <span>{note.title || "Untitled note"}</span>
+    </Button>
+  );
+}
+
 /** The chat home already lists recent notes, so its picker can start with all project notes. */
 export default function NoteBrowser({
   items,
@@ -97,16 +122,12 @@ export default function NoteBrowser({
       ) : (
         <div className="note-browser-list">
           {visible.map((note) => (
-            <Button
-              variant="outline"
-              className="note-browser-row"
+            <NoteChoice
               key={note.id}
+              note={note}
               disabled={disabled}
-              onClick={() => onChoose(note)}
-            >
-              <IconBrandWikipedia size={16} />
-              <span>{note.title || "Untitled note"}</span>
-            </Button>
+              onChoose={onChoose}
+            />
           ))}
           {!visible.length && (
             <Empty className="nav-empty">

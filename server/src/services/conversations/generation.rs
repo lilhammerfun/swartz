@@ -57,6 +57,14 @@ pub(crate) async fn generate(
         output.generated = Some(false);
         return;
     }
+    let web_key = match crate::services::web::key(state, user, input, &key).await {
+        Ok(key) => key,
+        Err(_) => {
+            output.error = Some("web_unavailable".into());
+            output.generated = Some(false);
+            return;
+        }
+    };
     if options.notebook {
         output.activity.notebook_id = project;
     }
@@ -84,12 +92,10 @@ pub(crate) async fn generate(
                     .tool(NoteRead::new(state.pool.clone(), user, project))
                     .tool(NoteCreate);
             }
-            if options.web
-                && let Some(key) = &state.config.tavily_api_key
-            {
+            if let Some(key) = web_key {
                 agent = agent
                     .tool(WebSearch::new(state.http.clone(), key.clone()))
-                    .tool(WebFetch::new(state.http.clone(), key.clone()));
+                    .tool(WebFetch::new(state.http.clone(), key));
             }
             agent
         },

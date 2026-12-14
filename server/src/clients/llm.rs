@@ -52,9 +52,6 @@ pub fn validate_options(
 ) -> Result<()> {
     let catalog = Catalog::builtin();
     let resolved = catalog.resolve(&format!("{provider}/{model}")).ok();
-    if options.web && config.tavily_api_key.is_none() {
-        return Err(Error::Invalid("web_unavailable"));
-    }
     if options.terminal && config.terminal_image.is_none() {
         return Err(Error::Invalid("terminal_unavailable"));
     }
