@@ -134,8 +134,22 @@ a:focus-visible {
 .site-links a:hover {
   text-decoration: underline;
 }
-.source-link span {
-  margin-left: 4px;
+.source-link {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: #222;
+}
+.source-link::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask: url("github.svg") center / contain no-repeat;
+}
+.source-link:is(:hover, :focus-visible) {
+  color: var(--action);
 }
 .hero {
   display: grid;
@@ -298,8 +312,7 @@ h1 {
   }
 }
 @media (max-width: 400px) {
-  .language-name,
-  .source-link span {
+  .language-name {
     display: none;
   }
   .language-short {
