@@ -45,12 +45,39 @@ pub fn open(key: &[u8; 32], user: Uuid, id: Uuid, sealed: &[u8]) -> Result<Strin
         .map_err(|_| anyhow::anyhow!("Credential decryption failed"))?;
     String::from_utf8(plain).map_err(|_| anyhow::anyhow!("Invalid credential encoding").into())
 }
+/// Keep Rig's API path prefix but never persist URL credentials, query secrets or fragments.
+/// Literal IPs bypass DNS, so apply the model client's network policy here as well.
+fn normalize_base_url(raw: &str) -> Result<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| Error::Invalid("invalid_base_url"))?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url
+            .domain()
+            .is_some_and(|d| d.trim_end_matches('.') == "localhost")
+        || reqwest_ssrf_guard::Acl::new()
+            .deny_local_network()
+            .validate_url(&url)
+            .is_err()
+    {
+        return Err(Error::Invalid("invalid_base_url"));
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
 /// Save a provider connection; saving does not claim the key has passed an inference request.
 pub async fn create(
     state: &AppState,
     user: Uuid,
     provider: &str,
     label: Option<&str>,
+    base_url: Option<&str>,
     key: &str,
 ) -> Result<Uuid> {
     nonempty(key)?;
@@ -65,20 +92,25 @@ pub async fn create(
         id,
         provider,
         label,
-        &sealed,
-        &suffix(key),
+        base_url.map(normalize_base_url).transpose()?.as_deref(),
+        (&sealed, &suffix(key)),
     )
     .await?;
     Ok(id)
 }
-/// Replace the existing key or label while preserving account ownership.
+/// Changing the destination requires a new key in the same request. A saved write-only
+/// key must never be forwarded to another server through an endpoint-only edit.
 pub async fn update(
     state: &AppState,
     user: Uuid,
     id: Uuid,
     label: Option<&str>,
+    base_url: Option<&str>,
     key: Option<&str>,
 ) -> Result<()> {
+    if base_url.is_some() && key.is_none() {
+        return Err(Error::Invalid("endpoint_key_required"));
+    }
     if let Some(label) = label {
         nonempty(label)?;
     }
@@ -94,6 +126,7 @@ pub async fn update(
         user,
         id,
         label,
+        base_url.map(normalize_base_url).transpose()?.as_deref(),
         sealed.as_deref(),
         suffix.as_deref(),
     )
@@ -113,25 +146,44 @@ pub(crate) fn suffix(key: &str) -> String {
             .collect()
     }
 }
-/// Resolve an account's credential for the selected provider, never from process model variables.
-pub async fn key(state: &AppState, user: Uuid, id: Uuid, provider: &str) -> Result<String> {
+/// Read the provider, destination and secret together so edits cannot split a key from its host.
+pub(crate) async fn load(state: &AppState, user: Uuid, id: Uuid) -> Result<llm::Connection> {
     let credential = storage::connections::credential(&state.pool, user, id).await?;
-    if credential.provider_id != provider {
-        return Err(Error::Invalid("provider_mismatch"));
-    }
-    open(
+    let key = open(
         &state.config.encryption_key,
         credential.owner_id,
         id,
         &credential.encrypted_api_key,
-    )
+    )?;
+    Ok(llm::Connection {
+        provider_id: credential.provider_id,
+        base_url: credential.base_url,
+        key,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    //! Verify credential ownership binding without database access.
-    use super::{open, seal};
+    //! Verify endpoint validation and credential ownership without database access.
+    use super::{normalize_base_url, open, seal};
     use uuid::Uuid;
+
+    /// Reject ambiguous destinations and local literals before saving or dispatch.
+    #[test]
+    fn gateway_requires_public_https() {
+        for raw in [
+            "http://example.com",
+            "https://localhost/",
+            "https://127.0.0.1",
+            "https://[::1]/",
+            "https://10.1.2.3",
+            "https://user:pass@example.com",
+            "https://example.com/?key=fixture",
+            "https://example.com/#fragment",
+        ] {
+            assert!(normalize_base_url(raw).is_err(), "{raw}");
+        }
+    }
 
     /// A stored key decrypts only with the original account, connection and encryption key.
     #[test]

@@ -1,6 +1,6 @@
 "use client";
 
-/** Select the account's web provider for other models. DeepSeek always uses its active chat key. */
+/** Only direct DeepSeek connections can supply credentials to its official web APIs. */
 import { useState, type ComponentProps, type FormEvent } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -47,7 +47,9 @@ export default function WebSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const deepseek = items.filter((item) => item.providerId === "deepseek");
+  const deepseek = items.filter(
+    (item) => item.providerId === "deepseek" && !item.baseUrl,
+  );
   const saved = settings.data?.selected;
   const current =
     saved?.provider === "deepseek"
@@ -120,13 +122,13 @@ export default function WebSettings({
         use your provider’s quota.
       </p>
       <div className="grid gap-1 border-b pb-5">
-        <h2>DeepSeek models</h2>
+        <h2>Direct DeepSeek connections</h2>
         <p className="muted">
           Web uses the same DeepSeek connection as your chat.
         </p>
       </div>
       <section className="grid gap-4 pt-5" aria-labelledby="other-models">
-        <h2 id="other-models">Other models</h2>
+        <h2 id="other-models">Gateways and other models</h2>
         {settings.error || refreshError ? (
           <Alert variant="destructive" className="error-bar">
             {settings.error ? errorText(settings.error) : refreshError}

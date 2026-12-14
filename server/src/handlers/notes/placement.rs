@@ -92,14 +92,7 @@ pub(super) async fn suggest(
 ) -> Result<Json<Value>> {
     nonempty(&input.excerpt)?;
     nonempty(&input.model_id)?;
-    let connection =
-        storage::connections::credential(&state.pool, user, input.connection_id).await?;
-    let key = connections::open(
-        &state.config.encryption_key,
-        user,
-        input.connection_id,
-        &connection.encrypted_api_key,
-    )?;
+    let connection = connections::load(&state, user, input.connection_id).await?;
     let (task, choices, ids) = match input.target {
         Target::Note { mut drafts } => {
             let candidates =
@@ -139,9 +132,8 @@ pub(super) async fn suggest(
         }
     };
     let index = llm::choose_location(
-        &connection.provider_id,
+        connection,
         &input.model_id,
-        key,
         state.model_transport,
         task,
         &input.excerpt,

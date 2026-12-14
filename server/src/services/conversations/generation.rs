@@ -31,9 +31,9 @@ pub(crate) async fn generate(
     output: &mut Outcome,
     mut progress: impl FnMut(&Outcome, i64),
 ) {
-    let key = match connections::key(state, user, input.connection_id, &input.provider_id).await {
-        Ok(key) => key,
-        Err(_) => {
+    let connection = match connections::load(state, user, input.connection_id).await {
+        Ok(c) if c.provider_id == input.provider_id => c,
+        _ => {
             output.error = Some("connection_unavailable".into());
             output.generated = Some(false);
             return;
@@ -57,7 +57,7 @@ pub(crate) async fn generate(
         output.generated = Some(false);
         return;
     }
-    let web_key = match crate::services::web::key(state, user, input, &key).await {
+    let web_key = match crate::services::web::key(state, user, input, &connection).await {
         Ok(key) => key,
         Err(_) => {
             output.error = Some("web_unavailable".into());
@@ -78,7 +78,7 @@ pub(crate) async fn generate(
     let mut stream = match llm::stream(
         input,
         (!instructions.is_empty()).then_some(instructions.as_str()),
-        key,
+        connection,
         state.model_transport.clone(),
         |mut agent| {
             if options.terminal
@@ -146,10 +146,11 @@ pub(crate) async fn generate(
             }
             Err(error) => {
                 // An unknown transport outcome must not be treated as a rejected prompt.
-                if output.generated.is_none() && llm::definitely_rejected(&error) {
+                let (code, rejected) = llm::failure(&error);
+                if output.generated.is_none() && rejected {
                     output.generated = Some(false);
                 }
-                output.error = Some("provider_error".into());
+                output.error = Some(code.into());
                 return;
             }
             _ => continue,

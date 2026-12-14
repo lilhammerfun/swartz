@@ -9,6 +9,8 @@ export type Account = {
   githubLogin: string | null;
   email: string | null;
   googleEmail: string | null;
+  /** Google-hosted image supplied at the most recent Google sign-in or link. */
+  googleAvatarUrl: string | null;
 };
 
 /** Show only the methods configured for this deployment. No user lookup is involved. */

@@ -16,12 +16,15 @@ pub async fn upsert(pool: &PgPool, identity: &Identity) -> Result<Uuid> {
              display_name=excluded.display_name RETURNING id")
             .bind(id).bind(github_id).bind(login).bind(name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(login))
             .fetch_one(pool).await?,
-        Identity::Google { subject,email } => sqlx::query_scalar(
-            "INSERT INTO swartz.users(id,google_subject,google_email,display_name) VALUES($1,$2,$3,$3)
+        // Replace the URL even when it is absent so a removed photo does not linger.
+        Identity::Google { subject, email, avatar_url } => sqlx::query_scalar(
+            "INSERT INTO swartz.users(id,google_subject,google_email,display_name,google_avatar_url)
+             VALUES($1,$2,$3,$3,$4)
              ON CONFLICT(google_subject) DO UPDATE SET google_email=excluded.google_email,
+             google_avatar_url=excluded.google_avatar_url,
              display_name=CASE WHEN users.display_name=users.google_email THEN excluded.google_email
                                ELSE users.display_name END RETURNING id")
-            .bind(id).bind(subject).bind(email).fetch_one(pool).await?,
+            .bind(id).bind(subject).bind(email).bind(avatar_url).fetch_one(pool).await?,
         Identity::Email(email) => sqlx::query_scalar(
             "INSERT INTO swartz.users(id,email,display_name) VALUES($1,$2,$2)
              ON CONFLICT(email) DO UPDATE SET email=excluded.email RETURNING id")
@@ -65,13 +68,18 @@ pub(crate) async fn link(pool: &PgPool, hash: &[u8], identity: &Identity) -> Res
         .bind(user)
         .bind(id)
         .bind(login),
-        Identity::Google { subject, email } => sqlx::query(
-            "UPDATE swartz.users SET google_subject=$2,google_email=$3
+        Identity::Google {
+            subject,
+            email,
+            avatar_url,
+        } => sqlx::query(
+            "UPDATE swartz.users SET google_subject=$2,google_email=$3,google_avatar_url=$4
              WHERE id=$1 AND (google_subject IS NULL OR google_subject=$2)",
         )
         .bind(user)
         .bind(subject)
-        .bind(email),
+        .bind(email)
+        .bind(avatar_url),
         Identity::Email(email) => sqlx::query(
             "UPDATE swartz.users SET email=$2 WHERE id=$1 AND (email IS NULL OR email=$2)",
         )
@@ -115,12 +123,13 @@ pub async fn revoke(pool: &PgPool, hash: &[u8]) -> Result<()> {
         .await?;
     Ok(())
 }
-/// The owner can see linked addresses, but never a provider token or Google subject.
+/// Only the owner receives linked addresses and the photo URL, never the token or Google subject.
 pub async fn user(pool: &PgPool, user: Uuid) -> Result<Value> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,
         'login',coalesce(github_login,email,google_email), 'githubLogin',github_login,
-        'email',email,'googleEmail',google_email,'displayName',display_name)
+        'email',email,'googleEmail',google_email,'googleAvatarUrl',google_avatar_url,
+        'displayName',display_name)
         FROM swartz.users WHERE id=$1",
     )
     .bind(user)
@@ -152,6 +161,7 @@ mod tests {
         let google = |subject: &str| Identity::Google {
             subject: subject.into(),
             email: "same@example.org".into(),
+            avatar_url: Some("https://lh3.googleusercontent.com/a/photo".into()),
         };
         let mailbox = || Identity::Email("same@example.org".into());
         let a = upsert(&pool, &google("alpha")).await.unwrap();
@@ -169,6 +179,7 @@ mod tests {
             link(&pool, &session, &google("alpha")).await,
             Err(Error::Conflict("identity_in_use"))
         ));
+        assert!(user(&pool, original).await.unwrap()["googleAvatarUrl"].is_null());
         let other = || Identity::Email("owner@example.org".into());
         assert!(
             auth::complete(
@@ -193,6 +204,10 @@ mod tests {
             Completion::Linked
         ));
         link(&pool, &session, &google("linked")).await.unwrap();
+        assert_eq!(
+            user(&pool, original).await.unwrap()["googleAvatarUrl"],
+            "https://lh3.googleusercontent.com/a/photo"
+        );
         assert_eq!(upsert(&pool, &google("linked")).await.unwrap(), original);
         assert_eq!(upsert(&pool, &other()).await.unwrap(), original);
         assert_eq!(upsert(&pool, &github).await.unwrap(), original);
@@ -206,6 +221,32 @@ mod tests {
         assert_eq!(profile["githubLogin"], "original");
         assert_eq!(profile["email"], "owner@example.org");
         assert_eq!(profile["googleEmail"], "same@example.org");
+        assert_eq!(
+            profile["googleAvatarUrl"],
+            "https://lh3.googleusercontent.com/a/photo"
+        );
         assert!(!profile.to_string().contains("linked"));
+    }
+
+    /// Signing in again updates the photo on the same account, including removal by Google.
+    #[sqlx::test]
+    #[ignore = "requires PostgreSQL with permission to create test databases"]
+    async fn google_avatar_refresh(pool: PgPool) {
+        let google = |picture: Option<&str>| Identity::Google {
+            subject: "stable-subject".into(),
+            email: "owner@example.org".into(),
+            avatar_url: picture.map(str::to_owned),
+        };
+        let first = "https://lh3.googleusercontent.com/a/first";
+        let second = "https://lh3.googleusercontent.com/a/second";
+        let id = upsert(&pool, &google(Some(first))).await.unwrap();
+        assert_eq!(user(&pool, id).await.unwrap()["googleAvatarUrl"], first);
+        for picture in [Some(second), None, Some(first)] {
+            assert_eq!(upsert(&pool, &google(picture)).await.unwrap(), id);
+            let account = user(&pool, id).await.unwrap();
+            assert_eq!(account["googleAvatarUrl"], serde_json::json!(picture));
+            assert_eq!(account["displayName"], "owner@example.org");
+            assert!(!account.to_string().contains("stable-subject"));
+        }
     }
 }

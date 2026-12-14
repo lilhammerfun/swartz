@@ -1,5 +1,6 @@
 "use client";
 /** Account actions shared by the expanded sidebar, rail and mobile drawer. */
+import { useState } from "react";
 import Link from "next/link";
 import { SidebarFooter } from "@/components/ui/sidebar";
 import type { useTheme } from "@/components/ui/controls";
@@ -21,7 +22,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 
-/** Never pass an email address to the GitHub avatar endpoint. */
+/** Prefer Google's photo, then a linked GitHub avatar, then the account initial. */
 export function AccountAvatar({
   account,
   size,
@@ -29,13 +30,22 @@ export function AccountAvatar({
   account: Account;
   size?: React.ComponentProps<typeof Avatar>["size"];
 }) {
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const google = account.googleAvatarUrl;
+  const github = account.githubLogin
+    ? `https://github.com/${encodeURIComponent(account.githubLogin)}.png?size=64`
+    : null;
+  const src = google && google !== failedPhoto ? google : github;
   return (
-    <Avatar size={size} aria-hidden="true">
-      {account.githubLogin && (
+    <Avatar key={src} size={size} aria-hidden="true">
+      {src && (
         <AvatarImage
-          src={`https://github.com/${encodeURIComponent(account.githubLogin)}.png?size=64`}
+          src={src}
           alt=""
           referrerPolicy="no-referrer"
+          onLoadingStatusChange={(status) => {
+            if (status === "error" && src === google) setFailedPhoto(google);
+          }}
         />
       )}
       <AvatarFallback>{account.login.slice(0, 1).toUpperCase()}</AvatarFallback>

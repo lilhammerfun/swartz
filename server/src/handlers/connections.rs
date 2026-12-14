@@ -23,6 +23,8 @@ struct Create {
     pub provider_id: String,
     /// Display label; omission uses the provider name.
     pub label: Option<String>,
+    /// Optional HTTPS API root, including any path prefix required by a gateway.
+    pub base_url: Option<String>,
     /// Write-only API key, encrypted at rest and excluded from responses and logs.
     pub api_key: String,
 }
@@ -32,6 +34,8 @@ struct Create {
 struct Update {
     /// Display label; omission preserves the saved value.
     pub label: Option<String>,
+    /// Omit to keep the destination or send an empty string to restore the provider default.
+    pub base_url: Option<String>,
     /// Write-only API key, encrypted at rest and excluded from responses and logs.
     pub api_key: Option<String>,
 }
@@ -56,6 +60,7 @@ async fn create(
         u,
         &input.provider_id,
         input.label.as_deref(),
+        input.base_url.as_deref(),
         &input.api_key,
     )
     .await?;
@@ -68,7 +73,15 @@ async fn update(
     Path(id): Path<Uuid>,
     Json(input): Json<Update>,
 ) -> Result<StatusCode> {
-    connections::update(&s, u, id, input.label.as_deref(), input.api_key.as_deref()).await?;
+    connections::update(
+        &s,
+        u,
+        id,
+        input.label.as_deref(),
+        input.base_url.as_deref(),
+        input.api_key.as_deref(),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 /// Remove a connection; saved learning content remains accessible.
@@ -92,7 +105,7 @@ async fn capabilities(
     if s.config.terminal_image.is_some() {
         tools.push("bash");
     }
-    let web = crate::services::web::resolve(&s.pool, u, &c.provider_id, id).await?;
+    let web = crate::services::web::resolve(&s.pool, u, &c, id).await?;
     if web.is_some() {
         tools.extend(["web_search", "web_fetch"]);
     }
@@ -101,11 +114,37 @@ async fn capabilities(
     ))
 }
 
+/// A user-selected chat model, including IDs only known to their gateway.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TestModel {
+    /// The native provider model ID sent in the probe.
+    model_id: String,
+}
+
+/// An explicit test uses the saved endpoint and key only. It never creates a thread.
+async fn test_connection(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+    Json(input): Json<TestModel>,
+) -> Result<StatusCode> {
+    let model = input.model_id.trim();
+    crate::models::nonempty(model)?;
+    let connection = connections::load(&s, u, id).await?;
+    llm::test_connection(connection, model, s.model_transport).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Register the connections endpoints before the application adds shared API middleware.
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/model-providers", axum::routing::get(providers))
         .route("/model-connections", axum::routing::get(list).post(create))
+        .route(
+            "/model-connections/{id}/test",
+            axum::routing::post(test_connection),
+        )
         .route(
             "/model-connections/{id}",
             axum::routing::patch(update).delete(delete),

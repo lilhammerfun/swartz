@@ -1767,6 +1767,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqwest-ssrf-guard"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba9650010ac6da1846243c2228e4fcd92cad1b6eeae0b2d1e7c3ae687464c796"
+dependencies = [
+ "ipnet",
+ "reqwest",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rig"
 version = "0.47.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2569,6 +2581,7 @@ dependencies = [
  "pulldown-cmark",
  "rand 0.8.8",
  "reqwest",
+ "reqwest-ssrf-guard",
  "rig",
  "serde",
  "serde_json",

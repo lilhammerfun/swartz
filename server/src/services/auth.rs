@@ -93,7 +93,7 @@ pub(crate) async fn start(
     let mut url = reqwest::Url::parse(endpoint).map_err(anyhow::Error::from)?;
     if provider == Provider::Google {
         url.query_pairs_mut()
-            .append_pair("scope", "openid email")
+            .append_pair("scope", "openid email profile")
             .append_pair("response_type", "code")
             .append_pair("prompt", "select_account");
     }

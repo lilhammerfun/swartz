@@ -91,6 +91,9 @@ export function errorText(error: unknown): string {
         retry_not_allowed: "This response cannot be retried. Check its status.",
         connection_unavailable:
           "This model connection is unavailable. Check its settings.",
+        invalid_base_url:
+          "Use a public HTTPS base URL without credentials, query parameters or fragments.",
+        endpoint_key_required: "Enter the API key for the new address.",
         tools_unsupported:
           "Choose a model that supports tools or turn them off for this question.",
         terminal_unavailable:
@@ -101,8 +104,22 @@ export function errorText(error: unknown): string {
         effort_unsupported: "Choose Auto or an effort supported by this model.",
         invalid_attachment:
           "Attach up to 8 UTF-8 text files, at most 256 KB in total.",
+        provider_auth:
+          "The provider rejected the API key. Check the key and base URL.",
+        provider_billing: "The provider requires payment. Check your balance.",
+        provider_forbidden:
+          "This key doesn’t have access. Check the model and permissions.",
+        provider_not_found:
+          "Model or endpoint not found. Check the model ID and base URL.",
+        provider_invalid_request:
+          "The provider rejected the request. Check the model ID and options.",
+        provider_rate_limit: "Provider rate limit reached. Try again later.",
+        provider_timeout: "The provider timed out. Try again later.",
+        provider_network:
+          "Couldn’t reach the provider. Check the base URL and network.",
+        provider_unavailable: "The provider is unavailable. Try again later.",
         provider_error:
-          "The model request failed. Check your connection and account balance.",
+          "The model request failed. Test the connection in Settings.",
         invalid_suggestion: "The model did not return an available location.",
         stream_interrupted: "Connection lost. The response status is unknown.",
         storage_unavailable: "The database is unavailable. Please try again.",

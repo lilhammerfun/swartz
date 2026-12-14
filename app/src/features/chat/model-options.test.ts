@@ -63,6 +63,21 @@ test("provider keys stay together even when created in a different order", () =>
   assert.equal(connectionName(second, connections), "DeepSeek · ••••3322");
 });
 
+test("the gateway host distinguishes an unnamed connection from a direct key", () => {
+  const direct = { ...groups[0].connection, label: "DeepSeek" };
+  const gateway = {
+    ...direct,
+    id: "work",
+    baseUrl: "https://gateway.example.com/v1",
+  };
+  const items = [direct, gateway];
+  assert.equal(connectionName(direct, items), "DeepSeek");
+  assert.equal(
+    connectionName(gateway, items),
+    "DeepSeek · gateway.example.com",
+  );
+});
+
 test("removing a key requires a new choice, even when another catalog has the same native model", () => {
   const removed = { connectionId: "second", modelId: "shared-model" };
   assert.equal(currentModel(groups.slice(0, 1), removed), undefined);

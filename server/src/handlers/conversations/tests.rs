@@ -208,6 +208,104 @@ fn notebook_turn(delta: Value, finish: &str, input: u64) -> MockHttpResponse {
     )
 }
 
+/// Exercise saved destinations through Rig without sending credentials outside the test.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn gateway_connection(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("OK"),
+        answer("Hello"),
+        MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private upstream body".into()),
+    ]);
+    let (server, user, other) = test_server(&pool, &model).await;
+    let base = "https://gateway.example.com/infer/v1";
+    let id = user
+        .create(
+            "/model-connections",
+            json!({
+                "providerId":"deepseek","baseUrl":format!("{base}/"),"apiKey":"gateway-fixture"
+            }),
+        )
+        .await;
+    let path = format!("/model-connections/{id}");
+    let test = format!("{path}/test");
+    let request = json!({"modelId":"company/deepseek"});
+    let saved = user.get("/model-connections").await;
+    assert_eq!(saved["items"][0]["baseUrl"], base);
+    assert!(!saved.to_string().contains("gateway-fixture"));
+    assert!(user.get(&format!("{path}/capabilities")).await["webConnection"].is_null());
+    user.request(
+        Method::PUT,
+        "/web-settings",
+        json!({"provider":"deepseek","connectionId":id}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    other
+        .request(Method::POST, &test, request.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"baseUrl":""}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"label":"Work"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(Method::POST, &test, request.clone(), StatusCode::NO_CONTENT)
+        .await;
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let run = user
+        .request(
+            Method::POST,
+            &runs,
+            json!({"requestKey":Uuid::new_v4(),
+        "text":"Hi","connectionId":id,"modelId":request["modelId"]}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    user.completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    let error = user
+        .request(
+            Method::POST,
+            &test,
+            request,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error["error"]["code"], "provider_auth");
+    assert!(!error.to_string().contains("private upstream body"));
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    for sent in requests {
+        assert_eq!(sent.uri, format!("{base}/chat/completions"));
+        assert_eq!(sent.headers["authorization"], "Bearer gateway-fixture");
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["model"], "company/deepseek");
+        assert_eq!(body["stream"], true);
+    }
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"baseUrl":"","apiKey":"direct-fixture"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        user.get(&format!("{path}/capabilities")).await["webConnection"]["connectionId"],
+        id
+    );
+    server.abort();
+}
+
 /// Web is opt-in, account scoped and tied to the credential shown before admission.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]

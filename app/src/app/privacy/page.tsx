@@ -16,11 +16,13 @@ export default function Privacy() {
         <h2>Google data we access and use</h2>
         <p>
           If you choose Google to register, sign in or link an account, Swartz
-          requests only the openid and email permissions. Google returns your
-          unique account identifier, email address and whether that address is
-          verified. We require a verified address. We use the identifier to find
-          your account and the email to identify the connected account in your
-          profile. This access does not let us read your Gmail, Drive files or
+          requests the openid, email and profile permissions. Google returns
+          your unique account identifier, email address and whether that address
+          is verified. We require a verified address. We use the identifier to
+          find your account and the email to identify the connected account in
+          your profile. We use your Google profile picture, when available, as
+          your account avatar. We ignore other profile details such as your
+          name. This access does not let us read your Gmail, Drive files or
           contacts.
         </p>
       </section>
@@ -29,23 +31,26 @@ export default function Privacy() {
         <p>
           Swartz exchanges the sign-in code with Google over HTTPS. We use the
           access token to check your identity and do not save it. We store your
-          Google identifier and email in our server database. Our hosting and
-          backup infrastructure processes these records to run and restore the
-          service. We do not sell Google user data, use it for advertising, send
-          it to AI or search providers as part of sign-in, or use it to train AI
-          models. Text you choose to put into a chat is handled as workspace
-          content, as explained below.
+          Google identifier, email and any profile picture URL in our server
+          database. Your browser requests the image directly from Google, which
+          receives your IP address. We do not store the image itself. Our
+          hosting and backup infrastructure processes these records to run and
+          restore the service. We do not sell Google user data, use it for
+          advertising, send it to AI or search providers as part of sign-in, or
+          use it to train AI models. Text you choose to put into a chat is
+          handled as workspace content, as explained below.
         </p>
       </section>
       <section>
         <h2>Retention and your choices</h2>
         <p>
-          We keep your Google identifier and email while your account exists.
-          You can revoke Swartz access in your Google Account. Revoking access
-          or signing out does not remove stored information. To request deletion
-          of your Google data or your entire Swartz account, contact{" "}
-          <SupportEmail />. We may need to verify your identity. Copies may
-          remain in backups until those backups are replaced.
+          We keep your Google identifier and email while your account exists. We
+          refresh or remove the stored picture URL each time you sign in with or
+          link Google. You can revoke Swartz access in your Google Account.
+          Revoking access or signing out does not remove stored information. To
+          request deletion of your Google data or your entire Swartz account,
+          contact <SupportEmail />. We may need to verify your identity. Copies
+          may remain in backups until those backups are replaced.
         </p>
       </section>
       <section>

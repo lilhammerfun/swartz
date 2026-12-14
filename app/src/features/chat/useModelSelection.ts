@@ -78,6 +78,7 @@ export function useModelSelection() {
   }
   const connectionSettings = {
     items,
+    groups,
     onChanged: refreshConnections,
     refreshError: connections.error ? errorText(connections.error) : "",
     refreshing: connections.isFetching,

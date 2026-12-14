@@ -94,9 +94,15 @@ export type NoteSummary = Omit<Note, "markdown"> & {
   preview: string;
 };
 export type Connection = {
+  /** Owner-scoped identity used for model requests. */
   id: string;
+  /** Optional user label or provider name. */
   label: string;
+  /** Rig catalog vendor that determines the request format. */
   providerId: string;
+  /** Public HTTPS gateway root. Direct connections use the provider default. */
+  baseUrl?: string | null;
+  /** Masked identifier. The full credential is write-only. */
   keySuffix: string;
 };
 export type Tab = { kind: "thread" | "note"; id: string; title: string };

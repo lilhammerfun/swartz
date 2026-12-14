@@ -235,7 +235,11 @@ mod tests {
         let mut stream = crate::clients::llm::stream(
             &input,
             None,
-            "fixture".into(),
+            crate::clients::llm::Connection {
+                provider_id: input.provider_id.clone(),
+                base_url: None,
+                key: "fixture".into(),
+            },
             ConnectOptions::new().http(mock.clone()),
             |b| b,
         )

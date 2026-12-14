@@ -12,7 +12,7 @@ struct Grant {
     access_token: String,
 }
 
-/// Minimal response to the openid and email scopes. Ignore names, photos and other claims.
+/// Only read the identity, verified email and optional photo from Google's UserInfo.
 #[derive(Deserialize)]
 struct Profile {
     /// Stable Google account identifier.
@@ -21,6 +21,19 @@ struct Profile {
     email: String,
     /// The application requires a verified contact label.
     email_verified: bool,
+    /// Google can omit this claim even with the profile scope.
+    picture: Option<String>,
+}
+
+/// Only allow Google-hosted HTTPS images. A missing or unusable photo never blocks sign-in.
+fn avatar_url(picture: &str) -> Option<String> {
+    let url = reqwest::Url::parse(picture).ok()?;
+    (url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.domain()?.ends_with(".googleusercontent.com"))
+    .then(|| url.into())
 }
 
 /// Reject incomplete or unverified profiles before they can reach account storage.
@@ -34,6 +47,7 @@ fn verified(profile: Profile) -> anyhow::Result<Identity> {
     Ok(Identity::Google {
         subject: profile.sub,
         email: profile.email,
+        avatar_url: profile.picture.as_deref().and_then(avatar_url),
     })
 }
 
@@ -86,13 +100,41 @@ mod tests {
                 verified(Profile {
                     sub: subject.into(),
                     email: "owner@example.org".into(),
-                    email_verified: verified_email
+                    email_verified: verified_email,
+                    picture: None,
                 })
                 .is_err()
             );
         }
-        assert!(
-            matches!(verified(Profile {sub:"123".into(), email:"owner@example.org".into(),email_verified:true}), Ok(Identity::Google{subject,..}) if subject == "123")
-        );
+    }
+
+    /// Accept a verified user with or without an image and discard unrelated profile fields.
+    #[test]
+    fn google_photo_is_optional() {
+        let mut info = serde_json::json!({
+            "sub":"123", "email":"owner@example.org", "email_verified":true, "name":"Unused"
+        });
+        let picture = "https://lh3.googleusercontent.com/a/example=s96-c";
+        for (value, expected) in [
+            (None, None),
+            (Some(picture), Some(picture)),
+            (Some("http://lh3.googleusercontent.com/a"), None),
+            (
+                Some("https://lh3.googleusercontent.com.example.org/a"),
+                None,
+            ),
+            (Some("https://user@lh3.googleusercontent.com/a"), None),
+            (Some("invalid"), None),
+        ] {
+            if let Some(value) = value {
+                info["picture"] = value.into();
+            }
+            let profile = serde_json::from_value(info.clone()).unwrap();
+            assert!(matches!(
+                verified(profile),
+                Ok(Identity::Google { subject, avatar_url, .. })
+                    if subject == "123" && avatar_url.as_deref() == expected
+            ));
+        }
     }
 }

@@ -61,7 +61,8 @@ export default function About() {
           <h2>Why Swartz offers Google sign-in</h2>
           <p>
             Swartz uses your Google account ID and verified email address to
-            sign you in and show which account is connected. It does not use
+            sign you in and show which account is connected. If Google provides
+            a profile picture, we use it as your account avatar. It does not use
             Google account data to generate AI content or train models. You can
             also sign in with GitHub or an email code.
           </p>

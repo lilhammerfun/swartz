@@ -57,7 +57,9 @@ export function providerName(id: string) {
 function displayLabel(connection: Connection) {
   const provider = providerName(connection.providerId);
   return [provider, connection.providerId].includes(connection.label)
-    ? provider
+    ? connection.baseUrl
+      ? provider + " · " + new URL(connection.baseUrl).host
+      : provider
     : provider + " · " + connection.label;
 }
 

@@ -391,7 +391,7 @@ mod tests {
         let url = reqwest::Url::parse(start.headers()["location"].to_str().unwrap()).unwrap();
         assert_eq!(url.host_str(), Some("accounts.google.com"));
         let query = url.query_pairs().collect::<HashMap<_, _>>();
-        assert_eq!(query["scope"], "openid email");
+        assert_eq!(query["scope"], "openid email profile");
         assert_eq!(query["code_challenge_method"], "S256");
         assert_eq!(
             query["redirect_uri"],
@@ -423,7 +423,15 @@ mod tests {
                 .header(header::ORIGIN, &origin)
                 .header(header::COOKIE, &session)
         };
-        assert_eq!(link().send().await.unwrap().status(), StatusCode::OK);
+        let start_link = link().send().await.unwrap();
+        assert_eq!(start_link.status(), StatusCode::OK);
+        let body: Value = start_link.json().await.unwrap();
+        let link_url = reqwest::Url::parse(body["url"].as_str().unwrap()).unwrap();
+        assert!(
+            link_url
+                .query_pairs()
+                .any(|(k, v)| k == "scope" && v == query["scope"])
+        );
         sqlx::query("UPDATE swartz.auth_sessions SET created_at=now()-interval '16 minutes'")
             .execute(&pool)
             .await

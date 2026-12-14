@@ -1,7 +1,8 @@
 "use client";
 
 /** Manage each provider's saved connections inline. A key lives only in the active form. */
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import {
   IconPencil,
   IconPlus,
@@ -11,22 +12,29 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
 import { IconButton, useConfirmation } from "@/components/ui/controls";
-import { providerName } from "@/features/chat/model-options";
+import { providerName, type ModelGroup } from "@/features/chat/model-options";
 import type { Connection } from "@/lib/types";
 
 /** Show connected providers first. The server decides which new connections are supported. */
 export default function Connections({
   items,
+  groups,
   onChanged,
   refreshError,
   refreshing,
 }: {
   items: Connection[];
+  groups: ModelGroup[];
   onChanged: () => void;
   refreshError: string;
   refreshing: boolean;
@@ -83,7 +91,7 @@ export default function Connections({
       " " +
       items
         .filter((item) => item.providerId === id)
-        .map((item) => item.label)
+        .map((item) => [item.label, item.baseUrl].join(" "))
         .join(" ")
     )
       .toLowerCase()
@@ -182,14 +190,45 @@ export default function Connections({
               {connections.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center gap-1 py-1 text-sm"
+                  className="flex flex-wrap items-center gap-1 py-1 text-sm"
                 >
-                  <span className="min-w-0 flex-1 truncate" title={item.label}>
-                    {item.label}
+                  <span className="min-w-0 basis-full sm:flex-1">
+                    <span className="block truncate" title={item.label}>
+                      {item.label}
+                    </span>
+                    {item.baseUrl && (
+                      <span
+                        className="block truncate text-xs text-muted-foreground"
+                        title={item.baseUrl}
+                      >
+                        {item.baseUrl}
+                      </span>
+                    )}
                   </span>
-                  <span className="mr-2 text-muted-foreground tabular-nums">
+                  <span className="mr-auto text-muted-foreground tabular-nums sm:mr-2">
                     ••••{item.keySuffix}
                   </span>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || editing}
+                        aria-label={"Test " + item.label}
+                      >
+                        Test
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" collisionPadding={12}>
+                      <ConnectionTest
+                        item={item}
+                        models={
+                          groups.find((g) => g.connection.id === item.id)
+                            ?.models ?? []
+                        }
+                      />
+                    </PopoverContent>
+                  </Popover>
                   <IconButton
                     label={"Edit " + item.label}
                     disabled={busy}
@@ -229,7 +268,75 @@ export default function Connections({
   );
 }
 
-/** Bind the provider at form creation. A blank key on edit keeps the existing encrypted value. */
+/** A test runs only on submit. Gateways can use IDs outside the provider catalog. */
+function ConnectionTest({
+  item,
+  models,
+}: {
+  item: Connection;
+  models: ModelGroup["models"];
+}) {
+  const list = useId();
+  const [model, setModel] = useState(models[0]?.id ?? "");
+  const test = useMutation({
+    mutationFn: () =>
+      api<void>("/model-connections/" + item.id + "/test", {
+        method: "POST",
+        body: JSON.stringify({ modelId: model.trim() }),
+      }),
+    retry: false,
+  });
+  return (
+    <form
+      className="grid gap-3 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (model.trim() && !test.isPending) test.mutate();
+      }}
+    >
+      <Label className="grid gap-2">
+        Model ID
+        <Input
+          required
+          list={list}
+          value={model}
+          disabled={test.isPending}
+          onChange={(e) => {
+            setModel(e.target.value);
+            test.reset();
+          }}
+        />
+      </Label>
+      <datalist id={list}>
+        {models.map((m) => (
+          <option key={m.id} value={m.id} />
+        ))}
+      </datalist>
+      <p className="text-xs wrap-anywhere text-muted-foreground">
+        Sends a short prompt to{" "}
+        {item.baseUrl
+          ? new URL(item.baseUrl).host
+          : providerName(item.providerId)}
+        . Charges may apply.
+      </p>
+      {test.isError && (
+        <p role="alert" className="text-destructive">
+          {errorText(test.error)}
+        </p>
+      )}
+      {test.isSuccess && <p role="status">Connection successful.</p>}
+      <Button
+        size="sm"
+        type="submit"
+        disabled={test.isPending || !model.trim()}
+      >
+        {test.isPending && <Spinner />}Test connection
+      </Button>
+    </form>
+  );
+}
+
+/** Keep the write-only credential only while the destination is unchanged. */
 function ConnectionForm({
   provider,
   item,
@@ -246,6 +353,9 @@ function ConnectionForm({
   onClose: () => void;
 }) {
   const [key, setKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState(item?.baseUrl ?? "");
+  const changed = baseUrl.trim() !== (item?.baseUrl ?? "");
+  const needsKey = !item || changed;
   const [label, setLabel] = useState(item?.label ?? "");
   const [error, setError] = useState("");
   const name = providerName(provider);
@@ -260,6 +370,7 @@ function ConnectionForm({
         method: item ? "PATCH" : "POST",
         body: JSON.stringify({
           ...(!item && { providerId: provider }),
+          ...(changed && { baseUrl: baseUrl.trim() }),
           label: label.trim() || name,
           ...(key.trim() ? { apiKey: key.trim() } : {}),
         }),
@@ -278,6 +389,21 @@ function ConnectionForm({
       onSubmit={save}
     >
       <Label>
+        Base URL (optional)
+        <Input
+          type="url"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+          placeholder={"Default " + name + " endpoint"}
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+        />
+        <span className="text-xs font-normal text-muted-foreground">
+          For a gateway, enter its API root, e.g. https://gateway.example.com/v1
+        </span>
+      </Label>
+      <Label>
         API key
         <Input
           autoFocus
@@ -286,11 +412,13 @@ function ConnectionForm({
           autoComplete="off"
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          required={!item}
+          required={needsKey}
           placeholder={
-            item
+            !needsKey
               ? "Leave blank to keep the current key"
-              : "Paste your " + name + " API key"
+              : baseUrl.trim()
+                ? "Gateway API key"
+                : name + " API key"
           }
         />
       </Label>
@@ -315,7 +443,7 @@ function ConnectionForm({
         <Button
           variant="default"
           type="submit"
-          disabled={busy || (!item && !key.trim())}
+          disabled={busy || (needsKey && !key.trim())}
         >
           {busy && <Spinner aria-hidden="true" />}
           {busy ? "Saving…" : "Save connection"}

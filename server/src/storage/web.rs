@@ -30,8 +30,10 @@ impl Settings {
 /// Use the caller's transaction during admission to avoid acquiring another pool connection.
 pub(crate) async fn settings(db: impl PgExecutor<'_>, owner: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
-        "SELECT deepseek_connection_id,tavily_enabled,tavily_id,tavily_key_suffix
-        FROM swartz.web_settings WHERE owner_id=$1",
+        "SELECT c.id AS deepseek_connection_id,w.tavily_enabled,w.tavily_id,w.tavily_key_suffix
+        FROM swartz.web_settings w LEFT JOIN swartz.model_connections c
+        ON c.id=w.deepseek_connection_id AND c.owner_id=w.owner_id AND c.base_url IS NULL
+        WHERE w.owner_id=$1",
     )
     .bind(owner)
     .fetch_optional(db)
@@ -44,7 +46,7 @@ pub(crate) async fn select_deepseek(pool: &PgPool, owner: Uuid, id: Uuid) -> Res
     let saved = sqlx::query(
         "INSERT INTO swartz.web_settings(owner_id,deepseek_connection_id)
         SELECT owner_id,id FROM swartz.model_connections
-        WHERE owner_id=$1 AND id=$2 AND provider_id='deepseek'
+        WHERE owner_id=$1 AND id=$2 AND provider_id='deepseek' AND base_url IS NULL
         ON CONFLICT(owner_id) DO UPDATE SET deepseek_connection_id=excluded.deepseek_connection_id,
             tavily_enabled=false",
     )

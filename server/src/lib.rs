@@ -33,17 +33,26 @@ pub struct AppState {
 }
 /// Build shared resources after migrations; initialization does not invoke any models.
 pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300))
+    let client = || {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(300))
+    };
+    // Filter at connection time, including subsequent DNS lookups for saved gateway hosts.
+    let models = client()
+        .dns_resolver(Arc::new(
+            reqwest_ssrf_guard::Acl::new().deny_local_network(),
+        ))
+        .no_proxy()
+        .https_only(true)
         .build()?;
     Ok(AppState {
         config: Arc::new(config),
         pool,
         model_transport: rig::providers::registry::ConnectOptions::new()
-            .http(rig::http_client::ReqwestClient::from(http.clone())),
-        http,
+            .http(rig::http_client::ReqwestClient::from(models)),
+        http: client().build()?,
         attempts: Arc::default(),
         codes: Arc::default(),
         runs: Arc::default(),

@@ -26,6 +26,8 @@ pub enum Identity {
         subject: String,
         /// Verified contact label, never used for automatic account matching.
         email: String,
+        /// Optional Google-hosted profile image for the account owner's UI only.
+        avatar_url: Option<String>,
     },
     /// A canonical mailbox verified by a one-time code sent by Swartz.
     Email(String),

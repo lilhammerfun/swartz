@@ -72,7 +72,7 @@ pub(super) async fn send(
     crate::clients::llm::validate_options(&c.provider_id, &model, &options, &state.config)?;
     let web_connection = if options.web {
         Some(
-            crate::services::web::resolve(&mut *tx, user, &c.provider_id, connection)
+            crate::services::web::resolve(&mut *tx, user, &c, connection)
                 .await?
                 .ok_or(Error::Invalid("web_unavailable"))?,
         )
@@ -170,13 +170,7 @@ pub(super) async fn retry(
     if input.options.web
         && (input.options.web_connection.is_none()
             || input.options.web_connection
-                != crate::services::web::resolve(
-                    &mut *tx,
-                    user,
-                    &c.provider_id,
-                    input.connection_id,
-                )
-                .await?)
+                != crate::services::web::resolve(&mut *tx, user, &c, input.connection_id).await?)
     {
         return Err(Error::Invalid("web_unavailable"));
     }
