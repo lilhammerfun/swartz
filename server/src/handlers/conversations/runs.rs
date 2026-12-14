@@ -42,6 +42,9 @@ pub(super) struct Send {
 #[derive(Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct SendOptions {
+    /// Request recent project context for an explicit Learning action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) learning_request: Option<crate::models::learning::LearningRequest>,
     /// Override access to notes scoped to the current project.
     pub(super) notebook: Option<bool>,
     /// Override automatic web access through the owner's configured provider.
@@ -117,6 +120,41 @@ pub(super) async fn decide_note(
     service::decide_note(&s, user, thread, id, &input.call_id, input.approve).await?;
     Ok(Json(store::run_view(&s.pool, thread, id).await?))
 }
+/// Deliver one answer to a live Rig call. Acceptance does not imply persistence of a draft.
+pub(super) async fn answer(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((thread, id, question)): Path<(Uuid, Uuid, Uuid)>,
+    Json(reply): Json<crate::models::learning::Reply>,
+) -> Result<StatusCode> {
+    let view = run_view(&s, user, thread, id).await?;
+    let key = question.to_string();
+    let preview = &view["questions"][&key];
+    if view["status"] != "running" || preview.is_null() {
+        return Err(Error::Conflict("question_closed"));
+    }
+    use crate::models::learning::Decision;
+    if reply.decision == Decision::Approve && preview["draft"].is_null() {
+        return Err(Error::Invalid("no_draft"));
+    }
+    if reply.decision == Decision::Answer {
+        crate::models::nonempty(&reply.feedback)?;
+    }
+    let live = s
+        .runs
+        .get(id)
+        .await
+        .ok_or(Error::Conflict("question_closed"))?;
+    live.questions
+        .lock()
+        .await
+        .remove(&question)
+        .ok_or(Error::Conflict("question_closed"))?
+        .send(reply)
+        .map_err(|_| Error::Conflict("question_closed"))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Query a run without causing model execution.
 pub(super) async fn get_run(
     State(s): State<AppState>,

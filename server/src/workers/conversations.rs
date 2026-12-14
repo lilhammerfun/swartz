@@ -1,4 +1,5 @@
 //! Own background Rig streams, cancellation, bounded live snapshots and retryable result persistence.
+use crate::models::learning::Reply;
 use crate::{
     AppState,
     models::{
@@ -11,6 +12,7 @@ use crate::{
 use futures::FutureExt;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
+use tokio::sync::oneshot;
 use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -18,6 +20,8 @@ use uuid::Uuid;
 /// One current run owns its cancellation and latest display state; subscriptions are disposable.
 #[derive(Clone)]
 pub struct LiveRun {
+    /// One-shot replies, bound to this attempt and discarded on cancellation.
+    pub(crate) questions: Arc<Mutex<HashMap<Uuid, oneshot::Sender<Reply>>>>,
     /// Cancellation signal triggered by an explicit stop or thread deletion.
     pub cancel: CancellationToken,
     /// Latest display snapshot; slow subscribers skip intermediate updates instead of queuing tokens.
@@ -49,6 +53,7 @@ pub async fn spawn(state: AppState, user: Uuid, thread: Uuid, id: Uuid, input: R
         json!({"id":id,"threadId":thread,"status":"running","partialOutput":[],"revision":0,"canRetry":false}),
     );
     let live = LiveRun {
+        questions: Arc::default(),
         cancel: CancellationToken::new(),
         updates,
         pending: Arc::new(Mutex::new(None)),
@@ -106,7 +111,12 @@ async fn execute(
         snapshot["partialOutput"] = json!([output.text]);
         snapshot["revision"] = json!(revision);
         snapshot["canRetry"] = json!(false);
-        live.updates.send_replace(snapshot);
+        live.updates.send_modify(|previous| {
+            if let Some(questions) = previous.get_mut("questions") {
+                snapshot["questions"] = questions.take();
+            }
+            *previous = snapshot;
+        });
     };
     tokio::select! {
         biased;

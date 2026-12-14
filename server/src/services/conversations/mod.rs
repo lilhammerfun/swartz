@@ -1,6 +1,7 @@
 //! Coordinate conversation transactions, immutable branching and one active run per thread.
 mod activity;
 mod generation;
+mod learning;
 mod notes;
 use crate::{
     AppState,
@@ -142,6 +143,7 @@ pub async fn complete(
     let messages = &outcome.messages;
     let error = outcome.error.as_deref();
     let generated = outcome.generated;
+    let mut book_project = None;
     let mut tx = state.pool.begin().await?;
     let row = store::thread(&mut tx, user, thread, true, true).await?;
     let record = store::run(&mut tx, thread, run).await?;
@@ -188,6 +190,7 @@ pub async fn complete(
             }
         }
         let result = final_id.ok_or(Error::Conflict("missing_final_answer"))?;
+        book_project = outcome.book_project;
         store::advance(&mut tx, thread, next, None).await?;
         store::finish(
             &mut tx,
@@ -201,6 +204,9 @@ pub async fn complete(
         .await?;
     }
     tx.commit().await?;
+    if let Some(project) = book_project {
+        crate::workers::authoring::enqueue(state, project, run).await;
+    }
     Ok(())
 }
 

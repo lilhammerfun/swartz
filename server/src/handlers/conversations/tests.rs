@@ -1,5 +1,6 @@
 //! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
 //! together. Only GitHub login and the external provider are replaced with fixtures.
+mod textbooks;
 use crate::{clients::llm, config::Config, models::identity::Identity, services::auth, storage};
 use reqwest::{Client, Method, StatusCode, header};
 use rig::{
@@ -146,14 +147,20 @@ impl Account {
     }
 }
 
-/// Hold up model execution at the project-background read in this disposable
-/// database. Releasing the transaction allows generation without a timing race.
-async fn pause_execution(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+/// Block a generation-only read without blocking the foreign key on new study events.
+async fn pause_execution(
+    pool: &PgPool,
+    grouped: bool,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut paused = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE swartz.projects IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *paused)
-        .await
-        .unwrap();
+    sqlx::query(if grouped {
+        "LOCK TABLE swartz.goal_revisions IN ACCESS EXCLUSIVE MODE"
+    } else {
+        "LOCK TABLE swartz.projects IN ACCESS EXCLUSIVE MODE"
+    })
+    .execute(&mut *paused)
+    .await
+    .unwrap();
     paused
 }
 
@@ -975,7 +982,7 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(empty["runs"], json!([]));
     assert_eq!(model.requests().len(), 2);
     let related = format!("/threads/{root}/related-threads");
-    let paused = pause_execution(&pool).await;
+    let paused = pause_execution(&pool, true).await;
     let runs = format!("{child_path}/runs");
     let body = json!({
         "text":"What is the ratio?", "requestKey":Uuid::new_v4(),
@@ -1193,9 +1200,11 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(
         tool_names(&bodies[2]),
         [
+            "ask_user",
             "note_create",
             "note_read",
             "note_search",
+            "record_learning",
             "subagent",
             "web_fetch",
             "web_search"
@@ -1218,7 +1227,7 @@ async fn subthread_lifecycle(pool: PgPool) {
 
     // Removing a branch during a nested turn closes that stream and makes the
     // subtree unavailable. Repeating removal cannot affect a sibling.
-    let paused = pause_execution(&pool).await;
+    let paused = pause_execution(&pool, false).await;
     let active_nested = user
         .submit(&nested, &connection, "Remove during generation")
         .await;
@@ -1377,5 +1386,502 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     user.delete(&feedback(1)).await;
     assert!(user.get(&path).await["items"][1]["helpful"].is_null());
     assert_eq!(model.requests().len(), 3);
+    server.abort();
+}
+/// Read a pending question after the live stream has published the frozen preview.
+async fn pending_question(user: &Account, path: &str) -> (String, Value) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let run = user.get(path).await;
+            assert_eq!(run["status"], "running", "{run}");
+            if let Some((id, preview)) = run["questions"].as_object().and_then(|m| m.iter().next())
+            {
+                return (format!("{path}/questions/{id}"), preview.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+/// Emit one provider tool request through Rig's normal streaming transport.
+fn learning_call(id: &str, name: &str, args: Value) -> MockHttpResponse {
+    notebook_turn(
+        json!({"role":"assistant","tool_calls":[{
+            "id":id,"type":"function","index":0,"function":{"name":name,"arguments":args.to_string()}
+        }]}),
+        "tool_calls",
+        100,
+    )
+}
+
+/// An affirmative option can guide a proposed goal-only edit but cannot save it.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn learning_feedback_is_not_approval(pool: PgPool) {
+    let goal = "Build a line-counting CLI";
+    let plan = json!({"overview":"Command line basics","nodes":[{"depth":0,"title":"Input","markdown":"Read a file."}]});
+    let proposal = json!({"question":"Replace only the goal?","draft":{"goal":goal}});
+    let model = SequencedHttpClient::new([
+        learning_call(
+            "initial",
+            "ask_user",
+            json!({"question":"Start?","draft":{"goal":"Build a grep CLI","plan":plan}}),
+        ),
+        answer("Ready."),
+        learning_call(
+            "option",
+            "ask_user",
+            json!({"question":"Switch to counting lines?","options":["确认","Discuss"]}),
+        ),
+        learning_call("edit", "ask_user", proposal.clone()),
+        answer("Saved the goal."),
+        learning_call("same", "ask_user", proposal),
+        answer("Already current."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    let project = user.create("/projects", json!({"title":"CLI"})).await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let path = format!("/projects/{project}/learning");
+    let submit = async |text: &str| {
+        let runs = format!("/threads/{thread}/runs");
+        let request = json!({"requestKey":Uuid::new_v4(),"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"text":text});
+        let run = user
+            .request(Method::POST, &runs, request, StatusCode::ACCEPTED)
+            .await;
+        format!("{runs}/{}", run["id"].as_str().unwrap())
+    };
+    let approve = async |question: &str| {
+        user.request(
+            Method::POST,
+            question,
+            json!({"decision":"approve"}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    };
+    let run = submit("Start with grep").await;
+    approve(&pending_question(&user, &run).await.0).await;
+    user.completed(&run).await;
+    let before = user.get(&path).await;
+    assert_eq!(before["goal"]["markdown"], "Build a grep CLI");
+
+    let run = submit("Change the goal to a line-counting CLI. Keep the plan.").await;
+    let (option, question) = pending_question(&user, &run).await;
+    assert!(question["draft"].is_null());
+    user.request(
+        Method::POST,
+        &option,
+        json!({"decision":"answer","feedback":question["options"][0]}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (edit, preview) = pending_question(&user, &run).await;
+    assert_eq!(user.get(&path).await, before);
+    assert_eq!(preview["draft"]["goal"], goal);
+    assert!(preview["draft"]["plan"].is_null());
+    assert_eq!(preview["options"], json!([]));
+    let request: Value = serde_json::from_slice(&model.requests()[3].body).unwrap();
+    let feedback: Value = serde_json::from_str(
+        request["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(feedback["feedback"], "确认");
+    assert_eq!(feedback["status"], "not_saved");
+    assert!(feedback.get("saved").is_none());
+    approve(&edit).await;
+    let saved = user.completed(&run).await;
+    let result: Value =
+        serde_json::from_str(saved["tools"][1]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(result["status"], "saved");
+    assert_eq!(result["saved"]["goalVersion"], 2);
+    assert!(result["saved"]["planVersion"].is_null());
+    let after = user.get(&path).await;
+    assert_eq!(after["goal"]["markdown"], goal);
+    assert_eq!(after["plan"], before["plan"]);
+    assert_eq!(after["planVersion"], before["planVersion"]);
+
+    let run = submit("Use that same goal").await;
+    approve(&pending_question(&user, &run).await.0).await;
+    let same = user.completed(&run).await;
+    let result: Value = serde_json::from_str(same["tools"][0]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(result["status"], "unchanged");
+    assert!(result.get("saved").is_none());
+    assert_eq!(user.get(&path).await, after);
+    server.abort();
+}
+
+/// Exercise actual streamed Rig calls, ownership checks, atomic approval, time and linked answers.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn learning_collaboration(pool: PgPool) {
+    let call = learning_call;
+    let plan = json!({"overview":"Geometry","nodes":[{"depth":0,"title":"Circle","markdown":"Radius"},{"depth":1,"title":"Area","markdown":"Derive area."}]});
+    let model = SequencedHttpClient::new([
+        call(
+            "choose",
+            "ask_user",
+            json!({"question":"Which?","options":["Area","Volume"]}),
+        ),
+        call(
+            "batch",
+            "ask_user",
+            json!({"question":"Save both?","draft":{"goal":"# Area","plan":plan}}),
+        ),
+        answer("Saved both."),
+        call(
+            "reject",
+            "ask_user",
+            json!({"question":"Replace?","draft":{"goal":"Volume"}}),
+        ),
+        answer("Kept the goal."),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Geometry","background":"Keep this."}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let root = format!("/projects/{project}");
+    let study = format!("{root}/study");
+    let learning = format!("{root}/learning");
+    let runs = format!("/threads/{thread}/runs");
+    let request = || json!({"requestKey":Uuid::new_v4(),"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"text":"Teach me."});
+    other.assert_missing(&learning).await;
+    assert_eq!(user.get(&study).await["active"], false);
+    let input = request();
+    let run = user
+        .request(Method::POST, &runs, input.clone(), StatusCode::ACCEPTED)
+        .await;
+    let path = format!("{runs}/{}", run["id"].as_str().unwrap());
+    let (first, choice) = pending_question(&user, &path).await;
+    assert_eq!(choice["options"][0], "Area");
+    let approve = json!({"decision":"approve"});
+    user.request(
+        Method::POST,
+        &first,
+        approve.clone(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &first,
+        json!({"decision":"answer","feedback":"Area with examples"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (batch, preview) = pending_question(&user, &path).await;
+    let exchanges: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM swartz.study_events WHERE kind='talk'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(exchanges, 2);
+    let node = preview["draft"]["plan"]["nodes"][1]["id"].as_str().unwrap();
+    assert_eq!(preview["draft"]["goal"], "# Area");
+    assert!(user.get(&learning).await["goal"].is_null());
+    other
+        .request(Method::POST, &batch, approve.clone(), StatusCode::NOT_FOUND)
+        .await;
+    user.request(
+        Method::POST,
+        &batch,
+        approve.clone(),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let result = user.completed(&path).await;
+    let decision: Value =
+        serde_json::from_str(result["tools"][1]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(decision["status"], "saved");
+    assert_eq!(decision["saved"]["goalVersion"], 1);
+    assert_eq!(decision["saved"]["planVersion"], 1);
+    user.request(Method::POST, &batch, approve, StatusCode::CONFLICT)
+        .await;
+    let current = user.get(&learning).await;
+    assert_eq!(current["plan"], preview["draft"]["plan"]);
+    assert_eq!(current["goal"]["version"], 1);
+    assert_eq!(
+        user.get(&format!("{root}/plan/revisions/1")).await,
+        current["plan"]
+    );
+    let sent = model.requests();
+    assert!(String::from_utf8_lossy(&sent[1].body).contains("Area with examples"));
+    user.request(
+        Method::PUT,
+        &format!("{root}/focus"),
+        json!(node),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let skipped = format!("{root}/nodes/{node}/skipped");
+    let parent = current["plan"]["nodes"][0]["id"].as_str().unwrap();
+    let skip_parent = format!("{root}/nodes/{parent}/skipped");
+    user.request(
+        Method::PUT,
+        &skip_parent,
+        json!(true),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(user.get(&learning).await["focus"], node);
+    user.request(
+        Method::PUT,
+        &skip_parent,
+        json!(false),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(Method::PUT, &skipped, json!(true), StatusCode::NO_CONTENT)
+        .await;
+    let after_skip = user.get(&learning).await;
+    assert_eq!(after_skip["states"][node]["skipped"], true);
+    assert!(after_skip["focus"].is_null());
+    assert_eq!(after_skip["planVersion"], 1);
+    user.request(Method::PUT, &skipped, json!(true), StatusCode::NO_CONTENT)
+        .await;
+    user.request(
+        Method::PUT,
+        &format!("{root}/focus"),
+        json!(node),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    user.request(Method::PUT, &skipped, json!(false), StatusCode::NO_CONTENT)
+        .await;
+    let included = user.get(&learning).await;
+    assert!(included["focus"].is_null());
+    assert_eq!(included["states"][node]["skipped"], false);
+    let selections: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT focus_id FROM swartz.study_events WHERE project_id=$1 AND kind='focus' ORDER BY id",
+    )
+    .bind(project.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(selections, [Some(node.parse().unwrap()), None]);
+    user.request(
+        Method::PUT,
+        &format!("{root}/focus"),
+        json!(node),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        &study,
+        json!({"dailyMinutes":90,"pauseDays":2}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &format!("{study}/pause"),
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(Method::POST, &runs, input, StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(user.get(&study).await["active"], false);
+    assert_eq!(user.get(&learning).await["focus"], node);
+    let settings = user.get(&study).await;
+    assert_eq!(
+        settings["settings"],
+        json!({"dailyMinutes":90,"pauseDays":2})
+    );
+    assert_eq!(settings["minutes"], user.get(&study).await["minutes"]);
+    let run = user
+        .request(Method::POST, &runs, request(), StatusCode::ACCEPTED)
+        .await;
+    let path = format!("{runs}/{}", run["id"].as_str().unwrap());
+    let (decline, _) = pending_question(&user, &path).await;
+    user.request(
+        Method::POST,
+        &decline,
+        json!({"decision":"decline"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&path).await;
+    assert_eq!(user.get(&learning).await["goal"]["version"], 1);
+    assert_eq!(user.get(&study).await["active"], true);
+    server.abort();
+
+    // A new chat in the same project uses the approved identity and the prior focus.
+    let model = SequencedHttpClient::new([
+        notebook_turn(
+            json!({"role":"assistant","content":"Compare the original circle with its sectors.",
+                "tool_calls":[{"id":"lesson","type":"function","index":0,
+                 "function":{"name":"record_learning","arguments":json!({"items":[{"id":node,"progress":"explained"}]}).to_string()}}]}),
+            "tool_calls",
+            100,
+        ),
+        answer("Area is pi times radius squared."),
+        call(
+            "revise",
+            "ask_user",
+            json!({"question":"Move and rename?","draft":{"goal":"Areas","plan":{
+            "overview":"Reordered","nodes":[{"id":node,"depth":0,"title":"Circle area","markdown":"Proof."},
+            {"depth":1,"title":"Sector","markdown":"Angles."}]}}}),
+        ),
+        answer("Updated."),
+        call(
+            "restore",
+            "ask_user",
+            json!({"question":"Restore?","draft":{"restoreGoal":1,"restorePlan":1}}),
+        ),
+        answer("Restored."),
+        call(
+            "defer",
+            "ask_user",
+            json!({"question":"Later?","draft":{"goal":"Deferred"}}),
+        ),
+        answer("Deferred."),
+        call(
+            "stop",
+            "ask_user",
+            json!({"question":"Still there?","draft":{"goal":"Cancelled"}}),
+        ),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let second = user.create("/threads", json!({"projectId":project})).await;
+    let runs = format!("/threads/{second}/runs");
+    let mut resume = request();
+    resume["options"] = json!({"learningRequest":"continue"});
+    let run = user
+        .request(Method::POST, &runs, resume, StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(
+        saved["tools"][0]["output"],
+        json!({"status":"linked"}).to_string()
+    );
+    let state = user.get(&learning).await;
+    assert_eq!(state["states"][node]["progress"], "explained");
+    assert!(
+        state["lastDiscussion"]["answer"]
+            .as_str()
+            .unwrap()
+            .contains("original circle")
+    );
+    assert!(
+        state["lastDiscussion"]["answer"]
+            .as_str()
+            .unwrap()
+            .contains("radius squared")
+    );
+    assert_eq!(state["planVersion"], 1);
+    let links = user.get(&format!("{root}/nodes/{node}/links")).await;
+    assert_eq!(links[0]["threadId"], second);
+    assert_eq!(links[0]["messageId"], saved["resultMessageId"]);
+    let child = user
+        .create(
+            &format!("/threads/{second}/branches"),
+            json!({"sourceMessageId":saved["resultMessageId"],"selectedText":"radius squared"}),
+        )
+        .await;
+    assert_eq!(
+        user.get(&format!("{root}/nodes/{node}/links")).await[0]["branches"][0]["id"],
+        child
+    );
+    let messages = String::from_utf8_lossy(&model.requests()[0].body).into_owned();
+    assert!(messages.contains("Kept the goal."));
+    assert!(
+        messages.contains("Keep this.") && messages.contains("# Area") && messages.contains(node)
+    );
+    for (version, decision) in [(2, "approve"), (3, "approve"), (3, "defer"), (3, "cancel")] {
+        let run = user
+            .request(Method::POST, &runs, request(), StatusCode::ACCEPTED)
+            .await;
+        let path = format!("{runs}/{}", run["id"].as_str().unwrap());
+        let (question, preview) = pending_question(&user, &path).await;
+        if decision == "cancel" {
+            user.request(
+                Method::POST,
+                &format!("{path}/stop"),
+                Value::Null,
+                StatusCode::OK,
+            )
+            .await;
+            user.events(&path).await.text().await.unwrap();
+            user.request(
+                Method::POST,
+                &question,
+                json!({"decision":"approve"}),
+                StatusCode::CONFLICT,
+            )
+            .await;
+        } else {
+            if version == 3 && decision == "approve" {
+                assert_eq!(preview["draft"]["plan"], current["plan"]);
+                assert_eq!(preview["draft"]["goal"], "# Area");
+            }
+            user.request(
+                Method::POST,
+                &question,
+                json!({"decision":decision}),
+                StatusCode::NO_CONTENT,
+            )
+            .await;
+            user.completed(&path).await;
+        }
+        let updated = user.get(&learning).await;
+        assert_eq!(updated["goal"]["version"], version);
+        assert_eq!(updated["planVersion"], version);
+        assert_eq!(updated["focus"], node);
+        assert_eq!(updated["states"][node]["progress"], "explained");
+        if version == 2 {
+            let fresh = updated["plan"]["nodes"][1]["id"].as_str().unwrap();
+            assert_eq!(updated["states"][fresh]["progress"], "not_started");
+        } else {
+            assert_eq!(updated["plan"], current["plan"]);
+            assert_eq!(updated["goal"]["markdown"], "# Area");
+        }
+    }
+    // A stale plan must roll back the goal append in the same approval transaction.
+    let owner = sqlx::query_scalar("SELECT owner_id FROM swartz.projects WHERE id=$1")
+        .bind(project.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let stale = crate::models::learning::Draft {
+        goal: Some("Stale".into()),
+        goal_version: Some(3),
+        plan_version: Some(2),
+        plan: Some(serde_json::from_value(current["plan"].clone()).unwrap()),
+    };
+    assert!(matches!(
+        storage::learning::approve(
+            &pool,
+            owner,
+            project.parse().unwrap(),
+            second.parse().unwrap(),
+            &stale
+        )
+        .await,
+        Err(crate::models::Error::VersionConflict(_))
+    ));
+    assert_eq!(user.get(&learning).await["goal"]["version"], 3);
     server.abort();
 }

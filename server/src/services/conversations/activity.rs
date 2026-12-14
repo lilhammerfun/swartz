@@ -241,6 +241,7 @@ mod tests {
                 key: "fixture".into(),
             },
             ConnectOptions::new().http(mock.clone()),
+            false,
             |b| b,
         )
         .unwrap();

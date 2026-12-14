@@ -26,7 +26,11 @@ pub(crate) struct Connection {
 
 impl Connection {
     /// Use Rig's native URL override for every model call, including note placement and probes.
-    fn connect(self, model: &str, transport: ConnectOptions) -> Result<DynModel<Completion>> {
+    pub(crate) fn connect(
+        self,
+        model: &str,
+        transport: ConnectOptions,
+    ) -> Result<DynModel<Completion>> {
         validate_provider(&self.provider_id)?;
         let reference = format!("{}/{model}", self.provider_id);
         let mut options = transport.api_key(self.key);
@@ -156,6 +160,7 @@ pub(crate) fn stream(
     background: Option<&str>,
     connection: Connection,
     transport: ConnectOptions,
+    project_tools: bool,
     configure: impl FnOnce(AgentBuilder) -> AgentBuilder,
 ) -> Result<rig::agent::StreamingResult> {
     let model = connection.connect(&input.model_id, transport)?;
@@ -196,7 +201,7 @@ pub(crate) fn stream(
         serde_json::from_value(input.prompt.clone()).map_err(anyhow::Error::from)?;
     let run = agent.prompt(prompt).history(history);
     // Rig defaults to one model call. Tool results need a subsequent call to produce the answer.
-    Ok(if input.options.uses_tools() {
+    Ok(if input.options.uses_tools() || project_tools {
         run.max_turns(12).stream()
     } else {
         run.stream()

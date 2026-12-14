@@ -62,6 +62,12 @@ export function errorText(error: unknown): string {
     (
       {
         empty_text: "Enter a name or question.",
+        question_closed:
+          "This question is no longer open. Check the latest response.",
+        item_skipped:
+          "This item was skipped. Include it again before making it current.",
+        invalid_study_settings:
+          "Enter positive whole numbers for daily minutes and days.",
         unsupported_provider: "This provider does not support API keys yet.",
         unsupported_model:
           "This model is unavailable. Check the provider and model ID.",

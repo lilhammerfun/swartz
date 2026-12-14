@@ -13,8 +13,19 @@ export type Thread = {
   sourceThreadId: string | null;
   /** The parent's final answer at which history was frozen, absent for a root. */
   sourceMessageId: string | null;
-  /** Quoted source passage. Roots have no origin. */
+  /** Quoted source passage from an answer or a private book. */
   selectedText: string | null;
+  /** Book references are edition-specific and have no parent message. */
+  bookOrigin?: {
+    /** Private book originally being read. */
+    bookId: string;
+    /** Stable heading to follow across moves. */
+    sectionId: string;
+    /** The reader's actual edition. */
+    version: number;
+    /** Zero-based occurrence of this passage. */
+    occurrence: number;
+  } | null;
   /** UTF-16 offset of the last selected source block, absent for older quotes. */
   sourceBlockStart?: number | null;
   /** A bounded excerpt of the actual first question, independent of the thread title. */
@@ -50,6 +61,8 @@ export type ToolActivity = {
   noteId?: string;
 };
 export type Run = {
+  /** Live decisions disappear when the owning tool receives an answer or is cancelled. */
+  questions?: Record<string, import("../features/learning/types.ts").Question>;
   tools?: ToolActivity[];
   /** Visible assistant text keyed by the first tool of each batch. */
   leadIns?: Record<string, string>;

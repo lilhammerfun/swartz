@@ -1,4 +1,4 @@
-/** Stable workspace addresses and local view membership for chats and notes. */
+/** Stable workspace addresses and local view membership for private resources. */
 import { validate as isUuid } from "uuid";
 import type { Thread } from "../../lib/types.ts";
 
@@ -22,7 +22,12 @@ export function threadSubtree(id: string, threads: Thread[]) {
 }
 
 /** The signed-in routes exported by Next and accepted as local sign-in destinations. */
-export const workspaceAreas = ["chat", "notes", "settings"] as const;
+export const workspaceAreas = [
+  "chat",
+  "notes",
+  "textbook",
+  "settings",
+] as const;
 
 /** Build a canonical link, omitting the default project and empty query strings. */
 function href(area: (typeof workspaceAreas)[number], params: URLSearchParams) {
@@ -71,6 +76,22 @@ export function chatsHref(thread?: string | null, project?: string | null) {
   return href("chat", params);
 }
 
+/** A selection never goes in a URL. Section and discussion IDs resolve it on the server. */
+export function textbookHref(
+  project: string,
+  section?: string | null,
+  version?: number | null,
+  discussion?: string | null,
+  passage?: string | null,
+) {
+  const params = new URLSearchParams({ project });
+  if (section) params.set("section", section);
+  if (version) params.set("version", String(version));
+  if (discussion) params.set("discussion", discussion);
+  if (passage) params.set("passage", passage);
+  return href("textbook", params);
+}
+
 /** Only restore local paths that Next exports. Fragments and encoded searches stay intact. */
 export function workspaceReturnHref(target: string | null) {
   if (!target) return null;
@@ -86,7 +107,13 @@ export function workspaceLocation(
 ) {
   const path = pathname.replace(/\/$/, "");
   const view =
-    path === "/settings" ? "settings" : path === "/notes" ? "notes" : "chats";
+    path === "/settings"
+      ? "settings"
+      : path === "/notes"
+        ? "notes"
+        : path === "/textbook"
+          ? "textbook"
+          : "chats";
   const section = params.get("section") ?? settingsPages[0].id;
   const settingsPage =
     view === "settings"
@@ -95,16 +122,31 @@ export function workspaceLocation(
   const note = view === "notes" ? params.get("note") : null;
   const thread = view === "chats" ? params.get("thread") : null;
   const project = view === "settings" ? null : params.get("project");
+  const bookSection = view === "textbook" ? params.get("section") : null;
+  const discussion = view === "textbook" ? params.get("discussion") : null;
+  const passage = view === "textbook" ? params.get("passage") : null;
+  const version = view === "textbook" ? params.get("version") : null;
   const invalid =
     view === "settings"
       ? !settingsPage
-      : (path !== "/chat" && path !== "/notes") ||
+      : (path !== "/chat" && path !== "/notes" && path !== "/textbook") ||
+        (view === "textbook" && (!project || project === "ungrouped")) ||
+        (bookSection !== null && !isUuid(bookSection)) ||
+        (discussion !== null && !isUuid(discussion)) ||
+        (passage !== null && !isUuid(passage)) ||
+        (version !== null &&
+          (!/^[1-9]\d*$/.test(version) ||
+            !Number.isSafeInteger(Number(version)))) ||
         (note !== null && !isUuid(note)) ||
         (thread !== null && !isUuid(thread)) ||
         (project !== null && project !== "ungrouped" && !isUuid(project));
   return {
     view,
     settingsPage,
+    bookSection: invalid ? null : (bookSection?.toLowerCase() ?? null),
+    discussion: invalid ? null : (discussion?.toLowerCase() ?? null),
+    passage: invalid ? null : (passage?.toLowerCase() ?? null),
+    version: invalid || version === null ? null : Number(version),
     note: invalid ? null : (note?.toLowerCase() ?? null),
     thread: invalid ? null : (thread?.toLowerCase() ?? null),
     project: invalid ? null : (project?.toLowerCase() ?? null),

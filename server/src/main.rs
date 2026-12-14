@@ -27,6 +27,7 @@ async fn main() -> anyhow::Result<()> {
     storage::conversations::interrupt_abandoned(&pool).await?;
     let addr = config.listen_addr.clone();
     let state = swartz_server::state(config, pool)?;
+    swartz_server::workers::authoring::start(state.clone()).await?;
     let app = swartz_server::router(state);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(%addr,"Swartz web server listening");

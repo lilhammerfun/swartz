@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   chatsHref,
   notesHref,
+  textbookHref,
   settingsHref,
   threadSubtree,
   workspaceLocation,
@@ -14,6 +15,38 @@ import type { Thread } from "../../lib/types.ts";
 const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
 const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
 const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
+
+test("a textbook deep link preserves the selected edition and discussion without leaking the quote", () => {
+  const path = textbookHref(projectId, noteId, 3, threadId);
+  assert.equal(workspaceReturnHref(path), path);
+  const url = new URL(path, "https://localhost");
+  const target = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(target.view, "textbook");
+  assert.equal(target.project, projectId);
+  assert.equal(target.version, 3);
+  assert.equal(target.bookSection, noteId);
+  assert.equal(target.discussion, threadId);
+  assert.equal(target.thread, null);
+  for (const suffix of [
+    "&version=0",
+    "&version=1.5",
+    "&version=1e2",
+    "&section=../other",
+    "&discussion=..",
+  ]) {
+    assert.equal(
+      workspaceLocation(
+        "/textbook/",
+        new URLSearchParams("project=" + projectId + suffix),
+      ).invalid,
+      true,
+    );
+  }
+  assert.equal(
+    workspaceLocation("/textbook/", new URLSearchParams()).invalid,
+    true,
+  );
+});
 
 /** Build related conversations in a shared project with independent root identities. */
 function branch(id: string, parent: string, root = "main"): Thread {

@@ -1,0 +1,57 @@
+/** Follow the active project's editor while the user stays in chat or reads.
+ * Poll only while work can advance without a decision. The text, sources and
+ * revision history are fetched once when the current reader needs an update. */
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import type { BookView, Job } from "./book";
+
+type Status = {
+  /** No published private edition while the first draft is in progress. */
+  version: number | null;
+  /** Live operations, with no contents, credentials or proposals. */
+  jobs: Pick<Job, "id" | "status">[];
+};
+
+/** An outstanding structural review pauses this book's queued jobs. */
+function editing(jobs: Status["jobs"]) {
+  return (
+    !jobs.some((j) => j.status === "proposed" || j.status === "deferred") &&
+    jobs.some((j) => j.status === "queued" || j.status === "writing")
+  );
+}
+
+/** Share the same invalidation key as book decisions and saved chat replies. */
+export function useTextbookStatus(project?: string) {
+  const client = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["textbook", project, "status"],
+    enabled: !!project,
+    queryFn: ({ signal }) =>
+      api<Status>("/projects/" + project + "/textbook/status", { signal }),
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      editing(query.state.data?.jobs ?? []) ? 3000 : false,
+  });
+  useEffect(() => {
+    if (!project || !data) return;
+    const queryKey = ["textbook", project];
+    const cached = client.getQueryData<BookView>(queryKey);
+    if (!cached) return;
+    if (
+      (cached.version ?? null) !== data.version ||
+      cached.jobs.length !== data.jobs.length ||
+      data.jobs.some(
+        (j, i) =>
+          cached.jobs[i].id !== j.id || cached.jobs[i].status !== j.status,
+      )
+    )
+      void client.invalidateQueries({ queryKey, exact: true });
+  }, [client, data, project]);
+
+  if (!data) return;
+  if (data.jobs.some((j) => j.status === "proposed")) return "Review";
+  if (data.jobs.some((j) => j.status === "deferred")) return "Deferred";
+  if (data.jobs.some((j) => j.status === "failed")) return "Edit failed";
+  if (editing(data.jobs)) return data.version ? "Editing…" : "Drafting…";
+}

@@ -57,7 +57,9 @@ pub async fn thread(
     deleted: bool,
 ) -> Result<Thread> {
     let sql = format!(
-        "SELECT id,owner_id,root_thread_id,source_thread_id,source_message_id,selected_text,inherited_messages,next_seq,deleted_at FROM swartz.threads WHERE owner_id=$1 AND id=$2 {} {}",
+        "SELECT id,owner_id,root_thread_id,source_thread_id,source_message_id,
+          coalesce(selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=threads.id)) AS selected_text,
+          inherited_messages,next_seq,deleted_at FROM swartz.threads WHERE owner_id=$1 AND id=$2 {} {}",
         if deleted {
             ""
         } else {
@@ -123,7 +125,10 @@ const THREAD_VIEW: &str = "
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
         'sourceBlockStart', t.source_block_start,
-        'selectedText', t.selected_text, 'createdAt', t.created_at, 'updatedAt', t.updated_at,
+        'selectedText', coalesce(t.selected_text,bq.quote),
+        'bookOrigin', CASE WHEN b.id IS NOT NULL THEN jsonb_build_object('bookId',b.id,
+            'sectionId',bq.section_id,'version',bq.version,'occurrence',bq.occurrence) END,
+        'createdAt', t.created_at, 'updatedAt', t.updated_at,
         'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus', active.status
     ) AS identity, q.native_message AS question,
     (SELECT m.native_message FROM swartz.runs r
@@ -132,6 +137,8 @@ const THREAD_VIEW: &str = "
      LIMIT 1) AS answer
     FROM swartz.threads t
     JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
+    LEFT JOIN swartz.textbook_quotes bq ON bq.thread_id=t.id
+    LEFT JOIN swartz.textbooks b ON b.id=bq.book_id AND b.project_id=root.project_id
     LEFT JOIN swartz.runs active ON active.thread_id=t.id AND active.status IN ('running','cancelling')
     LEFT JOIN swartz.messages q ON t.source_thread_id IS NOT NULL
         AND q.thread_id=t.id AND q.seq=1 AND q.kind='user'
@@ -286,9 +293,51 @@ pub async fn answer_feedback(
     Ok(())
 }
 
+/// Give an explicit Learning request or private editor a small window into
+/// earlier, completed discussions in this project. Only visible question and
+/// answer excerpts travel across chats, never attachments or tool transcripts.
+pub(crate) async fn recent_discussions(
+    db: impl sqlx::PgExecutor<'_>,
+    project: Uuid,
+    user: Uuid,
+    run: Uuid,
+) -> Result<Vec<Value>> {
+    let rows: Vec<(Value, Vec<Value>)> = sqlx::query_as(
+        "SELECT q.native_message, ARRAY(SELECT m.native_message FROM swartz.messages m
+           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq)
+         FROM swartz.runs r
+         JOIN swartz.threads t ON t.id=r.thread_id
+         JOIN swartz.threads root ON root.id=t.root_thread_id
+         JOIN swartz.messages q ON q.id=r.user_message_id
+         WHERE root.project_id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL
+         AND r.status='succeeded' AND r.finished_at < (SELECT started_at FROM swartz.runs WHERE id=$3)
+         ORDER BY r.finished_at DESC LIMIT 5",
+    ).bind(project).bind(user).bind(run).fetch_all(db).await?;
+    let mut discussions = Vec::new();
+    for (q, a) in rows.into_iter().rev() {
+        discussions.push(json!({"question":preview_text(&display_text(q,None)?,400),
+            "answer":preview_text(&answer_text(a)?,900)}));
+    }
+    Ok(discussions)
+}
+
+/// A tutor can explain a subject before recording its plan links, then end with
+/// a short acknowledgment. Keep all visible assistant text in teaching order.
+/// Rig's text projection excludes hidden reasoning and tool call arguments.
+pub(crate) fn answer_text(parts: Vec<Value>) -> Result<String> {
+    let mut paragraphs = Vec::new();
+    for part in parts {
+        let text = display_text(part, None)?;
+        if !text.trim().is_empty() {
+            paragraphs.push(text);
+        }
+    }
+    Ok(paragraphs.join("\n\n"))
+}
+
 /// Read the same public text for a timeline and a preview. Omit attachments, tool
 /// messages and the quote prefix added to the native first question for the model.
-fn display_text(native: Value, quote: Option<&str>) -> Result<String> {
+pub(crate) fn display_text(native: Value, quote: Option<&str>) -> Result<String> {
     use rig::message::{Message, UserContent};
     let message: Message = serde_json::from_value(native).map_err(anyhow::Error::from)?;
     let mut text = match &message {
@@ -325,7 +374,7 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
     >(
         "SELECT m.id, m.seq, m.kind, m.native_message, m.run_id,
                 coalesce(r.status='succeeded' AND r.result_message_id=m.id, false),
-                CASE WHEN m.seq=1 THEN t.selected_text END, m.helpful
+                CASE WHEN m.seq=1 THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id)) END, m.helpful
          FROM swartz.messages m
          JOIN swartz.threads t ON t.id=m.thread_id
          LEFT JOIN swartz.runs r ON r.id=m.run_id
@@ -500,11 +549,44 @@ pub async fn finish(
     outcome: &Outcome,
     error: Option<&str>,
 ) -> Result<()> {
-    let activity = if result.is_some() {
+    let mut activity = if result.is_some() {
         json!(outcome.activity)
     } else {
         outcome.live_activity()
     };
+    if let Some((project, items)) = &outcome.learning {
+        let items = items.lock().await;
+        // The exchange can outlive its original project membership. Lock the root
+        // before attributing it. A move or cancellation preserves the answer's
+        // actual outcome without recording a lesson against the wrong project.
+        let saved = result.is_some()
+            && !items.is_empty()
+            && sqlx::query_scalar::<_, Uuid>(
+                "SELECT root.id FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
+             JOIN swartz.threads root ON root.id=t.root_thread_id
+             WHERE r.id=$1 AND root.project_id=$2 AND root.deleted_at IS NULL FOR SHARE OF root",
+            )
+            .bind(id)
+            .bind(project)
+            .fetch_optional(&mut *db)
+            .await?
+            .is_some();
+        if saved {
+            super::learning::record(db, *project, id, &items).await?;
+        }
+        // Only the public activity changes here. Rig's original pending result
+        // remains in the protocol history exactly as the model received it.
+        if let Some(tools) = activity["tools"].as_array_mut() {
+            for tool in tools
+                .iter_mut()
+                .filter(|t| t["name"] == "record_learning" && t["status"] == "completed")
+            {
+                tool["output"] = Value::String(
+                    json!({"status":if saved {"linked"} else {"not_saved"}}).to_string(),
+                );
+            }
+        }
+    }
     sqlx::query("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=revision+1 WHERE id=$1").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).execute(db).await?;
     Ok(())
 }

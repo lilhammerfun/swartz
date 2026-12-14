@@ -1,9 +1,12 @@
 //! HTTP routes, request extraction, response projection and safe error mapping.
 mod connections;
 mod conversations;
+mod goals;
 mod health;
+mod learning;
 mod notes;
 mod projects;
+mod textbooks;
 use crate::models::Error;
 use axum::{
     Json,
@@ -44,6 +47,9 @@ pub(crate) fn router() -> axum::Router<crate::AppState> {
         .merge(health::router())
         .merge(connections::router())
         .merge(projects::router())
+        .merge(goals::router())
+        .merge(learning::router())
+        .merge(textbooks::router())
         .merge(conversations::router())
         .merge(notes::router())
 }

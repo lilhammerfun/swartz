@@ -1,8 +1,11 @@
 //! Shared business errors and execution input; HTTP and SQL representations belong to their boundaries.
 pub mod activity;
 pub mod conversation;
+pub mod goals;
 pub mod identity;
+pub(crate) mod learning;
 pub mod project;
+pub(crate) mod textbook;
 pub mod web;
 use serde_json::Value;
 

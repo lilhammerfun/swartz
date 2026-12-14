@@ -9,6 +9,9 @@ use uuid::Uuid;
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunOptions {
+    /// A lesson or document discussion explicitly started in the Learning panel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) learning_request: Option<super::learning::LearningRequest>,
     /// Restrict note tools to the authenticated user's current notebook.
     pub notebook: bool,
     /// Permit public web requests through the account's selected connection for this turn.
@@ -155,6 +158,13 @@ pub fn can_retry(status: &str, generated: Option<bool>, has_other_attempt: bool)
 /// Unsaved execution output is retained in memory only; no second conversation database.
 #[derive(Default)]
 pub struct Outcome {
+    /// Project with an existing plan when the turn began, including text-only models.
+    pub(crate) book_project: Option<Uuid>,
+    /// Validated lesson links staged by Rig for this project's successful answer.
+    pub(crate) learning: Option<(
+        Uuid,
+        std::sync::Arc<tokio::sync::Mutex<Vec<super::learning::Coverage>>>,
+    )>,
     /// Display-safe tool activity, provider accounting and source metadata for this attempt.
     pub activity: crate::models::activity::Activity,
     /// Public model text preceding a tool batch, keyed by its first call's position.

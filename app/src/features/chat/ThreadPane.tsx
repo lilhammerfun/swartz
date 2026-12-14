@@ -5,6 +5,10 @@ import { IconButton } from "@/components/ui/controls";
 import ChatComposer from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
 import { NoteProposals } from "./NoteProposals";
+import { AskUser } from "@/features/learning/AskUser";
+import Link from "next/link";
+import { textbookHref } from "@/features/workspace/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, Suggestions } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
 import { AnswerActions, CopyMarkdown } from "./AnswerActions";
@@ -157,6 +161,7 @@ function ThreadContent({
   const stream = useRef<ReturnType<typeof subscribeToRun> | null>(null);
   const mounted = useRef(true);
   const lastTerminal = useRef("");
+  const client = useQueryClient();
   const active =
     !!run && ["running", "cancelling", "saving"].includes(run.status);
   /** Refresh existing messages; reading never creates a model request. */
@@ -178,7 +183,7 @@ function ThreadContent({
         setRun((live) => {
           if (!live || live.id !== current.id) return current;
           if (live.status === "saving") return live;
-          if (live.revision > current.revision)
+          if (live.revision > current.revision || live.questions)
             return current.status === "cancelling"
               ? { ...live, status: current.status }
               : live;
@@ -206,6 +211,12 @@ function ThreadContent({
         stream.current = null;
         if (lastTerminal.current !== value.id) {
           lastTerminal.current = value.id;
+          if (thread.projectId) {
+            void client.invalidateQueries({ queryKey: ["learning"] });
+            void client.invalidateQueries({
+              queryKey: ["textbook", thread.projectId],
+            });
+          }
           void load();
           onChanged(thread);
         }
@@ -488,6 +499,36 @@ function ThreadContent({
               {thread.selectedText}
             </blockquote>
           )}
+          {thread.bookOrigin && thread.projectId && (
+            <div className="flex flex-wrap justify-end gap-1">
+              <Button variant="ghost" className="text-button" asChild>
+                <Link
+                  href={textbookHref(
+                    thread.projectId,
+                    thread.bookOrigin.sectionId,
+                    thread.bookOrigin.version,
+                    null,
+                    thread.id,
+                  )}
+                  scroll={false}
+                >
+                  Textbook v{thread.bookOrigin.version}{" "}
+                  <IconArrowUpRight size={14} />
+                </Link>
+              </Button>
+              <Button variant="ghost" className="text-button" asChild>
+                <Link
+                  href={textbookHref(
+                    thread.projectId,
+                    thread.bookOrigin.sectionId,
+                  )}
+                  scroll={false}
+                >
+                  Current section
+                </Link>
+              </Button>
+            </div>
+          )}
           {thread.sourceThreadId && (
             <Button
               variant="ghost"
@@ -677,6 +718,10 @@ function ThreadContent({
                 >
                   <MessageContent>
                     <AnswerContent run={run} streaming />
+                    {run.status === "running" &&
+                      Object.entries(run.questions ?? {}).map(([id, item]) => (
+                        <AskUser key={id} id={id} item={item} run={run} />
+                      ))}
                     {run.saveFailed && (
                       <div className="error-bar">
                         Response not saved
@@ -788,7 +833,7 @@ function ThreadContent({
         loading={loading || !!loadError}
         runStatus={run?.status}
         recovering={!!draft.request}
-        isBranch={!!thread.sourceThreadId}
+        isBranch={!!thread.sourceThreadId || !!thread.bookOrigin}
         modelSelection={modelSelection}
       />
     </section>

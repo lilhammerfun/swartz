@@ -288,6 +288,10 @@ pub(super) fn router() -> axum::Router<AppState> {
         .route("/threads/{id}/related-threads", axum::routing::get(related))
         .route("/threads/{id}/runs", axum::routing::post(runs::send))
         .route(
+            "/threads/{thread}/runs/{id}/questions/{question}",
+            axum::routing::post(runs::answer),
+        )
+        .route(
             "/threads/{thread}/runs/{id}",
             axum::routing::get(runs::get_run),
         )

@@ -1,0 +1,256 @@
+/* A bounded table of contents beside one reading column. The available pane
+   width also changes when a conversation opens, independent of viewport size. */
+.book-reader {
+  container: reader / inline-size;
+}
+.book-reader .workspace-toolbar {
+  gap: 4px;
+  min-width: 0;
+}
+.book-reader h1 {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.book-layout {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+.book-toc {
+  width: clamp(224px, 27%, 306px);
+  border-right: 1px solid var(--frame-line);
+  padding: 24px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.book-toc h2 {
+  margin: 0 10px 14px;
+  font-weight: 600;
+  font-size: var(--text-body);
+}
+.book-outline button {
+  display: flex;
+  width: 100%;
+  min-height: var(--control-height);
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-left: 2px solid transparent;
+  text-align: start;
+  font-size: var(--text-ui);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.book-outline button > span:first-child {
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  flex: none;
+}
+.book-outline .book-chapter {
+  font-weight: 600;
+  margin-top: 7px;
+}
+.book-outline button[data-planned]:not([aria-current]) {
+  color: var(--muted);
+}
+.book-outline button:hover,
+.book-neighbors button:hover {
+  background: var(--panel);
+}
+.book-outline button[aria-current],
+.book-outline button[aria-current] > span:first-child {
+  color: var(--accent-ink);
+}
+.book-outline button[aria-current] {
+  background: var(--panel);
+  border-color: currentColor;
+}
+.book-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 60px;
+}
+.book-page {
+  padding: clamp(26px, 4cqw, 58px) clamp(22px, 5cqw, 72px) 80px;
+  max-width: calc(var(--reading-width) + 144px);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.book-number {
+  color: var(--accent-ink);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  margin-bottom: 0;
+}
+.book-page > h2 {
+  margin: 0 0 24px;
+  font-weight: 600;
+  font-size: clamp(23px, 2.8cqw, 32px);
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.book-prose .prose {
+  font-size: 16px;
+  line-height: 1.9;
+}
+.book-prose:focus-visible {
+  outline-offset: 4px;
+}
+.book-prose ::highlight(book-quote) {
+  background: var(--selected);
+  color: var(--accent-ink);
+}
+.book-related,
+.book-details {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: var(--text-body);
+}
+.book-prose + :is(.book-related, .book-details) {
+  margin-top: 36px;
+}
+.book-details summary,
+.book-related h3 {
+  font-weight: 600;
+}
+.book-details summary {
+  cursor: pointer;
+}
+.book-details[open] summary {
+  margin-bottom: 12px;
+}
+.book-related button,
+.book-details button {
+  display: block;
+  text-align: start;
+  color: var(--accent-ink);
+  margin-top: 10px;
+  line-height: 1.65;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.book-related button:hover,
+.book-details button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.book-details button svg {
+  display: inline;
+}
+.book-neighbors {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+  padding-top: 18px;
+  gap: 12px;
+}
+.book-neighbors button {
+  display: flex;
+  align-items: center;
+  max-width: 49%;
+  text-align: start;
+  gap: 8px;
+  font-size: var(--text-ui);
+  padding: 8px;
+  color: var(--accent-ink);
+}
+.book-neighbors svg {
+  flex: none;
+}
+.book-neighbors button:last-child {
+  text-align: end;
+}
+.book-discussion .support-header strong {
+  font-size: var(--text-ui);
+  margin-right: auto;
+  padding-left: 6px;
+}
+.book-discussion .thread-pane {
+  flex: 1;
+  height: auto;
+}
+.book-empty {
+  width: min(440px, 93%);
+  margin: auto;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 28px 14px;
+  overflow: auto;
+}
+.book-empty > svg {
+  color: var(--accent-ink);
+}
+.book-empty h2 {
+  font-size: var(--text-title);
+  line-height: 1.35;
+  font-weight: 600;
+}
+.book-empty p {
+  color: var(--muted);
+  font-size: var(--text-body);
+  line-height: 1.75;
+}
+.book-alerts:empty {
+  display: none;
+}
+.book-alerts {
+  max-height: 30%;
+  overflow: auto;
+  flex: none;
+}
+.book-alerts > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 12px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  font-size: var(--text-ui);
+}
+.book-alerts > [role="alert"] {
+  color: var(--negative);
+}
+@container reader (min-width: 801px) {
+  .book-reader .book-toc-toggle {
+    display: none;
+  }
+}
+@container reader (max-width: 800px) {
+  .book-toc {
+    display: none;
+  }
+}
+@container reader (max-width: 550px) {
+  .book-reader .workspace-toolbar {
+    margin-inline: 5px;
+    padding-inline-start: 0;
+    gap: 0;
+  }
+  .book-reader .workspace-toolbar button {
+    padding-inline: 6px;
+  }
+  .book-reader .workspace-toolbar button span.hidden {
+    display: none;
+  }
+  .book-page {
+    padding: 22px 18px 60px;
+  }
+  .book-prose .prose {
+    font-size: 15px;
+  }
+  .book-page > h2 {
+    margin-bottom: 18px;
+  }
+}

@@ -2,8 +2,12 @@
 pub mod auth;
 pub mod connections;
 pub mod conversations;
+pub(crate) mod goals;
+pub(crate) mod learning;
 pub mod notes;
 pub mod projects;
+pub(crate) mod study;
+pub(crate) mod textbooks;
 pub(crate) mod web;
 
 /// Keep migration bookkeeping in public even when the database role also names a business schema.

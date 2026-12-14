@@ -30,6 +30,8 @@ pub struct AppState {
     pub codes: Arc<Mutex<services::email::Codes>>,
     /// In-flight conversation runs and unsaved results owned by this process.
     pub runs: Arc<workers::conversations::Runs>,
+    /// Wake the editor after a committed job. PostgreSQL owns the queue, not the signal.
+    pub editor: Arc<tokio::sync::Notify>,
 }
 /// Build shared resources after migrations; initialization does not invoke any models.
 pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
@@ -56,6 +58,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         attempts: Arc::default(),
         codes: Arc::default(),
         runs: Arc::default(),
+        editor: Arc::default(),
     })
 }
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.

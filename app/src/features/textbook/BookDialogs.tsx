@@ -1,0 +1,341 @@
+"use client";
+/** Project preferences and explicit reader decisions over immutable book versions. */
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog } from "@/components/ui/controls";
+import ModelPicker, {
+  type ModelPickerProps,
+} from "@/features/chat/ModelPicker";
+import MessageText from "@/features/chat/MessageText";
+import {
+  numbered,
+  type BookView,
+  type Job,
+  type Manuscript,
+  type Preferences,
+} from "./book";
+
+type Actions = {
+  /** Do not dismiss the decision while its write is in flight. */
+  busy: boolean;
+  /** Retain a rejected change for inspection. */
+  error: string;
+  /** Dismiss without applying changes. */
+  close: () => void;
+};
+
+/** Configure the editor without changing the current chat composer. */
+export function BookSettings({
+  model,
+  settings,
+  save,
+  busy,
+  error,
+  close,
+}: Actions & {
+  model: ModelPickerProps;
+  settings: Preferences;
+  save: (settings: Preferences) => void;
+}) {
+  const [dedicated, setDedicated] = useState(!!settings.authorConnection);
+  const [choice, setChoice] = useState({
+    connectionId: settings.authorConnection ?? model.connectionId,
+    modelId: settings.authorModel ?? model.value,
+  });
+  const [depth, setDepth] = useState(String(settings.outlineDepth));
+  const missing =
+    dedicated &&
+    (!choice.modelId ||
+      !model.groups.some((g) => g.connection.id === choice.connectionId));
+  return (
+    <Dialog title="Textbook settings" onClose={close} busy={busy}>
+      <form
+        className="grid min-w-0 gap-5 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (missing || busy) return;
+          save({
+            outlineDepth: Number(depth),
+            authorConnection: dedicated ? choice.connectionId : null,
+            authorModel: dedicated ? choice.modelId : null,
+          });
+        }}
+      >
+        <label className="flex items-center justify-between gap-4">
+          <span>
+            Maximum outline depth
+            <small className="mt-1 block text-muted-foreground">
+              Chapters count as level 1.
+            </small>
+          </span>
+          <Input
+            aria-label="Maximum outline depth"
+            className="w-20"
+            type="number"
+            min={1}
+            step={1}
+            required
+            value={depth}
+            onChange={(e) => setDepth(e.target.value)}
+          />
+        </label>
+        <fieldset className="grid min-w-0 gap-3 border-t pt-3">
+          <legend className="pr-3 font-medium">Editing model</legend>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="editor"
+              checked={!dedicated}
+              onChange={() => setDedicated(false)}
+            />
+            Use each chat’s model
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="editor"
+              checked={dedicated}
+              onChange={() => setDedicated(true)}
+            />
+            Use a separate model
+          </label>
+          {dedicated && (
+            <div className="min-w-0">
+              <ModelPicker
+                {...model}
+                value={choice.modelId}
+                connectionId={choice.connectionId}
+                onSelect={setChoice}
+              />
+              {missing && (
+                <p className="mt-2 text-muted-foreground">
+                  Select an available connection and model.
+                </p>
+              )}
+            </div>
+          )}
+          <p className="text-muted-foreground">
+            The editor uses this project’s learning material and conversations
+            to revise your private textbook. Your provider may charge for these
+            background requests.
+          </p>
+        </fieldset>
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <Button type="button" onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="default" disabled={busy || missing}>
+            Save settings
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Reversals are new editions. Opening an older one is read-only. */
+export function History({
+  book,
+  open,
+  undo,
+  busy,
+  error,
+  close,
+}: Actions & {
+  book: BookView;
+  open: (version: number) => void;
+  undo: (version: number) => void;
+}) {
+  const [selected, setSelected] = useState<number>();
+  const head = book.history[0]?.version;
+  return (
+    <Dialog
+      title="Edition history"
+      onClose={close}
+      busy={busy}
+      className="!w-[min(42rem,calc(100vw-2rem))] !max-w-none"
+    >
+      <ol className="min-w-0 divide-y text-sm wrap-anywhere">
+        {book.history.map((entry) => (
+          <li key={entry.version} className="grid min-w-0 gap-2 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>
+                v{entry.version}
+                {entry.version === head ? " · Current" : ""}
+              </strong>
+              <time
+                className="mr-auto text-xs text-muted-foreground"
+                dateTime={entry.createdAt}
+              >
+                {new Date(entry.createdAt).toLocaleString()}
+              </time>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => open(entry.version)}
+              >
+                Read v{entry.version}
+              </Button>
+              {entry.version > 1 && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setSelected(entry.version)}
+                >
+                  Undo change
+                </Button>
+              )}
+            </div>
+            <MessageText>{entry.reason}</MessageText>
+            {selected === entry.version && (
+              <div className="grid gap-2 bg-muted p-3">
+                <p>
+                  Reverse the change made in v{entry.version}? Later independent
+                  edits will stay. Overlapping edits will stop the undo.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={busy}
+                    onClick={() => setSelected(undefined)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={busy}
+                    variant="default"
+                    onClick={() => undo(entry.version)}
+                  >
+                    Undo v{entry.version}
+                  </Button>
+                </div>
+                {error && <p role="alert">{error}</p>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Dialog>
+  );
+}
+
+/** Show the exact proposed chapter order, with inspectable bodies and evidence. */
+function Preview({
+  book,
+  label,
+  view,
+}: {
+  book: Manuscript;
+  label: string;
+  view: BookView;
+}) {
+  const sections = numbered(book);
+  return (
+    <section className="min-w-0 wrap-anywhere">
+      <h3 className="mb-2 text-sm font-semibold text-primary">{label}</h3>
+      <h4 className="font-semibold">{book.title}</h4>
+      <p className="my-2 text-sm text-muted-foreground">{book.principle}</p>
+      {sections.map((s) => (
+        <details
+          key={s.id}
+          className="border-t py-1.5 text-sm"
+          style={{ marginInlineStart: Math.min(40, (s.level - 1) * 12) }}
+        >
+          <summary className="cursor-pointer">
+            {s.number} {s.title}
+          </summary>
+          <div className="my-3 min-w-0">
+            {s.markdown ? (
+              <MessageText>{s.markdown}</MessageText>
+            ) : (
+              <p className="text-muted-foreground">Planned section</p>
+            )}
+            {s.evidence && <MessageText>{s.evidence}</MessageText>}
+            {s.seeAlso.map((id) => (
+              <p key={id}>
+                See also · {sections.find((item) => item.id === id)?.title}
+              </p>
+            ))}
+            {s.incompleteLinks && <p>Some related sections are unavailable.</p>}
+            {s.sources.map((id) => (
+              <p className="text-muted-foreground" key={id}>
+                {view.sources[id]?.title ?? "Source unavailable"}
+              </p>
+            ))}
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+/** The decision targets only the immutable job ID. Closing leaves it pending. */
+export function Review({
+  book,
+  job,
+  decide,
+  busy,
+  error,
+  close,
+}: Actions & {
+  book: BookView;
+  job: Job;
+  decide: (decision: "approve" | "defer" | "decline") => void;
+}) {
+  const proposal = job.proposal;
+  if (!proposal || !book.manuscript) return null;
+  return (
+    <Dialog
+      title="Review textbook reorganization"
+      onClose={close}
+      busy={busy}
+      className="!w-[min(70rem,calc(100vw-2rem))] !max-w-none grid-rows-[auto_minmax(0,1fr)_auto]"
+    >
+      <div
+        className="min-h-0 min-w-0 space-y-4 overflow-auto overscroll-contain text-sm wrap-anywhere"
+        tabIndex={0}
+      >
+        <MessageText>{proposal.reason}</MessageText>
+        <details open className="text-muted-foreground">
+          <summary className="mb-2 cursor-pointer font-semibold text-foreground">
+            How the material moves and what may change
+          </summary>
+          <MessageText>
+            {proposal.impact ||
+              "The current reading path or existing explanations would change. Compare both outlines before approving."}
+          </MessageText>
+        </details>
+        <div className="grid min-w-0 gap-6 md:grid-cols-2">
+          <Preview
+            book={book.manuscript}
+            label={"Current · v" + job.baseVersion}
+            view={book}
+          />
+          <Preview book={proposal.manuscript} label="Proposed" view={book} />
+        </div>
+      </div>
+      <div className="grid gap-2 border-t bg-background pt-3">
+        {error && <p role="alert">{error}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button disabled={busy} onClick={() => decide("decline")}>
+            Decline
+          </Button>
+          {job.status !== "deferred" && (
+            <Button disabled={busy} onClick={() => decide("defer")}>
+              Defer
+            </Button>
+          )}
+          <Button
+            disabled={busy || book.version !== job.baseVersion}
+            variant="default"
+            onClick={() => decide("approve")}
+          >
+            Approve reorganization
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

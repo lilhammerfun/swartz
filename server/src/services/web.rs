@@ -47,17 +47,28 @@ pub(crate) async fn key(
     input: &RunInput,
     model: &llm::Connection,
 ) -> Result<Option<WebKey>> {
-    if !input.options.web {
+    for_model(state, user, input.connection_id, &input.options, model).await
+}
+
+/// Reuse the source turn's granted web capability for an editor without
+/// constructing a fictitious conversation or copying its private transcript.
+pub(crate) async fn for_model(
+    state: &AppState,
+    user: Uuid,
+    connection_id: Uuid,
+    options: &crate::models::conversation::RunOptions,
+    model: &llm::Connection,
+) -> Result<Option<WebKey>> {
+    if !options.web {
         return Ok(None);
     }
-    let connection = input
-        .options
+    let connection = options
         .web_connection
         .ok_or(Error::Invalid("web_unavailable"))?;
     let key = match connection {
         WebConnection::DeepSeek(id) => {
             let separate;
-            let search = if input.connection_id == id {
+            let search = if connection_id == id {
                 model
             } else {
                 if web::settings(&state.pool, user).await?.selected() != Some(connection) {

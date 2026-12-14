@@ -4,11 +4,11 @@ import type { Message, Thread, Run } from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 
-/** A new question supplies only its content and optional effort. Tool availability is resolved at admission. */
+/** The Learning panel may request project context, without granting any write permission. */
 export type PromptDraft = {
   text: string;
   attachments?: { name: string; text: string }[];
-  options?: { effort?: string };
+  options?: { effort?: string; learningRequest?: "goal" | "plan" | "continue" };
 };
 
 /** Capture the prompt and model selected when the user submits from the new-conversation screen. */

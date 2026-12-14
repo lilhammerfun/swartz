@@ -79,6 +79,7 @@ pub(super) async fn send(
         None
     };
     let options = RunOptions {
+        learning_request: requested.learning_request,
         notebook: requested.notebook.unwrap_or(supports_tools),
         subagent: requested.subagent.unwrap_or(supports_tools),
         terminal: requested.terminal.unwrap_or(supports_tools && has_terminal),
@@ -124,6 +125,8 @@ pub(super) async fn send(
     let run = Uuid::new_v4();
     let message = Uuid::new_v4();
     store::append(&mut tx, thread, message, row.next_seq, "user", prompt, None).await?;
+    // Only a newly admitted user message starts or extends a learning interval.
+    crate::storage::study::talk(&mut tx, thread).await?;
     store::advance(
         &mut tx,
         thread,

@@ -50,7 +50,9 @@ pub async fn destination(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<
 /// Lock the project before detaching content; repeated deletion remains safe for the same owner.
 pub async fn lock_for_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM swartz.projects WHERE owner_id=$1 AND id=$2 FOR UPDATE",
+        // Soft deletion leaves the key intact. A message holding its thread lock can
+        // still reference this project when recording the last study interaction.
+        "SELECT id FROM swartz.projects WHERE owner_id=$1 AND id=$2 FOR NO KEY UPDATE",
     )
     .bind(user)
     .bind(id)
