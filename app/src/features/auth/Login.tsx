@@ -2,7 +2,12 @@
 
 /** The same entry point signs in returning users and registers newly verified identities. */
 import { useEffect, useState } from "react";
-import { IconBrandGithub } from "@tabler/icons-react";
+import { IconBrandGithub, IconChevronDown } from "@tabler/icons-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -67,7 +72,7 @@ export default function Login() {
           </a>
         </div>
         <header className="grid gap-2">
-          <h1>Sign in or register</h1>
+          <h1>Sign in or sign up</h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
             Ask questions with AI, follow up on a passage, and save what you
             learn in project notes.
@@ -110,6 +115,7 @@ export default function Login() {
                     {/* Google's official neutral web icon includes its own padding. */}
                     <img
                       src="/google-signin.png"
+                      className="h-full w-auto"
                       width="40"
                       height="40"
                       alt=""
@@ -138,17 +144,22 @@ export default function Login() {
             <EmailAccess available={methods.email} />
           </>
         )}
-        <footer className="grid gap-2 border-t pt-4 text-xs leading-5 text-muted-foreground">
-          <p>
-            New here? Your first sign-in creates an account. Already have an
-            account? Use your original sign-in method, then link another in
-            Settings → Profile.
-          </p>
-          <p className="[&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
-            By continuing, you agree to the{" "}
-            <a href="/terms/">Terms of Service</a>. See how we handle your data
-            in the <a href="/privacy/">Privacy Policy</a>.
-          </p>
+        <Collapsible className="text-center text-sm">
+          <CollapsibleTrigger className="group inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+            Sign-in help
+            <IconChevronDown
+              aria-hidden="true"
+              className="size-4 group-data-[state=open]:rotate-180"
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2 text-pretty text-xs leading-5 text-muted-foreground">
+            Your first sign-in creates an account. To add a sign-in method, sign
+            in as usual and go to Settings → Profile.
+          </CollapsibleContent>
+        </Collapsible>
+        <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
+          By continuing, you agree to the <a href="/terms/">Terms of Service</a>
+          . See our <a href="/privacy/">Privacy Policy</a>.
         </footer>
       </div>
     </main>

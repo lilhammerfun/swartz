@@ -1,4 +1,5 @@
 /** Stable workspace addresses and local view membership for chats and notes. */
+import { validate as isUuid } from "uuid";
 import type { Thread } from "../../lib/types.ts";
 
 /** Remove cached views of a deleted root or branch and its descendants. The
@@ -70,7 +71,15 @@ export function chatsHref(thread?: string | null, project?: string | null) {
   return href("chat", params);
 }
 
-/** Select the view from its path, never from an unrelated query parameter. */
+/** Only restore local paths that Next exports. Fragments and encoded searches stay intact. */
+export function workspaceReturnHref(target: string | null) {
+  if (!target) return null;
+  const path = target.split(/[?#]/, 1)[0];
+  return workspaceAreas.some((area) => path === `/${area}/`) ? target : null;
+}
+
+/** Select the view from its path. Reject malformed identifiers before they can be
+ * interpolated into API paths, and let the server decide access to real resources. */
 export function workspaceLocation(
   pathname: string,
   params: Pick<URLSearchParams, "get">,
@@ -83,16 +92,23 @@ export function workspaceLocation(
     view === "settings"
       ? settingsPages.find((page) => page.id === section)
       : undefined;
+  const note = view === "notes" ? params.get("note") : null;
+  const thread = view === "chats" ? params.get("thread") : null;
+  const project = view === "settings" ? null : params.get("project");
+  const invalid =
+    view === "settings"
+      ? !settingsPage
+      : (path !== "/chat" && path !== "/notes") ||
+        (note !== null && !isUuid(note)) ||
+        (thread !== null && !isUuid(thread)) ||
+        (project !== null && project !== "ungrouped" && !isUuid(project));
   return {
     view,
     settingsPage,
-    note: view === "notes" ? params.get("note") || null : null,
-    thread: view === "chats" ? params.get("thread") || null : null,
-    project: view === "settings" ? null : params.get("project"),
-    query: view === "notes" ? (params.get("q") ?? "") : "",
-    invalid:
-      view === "settings"
-        ? !settingsPage
-        : path !== "/chat" && path !== "/notes",
+    note: invalid ? null : (note?.toLowerCase() ?? null),
+    thread: invalid ? null : (thread?.toLowerCase() ?? null),
+    project: invalid ? null : (project?.toLowerCase() ?? null),
+    query: !invalid && view === "notes" ? (params.get("q") ?? "") : "",
+    invalid,
   } as const;
 }

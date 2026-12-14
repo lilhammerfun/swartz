@@ -266,7 +266,10 @@ function WorkspaceContent({ user }: { user: Account }) {
       !locationState.project);
   const chats = useChatPages(
     projectId,
-    view !== "settings" && !pendingScope && !missingProject,
+    view !== "settings" &&
+      !locationState.invalid &&
+      !pendingScope &&
+      !missingProject,
   );
   const threads = chats.data?.pages.flatMap((page) => page.items) ?? [];
   const newChatModel = modelSelection("new:" + projectFilter);
@@ -405,7 +408,9 @@ function WorkspaceContent({ user }: { user: Account }) {
       ? (currentRoot!.projectId ?? "ungrouped")
       : projectFilter;
     if (locationState.project !== (project === "ungrouped" ? null : project)) {
-      router.replace(chatsHref(threadId, project), { scroll: false });
+      router.replace(chatsHref(threadId, project) + location.hash, {
+        scroll: false,
+      });
     }
   }, [
     view,
@@ -427,6 +432,9 @@ function WorkspaceContent({ user }: { user: Account }) {
     ? ((root && threads.find((item) => item.id === root.id)?.title) ??
       root?.title)
     : undefined;
+  const chatProblem =
+    view === "chats" &&
+    (locationState.invalid || missingProject || !!routeError);
   const pageTitle = locationState.invalid
     ? "Page not found"
     : locationState.settingsPage
@@ -440,7 +448,9 @@ function WorkspaceContent({ user }: { user: Account }) {
         : missingProject
           ? "Project unavailable"
           : routeError
-            ? "Chat unavailable"
+            ? routeMissing
+              ? "Chat unavailable"
+              : "Unable to load chat"
             : chatLoading
               ? "Loading chat"
               : (chatTitle ?? selectedProject?.title ?? "New chat");
@@ -1214,30 +1224,24 @@ function WorkspaceContent({ user }: { user: Account }) {
           )}
           <div className="primary-pane" hidden={view !== "chats"}>
             <header className="workspace-toolbar">
-              <h1
-                className={isNewChat ? "sr-only" : "chat-heading"}
-                title={pageTitle}
-              >
-                {pageTitle}
-              </h1>
+              {!chatProblem && (
+                <h1
+                  className={isNewChat ? "sr-only" : "chat-heading"}
+                  title={pageTitle}
+                >
+                  {pageTitle}
+                </h1>
+              )}
               {view === "chats" && supportToggle}
             </header>
-            {locationState.invalid || missingProject || routeError ? (
+            {chatProblem ? (
               <section className="page-state" role="alert">
-                <h2>
-                  {locationState.invalid
-                    ? "Page not found"
-                    : missingProject
-                      ? "Project unavailable"
-                      : routeMissing
-                        ? "Chat unavailable"
-                        : "Unable to load chat"}
-                </h2>
+                <h1>{pageTitle}</h1>
                 <p>
                   {locationState.invalid
                     ? "This workspace address is not recognized."
                     : missingProject || routeMissing
-                      ? "This object no longer exists or is not accessible."
+                      ? `This ${missingProject ? "project" : "chat"} no longer exists or is not accessible.`
                       : routeError}
                 </p>
                 <Button asChild>

@@ -49,15 +49,22 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         runs: Arc::default(),
     })
 }
-/// Compose normal business entry points; static content is served by the binary after this router.
+/// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
-    let api = handlers::router()
+    let v1 = handlers::router()
         .merge(controllers::web::router())
-        .merge(controllers::auth::router())
+        .merge(controllers::auth::router());
+    let api = Router::new()
+        .nest("/v1", v1)
+        .fallback(|| async { models::Error::NotFound })
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::private_response,
         ));
-    Router::new().nest("/api/v1", api).with_state(state)
+    let pages = controllers::pages::router(&state.config.web_dir);
+    Router::new()
+        .nest("/api", api)
+        .with_state(state)
+        .merge(pages)
 }

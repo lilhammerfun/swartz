@@ -7,8 +7,13 @@ import {
   settingsHref,
   threadSubtree,
   workspaceLocation,
+  workspaceReturnHref,
 } from "./navigation.ts";
 import type { Thread } from "../../lib/types.ts";
+
+const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
+const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
+const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
 
 /** Build related conversations in a shared project with independent root identities. */
 function branch(id: string, parent: string, root = "main"): Thread {
@@ -24,11 +29,11 @@ function branch(id: string, parent: string, root = "main"): Thread {
 }
 
 test("a branch address resolves to that thread, not the root or the Notes page", () => {
-  const url = new URL(chatsHref("child", "project"), "https://localhost");
+  const url = new URL(chatsHref(threadId, projectId), "https://localhost");
   const location = workspaceLocation(url.pathname, url.searchParams);
   assert.equal(location.view, "chats");
-  assert.equal(location.thread, "child");
-  assert.equal(location.project, "project");
+  assert.equal(location.thread, threadId);
+  assert.equal(location.project, projectId);
 });
 
 test("deleting a branch follows its source chain even when descendants appear first", () => {
@@ -54,15 +59,15 @@ test("each private area has a direct URL and ignores identifiers from other area
   assert.equal(notesHref(), "/notes/");
   assert.equal(settingsHref(), "/settings/");
   const notes = new URL(
-    notesHref("class", "圆 & π", "lesson"),
+    notesHref(projectId, "圆 & π", noteId),
     "https://localhost",
   );
   notes.searchParams.set("thread", "unrelated");
   const result = workspaceLocation(notes.pathname, notes.searchParams);
   assert.equal(result.view, "notes");
   assert.equal(result.query, "圆 & π");
-  assert.equal(result.project, "class");
-  assert.equal(result.note, "lesson");
+  assert.equal(result.project, projectId);
+  assert.equal(result.note, noteId);
   assert.equal(result.thread, null);
   const settings = new URL(settingsHref("connections"), notes);
   assert.equal(
@@ -75,4 +80,51 @@ test("each private area has a direct URL and ignores identifiers from other area
       .invalid,
     true,
   );
+});
+
+test("mistyped locations never send an invalid identifier to a resource endpoint", () => {
+  for (const [path, query] of [
+    ["/unknown/", ""],
+    ["/chat/", "thread=typo"],
+    ["/chat/", "project=wrong"],
+    ["/notes/", "note=..%2Fsettings&q=hidden"],
+    ["/notes/", "project=wrong&note=" + noteId],
+  ]) {
+    const result = workspaceLocation(path, new URLSearchParams(query));
+    assert.equal(result.invalid, true);
+    assert.equal(result.thread, null);
+    assert.equal(result.note, null);
+    assert.equal(result.project, null);
+    assert.equal(result.query, "");
+  }
+  const valid = workspaceLocation(
+    "/chat/",
+    new URLSearchParams({
+      thread: threadId.toUpperCase(),
+      project: "ungrouped",
+    }),
+  );
+  assert.equal(valid.invalid, false);
+  assert.equal(valid.thread, threadId);
+});
+
+test("login returns only to a workspace path with its query and fragment intact", () => {
+  for (const target of [
+    "/chat/#answer",
+    notesHref(projectId, "a & b", noteId) + "#section",
+    settingsHref("web"),
+  ]) {
+    assert.equal(workspaceReturnHref(target), target);
+  }
+  for (const target of [
+    null,
+    "/",
+    "/unknown/",
+    "/api/v1/",
+    "//example.org/chat/",
+    "https://example.org/chat/",
+    "/chat/../notes/",
+  ]) {
+    assert.equal(workspaceReturnHref(target), null);
+  }
 });

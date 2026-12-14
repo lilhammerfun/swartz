@@ -1,6 +1,6 @@
 /** Client-only session navigation for the static login and workspace routes. */
 import { api } from "../../lib/api.ts";
-import { workspaceAreas } from "../workspace/navigation.ts";
+import { workspaceReturnHref } from "../workspace/navigation.ts";
 
 /** Account labels come only from the authenticated session. Google email is display-only. */
 export type Account = {
@@ -23,7 +23,7 @@ export function signInMethods(signal: AbortSignal) {
 export function redirectToLogin() {
   sessionStorage.setItem(
     "swartz-login-return",
-    location.pathname + location.search,
+    location.pathname + location.search + location.hash,
   );
   location.replace("/");
 }
@@ -32,7 +32,5 @@ export function redirectToLogin() {
 export function takeWorkspaceLink() {
   const target = sessionStorage.getItem("swartz-login-return");
   sessionStorage.removeItem("swartz-login-return");
-  if (!target) return null;
-  const path = target.split("?", 1)[0];
-  return workspaceAreas.some((area) => path === `/${area}/`) ? target : null;
+  return workspaceReturnHref(target);
 }
