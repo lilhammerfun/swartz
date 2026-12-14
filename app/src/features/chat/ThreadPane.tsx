@@ -58,6 +58,9 @@ type ChatDraft = PromptDraft & {
 const drafts = new Map<string, ChatDraft>();
 const scrolls = new Map<string, number>();
 
+/** Opening a follow-up targets the prompt. View source targets its inline link. */
+export type ThreadFocus = "composer" | { message: string; branch: string };
+
 /** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
 type ThreadPaneProps = {
   /** Root or branch whose messages this pane renders. */
@@ -70,9 +73,9 @@ type ThreadPaneProps = {
   onInitialMessageConsumed?: () => void;
   /** Workspace deletion revision used to refresh source links. */
   refreshVersion: number;
-  /** Return to the exact inline follow-up within the source answer. */
-  focus?: { message: string; branch: string };
-  /** Release the source target once the answer has been revealed. */
+  /** A one-time destination for an explicit navigation action. */
+  focus?: ThreadFocus;
+  /** Consume the request so later timeline updates leave focus alone. */
   onFocused: () => void;
   /** Read the current thread's choice or the saved route of its latest turn. */
   modelSelection: (threadId: string, last?: Run) => ModelPickerProps;
@@ -148,6 +151,7 @@ function ThreadContent({
   const toolbar = useRef<HTMLDivElement>(null);
   const reading = useRef<AbortController | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const restorePosition = useRef(true);
   const retryKeys = useRef(new Map<string, string>());
   const stream = useRef<ReturnType<typeof subscribeToRun> | null>(null);
@@ -235,9 +239,13 @@ function ThreadContent({
     if (saved !== undefined) viewport.current.scrollTop = saved;
     else scrollToEnd({ behavior: "instant" });
   }, [loading, thread.id, scrollToEnd]);
-  /** Long answers can span many screens. Reveal the actual follow-up beside its
-   * quote, or the original message if the branch list has not refreshed yet. */
+  // The prompt is ready before history arrives. Only a source link needs its message.
   useEffect(() => {
+    if (focus === "composer") {
+      input.current?.focus({ preventScroll: true });
+      onFocused();
+      return;
+    }
     if (
       !focus ||
       loading ||
@@ -322,10 +330,7 @@ function ThreadContent({
   function fill(text: string) {
     if (draft.request || busy || draft.text) return;
     updateDraft({ ...draft, text });
-    viewport.current
-      ?.closest(".thread-pane")
-      ?.querySelector("textarea")
-      ?.focus();
+    input.current?.focus();
   }
   /** Explicit run actions target an existing execution; closing the tab never calls this function. */
   async function act(id: string, action: "stop" | "retries" | "save") {
@@ -765,6 +770,7 @@ function ThreadContent({
         </div>
       )}
       <ChatComposer
+        inputRef={input}
         draft={draft}
         onDraftChange={updateDraft}
         context={

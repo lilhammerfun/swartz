@@ -6,15 +6,13 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import {
   IconMessageCircle,
-  IconHome,
   IconBrandWikipedia,
   IconLayoutRows,
   IconX,
 } from "@tabler/icons-react";
 import type { Tab } from "@/lib/types";
 
-/** Chat has a home alongside its tabs. The notes library already has its own landing page.
- * Keep open editors mounted when returning home or stacking two documents. */
+/** Show the chat home only when no tabs remain. Keep inactive editors mounted. */
 export default function SupportPane({
   tabs: projectTabs,
   active,
@@ -26,7 +24,7 @@ export default function SupportPane({
   children,
 }: {
   tabs: Tab[];
-  active: string;
+  active?: string;
   visible: boolean;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
@@ -36,9 +34,6 @@ export default function SupportPane({
 }) {
   const [split, setSplit] = useState(false);
   const selectedTab = useRef<HTMLDivElement>(null);
-  const activeTab = projectTabs.find((t) => t.id === active);
-  const showingHome = !activeTab;
-  const hasHome = !!children;
   // A new tab should reveal its title even when earlier tabs fill the strip.
   useEffect(() => {
     if (supportVisible)
@@ -46,18 +41,17 @@ export default function SupportPane({
         block: "nearest",
         inline: "nearest",
       });
-  }, [supportVisible, activeTab?.id, projectTabs.length]);
+  }, [supportVisible, active, projectTabs.length]);
   useEffect(() => {
     if (projectTabs.length < 2) setSplit(false);
   }, [projectTabs.length]);
-  const second =
-    split && !showingHome
-      ? projectTabs.filter((t) => t.id !== activeTab?.id).at(-1)
-      : undefined;
+  const second = split
+    ? projectTabs.findLast((t) => t.id !== active)
+    : undefined;
 
   return (
     <Tabs
-      value={activeTab?.id ?? "home"}
+      value={active ?? ""}
       onValueChange={selectSupport}
       id="support-pane"
       className="support-pane"
@@ -67,21 +61,11 @@ export default function SupportPane({
       {projectTabs.length > 0 && (
         <div className="support-header">
           <TabsList className="tabs" aria-label="Support pane tabs">
-            {hasHome && (
-              <TabsTrigger
-                value="home"
-                className="support-home-tab"
-                aria-label="Notes and subthreads home"
-                title="Notes and subthreads home"
-              >
-                <IconHome aria-hidden="true" />
-              </TabsTrigger>
-            )}
             {projectTabs.map((tab) => (
               <div
-                className={`tab ${activeTab?.id === tab.id ? "selected" : ""}`}
+                className={`tab ${active === tab.id ? "selected" : ""}`}
                 key={tab.id}
-                ref={activeTab?.id === tab.id ? selectedTab : undefined}
+                ref={active === tab.id ? selectedTab : undefined}
               >
                 <TabsTrigger value={tab.id}>
                   {tab.kind === "note" ? (
@@ -101,11 +85,10 @@ export default function SupportPane({
               </div>
             ))}
           </TabsList>
-          {!showingHome && projectTabs.length > 1 && (
+          {projectTabs.length > 1 && (
             <IconButton
               label="Stack two tabs"
-              variant="default"
-              className="aria-pressed:bg-[var(--action-pressed)]"
+              variant={split ? "default" : "ghost"}
               aria-pressed={split}
               onClick={() => setSplit(!split)}
             >
@@ -115,23 +98,16 @@ export default function SupportPane({
         </div>
       )}
       <div className={`support-content ${second ? "split" : ""}`}>
-        {hasHome &&
-          showingHome &&
-          supportVisible &&
-          (projectTabs.length ? (
-            <TabsContent value="home" className="tab-content support-home">
-              {children}
-            </TabsContent>
-          ) : (
-            <div className="tab-content support-home">{children}</div>
-          ))}
+        {!projectTabs.length && supportVisible && children && (
+          <div className="tab-content support-home">{children}</div>
+        )}
         {projectTabs.map((tab) => (
           <TabsContent
             forceMount
             value={tab.id}
             className="tab-content"
             key={tab.id}
-            hidden={tab.id !== activeTab?.id && tab.id !== second?.id}
+            hidden={tab.id !== active && tab.id !== second?.id}
             style={{ order: tab.id === second?.id ? 0 : 1 }}
           >
             {renderTab(tab)}

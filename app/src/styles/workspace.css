@@ -83,16 +83,18 @@ small {
   width: var(--sidebar-width);
   border-right: 1px solid var(--line);
 }
-/* Allow one navigation gap above and below the controls, even when rows wrap. */
 .workspace-toolbar,
 .support-header,
 .settings-heading,
 .page-breadcrumbs {
   display: flex;
   align-items: center;
+  flex: none;
+}
+.settings-heading,
+.page-breadcrumbs {
   min-height: calc(var(--control-height) + 2 * var(--spacing));
   padding-block: var(--spacing);
-  flex: none;
 }
 .chat-heading {
   font-size: var(--text-section);
@@ -259,12 +261,22 @@ small {
   display: flex;
   flex-direction: column;
 }
+/* Align both toolbars with the project switcher and reserve solid color for active controls. */
+.workspace-toolbar,
+.support-header {
+  min-height: var(--control-height);
+  margin: var(--spacing) 12px;
+  background: var(--selected);
+  justify-content: flex-end;
+}
 .workspace-toolbar {
-  padding-inline: 16px;
+  padding-inline-start: 12px;
   gap: 8px;
 }
-.primary-pane > .workspace-toolbar {
-  justify-content: flex-end;
+:is(.workspace-toolbar, .support-header)
+  .icon-button[data-variant="ghost"]:hover,
+.tab:not(.selected) > button:hover {
+  background-color: color-mix(in srgb, var(--action) 10%, transparent);
 }
 .chat-heading {
   margin-right: auto;
@@ -402,12 +414,12 @@ small {
 .prose img {
   max-width: 100%;
 }
-/* Previews have a separate row below their source. Their controls and line
-   heights never participate in the layout of the Markdown itself. */
+/* Stack the quote, question and disclosure below the source so the question
+   keeps the full text width even when a second pane is open. */
 .branch-preview {
   grid-column: 2;
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr);
   column-gap: 8px;
   align-items: center;
   padding: 8px 10px 2px;
@@ -426,8 +438,10 @@ small {
   color: var(--accent-ink);
 }
 .branch-preview > .branch-quote,
+.branch-open,
+.branch-more,
 .branch-excerpt {
-  grid-column: 2 / -1;
+  grid-column: 2;
 }
 .branch-quote {
   display: flex;
@@ -439,14 +453,16 @@ small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.branch-open {
-  grid-column: 2;
+.branch-open,
+.branch-more {
   justify-self: start;
+  padding-inline: 0;
+}
+.branch-open {
   height: auto;
   min-height: var(--control-height);
   min-width: 0;
   max-width: 100%;
-  padding-inline: 0;
   text-align: start;
   white-space: normal;
   font-size: var(--text-ui);
@@ -465,17 +481,10 @@ small {
   color: var(--muted);
   font-size: var(--text-detail);
 }
-.branch-more {
-  padding-inline: 0;
-  min-width: 90px;
-  justify-content: flex-end;
-}
 @container thread (width > 480px) {
   .branch-preview[data-draft] {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
     padding-block: 2px;
-  }
-  .branch-preview[data-draft] .branch-quote {
-    grid-column: 2;
   }
   .branch-preview[data-draft] .branch-open {
     grid-column: 3;
@@ -633,12 +642,6 @@ small {
 .support-pane[hidden] {
   display: none;
 }
-.support-header {
-  justify-content: flex-end;
-  padding-inline: 6px 16px;
-  gap: 4px;
-  background: var(--surface);
-}
 .tabs {
   width: auto;
   height: auto;
@@ -653,44 +656,25 @@ small {
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
-  gap: 3px;
-}
-/* Keep the home control reachable when the document tabs scroll horizontally. */
-.tabs:has(.support-home-tab) {
-  scroll-padding-inline-start: calc(var(--control-height) + 3px);
-}
-.tabs .support-home-tab {
-  position: sticky;
-  inset-inline-start: 0;
-  z-index: 1;
-  flex: none;
-  height: var(--control-height);
-  width: var(--control-height);
-  background: var(--surface);
-}
-.tabs .support-home-tab:is(:hover, [data-state="active"]) {
-  color: var(--accent-ink);
-  background: var(--selected);
+  gap: 0;
 }
 .tab {
   display: flex;
   align-items: center;
+  color: var(--ink);
   min-width: min(112px, 100%);
   max-width: 210px;
   flex: 0 1 180px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control) var(--radius-control) 0 0;
 }
-/* The selected document joins its content surface instead of floating above it. */
 .tab.selected {
-  background: var(--surface);
-  border-color: var(--line) var(--line) transparent;
+  background: var(--action);
+  color: var(--action-foreground);
 }
 .tab > button {
   min-width: 0;
   padding: 0 7px;
   min-height: 28px;
-  color: var(--ink);
+  color: inherit;
   font-size: var(--text-detail);
 }
 .tab > [data-slot="tabs-trigger"],
@@ -699,8 +683,12 @@ small {
   box-shadow: none;
   border-color: transparent;
 }
-.tab.selected > button {
-  color: var(--ink);
+.tab.selected > button:last-child:hover {
+  background: var(--action-hover);
+}
+.tab > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 .tab > button:first-child {
   flex: 1;
@@ -771,10 +759,12 @@ small {
   flex-direction: column;
   min-height: 0;
 }
-/* Reserve one real grid track in the scroller's reading inset. Details, text,
-   branches and footer share the content track and never move on selection. */
+/* The scroller clips each message. Include the whole gutter and both highlight
+   edges inside its bounds, keeping the original reading column for the text. */
 .messages-content > [data-slot="message-scroller-item"]:has(.answer-body) {
-  margin-inline-start: calc(-1 * var(--answer-gutter));
+  margin-inline: calc(-1 * (var(--answer-gutter) + var(--spacing)))
+    calc(-1 * var(--spacing));
+  padding-inline: var(--spacing);
 }
 .message.assistant:has(.answer-body) > [data-slot="message-content"],
 .answer-block {
@@ -789,11 +779,13 @@ small {
 .message.assistant > [data-slot="message-content"] > .prose:has(.answer-body) {
   grid-column: 1 / -1;
 }
-/* The text sets the row height. Stretch just the selection control to match. */
+/* Extend the highlight into the reading inset so selection never reflows the text. */
 .answer-block > .answer-block-content {
   grid-row: 1;
   grid-column: 2;
   min-width: 0;
+  margin-inline: calc(-1 * var(--spacing));
+  padding-inline: var(--spacing);
 }
 .answer-block-content > :first-child {
   margin-block: 0;
@@ -807,12 +799,16 @@ small {
 }
 .answer-block > .answer-gutter {
   grid-area: 1 / 1;
+  margin-inline-start: calc(-1 * var(--spacing));
   /* The whole gutter stays clickable. Only the first line positions the icon. */
   align-self: stretch;
   align-items: flex-start;
   width: 100%;
   height: auto;
   min-height: 0;
+  /* Inset the highlight without shrinking the hit target or moving the text. */
+  border-inline: var(--spacing) solid transparent;
+  background-clip: padding-box;
   font: inherit;
   padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2)) 0 0;
   color: var(--muted);
@@ -825,13 +821,13 @@ small {
   opacity: 1;
 }
 .answer-block[data-selected] > :is(.answer-gutter, .answer-block-content) {
-  background: var(--selected);
+  background-color: var(--selected);
 }
 .answer-block[data-selected] > .answer-gutter {
   color: var(--accent-ink);
 }
 .answer-block > .answer-gutter:hover {
-  background: color-mix(in srgb, var(--accent-ink) 10%, var(--selected));
+  background-color: color-mix(in srgb, var(--accent-ink) 10%, var(--selected));
 }
 @media (hover: none), (pointer: coarse) {
   .answer-block .answer-gutter {
@@ -889,15 +885,6 @@ small {
   .selection-toolbar[data-mode="blocks"] .follow-up > svg,
   .selection-toolbar[data-mode="blocks"] .note-action > svg {
     display: none;
-  }
-  /* Keep a readable question when the disclosure would consume half its line. */
-  .branch-open,
-  .branch-more {
-    grid-column: 2 / -1;
-    justify-self: start;
-  }
-  .branch-more {
-    justify-content: flex-start;
   }
 }
 /* Business forms only set content dimensions; shadcn owns modal surfaces and focus. */
@@ -1098,7 +1085,10 @@ small {
   }
   .workspace-toolbar,
   .support-header {
-    padding-inline: 8px;
+    margin-inline: 8px;
+  }
+  .workspace-toolbar {
+    padding-inline-start: 8px;
     gap: 4px;
   }
   .boot-navigation {

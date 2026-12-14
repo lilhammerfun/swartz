@@ -18,13 +18,14 @@ import {
 } from "@/components/ui/sidebar";
 import SupportPane from "./SupportPane";
 import SupportNotes from "./SupportNotes";
+import ChatOverview from "./ChatOverview";
 import RelatedThreads from "@/features/chat/RelatedThreads";
 import {
   WorkspaceSkeleton,
   NavigationSkeleton,
 } from "@/components/LoadingViews";
 
-import { Button } from "@/components/ui/button";
+import { Button, ButtonGroup } from "@/components/ui/button";
 import RenameChatDialog from "@/features/chat/RenameChatDialog";
 
 import { Alert } from "@/components/ui/alert";
@@ -72,7 +73,7 @@ import {
   listRelatedThreads,
   subscribeToRun,
 } from "@/features/chat/api";
-import ThreadPane from "@/features/chat/ThreadPane";
+import ThreadPane, { type ThreadFocus } from "@/features/chat/ThreadPane";
 import ChatComposer from "@/features/chat/ChatComposer";
 import { useNoteSearch } from "@/features/notes/useNoteSearch";
 import NotesHome from "@/features/notes/NotesHome";
@@ -289,11 +290,10 @@ function WorkspaceContent({ user }: { user: Account }) {
   const [renamingThread, setRenamingThread] = useState<Thread | null>(null);
   const [focus, setFocus] = useState<{
     thread: string;
-    message: string;
-    branch: string;
+    target: ThreadFocus;
   } | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([]);
-  const [active, setActive] = useState("home");
+  const [active, setActive] = useState<string>();
   const [excerpt, setExcerpt] = useState<Excerpt | null>(null);
   const [noteFocus, setNoteFocus] = useState<
     (Insertion & { id: string }) | null
@@ -527,11 +527,12 @@ function WorkspaceContent({ user }: { user: Account }) {
     );
     setActive(tab.id);
   }
-  /** Open a related chat in the support pane and keep its root scope. */
-  function openThread(t: Thread) {
+  /** Focus only on explicit opens, not when restoring tabs from the URL. */
+  function openThread(t: Thread, target: ThreadFocus = "composer") {
     if (t.rootThreadId !== currentRoot?.id) return;
     setThreadCache((cache) => ({ ...cache, [t.id]: t }));
     openTab({ kind: "thread", id: t.id, title: t.title });
+    setFocus({ thread: t.id, target });
     if (locationState.thread !== t.id)
       router.replace(chatsHref(t.id, projectFilter), { scroll: false });
     if (!related.some((item) => item.id === t.id)) refreshRelated();
@@ -580,7 +581,6 @@ function WorkspaceContent({ user }: { user: Account }) {
     else {
       setActive(id);
       addressTab(id);
-      if (id === "home") refreshRelated();
     }
     if (tabs.find((tab) => tab.id === id)?.kind === "note") recordNoteUse(id);
   }
@@ -591,16 +591,16 @@ function WorkspaceContent({ user }: { user: Account }) {
     setNoteFocus({ id: note.id, ...range });
     refreshNotes();
   }
-  /** Closing the last library tab restores the full-width collection. */
+  /** The last tab leaves the support home in chat or the full-width collection in Notes. */
   function closeTab(id: string) {
     const next = projectTabs.filter((tab) => tab.id !== id).at(-1);
     setTabs((current) => current.filter((tab) => tab.id !== id));
     if (libraryNoteId === id)
       router.replace(notesHref(projectId, search, next?.id), { scroll: false });
-    if (active === id) {
-      setActive(next?.id ?? "home");
+    if (view === "chats" && activeTabId === id) {
+      setActive(next?.id);
       addressTab(next?.id);
-      if (!next && view === "chats") refreshRelated();
+      if (!next) refreshRelated();
     }
   }
   /** Keep independent notes even when their source conversation is deleted. */
@@ -615,14 +615,15 @@ function WorkspaceContent({ user }: { user: Account }) {
       ),
     );
     setRelated((items) => items.filter((item) => !scope.has(item.id)));
-    if (scope.has(active)) setActive("home");
+    const next = projectTabs.findLast((tab) => !scope.has(tab.id));
+    if (activeTabId && scope.has(activeTabId)) setActive(next?.id);
     if (root?.id === id) {
       setRoot(null);
       setSupportVisible(false);
       if (view === "chats")
         router.replace(chatsHref(null, projectFilter), { scroll: false });
     } else if (root && scope.has(locationState.thread ?? "")) {
-      addressTab();
+      addressTab(next?.id);
     }
     refreshThreads();
     if (root && root.id !== id) {
@@ -823,11 +824,11 @@ function WorkspaceContent({ user }: { user: Account }) {
       if (id === currentRoot?.id) {
         // A narrow support pane covers its root, so reveal the source before scrolling.
         if (window.matchMedia("(max-width: 960px)").matches) collapseSupport();
+        setFocus({ thread: id, target: { message, branch } });
       } else {
         const parent = threadCache[id] ?? (await api<Thread>(`/threads/${id}`));
-        openThread(parent);
+        openThread(parent, { message, branch });
       }
-      setFocus({ thread: id, message, branch });
     } catch (e) {
       setError(errorText(e));
     }
@@ -869,6 +870,12 @@ function WorkspaceContent({ user }: { user: Account }) {
       notes.get(tab.id)?.note ?? noteList.find((note) => note.id === tab.id);
     return item?.projectId === projectId;
   });
+  // A selection from another chat or project must not hide the remaining tabs.
+  const activeTabId =
+    libraryNoteId ??
+    (projectTabs.some((tab) => tab.id === active)
+      ? active
+      : projectTabs.at(-1)?.id);
   /** Restore only tabs in the current project and keep note search and chat URLs independent. */
   function toggleSupport() {
     if (supportVisible) return collapseSupport();
@@ -882,11 +889,11 @@ function WorkspaceContent({ user }: { user: Account }) {
     refreshNotes();
     refreshRelated();
     setSupportVisible(true);
-    if (projectTabs.some((tab) => tab.id === active)) addressTab(active);
+    if (activeTabId) addressTab(activeTabId);
   }
   const supportToggle = (
     <IconButton
-      variant="default"
+      variant={supportVisible ? "default" : "ghost"}
       label={supportVisible ? "Collapse support pane" : "Expand support pane"}
       aria-expanded={supportVisible}
       aria-controls="support-pane"
@@ -915,6 +922,20 @@ function WorkspaceContent({ user }: { user: Account }) {
     () => noteList.filter((note) => note.projectId === projectId),
     [noteList, projectId],
   );
+  const supportNotes = {
+    items: projectNotes,
+    loading: notesQuery.isPending,
+    error: notesQuery.error ? errorText(notesQuery.error) : "",
+    onRetry: refreshNotes,
+    onOpen: openSupportNote,
+  };
+  const subthreads = {
+    items: related.filter((item) => item.rootThreadId === currentRoot?.id),
+    loading: chatLoading || relatedLoading,
+    error: relatedError,
+    onRetry: refreshRelated,
+    onOpen: openThread,
+  };
   const isNewChat =
     view === "chats" &&
     !locationState.thread &&
@@ -1232,7 +1253,18 @@ function WorkspaceContent({ user }: { user: Account }) {
                   {pageTitle}
                 </h1>
               )}
-              {view === "chats" && supportToggle}
+              {view === "chats" && (
+                <ButtonGroup className="gap-0" aria-label="Chat tools">
+                  {!chatProblem && !chatLoading && (
+                    <ChatOverview
+                      subthreads={subthreads}
+                      notes={supportNotes}
+                      active={supportVisible ? activeTabId : undefined}
+                    />
+                  )}
+                  {supportToggle}
+                </ButtonGroup>
+              )}
             </header>
             {chatProblem ? (
               <section className="page-state" role="alert">
@@ -1263,7 +1295,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                 thread={root}
                 initialMessage={initialMessage}
                 onInitialMessageConsumed={() => setInitialMessage(undefined)}
-                focus={focus?.thread === root.id ? focus : undefined}
+                focus={focus?.thread === root.id ? focus.target : undefined}
                 {...shared}
               />
             ) : (
@@ -1291,7 +1323,7 @@ function WorkspaceContent({ user }: { user: Account }) {
 
           <SupportPane
             tabs={projectTabs}
-            active={libraryNoteId ?? active}
+            active={activeTabId}
             visible={supportVisible}
             onSelect={selectSupport}
             onClose={closeTab}
@@ -1313,7 +1345,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                 threadCache[tab.id] && (
                   <ThreadPane
                     thread={threadCache[tab.id]}
-                    focus={focus?.thread === tab.id ? focus : undefined}
+                    focus={focus?.thread === tab.id ? focus.target : undefined}
                     {...shared}
                   />
                 )
@@ -1329,25 +1361,13 @@ function WorkspaceContent({ user }: { user: Account }) {
                     <SupportNotes
                       key={projectFilter}
                       projectId={projectId}
-                      items={projectNotes}
-                      loading={notesQuery.isPending}
-                      error={
-                        notesQuery.error ? errorText(notesQuery.error) : ""
-                      }
-                      onRetry={refreshNotes}
+                      {...supportNotes}
                       onCreate={createNote}
-                      onOpen={openSupportNote}
                     />
                   )}
                 <RelatedThreads
                   hasChat={!!currentRoot}
-                  items={related.filter(
-                    (item) => item.rootThreadId === currentRoot?.id,
-                  )}
-                  loading={chatLoading || relatedLoading}
-                  error={relatedError}
-                  onRetry={refreshRelated}
-                  onOpen={openThread}
+                  {...subthreads}
                   onRename={setRenamingThread}
                   onDelete={deleteThread}
                 />

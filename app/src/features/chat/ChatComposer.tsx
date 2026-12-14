@@ -1,6 +1,6 @@
 "use client";
 /** AI Elements Prompt Input composition, connected to the existing run lifecycle and per-thread draft. */
-import { useRef, useState } from "react";
+import { type Ref, useRef, useState } from "react";
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
@@ -31,6 +31,7 @@ import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
+  inputRef,
   draft,
   onDraftChange,
   onSend,
@@ -43,6 +44,8 @@ export default function ChatComposer({
   modelSelection,
   context,
 }: {
+  /** Let the owning thread focus its own prompt without querying other panes. */
+  inputRef?: Ref<HTMLTextAreaElement>;
   /** The draft holds text, reasoning effort and attachments. The server supplies available tools. */
   draft: PromptDraft;
   onDraftChange: (draft: PromptDraft) => void;
@@ -149,6 +152,7 @@ export default function ChatComposer({
           </InputGroupAddon>
         )}
         <InputGroupTextarea
+          ref={inputRef}
           aria-label="Ask a question"
           placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
           className="min-h-20 max-h-52 p-3"
