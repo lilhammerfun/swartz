@@ -10,6 +10,22 @@ export function wrapAnswer() {
         node.type === "element" ||
         (node.type === "text" && !!node.value.trim()),
     );
+    // KaTeX replaces the entire pre node. Keep its source range on a stable
+    // parent so the rendered equation can still be selected as Markdown.
+    for (const [index, child] of children.entries()) {
+      if (child.type !== "element" || child.tagName !== "pre") continue;
+      const code = child.children[0];
+      const classes = code?.type === "element" && code.properties.className;
+      if (Array.isArray(classes) && classes.includes("language-math")) {
+        children[index] = {
+          type: "element",
+          tagName: "div",
+          properties: {},
+          position: child.position,
+          children: [child],
+        };
+      }
+    }
     tree.children = [
       { type: "element", tagName: "answer-body", properties: {}, children },
     ];

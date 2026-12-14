@@ -58,7 +58,12 @@ function blockRange(block: Element, range: Range) {
   let selected = 0;
   let total = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest(".select-none")) continue;
+    if (
+      node.parentElement?.closest(
+        '.select-none, [data-streamdown="code-block-header"], [data-streamdown="code-block-actions"], [data-streamdown="mermaid-block"]',
+      )
+    )
+      continue;
     const text = node.nodeValue ?? "";
     const start =
       range.startContainer === node

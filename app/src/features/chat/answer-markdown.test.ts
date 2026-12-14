@@ -1,6 +1,7 @@
 /** Exercise selection against the same sanitized syntax tree as completed chat answers. */
 import { strict as assert } from "node:assert";
 import test from "node:test";
+import { math } from "@streamdown/math";
 import type { ElementContent, Root } from "hast";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,6 +29,7 @@ function parse(source: string) {
   renderToStaticMarkup(
     createElement(Streamdown, {
       mode: "static",
+      plugins: { math },
       controls: { table: false },
       rehypePlugins: [
         ...Object.values(defaultRehypePlugins),
@@ -131,4 +133,13 @@ test("partial rows keep only the original separators between selected cells", ()
     markdownSlice(source, table, 3, 16),
     "two | three |\n| --- | :-: | --- |\n| four | f",
   );
+});
+
+test("diagram and equation blocks copy their original source after rendering", () => {
+  const diagram = "```mermaid\nflowchart LR\nA --> B\n```";
+  const equation = "$$\nx^2\n$$";
+  const source = [diagram, equation, "end"].join("\n\n");
+  const blocks = parse(source).map(answerBlock);
+  assert.equal(selectedBlocks(source, blocks, [0]).markdown, diagram);
+  assert.equal(selectedBlocks(source, blocks, [1]).markdown, equation);
 });

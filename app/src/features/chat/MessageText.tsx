@@ -9,7 +9,10 @@ import {
 } from "streamdown";
 import type { Source } from "@/lib/types";
 import { InlineCitation } from "./ChatElements";
-import { CodeSnippet } from "./ExecutionElements";
+import { code } from "@streamdown/code";
+import { mermaid } from "@streamdown/mermaid";
+import { math } from "@streamdown/math";
+import "katex/dist/katex.min.css";
 import { AnswerBody } from "./AnswerBody";
 import { wrapAnswer } from "./answer-markdown";
 import { sourceIndex, sourceUrl } from "./sources";
@@ -46,35 +49,13 @@ const components: Components = {
       </>
     );
   },
-  /** Use the original text of a Markdown code fence without changing inline code or other blocks. */
-  pre({ node, children }) {
-    const code = node?.children[0];
-    if (
-      code?.type === "element" &&
-      code.tagName === "code" &&
-      code.children.length === 1
-    ) {
-      const content = code.children[0];
-      if (content.type === "text") {
-        const classes = code.properties.className;
-        const language = Array.isArray(classes)
-          ? classes.find((name) => String(name).startsWith("language-"))
-          : undefined;
-        return (
-          <CodeSnippet
-            title={language ? String(language).slice(9) : "Code"}
-            text={content.value.replace(/\n$/, "")}
-          />
-        );
-      }
-    }
-    return <pre>{children}</pre>;
-  },
 };
 
 // Run only after Streamdown's normal sanitization and link handling. Keep the
 // streaming parser and the non-interactive tool transcript unchanged.
 const selectablePlugins = [...Object.values(defaultRehypePlugins), wrapAnswer];
+
+const plugins = { code, mermaid, math };
 
 const icons = {
   CheckIcon: IconCheck,
@@ -111,6 +92,9 @@ export default function MessageText({
       <Streamdown
         className="prose"
         components={components}
+        plugins={plugins}
+        lineNumbers={false}
+        codeBlockMaxHeight="18rem"
         rehypePlugins={selectable ? selectablePlugins : undefined}
         mode={streaming ? "streaming" : "static"}
         isAnimating={streaming}
@@ -118,7 +102,12 @@ export default function MessageText({
           code: { copy: true, download: false },
           table: false,
           image: false,
-          mermaid: false,
+          mermaid: {
+            copy: true,
+            download: false,
+            fullscreen: true,
+            panZoom: false,
+          },
         }}
         translations={translations}
         icons={icons}

@@ -400,6 +400,14 @@ small {
 .prose code {
   font-family: var(--font-mono);
 }
+/* Mermaid draws dark connectors on transparent SVGs, including in fullscreen. */
+[data-streamdown="mermaid"] {
+  background: white;
+  color-scheme: light;
+}
+.prose [data-streamdown="code-block-header"] {
+  user-select: none;
+}
 .prose blockquote {
   border-left: 2px solid var(--divider);
   margin: 16px 0;
