@@ -28,7 +28,7 @@ export function useModelSelection() {
     queries: ordered.map(({ id }) => ({
       queryKey: ["catalog", id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api<Pick<ModelGroup, "models" | "tools" | "webConnection">>(
+        api<Pick<ModelGroup, "models">>(
           "/model-connections/" + id + "/capabilities",
           { signal },
         ),
@@ -39,8 +39,6 @@ export function useModelSelection() {
     return {
       connection,
       models: catalog.data?.models ?? [],
-      tools: catalog.data?.tools,
-      webConnection: catalog.data?.webConnection,
       loading: catalog.isFetching,
       error: catalog.error ? errorText(catalog.error) : undefined,
     };

@@ -139,17 +139,13 @@ a:focus-visible {
   place-items: center;
   width: 36px;
   height: 36px;
-  color: #222;
 }
-.source-link::before {
-  content: "";
-  width: 24px;
-  height: 24px;
-  background: currentColor;
-  mask: url("github.svg") center / contain no-repeat;
+.source-link img {
+  height: auto;
 }
 .source-link:is(:hover, :focus-visible) {
-  color: var(--action);
+  background: #f5f5f5;
+  outline-color: var(--action);
 }
 .hero {
   display: grid;

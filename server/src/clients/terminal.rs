@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const OUTPUT_BYTES: u64 = 16 * 1024;
 
-/// One explicitly enabled terminal tool. The model cannot select an image or Docker arguments.
+/// A terminal backed by the configured sandbox. The model cannot select an image or Docker arguments.
 pub(crate) struct Bash {
     /// Local, administrator-provided image containing Bash, env and GNU timeout.
     image: String,

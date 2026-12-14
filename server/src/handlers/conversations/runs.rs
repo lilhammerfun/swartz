@@ -29,12 +29,31 @@ pub(super) struct Send {
     pub(super) connection_id: Uuid,
     /// Provider-native model ID used with the connection's provider to call Rig.
     pub(super) model_id: String,
-    /// Tool access and optional reasoning level for this question only.
+    /// Requested overrides only. The server selects tools when the client sends no switches.
     #[serde(default)]
-    pub(super) options: crate::models::conversation::RunOptions,
+    pub(super) options: SendOptions,
     /// Small UTF-8 files are additional text parts in the user message.
     #[serde(default)]
     pub(super) attachments: Vec<Attachment>,
+}
+
+/// Only HTTP requests distinguish omitted tool switches from explicit opt-outs.
+/// Persisted run snapshots always record the resolved capabilities, including on retries.
+#[derive(Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct SendOptions {
+    /// Override access to notes scoped to the current project.
+    pub(super) notebook: Option<bool>,
+    /// Override automatic web access through the owner's configured provider.
+    pub(super) web: Option<bool>,
+    /// An explicit provider reference must still match the account at admission.
+    pub(super) web_connection: Option<crate::models::web::WebConnection>,
+    /// Override delegation to a separate, tool-free model call.
+    pub(super) subagent: Option<bool>,
+    /// Override use of the server's configured sandbox.
+    pub(super) terminal: Option<bool>,
+    /// Omission keeps the model provider's default effort.
+    pub(super) effort: Option<rig::completion::Effort>,
 }
 
 /// File contents are never written to the server's filesystem.

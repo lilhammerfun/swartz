@@ -4,7 +4,7 @@ use crate::{
     AppState,
     models::{
         Error, Result,
-        conversation::{RunInput, can_retry, passage_prefix},
+        conversation::{RunInput, RunOptions, can_retry, passage_prefix},
         nonempty,
     },
     storage::{connections, conversations as store},
@@ -26,7 +26,7 @@ pub(super) async fn send(
         text,
         connection_id: connection,
         model_id: model,
-        mut options,
+        options: requested,
         attachments,
     } = request;
     nonempty(&text)?;
@@ -46,10 +46,11 @@ pub(super) async fn send(
     {
         return Err(Error::Invalid("invalid_attachment"));
     }
-    // Keep legacy keys comparable. File bytes need not be copied into the fingerprint column.
+    // Compare only caller input. Changes to available tools must never invalidate
+    // the admission key of an already accepted question.
     let mut fingerprint = json!({"text":text,"connectionId":connection,"modelId":model});
-    if options.uses_tools() || options.effort.is_some() || !attachments.is_empty() {
-        fingerprint["options"] = json!(options);
+    if requested != Default::default() || !attachments.is_empty() {
+        fingerprint["options"] = json!(requested);
         fingerprint["files"] = json!(format!(
             "{:x}",
             Sha256::digest(json!(attachments).to_string())
@@ -69,21 +70,30 @@ pub(super) async fn send(
     }
     let c = connections::credential(&mut *tx, user, connection).await?;
     crate::clients::llm::validate_provider(&c.provider_id)?;
-    crate::clients::llm::validate_options(&c.provider_id, &model, &options, &state.config)?;
-    let web_connection = if options.web {
-        Some(
-            crate::services::web::resolve(&mut *tx, user, &c, connection)
-                .await?
-                .ok_or(Error::Invalid("web_unavailable"))?,
-        )
+    let supports_tools =
+        crate::clients::llm::supports_tools(&c.provider_id, &model, requested.effort)?;
+    let has_terminal = state.config.terminal_image.is_some();
+    let web_connection = if supports_tools && requested.web != Some(false) {
+        crate::services::web::resolve(&mut *tx, user, &c, connection).await?
     } else {
         None
     };
-    // A form kept open across a settings change must not send the query to a different service.
-    if options.web_connection.is_some() && options.web_connection != web_connection {
+    let options = RunOptions {
+        notebook: requested.notebook.unwrap_or(supports_tools),
+        subagent: requested.subagent.unwrap_or(supports_tools),
+        terminal: requested.terminal.unwrap_or(supports_tools && has_terminal),
+        web: requested.web.unwrap_or(web_connection.is_some()),
+        web_connection,
+        effort: requested.effort,
+    };
+    options.validate_tools(supports_tools, has_terminal)?;
+    // An unavailable optional service must not block chat. Explicit API requests
+    // must still fail rather than silently switching to a different credential.
+    if (options.web && web_connection.is_none())
+        || (requested.web_connection.is_some() && requested.web_connection != web_connection)
+    {
         return Err(Error::Invalid("web_unavailable"));
     }
-    options.web_connection = web_connection;
     let mut history: Vec<Value> =
         serde_json::from_value(row.inherited_messages).map_err(anyhow::Error::from)?;
     history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);

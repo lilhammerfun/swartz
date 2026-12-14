@@ -177,14 +177,17 @@ fn answer(text: &str) -> MockHttpResponse {
     )
 }
 
-/// Run the authenticated API on a private port with only provider HTTP replaced.
+/// Run the authenticated API with a mock model and optional sandbox configuration.
+/// The sandbox starts only when the model actually requests Bash.
 async fn test_server(
     pool: &PgPool,
     model: &SequencedHttpClient,
+    terminal_image: Option<&str>,
 ) -> (tokio::task::JoinHandle<()>, Account, Account) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let config = Config::test(&origin);
+    let mut config = Config::test(&origin);
+    config.terminal_image = terminal_image.map(str::to_owned);
     let mut state = crate::state(config, pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
     let server = tokio::spawn(async move {
@@ -193,6 +196,18 @@ async fn test_server(
     let user = Account::new(pool, &origin, 1).await;
     let other = Account::new(pool, &origin, 2).await;
     (server, user, other)
+}
+
+/// Inspect the tool definitions that reached the provider, independent of registration order.
+fn tool_names(body: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
 }
 
 /// Script one model round with real provider event framing and separately reported token counts.
@@ -217,7 +232,7 @@ async fn gateway_connection(pool: PgPool) {
         answer("Hello"),
         MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private upstream body".into()),
     ]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let base = "https://gateway.example.com/infer/v1";
     let id = user
         .create(
@@ -290,6 +305,7 @@ async fn gateway_connection(pool: PgPool) {
         assert_eq!(sent.headers["authorization"], "Bearer gateway-fixture");
         let body: Value = serde_json::from_slice(&sent.body).unwrap();
         assert_eq!(body["model"], "company/deepseek");
+        assert!(tool_names(&body).is_empty());
         assert_eq!(body["stream"], true);
     }
     user.request(
@@ -306,12 +322,96 @@ async fn gateway_connection(pool: PgPool) {
     server.abort();
 }
 
-/// Web is opt-in, account scoped and tied to the credential shown before admission.
+/// Ordinary questions get the configured tools every turn. An accepted send keeps its
+/// original identity when settings change, while a new question uses the new provider.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn automatic_chat_tools(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Hello"), answer("Next"), answer("Ready")]);
+    let (server, user, _) = test_server(&pool, &model, Some("sandbox-fixture")).await;
+    let id = user.create("/model-connections",
+        json!({"providerId":"deepseek","baseUrl":"https://gateway.example.com/v1","apiKey":"fixture"})).await;
+    let ds = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"direct-fixture"}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let first = json!({"requestKey":Uuid::new_v4(), "connectionId":id,
+        "modelId":rig::providers::deepseek::DEEPSEEK_V4_PRO, "text":"Hi"});
+    let run = user
+        .request(Method::POST, &runs, first.clone(), StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    assert!(saved["tools"].as_array().unwrap().is_empty());
+    user.request(
+        Method::PUT,
+        "/web-settings",
+        json!({"provider":"deepseek","connectionId":ds}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let replay = user
+        .request(Method::POST, &runs, first.clone(), StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(run["id"], replay["id"]);
+
+    for options in [
+        json!({"effort":"high"}),
+        json!({"web":false,"terminal":false}),
+    ] {
+        let mut follow_up = first.clone();
+        follow_up["requestKey"] = json!(Uuid::new_v4());
+        follow_up["options"] = options;
+        let accepted = user
+            .request(Method::POST, &runs, follow_up, StatusCode::ACCEPTED)
+            .await;
+        user.completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+            .await;
+    }
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let body = |i: usize| serde_json::from_slice::<Value>(&requests[i].body).unwrap();
+    assert_eq!(
+        tool_names(&body(0)),
+        [
+            "bash",
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent"
+        ]
+    );
+    assert_eq!(
+        tool_names(&body(1)),
+        [
+            "bash",
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
+    assert_eq!(body(1)["reasoning_effort"], "high");
+    assert_eq!(
+        tool_names(&body(2)),
+        ["note_create", "note_read", "note_search", "subagent"]
+    );
+    server.abort();
+}
+
+/// Web access is account scoped and an explicitly pinned connection cannot be silently replaced.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn personal_web_settings(pool: PgPool) {
     let model = SequencedHttpClient::new([answer("Ready")]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let key = "fixture-search-1234";
     let deepseek = user
         .create(
@@ -485,7 +585,7 @@ async fn notebook_tool_approval(pool: PgPool) {
         notebook_turn(call("draft", "note_create", &draft), "tool_calls", 200),
         notebook_turn(json!({"role":"assistant","content":response}), "stop", 300),
     ]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -511,7 +611,7 @@ async fn notebook_tool_approval(pool: PgPool) {
         "connectionId": connection,
         "modelId": rig::providers::deepseek::DEEPSEEK_FLASH,
         "text": text,
-        "options": {"notebook": true,"effort":"high"},
+        "options": {"effort":"high"},
         "attachments": [{"name":"lesson.md","text":"Use metric units."}]
     });
     let run = user
@@ -617,7 +717,7 @@ async fn notebook_tool_approval(pool: PgPool) {
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn project_chat_pages(pool: PgPool) {
     let model = SequencedHttpClient::new([answer("unused")]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let project = user
         .create("/projects", json!({"title":"Geometry","background":""}))
         .await;
@@ -665,7 +765,7 @@ async fn excerpt_placement(pool: PgPool) {
             .to_string(),
         )
     }));
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -761,7 +861,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         answer("Nested answer"),
         answer("After deletion"),
     ]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -1090,6 +1190,17 @@ async fn subthread_lifecycle(pool: PgPool) {
         "Bearer branch-fixture"
     );
     assert_eq!(bodies[2]["model"], flash);
+    assert_eq!(
+        tool_names(&bodies[2]),
+        [
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
     assert_eq!(requests[3].headers["authorization"], "Bearer fixture-only");
     assert!(child_input.contains("Describe a circle.") && child_input.contains("a diameter."));
     assert!(child_input.contains("Initial background") && !child_input.contains("Later root"));
@@ -1161,7 +1272,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
             80,
         ),
     ]);
-    let (server, user, other) = test_server(&pool, &model).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -1184,7 +1295,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
         )
         .await;
     assert_eq!(rejected["error"]["code"], "terminal_unavailable");
-    request["options"] = json!({"subagent":true});
+    request.as_object_mut().unwrap().remove("options");
     let accepted = user
         .request(Method::POST, &runs, request.clone(), StatusCode::ACCEPTED)
         .await;
@@ -1201,7 +1312,18 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     let requests = model.requests();
     assert_eq!(requests.len(), 3);
     let body = |index: usize| serde_json::from_slice::<Value>(&requests[index].body).unwrap();
-    assert_eq!(body(0)["tools"][0]["function"]["name"], "subagent");
+    assert_eq!(
+        tool_names(&body(0)),
+        [
+            "note_create",
+            "note_read",
+            "note_search",
+            "subagent",
+            "web_fetch",
+            "web_search"
+        ]
+    );
+    assert_eq!(tool_names(&body(2)), tool_names(&body(0)));
     // Automatic effort leaves both settings up to the provider.
     assert!(body(0).get("thinking").is_none());
     assert!(body(0).get("reasoning_effort").is_none());
@@ -1214,7 +1336,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
             .to_string()
             .contains("The product is 42.")
     );
-    request["options"] = json!({});
+    request["options"] = json!({"subagent":false});
     user.request(Method::POST, &runs, request, StatusCode::CONFLICT)
         .await;
 

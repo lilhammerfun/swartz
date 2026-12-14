@@ -1,4 +1,4 @@
-//! Resolve opt-in web access from the active model and the account's own connections.
+//! Resolve web access from the active model and the account's own connections.
 use crate::{
     AppState,
     clients::{llm, web::WebKey},
@@ -40,7 +40,7 @@ pub(crate) async fn save_tavily(state: &AppState, owner: Uuid, key: &str) -> Res
     .await
 }
 
-/// Resolve secrets only for opted-in turns. Never switch providers when replaying an older run.
+/// Resolve secrets only for runs with web tools. Never switch providers when replaying an older run.
 pub(crate) async fn key(
     state: &AppState,
     user: Uuid,

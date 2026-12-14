@@ -1,9 +1,6 @@
 "use client";
 /** AI Elements Prompt Input composition, connected to the existing run lifecycle and per-thread draft. */
 import { useRef, useState } from "react";
-import Link from "next/link";
-import { settingsHref } from "@/features/workspace/navigation";
-import { providerName } from "./model-options";
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
@@ -11,13 +8,6 @@ import {
   IconChevronDown,
   IconPaperclip,
   IconPlayerStop,
-  IconPlus,
-  IconBook,
-  IconWorld,
-  IconRobot,
-  IconTerminal2,
-  IconCheck,
-  IconX,
 } from "@tabler/icons-react";
 import {
   InputGroup,
@@ -29,16 +19,14 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Attachments, ContextUsage } from "./ChatElements";
 import type { PromptDraft } from "./api";
-import { attachTextFiles, promptCapabilities } from "./prompt-options";
+import { attachTextFiles, modelEfforts } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
@@ -55,7 +43,7 @@ export default function ChatComposer({
   modelSelection,
   context,
 }: {
-  /** The question owns its text, tool permissions, reasoning level and attachments. */
+  /** The draft holds text, reasoning effort and attachments. The server supplies available tools. */
   draft: PromptDraft;
   onDraftChange: (draft: PromptDraft) => void;
   onSend: () => void;
@@ -73,61 +61,16 @@ export default function ChatComposer({
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState("");
   const { text: value, options = {}, attachments: files = [] } = draft;
-  const caps = promptCapabilities(
+  const levels = modelEfforts(
     modelSelection.groups,
     modelSelection.connectionId,
     modelSelection.value,
   );
   const titles = (level: string) =>
     level.charAt(0).toUpperCase() + level.slice(1);
-  const efforts = ["Auto", ...caps.efforts.map(titles)];
+  const efforts = ["Auto", ...levels.map(titles)];
   const effort = titles(options.effort ?? "auto");
   const locked = busy || recovering || reading;
-  const web = options.webConnection ?? caps.webConnection;
-  const tools = [
-    {
-      id: "notebook",
-      title: "Notebook",
-      icon: IconBook,
-      detail: "Search this project’s notes and propose a draft.",
-    },
-    {
-      id: "web",
-      title: "Web",
-      icon: IconWorld,
-      detail: web
-        ? "Send public queries and URLs to " +
-          providerName(web.provider) +
-          " using your account."
-        : "Choose a provider in Settings → Web search.",
-    },
-    {
-      id: "subagent",
-      title: "Subagent",
-      icon: IconRobot,
-      detail: "Delegate a task to a separate, billable call on this model.",
-    },
-    {
-      id: "terminal",
-      title: "Terminal",
-      icon: IconTerminal2,
-      detail: caps.terminalConfigured
-        ? "Run Bash in a fresh offline container. No access to local files."
-        : "Requires a configured Bash sandbox.",
-    },
-  ] as const;
-  const selected = tools.filter((t) => options[t.id]);
-  /** Pin consent to the provider shown here, including when the draft survives a settings change. */
-  function toggleTool(id: (typeof tools)[number]["id"]) {
-    const enabled = !options[id];
-    setOptions({
-      ...options,
-      [id]: enabled,
-      ...(id === "web"
-        ? { webConnection: enabled ? caps.webConnection : undefined }
-        : {}),
-    });
-  }
   /** Apply changes only to this question. A repeat admission retains the exact original options. */
   function setOptions(next: PromptDraft["options"]) {
     onDraftChange({ ...draft, options: next });
@@ -205,27 +148,6 @@ export default function ChatComposer({
             />
           </InputGroupAddon>
         )}
-        {selected.length > 0 && (
-          <InputGroupAddon align="block-start" className="flex-wrap gap-1.5">
-            {selected.map(({ id, title, icon: Icon }) => (
-              <InputGroupButton
-                type="button"
-                key={id}
-                variant="secondary"
-                size="sm"
-                aria-label={"Remove " + title}
-                disabled={locked}
-                onClick={() => toggleTool(id)}
-              >
-                <Icon />
-                {id === "web" && web
-                  ? title + " · " + providerName(web.provider)
-                  : title}
-                <IconX />
-              </InputGroupButton>
-            ))}
-          </InputGroupAddon>
-        )}
         <InputGroupTextarea
           aria-label="Ask a question"
           placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
@@ -249,97 +171,30 @@ export default function ChatComposer({
           }}
         />
         <InputGroupAddon align="block-end" className="composer-toolbar gap-1.5">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <InputGroupButton
-                variant="outline"
-                size="icon-sm"
-                aria-label="Add to prompt"
-                disabled={locked}
-              >
-                <IconPlus />
-              </InputGroupButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              side="top"
-              className="w-72 max-w-[calc(100vw-2rem)]"
-            >
-              <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
-                <IconPaperclip />
-                <span className="grid gap-0.5">
-                  Attach files
-                  <span className="text-xs text-muted-foreground">
-                    UTF-8 text · 8 files · 256 KB total
-                  </span>
-                </span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Tools for this question</DropdownMenuLabel>
-              {!caps.supportsTools && (
-                <DropdownMenuLabel className="whitespace-normal text-xs font-normal text-muted-foreground">
-                  Select a model with tool support.
-                </DropdownMenuLabel>
-              )}
-              {tools.map(({ id, title, icon: Icon, detail }) => (
-                <DropdownMenuItem
-                  key={id}
-                  aria-label={
-                    options[id]
-                      ? title + ", selected. Remove for this question"
-                      : title
-                  }
-                  disabled={!caps[id] && !options[id]}
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    toggleTool(id);
-                  }}
-                >
-                  <Icon />
-                  <span className="grid flex-1 gap-0.5 whitespace-normal">
-                    {title}
-                    <span className="text-xs text-muted-foreground">
-                      {detail}
-                    </span>
-                  </span>
-                  {options[id] && <IconCheck className="ml-auto" />}
-                </DropdownMenuItem>
-              ))}
-              {caps.supportsTools && !caps.webConnection && (
-                <DropdownMenuItem asChild>
-                  <Link href={settingsHref("web")} scroll={false}>
-                    <IconWorld /> Set up web search
-                  </Link>
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <InputGroupButton
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            aria-label="Attach files"
+            title="Attach UTF-8 text files (up to 8 files, 256 KB total)"
+            disabled={locked}
+            onClick={() => fileInput.current?.click()}
+          >
+            <IconPaperclip />
+          </InputGroupButton>
           {context && <ContextUsage {...context} />}
           <ModelPicker
             {...modelSelection}
             disabled={locked}
             onSelect={(choice) => {
-              const next = promptCapabilities(
+              const next = modelEfforts(
                 modelSelection.groups,
                 choice.connectionId,
                 choice.modelId,
               );
-              const keepWeb =
-                options.web &&
-                next.web &&
-                options.webConnection?.connectionId ===
-                  next.webConnection?.connectionId;
-              setOptions({
-                notebook: options.notebook && next.notebook,
-                web: keepWeb,
-                webConnection: keepWeb ? next.webConnection : undefined,
-                subagent: options.subagent && next.subagent,
-                terminal: options.terminal && next.terminal,
-                effort:
-                  options.effort && next.efforts.includes(options.effort)
-                    ? options.effort
-                    : undefined,
-              });
+              if (options.effort && !next.includes(options.effort)) {
+                setOptions(undefined);
+              }
               modelSelection.onSelect(choice);
             }}
           />
@@ -354,10 +209,7 @@ export default function ChatComposer({
                 disabled={locked}
               >
                 <IconAdjustmentsHorizontal className="effort-icon" />
-                <span>
-                  <span className="effort-label">Effort </span>
-                  {effort}
-                </span>
+                <span>{effort}</span>
                 <IconChevronDown />
               </InputGroupButton>
             </DropdownMenuTrigger>

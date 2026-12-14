@@ -1,6 +1,7 @@
 /** Model selection must never pair an ID with a different account's saved key. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { modelBrand } from "./model-brand.ts";
 import {
   connectionName,
   currentModel,
@@ -8,6 +9,26 @@ import {
   type ModelGroup,
 } from "./model-options.ts";
 import type { Run } from "../../lib/types.ts";
+
+test("a model mark can differ from the provider that routes it", () => {
+  assert.equal(modelBrand("openrouter"), "openrouter");
+  assert.equal(
+    modelBrand("openrouter", "~anthropic/claude-sonnet-latest"),
+    "claude",
+  );
+  assert.equal(modelBrand("copilot", "gpt-5"), "openai");
+  assert.equal(modelBrand("azure.openai", "Llama-3.3-70B"), "meta");
+  assert.equal(modelBrand("venice", "google-gemma-4-31b-it"), "gemma");
+  assert.equal(modelBrand("huggingface", "Qwen/Qwen3.5-4B"), "qwen");
+  assert.equal(modelBrand("openai", "deepseek-v4-pro"), "deepseek");
+});
+
+test("opaque IDs use a known publisher or connection without treating user input as an asset", () => {
+  assert.equal(modelBrand("openrouter", "google/private"), "google");
+  assert.equal(modelBrand("gcp.gemini", "company-model"), "gemini");
+  assert.equal(modelBrand("openrouter", "gptcustom"), "openrouter");
+  assert.equal(modelBrand("custom", "constructor"), undefined);
+});
 
 const groups: ModelGroup[] = ["first", "second"].map((id, i) => ({
   connection: {

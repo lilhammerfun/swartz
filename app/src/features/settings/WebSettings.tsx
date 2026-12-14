@@ -4,18 +4,22 @@
 import { useState, type ComponentProps, type FormEvent } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { IconTrash } from "@tabler/icons-react";
+import { IconChevronDown, IconTrash } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/controls";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import ModelLogo from "@/features/chat/ModelLogo";
 import {
   connectionName,
   type WebConnection,
@@ -61,10 +65,17 @@ export default function WebSettings({
   const changed =
     selected !== current || (selected === "tavily" && !!key.trim());
   const disabled = busy || refreshing || settings.isFetching;
-  const missing =
-    selected !== "none" &&
-    selected !== "tavily" &&
-    !deepseek.some((item) => item.id === selected);
+  const choices = [
+    { id: "none", label: "Off", providerId: null },
+    ...deepseek.map((item) => ({
+      id: item.id,
+      label: connectionName(item, deepseek),
+      providerId: item.providerId,
+    })),
+    { id: "tavily", label: "Tavily", providerId: "tavily" },
+  ];
+  const choice = choices.find((item) => item.id === selected);
+  const missing = !choice;
 
   /** Discard plaintext after a successful write and refresh the capabilities of open chats. */
   function refresh(message: string) {
@@ -118,13 +129,16 @@ export default function WebSettings({
   return (
     <>
       <p className="muted">
-        Choose Web from the + menu for each question. Searches and page reads
-        use your provider’s quota.
+        Models that support tools can search and read public pages
+        automatically. Searches and page reads use your provider’s quota.
       </p>
       <div className="grid gap-1 border-b pb-5">
-        <h2>Direct DeepSeek connections</h2>
+        <h2 className="flex items-center gap-2">
+          <ModelLogo providerId="deepseek" className="size-5" />
+          Direct DeepSeek connections
+        </h2>
         <p className="muted">
-          Web uses the same DeepSeek connection as your chat.
+          Search uses your chat’s DeepSeek connection automatically.
         </p>
       </div>
       <section className="grid gap-4 pt-5" aria-labelledby="other-models">
@@ -144,33 +158,52 @@ export default function WebSettings({
           </div>
         ) : (
           <form className="connection-form" onSubmit={save}>
-            <div className="grid gap-2 [&_[data-slot=native-select-wrapper]]:w-full">
-              <Label htmlFor="web-provider">Search and page reading</Label>
-              <NativeSelect
-                id="web-provider"
-                value={selected}
-                disabled={disabled}
-                className="h-9 truncate py-1"
-                onChange={(event) => {
-                  setSelection(event.target.value);
-                  setKey("");
-                  setNotice("");
-                  setError("");
-                }}
-              >
-                <NativeSelectOption value="none">Off</NativeSelectOption>
-                {deepseek.map((item) => (
-                  <NativeSelectOption value={item.id} key={item.id}>
-                    {connectionName(item, deepseek)}
-                  </NativeSelectOption>
-                ))}
-                {missing && (
-                  <NativeSelectOption value={selected} disabled>
-                    Connection removed
-                  </NativeSelectOption>
-                )}
-                <NativeSelectOption value="tavily">Tavily</NativeSelectOption>
-              </NativeSelect>
+            <div className="grid min-w-0 gap-2">
+              <Label id="web-provider-label" htmlFor="web-provider">
+                Search and page reading
+              </Label>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    id="web-provider"
+                    aria-labelledby="web-provider-label web-provider-value"
+                    type="button"
+                    disabled={disabled}
+                    className="h-9 min-w-0 justify-start font-normal"
+                  >
+                    {choice?.providerId && (
+                      <ModelLogo providerId={choice.providerId} />
+                    )}
+                    <span id="web-provider-value" className="truncate">
+                      {choice?.label ?? "Connection removed"}
+                    </span>
+                    <IconChevronDown className="ml-auto" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="w-(--radix-dropdown-menu-trigger-width)"
+                >
+                  <DropdownMenuRadioGroup
+                    aria-label="Search and page reading"
+                    value={selected}
+                    onValueChange={(id) => {
+                      if (id === selected) return;
+                      setSelection(id);
+                      setKey("");
+                      setNotice("");
+                      setError("");
+                    }}
+                  >
+                    {choices.map(({ id, label, providerId }) => (
+                      <DropdownMenuRadioItem key={id} value={id}>
+                        {providerId && <ModelLogo providerId={providerId} />}
+                        <span className="truncate">{label}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
               {!deepseek.length && (
                 <p className="muted">
                   To use DeepSeek here,{" "}
@@ -230,7 +263,10 @@ export default function WebSettings({
         {hasKey && (
           <div className="settings-row border-t pt-4">
             <div>
-              <h2>Saved Tavily key</h2>
+              <h2 className="flex items-center gap-2">
+                <ModelLogo providerId="tavily" className="size-5" />
+                Saved Tavily key
+              </h2>
               <p className="muted">
                 ••••{suffix} ·{" "}
                 {saved?.provider === "tavily" ? "In use" : "Inactive"}

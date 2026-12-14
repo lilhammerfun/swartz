@@ -1,22 +1,14 @@
 /** HTTP contracts for thread history, branching, and server-executed chat turns. */
 import { api, apiUrl } from "../../lib/api.ts";
-import type { WebConnection } from "./model-options.ts";
 import type { Message, Thread, Run } from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 
-/** Per-question controls travel with the draft and its admission key, never with a global account. */
+/** A new question supplies only its content and optional effort. Tool availability is resolved at admission. */
 export type PromptDraft = {
   text: string;
   attachments?: { name: string; text: string }[];
-  options?: {
-    notebook?: boolean;
-    web?: boolean;
-    webConnection?: WebConnection;
-    subagent?: boolean;
-    terminal?: boolean;
-    effort?: string;
-  };
+  options?: { effort?: string };
 };
 
 /** Capture the prompt and model selected when the user submits from the new-conversation screen. */

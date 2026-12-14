@@ -1359,6 +1359,11 @@ function WorkspaceContent({ user }: { user: Account }) {
       {excerpt !== null && excerpt.projectId === projectId && (
         <ExcerptDialog
           excerpt={excerpt}
+          providerId={
+            connectionSettings.items.find(
+              (item) => item.id === excerpt.connectionId,
+            )?.providerId
+          }
           items={projectNotes}
           notesLoading={notesQuery.isPending}
           notesError={notesQuery.error ? errorText(notesQuery.error) : ""}

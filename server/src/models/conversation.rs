@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// Per-question capabilities. A missing selection keeps the original text-only contract.
+/// Capabilities fixed at admission. Missing fields in older saved runs stay disabled on retry.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunOptions {
@@ -27,6 +27,21 @@ pub struct RunOptions {
 }
 
 impl RunOptions {
+    /// Reject explicit overrides or saved retries that require unavailable tools.
+    pub(crate) fn validate_tools(
+        &self,
+        supports_tools: bool,
+        has_terminal: bool,
+    ) -> super::Result<()> {
+        if self.terminal && !has_terminal {
+            return Err(super::Error::Invalid("terminal_unavailable"));
+        }
+        if self.uses_tools() && !supports_tools {
+            return Err(super::Error::Invalid("tools_unsupported"));
+        }
+        Ok(())
+    }
+
     /// Tool-enabled turns need model support and at least one follow-up after dispatch.
     pub fn uses_tools(&self) -> bool {
         self.notebook || self.web || self.subagent || self.terminal

@@ -36,26 +36,13 @@ export async function attachTextFiles(
   return [...current, ...documents];
 }
 
-/** Restrict controls to capabilities the server advertises for this connection and model. */
-export function promptCapabilities(
+/** Only offer explicit reasoning levels supported by this connection and model. */
+export function modelEfforts(
   groups: ModelGroup[],
   connectionId: string,
   modelId: string,
 ) {
   const group = groups.find((g) => g.connection.id === connectionId);
   const model = group?.models.find((m) => m.id === modelId);
-  return {
-    supportsTools: !!model?.tools,
-    subagent: !!model?.tools && !!group?.tools?.includes("subagent"),
-    terminal: !!model?.tools && !!group?.tools?.includes("bash"),
-    terminalConfigured: !!group?.tools?.includes("bash"),
-    notebook: !!model?.tools && !!group?.tools?.includes("note_search"),
-    web:
-      !!model?.tools &&
-      !!group?.webConnection &&
-      !!group.tools?.includes("web_search") &&
-      !!group.tools.includes("web_fetch"),
-    webConnection: group?.webConnection ?? undefined,
-    efforts: model?.efforts ?? [],
-  };
+  return model?.efforts ?? [];
 }

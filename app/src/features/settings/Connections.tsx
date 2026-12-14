@@ -4,12 +4,20 @@
 import { useEffect, useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
+  IconChevronDown,
   IconPencil,
   IconPlus,
   IconSearch,
   IconTrash,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -22,6 +30,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
 import { IconButton, useConfirmation } from "@/components/ui/controls";
+import ModelLogo from "@/features/chat/ModelLogo";
 import { providerName, type ModelGroup } from "@/features/chat/model-options";
 import type { Connection } from "@/lib/types";
 
@@ -163,7 +172,10 @@ export default function Connections({
           return (
             <li key={id} className="py-3">
               <div className="flex min-h-8 items-center justify-between gap-3">
-                <h2>{name}</h2>
+                <h2 className="flex items-center gap-2">
+                  <ModelLogo providerId={id} className="size-5" />
+                  {name}
+                </h2>
                 {providers?.includes(id) && !adding && (
                   <Button
                     size="sm"
@@ -190,7 +202,7 @@ export default function Connections({
               {connections.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-center gap-1 py-1 text-sm"
+                  className="flex flex-wrap items-center gap-1 py-1 pl-7 text-sm"
                 >
                   <span className="min-w-0 basis-full sm:flex-1">
                     <span className="block truncate" title={item.label}>
@@ -276,7 +288,7 @@ function ConnectionTest({
   item: Connection;
   models: ModelGroup["models"];
 }) {
-  const list = useId();
+  const inputId = useId();
   const [model, setModel] = useState(models[0]?.id ?? "");
   const test = useMutation({
     mutationFn: () =>
@@ -286,6 +298,11 @@ function ConnectionTest({
       }),
     retry: false,
   });
+  /** Both a catalog choice and a typed ID invalidate the previous test result. */
+  function changeModel(id: string) {
+    setModel(id);
+    test.reset();
+  }
   return (
     <form
       className="grid gap-3 text-sm"
@@ -294,29 +311,69 @@ function ConnectionTest({
         if (model.trim() && !test.isPending) test.mutate();
       }}
     >
-      <Label className="grid gap-2">
-        Model ID
-        <Input
-          required
-          list={list}
-          value={model}
-          disabled={test.isPending}
-          onChange={(e) => {
-            setModel(e.target.value);
-            test.reset();
-          }}
-        />
-      </Label>
-      <datalist id={list}>
-        {models.map((m) => (
-          <option key={m.id} value={m.id} />
-        ))}
-      </datalist>
+      <div className="grid gap-2">
+        <Label htmlFor={inputId}>Model ID</Label>
+        <div className="relative flex items-center">
+          <ModelLogo
+            providerId={item.providerId}
+            modelId={model}
+            className="absolute left-2.5"
+          />
+          <Input
+            id={inputId}
+            required
+            className="px-9"
+            value={model}
+            disabled={test.isPending}
+            onChange={(event) => changeModel(event.target.value)}
+          />
+          {models.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="absolute right-0"
+                  aria-label="Choose a test model"
+                  disabled={test.isPending}
+                >
+                  <IconChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="max-h-64 w-64 max-w-[calc(100vw-2rem)]"
+              >
+                <DropdownMenuRadioGroup
+                  value={model}
+                  onValueChange={changeModel}
+                >
+                  {models.map(({ id }) => (
+                    <DropdownMenuRadioItem key={id} value={id} title={id}>
+                      <ModelLogo providerId={item.providerId} modelId={id} />
+                      <span className="truncate">{id}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </div>
       <p className="text-xs wrap-anywhere text-muted-foreground">
         Sends a short prompt to{" "}
-        {item.baseUrl
-          ? new URL(item.baseUrl).host
-          : providerName(item.providerId)}
+        {item.baseUrl ? (
+          new URL(item.baseUrl).host
+        ) : (
+          <>
+            <ModelLogo
+              providerId={item.providerId}
+              className="mr-1 inline-block align-text-bottom"
+            />
+            {providerName(item.providerId)}
+          </>
+        )}
         . Charges may apply.
       </p>
       {test.isError && (

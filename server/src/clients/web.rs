@@ -35,7 +35,7 @@ pub(crate) struct SearchArgs {
 }
 
 impl WebSearch {
-    /// Bind the server connection and secret only when the user enables web access.
+    /// Bind only the web credential resolved for this run.
     pub(crate) fn new(http: Client, key: WebKey) -> Self {
         Self { http, key }
     }
@@ -106,7 +106,7 @@ pub(crate) struct FetchArgs {
 }
 
 impl WebFetch {
-    /// Bind the server connection and secret only when the user enables web access.
+    /// Bind only the web credential resolved for this run.
     pub(crate) fn new(http: Client, key: WebKey) -> Self {
         Self { http, key }
     }

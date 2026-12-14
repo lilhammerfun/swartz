@@ -12,6 +12,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
+import ModelLogo from "@/features/chat/ModelLogo";
 import { errorText } from "@/lib/api";
 import type { Note, NoteSummary } from "@/lib/types";
 import { excerptText, type Excerpt } from "./excerpt";
@@ -27,6 +28,7 @@ import NoteBrowser from "./NoteBrowser";
  * or superseded by a manual choice without waiting for the provider. */
 export default function ExcerptDialog({
   excerpt,
+  providerId,
   items,
   notesLoading,
   notesError,
@@ -35,6 +37,8 @@ export default function ExcerptDialog({
   onAdded,
 }: {
   excerpt: Excerpt;
+  /** Original connection, if still available, for custom model branding. */
+  providerId?: string;
   items: NoteSummary[];
   /** Keep the destination picker distinct from a successfully loaded empty collection. */
   notesLoading: boolean;
@@ -240,7 +244,16 @@ export default function ExcerptDialog({
                 </Button>
                 <p className="excerpt-caption">
                   Shares this excerpt, note outlines and previews in this
-                  project with {modelId}. Up to two model requests.
+                  project with{" "}
+                  <span className="inline-block max-w-full wrap-anywhere">
+                    <ModelLogo
+                      providerId={providerId}
+                      modelId={modelId}
+                      className="mr-1 inline-block align-text-bottom"
+                    />
+                    {modelId}
+                  </span>
+                  . Up to two model requests.
                 </p>
               </div>
             )}

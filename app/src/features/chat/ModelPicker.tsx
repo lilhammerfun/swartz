@@ -12,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { InputGroupButton } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
+import ModelLogo from "./ModelLogo";
 import {
   Dialog,
   DialogContent,
@@ -131,6 +132,9 @@ export default function ModelPicker({
             className="model-combobox"
             disabled={disabled || connectionsLoading}
           >
+            {value && !connectionsLoading && !connectionsError && (
+              <ModelLogo providerId={selected?.providerId} modelId={value} />
+            )}
             <span>
               {connectionsLoading
                 ? "Loading models…"
@@ -175,6 +179,7 @@ export default function ModelPicker({
                   return (
                     <DropdownMenuRadioGroup
                       key={connection.id}
+                      className="border-t first:border-t-0"
                       aria-label={name}
                       value={connection.id === connectionId ? value : ""}
                       onValueChange={(modelId) =>
@@ -182,10 +187,11 @@ export default function ModelPicker({
                       }
                     >
                       <DropdownMenuLabel
-                        className="truncate text-xs text-muted-foreground"
+                        className="flex items-center gap-2 text-xs text-muted-foreground"
                         title={name}
                       >
-                        {name}
+                        <ModelLogo providerId={connection.providerId} />
+                        <span className="truncate">{name}</span>
                       </DropdownMenuLabel>
                       {loading ? (
                         <Skeleton
@@ -214,10 +220,15 @@ export default function ModelPicker({
                       {options(group).map((model) => (
                         <DropdownMenuRadioItem
                           key={model.id}
+                          className="pl-6"
                           value={model.id}
                           title={model.label}
                           showIndicator={false}
                         >
+                          <ModelLogo
+                            providerId={connection.providerId}
+                            modelId={model.id}
+                          />
                           <span className="flex-1 truncate">{model.id}</span>
                           {connection.id === connectionId &&
                             value === model.id && (
@@ -283,15 +294,29 @@ export default function ModelPicker({
                 const name = connectionName(group.connection, connections);
                 const id = group.connection.id;
                 return (
-                  <CommandGroup key={id} value={id} heading={name}>
+                  <CommandGroup
+                    key={id}
+                    value={id}
+                    heading={
+                      <span className="flex items-center gap-2">
+                        <ModelLogo providerId={group.connection.providerId} />
+                        <span className="truncate">{name}</span>
+                      </span>
+                    }
+                  >
                     {options(group).map((model) => (
                       <CommandItem
                         key={model.id}
+                        className="pl-6"
                         value={id + ":" + model.id}
                         keywords={[model.id, model.label, name]}
                         disabled={disabled}
                         onSelect={() => choose(id, model.id)}
                       >
+                        <ModelLogo
+                          providerId={group.connection.providerId}
+                          modelId={model.id}
+                        />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{model.id}</span>
                           {model.label && model.id !== model.label && (
@@ -322,9 +347,13 @@ export default function ModelPicker({
                         disabled={disabled}
                         onSelect={() => choose(connection.id, custom)}
                       >
+                        <ModelLogo modelId={custom} />
                         <span className="truncate">Use “{custom}”</span>
-                        <span className="ml-auto max-w-1/2 truncate text-muted-foreground">
-                          {connectionName(connection, connections)}
+                        <span className="ml-auto flex max-w-1/2 items-center gap-1.5 text-muted-foreground">
+                          <ModelLogo providerId={connection.providerId} />
+                          <span className="truncate">
+                            {connectionName(connection, connections)}
+                          </span>
                         </span>
                       </CommandItem>
                     ))}

@@ -9,7 +9,7 @@ export type ModelChoice = {
   modelId: string;
 };
 
-/** Only the public reference may be pinned to the user's opt-in. */
+/** Only the public provider reference is returned by Web settings. */
 export type WebConnection = {
   provider: "deepseek" | "tavily";
   connectionId: string;
@@ -21,10 +21,6 @@ export type ModelGroup = {
   connection: Connection;
   /** Active text models from the provider catalog. */
   models: { id: string; label: string; tools?: boolean; efforts?: string[] }[];
-  /** Tools configured on this server. The selected model must also support tool calls. */
-  tools?: string[];
-  /** Effective provider for this connection, absent when no personal route is set. */
-  webConnection?: WebConnection | null;
   /** A failed catalog does not prevent using other connections. */
   error?: string;
   /** A refresh can keep the user's previous selection visible. */

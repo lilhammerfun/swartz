@@ -277,7 +277,7 @@ small {
   display: flex;
   align-items: center;
   min-width: 0;
-  max-width: 180px;
+  max-width: 208px;
   margin-left: auto;
 }
 .model-combobox {
@@ -541,25 +541,38 @@ small {
   }
 }
 @container composer (max-width: 440px) {
-  .composer-effort .effort-label {
-    display: none;
-  }
   .composer-toolbar :is(.composer-context, .model-combobox, .composer-effort) {
     padding-inline: 6px;
     gap: 4px;
   }
 }
-@container composer (max-width: 360px) {
+@container composer (max-width: 390px) {
   .composer-context > svg {
     display: none;
+  }
+  .composer-toolbar .composer-context {
+    padding-inline: 2px;
   }
   .composer-toolbar {
     padding-inline: 8px;
     gap: 4px;
   }
 }
-@container composer (max-width: 310px) {
-  .composer-effort > :is(span, svg:last-child) {
+/* Keep the selected model and effort legible before falling back to icons. */
+@container composer (max-width: 355px) {
+  .composer-effort > svg:last-child,
+  .composer-toolbar:has(.composer-context) .model-combobox > svg:last-child {
+    display: none;
+  }
+  .composer-toolbar :is(.composer-context, .model-combobox, .composer-effort) {
+    font-size: var(--text-detail);
+  }
+  .composer-toolbar .composer-context {
+    padding-inline: 0;
+  }
+}
+@container composer (max-width: 290px) {
+  .composer-effort > span {
     display: none;
   }
   .composer-effort .effort-icon {

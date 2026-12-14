@@ -1,8 +1,5 @@
 //! Use Rig's catalog and registered provider protocols; the caller must supply an account key.
-use crate::models::{
-    Error, Result,
-    conversation::{RunInput, RunOptions},
-};
+use crate::models::{Error, Result, conversation::RunInput};
 use futures::StreamExt;
 use rig::{
     AgentBuilder, DynModel,
@@ -94,29 +91,24 @@ pub fn models(provider: &str) -> Vec<Value> {
         })
         .collect()
 }
-/// Validate explicit controls before admitting a billable request. Leave custom text models usable.
-pub fn validate_options(
+/// Check an explicit effort and resolve tool support together from Rig's catalog.
+/// Unlisted gateway models remain usable for ordinary text chat.
+pub(crate) fn supports_tools(
     provider: &str,
     model: &str,
-    options: &RunOptions,
-    config: &crate::config::Config,
-) -> Result<()> {
+    effort: Option<rig::completion::Effort>,
+) -> Result<bool> {
     let catalog = Catalog::builtin();
     let resolved = catalog.resolve(&format!("{provider}/{model}")).ok();
-    if options.terminal && config.terminal_image.is_none() {
-        return Err(Error::Invalid("terminal_unavailable"));
-    }
-    if options.uses_tools() && !resolved.as_ref().is_some_and(|m| m.spec.tools) {
-        return Err(Error::Invalid("tools_unsupported"));
-    }
-    if let Some(level) = options.effort
+    if let Some(level) = effort
         && !resolved
+            .as_ref()
             .and_then(|m| m.spec.reasoning.levels())
             .is_some_and(|levels| levels.contains(&level))
     {
         return Err(Error::Invalid("effort_unsupported"));
     }
-    Ok(())
+    Ok(resolved.is_some_and(|m| m.spec.tools))
 }
 
 /// Ask the selected text model to pick a numbered alternative. Provider text

@@ -94,12 +94,10 @@ export function errorText(error: unknown): string {
         invalid_base_url:
           "Use a public HTTPS base URL without credentials, query parameters or fragments.",
         endpoint_key_required: "Enter the API key for the new address.",
-        tools_unsupported:
-          "Choose a model that supports tools or turn them off for this question.",
-        terminal_unavailable:
-          "The Bash sandbox is unavailable. Turn off Terminal and try again.",
+        tools_unsupported: "This model does not support the requested tools.",
+        terminal_unavailable: "The Bash sandbox is unavailable.",
         web_unavailable:
-          "Check Web search in Settings and select Web again for this question.",
+          "The search connection is unavailable. Check Web search in Settings.",
         tavily_key_required: "Enter a valid Tavily API key.",
         effort_unsupported: "Choose Auto or an effort supported by this model.",
         invalid_attachment:
