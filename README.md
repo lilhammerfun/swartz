@@ -1,29 +1,59 @@
 <p align="center">
-  <img src="app/public/logo.png" alt="Swartz logo" width="96" height="96" />
+  <img src="app/public/logo.png" alt="OpenSwartz logo" width="96" height="96" />
 </p>
 
-# Swartz
+# OpenSwartz
 
 English · [简体中文](README.zh-CN.md)
 
-A public-benefit project for understanding and sharing knowledge: turning questions and exploration into a book of your own.
+OpenSwartz is a public-benefit project for understanding and sharing knowledge. Select a passage in an AI conversation, explore a follow-up question in its own thread, and save useful excerpts to your project notes.
 
-> **WIP:** Swartz is under active development. No stable release is available yet.
+[Visit the website](https://openswartz.dev/en/) · [Open the app](https://app.openswartz.dev/)
 
-**[Read our conviction →](https://lilhammerfun.github.io/swartz/en/)**
+OpenSwartz is under active development. There is no stable release yet.
 
 ## Run locally
 
-Requires Node.js 24+, pnpm (version pinned in `package.json`), Rust stable, and the [Tauri platform dependencies](https://tauri.app/start/prerequisites/).
+Install Node.js 24, the [pinned pnpm version](app/package.json), the [Rust toolchain](rust-toolchain.toml), and PostgreSQL. Create a local database and give the application user permission to create tables.
 
 ```sh
 git clone https://github.com/lilhammerfun/swartz.git
 cd swartz
-pnpm install --frozen-lockfile
-pnpm desktop
+pnpm --dir app install --frozen-lockfile
+pnpm --dir app build
 ```
 
-For a UI preview in the browser, run `pnpm dev`. AI conversations and model configuration require the desktop app (`pnpm desktop`), where the Rust Tutor handles all model requests.
+Create both files in the repository root and replace the angle-bracket placeholders. Register a GitHub OAuth app for local development with the callback URL shown in `GITHUB_REDIRECT_URI`.
+
+**`.env.github.local`**
+
+```dotenv
+GITHUB_CLIENT_ID=<client-id>
+GITHUB_CLIENT_SECRET=<client-secret>
+```
+
+**`.env.server.local`**
+
+```dotenv
+DATABASE_URL=postgresql://<user>:<password>@127.0.0.1:5432/<database>
+PUBLIC_ORIGIN=http://127.0.0.1:17422
+GITHUB_REDIRECT_URI=http://127.0.0.1:17422/api/v1/auth/github/callback
+MODEL_CREDENTIALS_ENCRYPTION_KEY=<base64-key>
+```
+
+Run this command once and set `MODEL_CREDENTIALS_ENCRYPTION_KEY` to its output. Keep the same 32-byte key to decrypt saved model credentials across restarts.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+Start the server from the repository root. It applies database migrations and serves the API and the built frontend together.
+
+```sh
+cargo run --locked --manifest-path server/Cargo.toml
+```
+
+Open the [local app](http://127.0.0.1:17422/) and sign in with GitHub. After frontend changes, rerun `pnpm --dir app build` and refresh the page.
 
 ## License
 

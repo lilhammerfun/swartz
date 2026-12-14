@@ -1,29 +1,59 @@
 <p align="center">
-  <img src="app/public/logo.png" alt="Swartz 标志" width="96" height="96" />
+  <img src="app/public/logo.png" alt="OpenSwartz 标志" width="96" height="96" />
 </p>
 
-# Swartz
+# OpenSwartz
 
 [English](README.md) · 简体中文
 
-一个关于理解与分享知识的公益项目：把疑问与探索慢慢变成一本自己的书。
+OpenSwartz 是一个帮助人们理解和分享知识的公益项目。你可以在 AI 对话中选中一段回答，沿着它继续追问，再把有用的内容整理成项目笔记。
 
-> **WIP：** Swartz 正在开发中，尚未发布稳定版本。
+[访问官网](https://openswartz.dev/) · [打开应用](https://app.openswartz.dev/)
 
-**[阅读我们的信念 →](https://lilhammerfun.github.io/swartz/)**
+OpenSwartz 仍在开发中，尚未发布稳定版。
 
 ## 本地运行
 
-需要 Node.js 24+、Rust stable 和 [Tauri 平台依赖](https://tauri.app/start/prerequisites/)。
+准备好 Node.js 24、[项目指定的 pnpm 版本](app/package.json)、[Rust 工具链](rust-toolchain.toml) 和 PostgreSQL。创建一个本地数据库，确保连接账号有建表权限。
 
 ```sh
 git clone https://github.com/lilhammerfun/swartz.git
 cd swartz
-pnpm install --frozen-lockfile
-pnpm desktop
+pnpm --dir app install --frozen-lockfile
+pnpm --dir app build
 ```
 
-浏览器界面预览使用 `pnpm dev`。AI 交流和模型配置需要启动桌面应用（`pnpm desktop`），所有模型请求均由 Rust Tutor 处理。
+在仓库根目录创建以下两个文件，替换尖括号占位符。为本地开发注册 GitHub OAuth App，将回调地址设为下方的 `GITHUB_REDIRECT_URI` 值。
+
+**`.env.github.local`**
+
+```dotenv
+GITHUB_CLIENT_ID=<client-id>
+GITHUB_CLIENT_SECRET=<client-secret>
+```
+
+**`.env.server.local`**
+
+```dotenv
+DATABASE_URL=postgresql://<user>:<password>@127.0.0.1:5432/<database>
+PUBLIC_ORIGIN=http://127.0.0.1:17422
+GITHUB_REDIRECT_URI=http://127.0.0.1:17422/api/v1/auth/github/callback
+MODEL_CREDENTIALS_ENCRYPTION_KEY=<base64-key>
+```
+
+首次配置时，运行以下命令生成 32 字节随机密钥，将输出填入 `MODEL_CREDENTIALS_ENCRYPTION_KEY`。请妥善保存密钥，后续仍需用它解密已保存的模型凭据。
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+在仓库根目录启动服务。Rust 服务会执行数据库迁移，并同时提供 API 和构建好的前端页面。
+
+```sh
+cargo run --locked --manifest-path server/Cargo.toml
+```
+
+打开 [本地应用](http://127.0.0.1:17422/) 并使用 GitHub 登录。修改前端后，重新运行 `pnpm --dir app build` 并刷新页面。
 
 ## 许可证
 
