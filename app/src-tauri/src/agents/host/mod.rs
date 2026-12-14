@@ -251,6 +251,7 @@ struct ModelContext {
 }
 
 /// Build a headless App using SDK Runner without terminal signals, global logging or launcher plugins.
+/// Finalize the conversation in Last, then publish IPC replies after Persist writes the frame's logs.
 fn build_agent_app(
     root: PathBuf,
     incoming: Receiver<Command>,
@@ -277,13 +278,11 @@ fn build_agent_app(
             AgentPass,
             prepare_model_requests.in_set(PrepareSystems::Edit),
         )
+        .add_systems(Last, replies::finish_runs.after(rig_ecs::StopTurnsOnExit))
         .add_systems(
-            Last,
-            replies::finish_runs
-                .before(rig_ecs::SaveSystems)
-                .after(rig_ecs::StopTurnsOnExit),
-        )
-        .add_systems(Last, replies::publish_updates.after(rig_ecs::WriteLogs));
+            rig_ecs::Persist,
+            replies::publish_updates.after(rig_ecs::WriteLogs),
+        );
     open_session(
         app.world_mut(),
         Arc::new(DirStore::open(root).map_err(|e| e.to_string())?),

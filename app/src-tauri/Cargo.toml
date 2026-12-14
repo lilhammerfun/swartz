@@ -19,12 +19,12 @@ tauri-build = { version = "2.7.4", features = [] }
 [dependencies]
 keyring = { version = "4.2.0", features = ["v1"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-rig = { version = "=0.46.0", default-features = false, features = ["reqwest"] }
-rig-ecs = "=0.46.0"
-rig-harness = "=0.46.0"
-rig-memory = { version = "=0.46.0", features = ["fs"] }
-bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std", "bevy_reflect"] }
-bevy_tasks = { version = "=0.20.0", default-features = false, features = ["multi_threaded"] }
+rig = { version = "=0.47.2", default-features = false, features = ["reqwest"] }
+rig-ecs = "=0.47.2"
+rig-harness = "=0.47.2"
+rig-memory = { version = "=0.47.2", features = ["fs"] }
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
+bevy_tasks = { version = "=0.20.1", default-features = false, features = ["multi_threaded"] }
 async-channel = "2"
 futures = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
