@@ -54,7 +54,10 @@ export default function Login() {
       </div>
       <div className="login-card">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 text-lg font-semibold">
+          <a
+            href="https://openswartz.dev/"
+            className="flex items-center gap-2.5 text-lg font-semibold"
+          >
             <img
               src="/logo.png"
               className="size-9 rounded-sm"
@@ -62,22 +65,16 @@ export default function Login() {
               height="36"
               alt=""
             />
-            Swartz
-          </div>
+            OpenSwartz
+          </a>
           <a
             href="/about/"
             className="text-sm font-medium text-[var(--accent-ink)] underline-offset-4 hover:underline"
           >
-            About Swartz
+            About
           </a>
         </div>
-        <header className="grid gap-2">
-          <h1>Sign in or sign up</h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            Ask questions with AI, follow up on a passage, and save what you
-            learn in project notes.
-          </p>
-        </header>
+        <h1>Sign in or sign up</h1>
         {sessionError ? (
           <Alert variant="destructive" className="error-bar">
             Could not load sign-in options. {sessionError}
@@ -157,7 +154,7 @@ export default function Login() {
             in as usual and go to Settings → Profile.
           </CollapsibleContent>
         </Collapsible>
-        <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
+        <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:whitespace-nowrap [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
           By continuing, you agree to the <a href="/terms/">Terms of Service</a>
           . See our <a href="/privacy/">Privacy Policy</a>.
         </footer>

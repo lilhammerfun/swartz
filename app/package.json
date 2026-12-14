@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 17423",
-    "build": "next build && node -e \"require('node:fs').cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts','out/excalidraw/fonts',{recursive:true})\"",
+    "build": "next build && node -e \"const {cpSync}=require('node:fs'); cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts','out/excalidraw/fonts',{recursive:true}); cpSync('../site','out/site',{recursive:true})\"",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
     "format": "prettier --write src next.config.ts tsconfig.json package.json",

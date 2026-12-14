@@ -1,7 +1,7 @@
 /** The static server returns this document for unknown browser addresses, including signed-out visits. */
 import { Button } from "@/components/ui/button";
 
-export const metadata = { title: "Page not found · Swartz" };
+export const metadata = { title: "Page not found · OpenSwartz" };
 
 /** A normal link lets a visitor recover even before JavaScript loads. */
 export default function NotFound() {
@@ -12,10 +12,10 @@ export default function NotFound() {
         <p className="text-sm font-medium text-muted-foreground">404</p>
         <h1>Page not found</h1>
         <p className="text-sm text-muted-foreground">
-          Check the address or return to Swartz.
+          Check the address or return to OpenSwartz.
         </p>
         <Button asChild variant="default">
-          <a href="/">Back to Swartz</a>
+          <a href="/">Back to OpenSwartz</a>
         </Button>
       </section>
     </main>

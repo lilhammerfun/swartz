@@ -455,7 +455,7 @@ function WorkspaceContent({ user }: { user: Account }) {
               ? "Loading chat"
               : (chatTitle ?? selectedProject?.title ?? "New chat");
   useEffect(() => {
-    document.title = `${pageTitle} · Swartz`;
+    document.title = `${pageTitle} · OpenSwartz`;
   }, [pageTitle, routeKey]);
   /** Restore the original deep link after OAuth returns to the static workspace entry. */
   useEffect(() => {
@@ -995,7 +995,7 @@ function WorkspaceContent({ user }: { user: Account }) {
         collapsible="none"
         className="workspace-sidebar"
         data-compact={compact || undefined}
-        aria-label="Swartz"
+        aria-label="OpenSwartz"
       >
         <nav className="primary-navigation" aria-label="Primary navigation">
           <SidebarMenu>
@@ -1010,16 +1010,16 @@ function WorkspaceContent({ user }: { user: Account }) {
                 <SidebarMenuButton
                   asChild
                   className="navigation-header"
-                  tooltip="Back to Swartz"
+                  tooltip="Back to OpenSwartz"
                 >
                   <Link
                     href={lastWorkspace.current}
-                    aria-label="Back to Swartz"
+                    aria-label="Back to OpenSwartz"
                     scroll={false}
                     onNavigate={finishNavigation}
                   >
                     <IconArrowLeft />
-                    {!compact && <span>Back to Swartz</span>}
+                    {!compact && <span>Back to OpenSwartz</span>}
                   </Link>
                 </SidebarMenuButton>
               ) : projectsQuery.isPending || pendingScope ? (

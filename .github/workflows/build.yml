@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: production
-      url: https://openswartz.dev
+      url: https://app.openswartz.dev
     concurrency:
       group: swartz-production
       cancel-in-progress: false
@@ -79,4 +79,10 @@ jobs:
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ~/.ssh/swartz \
             "swartz-deploy@$DEPLOY_HOST" "$GITHUB_SHA" < swartz.tar.gz
       - name: Check public HTTPS readiness
-        run: curl --fail --silent --show-error --retry 5 --retry-delay 3 https://openswartz.dev/api/v1/health/ready
+        run: |
+          for url in https://app.openswartz.dev/api/v1/health/ready https://openswartz.dev/ https://openswartz.dev/en/; do
+            code=$(curl --fail --silent --show-error --location --max-redirs 0 \
+              --retry 5 --retry-all-errors --retry-delay 3 --max-time 10 \
+              --output /dev/null --write-out '%{http_code}' "$url")
+            test "$code" = 200
+          done
