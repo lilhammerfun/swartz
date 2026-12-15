@@ -1,5 +1,5 @@
 "use client";
-/** Reply to a single live Rig question without sending replacement document content. */
+/** Show one pending Rig question and review the server's complete, immutable proposal inline. */
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,7 +23,7 @@ export function AskUser({
   const [error, setError] = useState("");
   const hint = useId();
   const { draft } = item;
-  /** Acknowledgement means the reply reached Rig. Only the tool result can confirm a save. */
+  /** The server commits the reply and any approved changes before acknowledging it. */
   async function respond(
     decision: "answer" | "approve" | "decline" | "defer",
     text = feedback,

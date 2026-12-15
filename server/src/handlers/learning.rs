@@ -3,7 +3,10 @@ use crate::storage::study;
 use crate::{
     AppState,
     middleware::User,
-    models::{Result, learning::Plan},
+    models::{
+        Result,
+        learning::{Learning, Plan},
+    },
     storage::learning,
 };
 use axum::{
@@ -50,7 +53,7 @@ async fn current(
     State(s): State<AppState>,
     User(user): User,
     Path(id): Path<Uuid>,
-) -> Result<Json<learning::Learning>> {
+) -> Result<Json<Learning>> {
     Ok(Json(learning::current(&s.pool, user, id).await?))
 }
 

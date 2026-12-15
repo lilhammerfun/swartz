@@ -183,7 +183,7 @@ function ThreadContent({
         setRun((live) => {
           if (!live || live.id !== current.id) return current;
           if (live.status === "saving") return live;
-          if (live.revision > current.revision || live.questions)
+          if (live.revision > current.revision)
             return current.status === "cancelling"
               ? { ...live, status: current.status }
               : live;
@@ -622,14 +622,7 @@ function ThreadContent({
                       {completed && (
                         <NoteProposals
                           run={completed}
-                          onDecided={(updated) =>
-                            setTimeline((current) => ({
-                              ...current,
-                              runs: current.runs.map((r) =>
-                                r.id === updated.id ? updated : r,
-                              ),
-                            }))
-                          }
+                          onAdd={(markdown) => excerpt(message, markdown)}
                         />
                       )}
                       {message.kind === "assistant" && (

@@ -1,150 +1,233 @@
-//! Own background Rig streams, cancellation, bounded live snapshots and retryable result persistence.
-use crate::models::learning::Reply;
+//! Own asynchronous execution and latest-value subscriptions in the existing
+//! Tokio process. Only PostgreSQL decides what work can be resumed.
 use crate::{
     AppState,
     models::{
         Error, Result,
-        conversation::{Outcome, RunInput},
+        conversation::{Outcome, RunKey},
     },
-    services::conversations,
-    storage,
+    services::conversations::{self, Progress},
+    storage::conversations as store,
 };
 use futures::FutureExt;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::oneshot;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, Notify, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// One current run owns its cancellation and latest display state; subscriptions are disposable.
-#[derive(Clone)]
+/// Disposable signals. Replies, approvals and tool progress never live in a channel.
 pub struct LiveRun {
-    /// One-shot replies, bound to this attempt and discarded on cancellation.
-    pub(crate) questions: Arc<Mutex<HashMap<Uuid, oneshot::Sender<Reply>>>>,
-    /// Cancellation signal triggered by an explicit stop or thread deletion.
-    pub cancel: CancellationToken,
-    /// Latest display snapshot; slow subscribers skip intermediate updates instead of queuing tokens.
+    /// Immutable identities checked at admission or reloaded at startup.
+    pub(crate) key: RunKey,
+    /// A reply has committed. The driver must read it from PostgreSQL.
+    pub(crate) resume: Notify,
+    /// The user requested another attempt at just the pending database operation.
+    retry: Notify,
+    /// Cancellation after a committed stop or thread deletion.
+    cancel: CancellationToken,
+    /// Slow or disconnected readers never block model execution.
     pub updates: watch::Sender<Value>,
-    /// Completed output awaiting persistence; released after a successful save.
-    pub pending: Arc<Mutex<Option<Outcome>>>,
 }
-/// Active or unsaved tasks; completed persisted tasks are removed to bound process memory.
+
+impl LiveRun {
+    /// Coalesce transient text and tool progress. Only the stored preview
+    /// published after commit may expose an actionable question.
+    pub(crate) fn publish(&self, output: &Outcome) {
+        let mut snapshot = output.live_activity();
+        snapshot["id"] = json!(self.key.id);
+        snapshot["threadId"] = json!(self.key.thread);
+        snapshot["status"] = json!("running");
+        snapshot["partialOutput"] = json!([output.text]);
+        snapshot["revision"] = json!(output.revision);
+        snapshot["canRetry"] = json!(false);
+        snapshot["questions"] = json!({});
+        self.updates.send_replace(snapshot);
+    }
+
+    /// Retry only the supplied transaction or recovery read, never next_step,
+    /// inference or tool execution. The failed transaction drops before waiting.
+    /// Authorization, stale versions and other business failures must propagate.
+    pub(crate) async fn storage<T, F: Future<Output = Result<T>> + Send>(
+        &self,
+        operation: impl Fn() -> F,
+    ) -> Result<T> {
+        loop {
+            match operation().await {
+                Err(error @ (Error::Storage(_) | Error::Internal(_))) => {
+                    tracing::error!(run_id=%self.key.id,%error,"Could not persist or restore conversation step");
+                    self.updates.send_modify(|snapshot| {
+                        snapshot["questions"] = json!({});
+                        snapshot["saveFailed"] = json!(true);
+                        snapshot["status"] = json!("saving");
+                    });
+                    self.retry.notified().await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// The response to Retry save follows the next storage attempt. No
+    /// client-supplied output or operation can be substituted for the pending one.
+    pub(crate) async fn retry_save(self: Arc<Self>) -> Result<()> {
+        if !self.updates.send_if_modified(|view| {
+            if view["saveFailed"] != true {
+                return false;
+            }
+            view["saveFailed"] = json!(false);
+            true
+        }) {
+            return Err(Error::Conflict("result_unavailable"));
+        }
+        let mut result = self.updates.subscribe();
+        self.retry.notify_one();
+        drop(self);
+        result
+            .changed()
+            .await
+            .map_err(|_| Error::Conflict("result_unavailable"))
+    }
+}
+
+/// One executor per admitted attempt, independent of how many clients are watching.
 #[derive(Default)]
 pub struct Runs {
-    /// Active runs and unsaved output, removed after their terminal state is persisted.
-    entries: Mutex<HashMap<Uuid, LiveRun>>,
+    /// Entries are released after the terminal transaction.
+    entries: Mutex<HashMap<Uuid, Arc<LiveRun>>>,
 }
+
 impl Runs {
-    /// Find the current snapshot without coupling task lifetime to a subscriber.
-    pub async fn get(&self, id: Uuid) -> Option<LiveRun> {
+    /// Subscribing cannot start or replay work.
+    pub async fn get(&self, id: Uuid) -> Option<Arc<LiveRun>> {
         self.entries.lock().await.get(&id).cloned()
     }
-    /// Signal cancellation; an admission race is also resolved by the worker's database status check.
+
+    /// A stop also wakes a failed save so the committed cancellation wins.
     pub async fn cancel(&self, id: Uuid) {
         if let Some(run) = self.get(id).await {
             run.cancel.cancel();
+            run.retry.notify_one();
         }
     }
 }
-/// Register before spawning so subsequent stop and subscribe requests can find this run.
-pub async fn spawn(state: AppState, user: Uuid, thread: Uuid, id: Uuid, input: RunInput) {
-    let (updates, _) = watch::channel(
-        json!({"id":id,"threadId":thread,"status":"running","partialOutput":[],"revision":0,"canRetry":false}),
-    );
-    let live = LiveRun {
-        questions: Arc::default(),
+
+/// Restore the single executor's active slots before starting HTTP service.
+/// An unknown in-flight outcome is classified, never silently dispatched twice.
+pub async fn recover(state: &AppState) -> Result<()> {
+    for key in store::unfinished(&state.pool).await? {
+        spawn(state.clone(), key).await;
+    }
+    Ok(())
+}
+
+/// Register before dispatch so admission, recovery and a concurrent reply
+/// cannot start two drivers for the same attempt.
+pub(crate) async fn spawn(state: AppState, key: RunKey) {
+    let mut entries = state.runs.entries.lock().await;
+    if entries.contains_key(&key.id) {
+        return;
+    }
+    let (updates, _) = watch::channel(json!({"id":key.id,"threadId":key.thread,"revision":0}));
+    let live = Arc::new(LiveRun {
+        key,
+        resume: Notify::new(),
+        retry: Notify::new(),
         cancel: CancellationToken::new(),
         updates,
-        pending: Arc::new(Mutex::new(None)),
-    };
-    state.runs.entries.lock().await.insert(id, live.clone());
+    });
+    entries.insert(key.id, live.clone());
+    drop(entries);
     tokio::spawn(async move {
-        let outcome =
-            std::panic::AssertUnwindSafe(execute(&state, user, thread, id, &input, &live))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| Outcome {
-                    text: live.updates.borrow()["partialOutput"][0]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    error: Some("execution_interrupted".into()),
-                    ..Default::default()
-                });
-        *live.pending.lock().await = Some(outcome);
-        if save(&state, user, thread, id).await.is_err() {
-            let mut snapshot = live.updates.borrow().clone();
-            snapshot["saveFailed"] = json!(true);
-            snapshot["status"] = json!("saving");
-            live.updates.send_replace(snapshot);
+        let mut output = Outcome::default();
+        let execution = std::panic::AssertUnwindSafe(execute(&state, &live, &mut output))
+            .catch_unwind()
+            .await;
+        match execution {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(run_id=%key.id,%error,"Conversation stopped before completion");
+                output.error = Some(error.to_string());
+            }
+            Err(_) => output.error = Some("interrupted".into()),
         }
+        for tool in &mut output.activity.tools {
+            if tool.status == "running" {
+                tool.status = "interrupted".into();
+            }
+        }
+        let result = live
+            .storage(|| async {
+                conversations::complete(&state, key.user, key.thread, key.id, &output).await
+            })
+            .await;
+        if let Err(error) = result {
+            tracing::error!(run_id=%key.id,%error,"Conversation finalization rejected");
+        }
+        // A failed read after commit must not submit the operation again.
+        // Clients reconnect to the persisted view if the stream closes early.
+        if let Ok(view) = store::run_view(&state.pool, key.thread, key.id).await {
+            live.updates.send_replace(view);
+        }
+        state.runs.entries.lock().await.remove(&key.id);
     });
 }
-/// Reconcile an early stop before execution and cancel only on an explicit signal.
-async fn execute(
-    state: &AppState,
-    user: Uuid,
-    thread: Uuid,
-    id: Uuid,
-    input: &RunInput,
-    live: &LiveRun,
-) -> Outcome {
-    let mut output = Outcome::default();
-    let status = async {
-        let mut db = state.pool.acquire().await?;
-        storage::conversations::run(&mut db, thread, id).await
-    }
-    .await;
-    if status.as_ref().is_ok_and(|r| r.status == "cancelling") {
-        live.cancel.cancel();
-    }
-    if status.is_err() {
-        output.error = Some("storage_unavailable".into());
-        return output;
-    }
-    let progress = |output: &Outcome, revision: i64| {
-        let mut snapshot = output.live_activity();
-        snapshot["id"] = json!(id);
-        snapshot["threadId"] = json!(thread);
-        snapshot["status"] = json!("running");
-        snapshot["partialOutput"] = json!([output.text]);
-        snapshot["revision"] = json!(revision);
-        snapshot["canRetry"] = json!(false);
-        live.updates.send_modify(|previous| {
-            if let Some(questions) = previous.get_mut("questions") {
-                snapshot["questions"] = questions.take();
+
+/// Each wakeup reloads the authoritative checkpoint. No model, transaction,
+/// credential or tool future is retained while an owner considers a draft.
+async fn execute(state: &AppState, live: &LiveRun, output: &mut Outcome) -> Result<()> {
+    let key = live.key;
+    loop {
+        let saved = live
+            .storage(|| async {
+                let mut db = state.pool.acquire().await?;
+                store::execution(&mut db, key, false).await
+            })
+            .await?;
+        *output = saved.output()?;
+        if saved.status == "cancelling" || live.cancel.is_cancelled() {
+            output.error = Some("cancelled".into());
+            return Ok(());
+        }
+        if saved.status != "running" || saved.in_flight {
+            output.error = Some("interrupted".into());
+            return Ok(());
+        }
+        let (Ok(checkpoint), Ok(input)) = (saved.restore(), Deserialize::deserialize(&saved.input))
+        else {
+            output.error = Some("interrupted".into());
+            return Ok(());
+        };
+        let pending = saved.questions != json!({});
+        drop(saved);
+        if pending {
+            drop(checkpoint);
+            drop(input);
+            let view = live
+                .storage(|| store::run_view(&state.pool, key.thread, key.id))
+                .await?;
+            let waiting = view["status"] == "running" && view["questions"] != json!({});
+            live.updates.send_replace(view);
+            if waiting {
+                tokio::select! {
+                    _ = live.resume.notified() => {},
+                    _ = live.cancel.cancelled() => {},
+                }
             }
-            *previous = snapshot;
-        });
-    };
-    tokio::select! {
-        biased;
-        _ = live.cancel.cancelled() => output.error = Some("cancelled".into()),
-        _ = conversations::generate(state, user, thread, id, input, &mut output, progress) => {}
-    }
-    for tool in &mut output.activity.tools {
-        if tool.status == "running" {
-            tool.status = "interrupted".into();
+            continue;
+        }
+        live.publish(output);
+        let progress = tokio::select! {
+            biased;
+            _ = live.cancel.cancelled() => {
+                output.error = Some("cancelled".into());
+                return Ok(());
+            }
+            result = conversations::generate(state, live, &input, checkpoint, output) => result?,
+        };
+        if matches!(progress, Progress::Finished) {
+            return Ok(());
         }
     }
-    output
-}
-/// Retry persistence of the existing output only; never dispatch another model call.
-pub async fn save(state: &AppState, user: Uuid, thread: Uuid, id: Uuid) -> Result<()> {
-    let live = state
-        .runs
-        .get(id)
-        .await
-        .ok_or(Error::Conflict("result_unavailable"))?;
-    let mut pending = live.pending.lock().await;
-    let outcome = pending
-        .as_ref()
-        .ok_or(Error::Conflict("result_unavailable"))?;
-    conversations::complete(state, user, thread, id, outcome).await?;
-    let view = storage::conversations::run_view(&state.pool, thread, id).await?;
-    live.updates.send_replace(view);
-    *pending = None;
-    state.runs.entries.lock().await.remove(&id);
-    Ok(())
 }

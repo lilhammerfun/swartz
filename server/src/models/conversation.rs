@@ -1,8 +1,9 @@
 //! Per-run conversation input and states; mutable project background is resolved at execution.
-use rig::message::Message;
+use rig::{AgentRun, message::Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Capabilities fixed at admission. Missing fields in older saved runs stay disabled on retry.
@@ -62,10 +63,6 @@ pub struct RunInput {
     pub provider_id: String,
     /// Provider-native model ID without a provider prefix.
     pub model_id: String,
-    /// Complete native-message history before this question, including inherited context.
-    pub history: Vec<Value>,
-    /// Persisted user message; the first subthread question includes the selected quote.
-    pub prompt: Value,
     /// Original controls, reused verbatim for explicit retries.
     #[serde(default)]
     pub options: RunOptions,
@@ -155,23 +152,73 @@ pub fn can_retry(status: &str, generated: Option<bool>, has_other_attempt: bool)
     status == "failed" && generated == Some(false) && !has_other_attempt
 }
 
-/// Unsaved execution output is retained in memory only; no second conversation database.
+/// The immutable identifiers of an authorized run, shared across worker and HTTP entry points.
+#[derive(Clone, Copy)]
+pub(crate) struct RunKey {
+    /// Authenticated account, never supplied by model arguments.
+    pub user: Uuid,
+    /// Owning chat or subthread.
+    pub thread: Uuid,
+    /// One attempt, distinct from an explicit retry.
+    pub id: Uuid,
+}
+
+/// The live SDK state plus the project inputs and pending business effects
+/// needed to resume it. No provider keys, sockets, tool futures or UI channels.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Checkpoint {
+    /// Rig controls the turn budget, history, usage and partially answered batches.
+    pub agent: AgentRun,
+    /// Project bound on first execution. A move cannot authorize different tools mid-run.
+    pub project: Option<Uuid>,
+    /// Exact versions exposed to the model, updated only by this run's decisions.
+    pub learning: Option<super::learning::Learning>,
+    /// Initial prompt instructions. None means the run has not resolved its inputs yet.
+    pub instructions: Option<String>,
+    /// Validated lesson links, applied only with a successful answer.
+    pub coverage: Vec<super::learning::Coverage>,
+}
+
+impl Checkpoint {
+    /// Admission owns the frozen message prefix. Only tool-enabled agents need more than one turn.
+    pub fn new(prompt: Message, history: Vec<Arc<Message>>, tools: bool) -> Self {
+        let agent = AgentRun::new(prompt).with_history(history);
+        Self {
+            agent: if tools { agent.max_turns(12) } else { agent },
+            project: None,
+            learning: None,
+            instructions: None,
+            coverage: Vec::new(),
+        }
+    }
+
+    /// Use Rig's own versioned serde representation, kept separate from public snapshots.
+    pub fn encode(&self) -> super::Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(|e| anyhow::Error::from(e).into())
+    }
+
+    /// Unknown SDK formats must never start an unrelated replacement run.
+    pub fn decode(bytes: &[u8]) -> super::Result<Self> {
+        serde_json::from_slice(bytes).map_err(|e| anyhow::Error::from(e).into())
+    }
+}
+
+/// A display snapshot with the final step's uncommitted data, if any.
 #[derive(Default)]
 pub struct Outcome {
     /// Project with an existing plan when the turn began, including text-only models.
     pub(crate) book_project: Option<Uuid>,
     /// Validated lesson links staged by Rig for this project's successful answer.
-    pub(crate) learning: Option<(
-        Uuid,
-        std::sync::Arc<tokio::sync::Mutex<Vec<super::learning::Coverage>>>,
-    )>,
+    pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,
+    /// Monotonic display revision shared by durable boundaries and coalesced deltas.
+    pub(crate) revision: i64,
     /// Display-safe tool activity, provider accounting and source metadata for this attempt.
     pub activity: crate::models::activity::Activity,
     /// Public model text preceding a tool batch, keyed by its first call's position.
-    /// Completed runs reconstruct this from their committed Rig messages.
+    /// Saved as display metadata; the native messages belong to Rig Memory.
     pub lead_ins: BTreeMap<usize, String>,
-    /// Rig turn transcript including the prompt but excluding the supplied history.
-    pub messages: Vec<Message>,
+    /// Final messages not already committed at earlier steps.
+    pub messages: Vec<Arc<Message>>,
     /// Accumulated answer text available for display, including partial output.
     pub text: String,
     /// Public error code containing no provider secrets; absent on success.

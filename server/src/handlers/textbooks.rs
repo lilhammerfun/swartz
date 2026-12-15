@@ -4,7 +4,8 @@ use crate::{
     AppState,
     middleware::User,
     models::{Result, textbook::Settings},
-    storage::textbooks::{self, jobs},
+    services::authoring,
+    storage::textbooks,
 };
 use axum::{
     Json,
@@ -61,9 +62,9 @@ async fn decide(
     State(s): State<AppState>,
     User(user): User,
     Path((project, id)): Path<(Uuid, Uuid)>,
-    Json(action): Json<jobs::Decision>,
+    Json(action): Json<authoring::Action>,
 ) -> Result<StatusCode> {
-    jobs::decide(&s.pool, user, project, id, action).await?;
+    authoring::decide(&s.pool, user, project, id, action).await?;
     s.editor.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }

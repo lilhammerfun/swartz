@@ -1,0 +1,515 @@
+//! Exercise the committed boundaries through authenticated chat APIs, real
+//! PostgreSQL transactions and Rig's scripted provider transport.
+use super::*;
+
+/// Create a project where the model can ask about a concrete learning goal.
+async fn course(user: &Account) -> (String, String, String) {
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-private-key"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Geometry","background":"Use diagrams."}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    (connection, project, thread)
+}
+
+/// Return the exact SDK snapshot and native transcript so a failed transaction
+/// cannot accidentally pass by leaving only its public preview unchanged.
+async fn stored(pool: &PgPool, thread: &str) -> (Vec<u8>, Vec<u8>, i64) {
+    sqlx::query_as(
+        "SELECT r.checkpoint,s.bytes,r.revision FROM swartz.runs r
+        JOIN swartz.session_objects s ON r.thread_id=s.thread_id AND s.is_log
+        WHERE r.thread_id=$1 AND r.status='running'",
+    )
+    .bind(thread.parse::<Uuid>().unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Reject writes in turn at the business, session and execution boundaries.
+/// A successful retry must settle the original request exactly once.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn approval_is_atomic(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        learning_call(
+            "proposal",
+            "ask_user",
+            json!({
+                "question":"Start this course?",
+                "draft":{"goal":"Learn geometry","plan":{"overview":"Shapes","nodes":[
+                    {"depth":0,"title":"Circles","markdown":"Study the radius."}
+                ]}}
+            }),
+        ),
+        answer("Saved."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, project, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "Plan a course").await;
+    let pending = pending_question(&user, &run).await;
+    let before = stored(&pool, &thread).await;
+    assert!(!String::from_utf8_lossy(&before.0).contains("fixture-private-key"));
+    let approve = json!({"decision":"approve"});
+    for table in ["plan_revisions", "session_objects", "runs"] {
+        // NOT VALID applies the fault only to new writes in this test database.
+        sqlx::query(&format!(
+            "ALTER TABLE swartz.{table} ADD CONSTRAINT simulate_failure CHECK(false) NOT VALID"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        user.request(
+            Method::POST,
+            &pending.0,
+            approve.clone(),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+        sqlx::query(&format!(
+            "ALTER TABLE swartz.{table} DROP CONSTRAINT simulate_failure"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(before == stored(&pool, &thread).await, "{table}");
+        assert_eq!(pending, pending_question(&user, &run).await);
+        let state = user.get(&format!("/projects/{project}/learning")).await;
+        assert!(state["goal"].is_null() && state["plan"].is_null());
+        let counts: (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM swartz.approval_decisions),
+             (SELECT count(*) FROM swartz.textbook_jobs), (SELECT count(*) FROM swartz.messages),
+             (SELECT count(*) FROM swartz.learning_nodes)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (0, 0, 2, 0));
+        assert_eq!(model.requests().len(), 1);
+    }
+    let send = || {
+        user.client
+            .post(format!("{}{}", user.api, pending.0))
+            .json(&approve)
+            .send()
+    };
+    let (a, b) = tokio::join!(send(), send());
+    let mut statuses = [a.unwrap().status(), b.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
+    user.completed(&run).await;
+    let state = user.get(&format!("/projects/{project}/learning")).await;
+    assert_eq!(state["plan"], pending.1["draft"]["plan"]);
+    assert_eq!(state["goal"]["version"], 1);
+    let counts: (i64,i64,bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM swartz.approval_decisions WHERE decision='approve'),
+        (SELECT count(*) FROM swartz.textbook_jobs), checkpoint IS NULL AND NOT in_flight FROM swartz.runs")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(counts, (1, 1, true));
+    assert_eq!(model.requests().len(), 2);
+    server.abort();
+}
+
+/// A single model response can contain a mix of immediate tools, ordinary
+/// feedback and a draft. Only one complete, ordered result batch is legal.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn resume_partial_batch(pool: PgPool) {
+    let call = |index: u64, id: &str, name: &str, args: Value| json!({"index":index,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}});
+    let model = SequencedHttpClient::new([
+        notebook_turn(
+            json!({"role":"assistant","content":"First, a question.","tool_calls":[
+                call(0,"lookup","note_search",json!({"query":"geometry"})),
+                call(1,"ask","ask_user",json!({"question":"Example?"})),
+                call(2,"change","ask_user",json!({"question":"New goal?","draft":{"goal":"Geometry"}})),
+                call(3,"lookup-again","note_search",json!({"query":"square"})),
+            ]}),
+            "tool_calls",
+            100,
+        ),
+        notebook_turn(
+            json!({"role":"assistant","content":"Understood."}),
+            "stop",
+            200,
+        ),
+        answer("Next answer."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, project, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "Discuss a goal").await;
+    let first = pending_question(&user, &run).await;
+    let prior = user.get(&run).await;
+    assert_eq!(prior["tools"][0]["status"], "completed");
+    assert_eq!(prior["tools"][1]["status"], "running");
+    server.abort();
+    // Start with a fresh registry and the same durable account and run.
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    assert_eq!(pending_question(&user, &run).await, first);
+    user.request(
+        Method::POST,
+        &first.0,
+        json!({"decision":"answer","feedback":"Use a square."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let second = pending_question(&user, &run).await;
+    assert_ne!(first.0, second.0);
+    let log = storage::sessions::load(&mut pool.acquire().await.unwrap(), thread.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(log.messages().len(), 2);
+    assert_eq!(log.asides().next().unwrap().1.kind, "swartz.reply");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM swartz.approval_decisions")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(model.requests().len(), 1);
+    user.request(
+        Method::POST,
+        &second.0,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let saved = user.completed(&run).await;
+    assert_eq!(saved["usage"], json!({"input":300,"output":20,"total":320}));
+    assert_eq!(saved["leadIns"], json!({"0":"First, a question."}));
+    assert_eq!(saved["tools"].as_array().unwrap().len(), 4);
+    assert!(
+        saved["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["status"] == "completed")
+    );
+    assert_eq!(
+        user.get(&format!("/projects/{project}/learning")).await["goal"]["markdown"],
+        "Geometry"
+    );
+    let log = storage::sessions::load(&mut pool.acquire().await.unwrap(), thread.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(log.messages().len(), 4);
+    let kinds: Vec<_> = log.asides().map(|(_, aside)| aside.kind.as_str()).collect();
+    assert_eq!(kinds, ["swartz.reply", "swartz.decision"]);
+    let next = start_turn(&user, &thread, &connection, "Continue").await;
+    user.completed(&next).await;
+    assert_eq!(model.requests().len(), 3);
+    for sent in &model.requests()[1..] {
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let results: Vec<_> = messages.iter().filter(|m| m["role"] == "tool").collect();
+        let ids: Vec<_> = results
+            .iter()
+            .map(|r| r["tool_call_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["lookup", "ask", "change", "lookup-again"]);
+        assert!(results[1]["content"].to_string().contains("Use a square."));
+        assert!(results[2]["content"].to_string().contains("goalVersion"));
+        assert!(
+            !body
+                .to_string()
+                .contains(&second.0.split('/').next_back().unwrap().to_owned())
+        );
+    }
+    server.abort();
+}
+
+/// A database failure after receiving a provider response must not lose it
+/// or authorize a second request when the owner clicks Retry save.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn retry_only_the_uncommitted_step(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("One answer.")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    sqlx::query(
+        "ALTER TABLE swartz.runs ADD CONSTRAINT no_response CHECK
+        (in_flight OR status <> 'running' OR answer_generated IS NULL) NOT VALID",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let run = start_turn(&user, &thread, &connection, "Ready?").await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let view = user.get(&run).await;
+            if view["saveFailed"] == true {
+                assert_eq!(view["status"], "saving");
+                break;
+            }
+            assert_eq!(view["status"], "running", "{view}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let save = format!("{run}/save");
+    other
+        .request(Method::POST, &save, Value::Null, StatusCode::NOT_FOUND)
+        .await;
+    assert_eq!(
+        user.request(Method::POST, &save, Value::Null, StatusCode::OK)
+            .await["saveFailed"],
+        true
+    );
+    assert_eq!(model.requests().len(), 1);
+    sqlx::query("ALTER TABLE swartz.runs DROP CONSTRAINT no_response")
+        .execute(&pool)
+        .await
+        .unwrap();
+    user.request(Method::POST, &save, Value::Null, StatusCode::OK)
+        .await;
+    user.completed(&run).await;
+    let history = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(history["items"][1]["text"], "One answer.");
+    assert_eq!(model.requests().len(), 1);
+    server.abort();
+}
+
+/// The log may retain an unanswered tool call for auditing. It must never
+/// appear in a new provider request or leak a discarded decision into history.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn cancelled_batch_stays_out_of_context(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        learning_call(
+            "stale",
+            "ask_user",
+            json!({"question":"Change settings?","draft":{"goal":"Discard this draft"}}),
+        ),
+        answer("A fresh topic."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "Initial question").await;
+    let pending = pending_question(&user, &run).await;
+    user.request(
+        Method::POST,
+        &format!("{run}/stop"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    let stop = user.events(&run).await.text().await.unwrap();
+    assert!(stop.contains("\"status\":\"cancelled\""));
+    user.request(
+        Method::POST,
+        &pending.0,
+        json!({"decision":"approve"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let next = start_turn(&user, &thread, &connection, "New question").await;
+    user.completed(&next).await;
+    let request: Value = serde_json::from_slice(&model.requests()[1].body).unwrap();
+    let history = request["messages"].to_string();
+    assert!(history.contains("Initial question") && history.contains("New question"));
+    assert!(!history.contains("Discard this draft"));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM swartz.approval_decisions")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    server.abort();
+}
+
+/// Simulate the pre-log format. Opening a branch must keep source identity,
+/// and a second use of the parent must not import its prefix a second time.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn existing_chat_survives_import(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("A right triangle."),
+        answer("Use the Pythagorean theorem."),
+        answer("The next example."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let original = start_turn(&user, &thread, &connection, "Which shape?").await;
+    user.completed(&original).await;
+    let messages = format!("/threads/{thread}/messages");
+    let before = user.get(&messages).await;
+    let source = &before["items"][1]["id"];
+    let id: Uuid = thread.parse().unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let log = storage::sessions::load(&mut tx, id).await.unwrap();
+    for (seq, msg) in log.messages().iter().enumerate() {
+        sqlx::query("UPDATE swartz.messages SET protocol_version=1,native_message=$3 WHERE thread_id=$1 AND seq=$2")
+            .bind(id).bind(seq as i64+1).bind(json!(msg)).execute(&mut *tx).await.unwrap();
+    }
+    sqlx::query("DELETE FROM swartz.session_objects WHERE thread_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(user.get(&messages).await["items"], before["items"]);
+    let branch = user
+        .create(
+            &format!("/threads/{thread}/branches"),
+            json!({
+                "sourceMessageId":source,"selectedText":"right triangle"
+            }),
+        )
+        .await;
+    assert_eq!(
+        user.get(&format!("/threads/{branch}")).await["sourceMessageId"],
+        *source
+    );
+    let sub = start_turn(&user, &branch, &connection, "Which theorem?").await;
+    user.completed(&sub).await;
+    let next = start_turn(&user, &thread, &connection, "Continue here").await;
+    user.completed(&next).await;
+    let latest = user.get(&messages).await;
+    assert_eq!(latest["items"][1]["id"], *source);
+    assert_eq!(latest["items"].as_array().unwrap().len(), 4);
+    let log = storage::sessions::load(&mut pool.acquire().await.unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(log.messages().len(), 4);
+    for sent in &model.requests()[1..] {
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        let transcript = body["messages"].to_string();
+        assert_eq!(transcript.matches("Which shape?").count(), 1);
+        assert_eq!(transcript.matches("A right triangle.").count(), 1);
+        assert!(!transcript.contains("displayText"));
+    }
+    server.abort();
+}
+
+/// The first startup after migration must release legacy execution slots
+/// without interpreting old request formats or silently repeating work.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn legacy_execution_is_interrupted(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("A new answer.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    server.abort();
+    let id: Uuid = thread.parse().unwrap();
+    let question = Uuid::new_v4();
+    let run = Uuid::new_v4();
+    let mut db = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO swartz.messages (id,thread_id,seq,kind,native_message)
+        VALUES($1,$2,1,'user',$3)",
+    )
+    .bind(question)
+    .bind(id)
+    .bind(json!(rig::message::Message::user("Old request")))
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE swartz.threads SET next_seq=2 WHERE id=$1")
+        .bind(id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO swartz.runs
+        (id,thread_id,user_message_id,request_key,request_fingerprint,status,request_snapshot,partial_output)
+        VALUES($1,$2,$3,$4,'previous-version','running','{}','[\"Old output\"]')")
+        .bind(run).bind(id).bind(question).bind(Uuid::new_v4())
+        .execute(&mut *db).await.unwrap();
+    db.commit().await.unwrap();
+
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let path = format!("/threads/{thread}/runs/{run}");
+    tokio::time::timeout(Duration::from_secs(5), user.events(&path).await.text())
+        .await
+        .unwrap()
+        .unwrap();
+    let previous = user.get(&path).await;
+    assert_eq!(previous["status"], "interrupted");
+    assert_eq!(previous["canRetry"], false);
+    assert_eq!(previous["partialOutput"], json!(["Old output"]));
+    assert!(model.requests().is_empty());
+    let next = start_turn(&user, &thread, &connection, "Current request").await;
+    user.completed(&next).await;
+    let body: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    let history = body["messages"].to_string();
+    assert!(history.contains("Old request") && !history.contains("Old output"));
+    assert_eq!(model.requests().len(), 1);
+    server.abort();
+}
+
+/// A provider rejection before generation allows an explicit retry. The
+/// transcript, including file contents, must come from Rig rather than a
+/// second copy in the run options or the public message projection.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("Earlier answer."),
+        MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private rejection".into()),
+        answer("Accepted on retry."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let first = start_turn(&user, &thread, &connection, "Earlier question").await;
+    user.completed(&first).await;
+    let path = format!("/threads/{thread}/runs");
+    let run = user.request(Method::POST, &path, json!({
+        "requestKey":Uuid::new_v4(),"connectionId":connection,
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
+        "text":"Read this file","attachments":[{"name":"lesson.md","text":"Measure the radius"}]
+    }), StatusCode::ACCEPTED).await;
+    let attempt = format!("{path}/{}", run["id"].as_str().unwrap());
+    user.events(&attempt).await.text().await.unwrap();
+    let failure = user.get(&attempt).await;
+    assert_eq!(failure["errorCode"], "provider_auth");
+    assert_eq!(failure["canRetry"], true);
+    let retry = user
+        .request(
+            Method::POST,
+            &format!("{attempt}/retries"),
+            json!({"requestKey":Uuid::new_v4()}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    let result = user
+        .completed(&format!("{path}/{}", retry["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(result["userMessageId"], failure["userMessageId"]);
+    assert_eq!(result["attachments"], json!(["lesson.md"]));
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["items"].as_array().unwrap().len(), 4);
+    assert!(!timeline.to_string().contains("Measure the radius"));
+    let snapshots: Vec<Value> = sqlx::query_scalar("SELECT request_snapshot FROM swartz.runs")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(
+        snapshots
+            .iter()
+            .all(|s| s.get("prompt").is_none() && s.get("history").is_none())
+    );
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let history = body["messages"].to_string();
+        for text in [
+            "Earlier question",
+            "Earlier answer.",
+            "Read this file",
+            "Measure the radius",
+        ] {
+            assert_eq!(history.matches(text).count(), 1, "{history}");
+        }
+    }
+    server.abort();
+}

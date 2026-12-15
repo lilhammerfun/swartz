@@ -10,6 +10,8 @@ use rig::{
     message::Message,
     operation::Completion,
     providers::registry::{ConnectOptions, ProviderId},
+    run::{StreamedTurnAssembler, prepare_request},
+    streaming::{Item, StreamEvent},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -154,15 +156,14 @@ pub(crate) async fn choose_location(
         .ok_or(Error::Invalid("invalid_suggestion"))
 }
 
-/// Prepare an independent agent stream; explicit API keys disable environment credential fallback.
-pub(crate) fn stream(
+/// Build the live resources for one run without serializing credentials or tool instances.
+pub(crate) fn agent(
     input: &RunInput,
     background: Option<&str>,
     connection: Connection,
     transport: ConnectOptions,
-    project_tools: bool,
     configure: impl FnOnce(AgentBuilder) -> AgentBuilder,
-) -> Result<rig::agent::StreamingResult> {
+) -> Result<rig::Agent> {
     let model = connection.connect(&input.model_id, transport)?;
     let mut builder = AgentBuilder::new(model.clone());
     if input.options.subagent {
@@ -189,23 +190,72 @@ pub(crate) fn stream(
             );
         }
     }
-    let agent = configure(builder).build();
-    let history: Vec<Message> = input
-        .history
-        .iter()
-        .cloned()
-        .map(serde_json::from_value)
-        .collect::<std::result::Result<_, _>>()
-        .map_err(anyhow::Error::from)?;
-    let prompt: Message =
-        serde_json::from_value(input.prompt.clone()).map_err(anyhow::Error::from)?;
-    let run = agent.prompt(prompt).history(history);
-    // Rig defaults to one model call. Tool results need a subsequent call to produce the answer.
-    Ok(if input.options.uses_tools() || project_tools {
-        run.max_turns(12).stream()
-    } else {
-        run.stream()
-    })
+    Ok(configure(builder).build())
+}
+
+/// Stream one provider attempt. Rig folds deltas into its response, accounts
+/// for usage, validates advertised calls and preserves cut-off call positions.
+/// Only public text is forwarded before the caller commits the accepted turn.
+pub(crate) async fn model_turn(
+    agent: &rig::Agent,
+    run: &mut rig::AgentRun,
+    prompt: &Message,
+    history: &[std::sync::Arc<Message>],
+    turn: usize,
+    mut text: impl FnMut(&str),
+) -> std::result::Result<(), (&'static str, bool)> {
+    async {
+        let model = agent
+            .handlers()
+            .bind(agent.model_key())
+            .map_err(PromptError::Report)?;
+        let prepared = prepare_request(
+            &agent.run_spec(),
+            &model.capabilities(),
+            prompt.clone(),
+            history,
+            agent.tool_definitions(None).await?,
+            run.output_tool_name(),
+            None,
+        )?;
+        run.advertise_tools(turn, prepared.request.tools.clone());
+        run.set_previous_model(model.label());
+        let mut assembler = StreamedTurnAssembler::new(prepared.policy);
+        let mut stream = model.stream(prepared.request);
+        while let Some(item) = stream.next().await {
+            let item = item?;
+            // No repair hooks are installed. Rig rejects unavailable tools on
+            // streamed_turn after checking the folded provider's cutoff metadata.
+            assembler.ingest(&item)?;
+            if let Item::Event(StreamEvent::Text { text: delta, .. }) = item {
+                text(&delta);
+            }
+        }
+        let response = stream.finish().await?;
+        let turn = assembler.finish(&response);
+        run.record_streamed_completion_call(
+            response.usage,
+            response.identity(),
+            response.finish_reason(),
+            response.raw,
+        )?;
+        run.streamed_turn(turn)
+    }
+    .await
+    .map_err(|error| failure(&error))
+}
+
+/// Use the agent's registered tools and Rig's argument and result conversion.
+pub(crate) async fn execute(
+    agent: &rig::Agent,
+    call: &rig::run::ExecCall,
+    context: &mut rig::tool::ToolContext,
+) -> rig::tool::ToolResult {
+    agent
+        .tool_server_handle()
+        .toolset()
+        .execute(call.name().as_str(), call.arguments().to_string(), context)
+        .await
 }
 
 /// Return a public code and whether the provider definitely rejected the prompt.

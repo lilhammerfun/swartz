@@ -244,3 +244,54 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     }
     Err(Error::Invalid("incomplete_book_edit"))
 }
+
+/// Retry and dismiss are operational controls for failures, separate from a
+/// decision about content that has already been drafted.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Action {
+    Retry,
+    Dismiss,
+    #[serde(untagged)]
+    Review(crate::models::approval::Decision),
+}
+
+/// Only the owner can act on a pending job, and only explicit approval can
+/// apply the manuscript. A deferred review remains open in the textbook.
+pub(crate) async fn decide(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    project: uuid::Uuid,
+    id: uuid::Uuid,
+    action: Action,
+) -> Result<()> {
+    use crate::models::approval::{Decision, Review, Subject};
+    let mut tx = pool.begin().await?;
+    learning::lock(&mut tx, user, project).await?;
+    let job = jobs::pending(&mut tx, project, id).await?;
+    let next = match (job.status.as_str(), action) {
+        ("failed", Action::Retry) => "queued",
+        ("failed", Action::Dismiss) => "declined",
+        ("proposed" | "deferred", Action::Review(decision)) => {
+            let review = Review {
+                id,
+                run: job.run_id,
+                user,
+                subject: Subject::Textbook,
+            };
+            super::approvals::decide(&mut tx, review, decision, async move |db| {
+                jobs::apply(db, project, job).await
+            })
+            .await?;
+            match decision {
+                Decision::Approve => "done",
+                Decision::Decline => "declined",
+                Decision::Defer => "deferred",
+            }
+        }
+        _ => return Err(Error::Conflict("decision_expired")),
+    };
+    jobs::update(&mut tx, id, next).await?;
+    tx.commit().await?;
+    Ok(())
+}

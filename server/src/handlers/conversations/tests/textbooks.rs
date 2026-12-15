@@ -3,21 +3,6 @@
 use super::*;
 use crate::{services::authoring, storage::textbooks::jobs};
 
-/// Admit a tool-capable learner question and return its actual run path.
-async fn start_turn(reader: &Account, thread: &str, connection: &str, text: &str) -> String {
-    let path = format!("/threads/{thread}/runs");
-    let run = reader
-        .request(
-            Method::POST,
-            &path,
-            json!({"text":text,"connectionId":connection,
-        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4()}),
-            StatusCode::ACCEPTED,
-        )
-        .await;
-    format!("{path}/{}", run["id"].as_str().unwrap())
-}
-
 /// Exercise the private read tool and structured edit through the provider protocol.
 async fn edit(pool: &PgPool, response: Value) {
     let job = jobs::claim(pool).await.unwrap().unwrap();
@@ -263,6 +248,24 @@ async fn textbook_lifecycle(pool: PgPool) {
             assert_eq!(deferred["jobs"][0]["status"], "deferred");
             assert_eq!(deferred["jobs"][0]["proposal"], job["proposal"]);
             assert_eq!(deferred["version"], 4);
+            // Reject the final job transition after both the shared decision
+            // and the edition have been written inside the transaction.
+            sqlx::query("ALTER TABLE swartz.textbook_jobs ADD CONSTRAINT reject_done CHECK(status <> 'done') NOT VALID")
+                .execute(&pool).await.unwrap();
+            user.request(
+                Method::POST,
+                &path,
+                json!("approve"),
+                StatusCode::SERVICE_UNAVAILABLE,
+            )
+            .await;
+            sqlx::query("ALTER TABLE swartz.textbook_jobs DROP CONSTRAINT reject_done")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let unchanged = user.get(&book).await;
+            assert_eq!(unchanged["version"], 4);
+            assert_eq!(unchanged["jobs"], deferred["jobs"]);
         }
         other
             .request(Method::POST, &path, json!(decision), StatusCode::NOT_FOUND)
@@ -272,6 +275,21 @@ async fn textbook_lifecycle(pool: PgPool) {
         user.request(Method::POST, &path, json!("approve"), StatusCode::CONFLICT)
             .await;
     }
+    let reviews: Vec<(String, String)> = sqlx::query_as(
+        "SELECT subject, decision FROM swartz.approval_decisions ORDER BY subject, decision",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        reviews,
+        [
+            ("learning".to_owned(), "approve".to_owned()),
+            ("textbook".to_owned(), "approve".to_owned()),
+            ("textbook".to_owned(), "decline".to_owned()),
+            ("textbook".to_owned(), "defer".to_owned()),
+        ]
+    );
     let latest = user.get(&book).await;
     assert_eq!(latest["version"], 5);
     assert_eq!(

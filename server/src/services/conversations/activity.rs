@@ -21,7 +21,7 @@ impl Activity {
         };
         self.tools.push(ToolActivity {
             id: self.tools.len().to_string(),
-            call: call.id.clone(),
+            call: Some(call.id.clone()),
             name,
             input: text
                 .and_then(Value::as_str)
@@ -88,7 +88,7 @@ impl Activity {
             .tools
             .iter_mut()
             .rev()
-            .find(|tool| tool.call == result.call && tool.status == "running")
+            .find(|tool| tool.call.as_ref() == Some(&result.call) && tool.status == "running")
         {
             tool.status = status.into();
             tool.output = Some(output);
@@ -97,7 +97,7 @@ impl Activity {
         } else {
             self.tools.push(ToolActivity {
                 id: self.tools.len().to_string(),
-                call: result.call.clone(),
+                call: Some(result.call.clone()),
                 name,
                 input: String::new(),
                 output: Some(output),
@@ -197,12 +197,11 @@ mod tests {
     /// Exercise the provider decoder as well as the UI projection. Only public summary text and links survive.
     #[tokio::test]
     async fn summary_excludes_private_provider_data() {
-        use futures::StreamExt;
         use rig::{
-            agent::MultiTurnStreamItem,
             completion::Effort,
             message::Message,
             providers::registry::ConnectOptions,
+            run::AgentRunStep,
             test_utils::{MockHttpResponse, SequencedHttpClient},
         };
         let event = json!({"type":"response.completed","sequence_number":1,"response":{
@@ -224,15 +223,13 @@ mod tests {
             connection_id: uuid::Uuid::new_v4(),
             provider_id: "openai".into(),
             model_id: "gpt-5.4".into(),
-            prompt: json!(Message::user("What should I read?")),
-            history: vec![],
             options: crate::models::conversation::RunOptions {
                 effort: Some(Effort::High),
                 ..Default::default()
             },
             attachments: vec![],
         };
-        let mut stream = crate::clients::llm::stream(
+        let agent = crate::clients::llm::agent(
             &input,
             None,
             crate::clients::llm::Connection {
@@ -241,16 +238,31 @@ mod tests {
                 key: "fixture".into(),
             },
             ConnectOptions::new().http(mock.clone()),
-            false,
             |b| b,
         )
         .unwrap();
         let mut activity = Activity::default();
-        while let Some(item) = stream.next().await {
-            if let MultiTurnStreamItem::FinalResponse(response) = item.unwrap() {
-                activity.finish(&input, &response);
-            }
-        }
+        use crate::models::conversation::Checkpoint;
+        let mut saved = Checkpoint::new(Message::user("What should I read?"), vec![], false);
+        let AgentRunStep::CallModel {
+            prompt,
+            history,
+            turn,
+        } = saved.agent.next_step().unwrap()
+        else {
+            panic!()
+        };
+        crate::clients::llm::model_turn(&agent, &mut saved.agent, &prompt, &history, turn, |_| {})
+            .await
+            .unwrap();
+        // Finalizing from the accepted response must preserve citations and
+        // public summaries without a second request or private fields in UI.
+        let mut restored = Checkpoint::decode(&saved.encode().unwrap()).unwrap();
+        let AgentRunStep::Done(response) = restored.agent.next_step().unwrap() else {
+            panic!()
+        };
+        activity.finish(&input, &response);
+        assert_eq!(mock.requests().len(), 1);
         let request: Value = serde_json::from_slice(&mock.requests()[0].body).unwrap();
         assert_eq!(request["reasoning"]["summary"], "auto");
         assert_eq!(activity.reasoning_summary, "Public summary");
@@ -259,22 +271,20 @@ mod tests {
         assert!(!json!(activity).to_string().contains("private"));
     }
 
-    /// An approval always selects exactly one proposal even if two rounds reuse the same call ID.
+    /// Two turns may reuse the same wire call ID and must keep distinct display entries.
     #[test]
-    fn duplicate_wire_ids_keep_distinct_drafts() {
+    fn duplicate_wire_ids_keep_distinct_inputs() {
         let mut activity = Activity::default();
         for title in ["First", "Second"] {
             let call = ToolCall::from_wire(
                 "call_0",
                 ToolFunction::new(
-                    ToolName::new("note_create").unwrap(),
-                    json!({"title":title,"markdown":"Body"}),
+                    ToolName::new("note_search").unwrap(),
+                    json!({"query":title}),
                 ),
             );
             activity.start(&call);
-            activity.result(&call.result(vec![ToolResultContent::Json {
-                value: json!({"status":"pending_approval"}),
-            }]));
+            activity.result(&call.result(vec![ToolResultContent::Json { value: json!([]) }]));
         }
         assert_ne!(activity.tools[0].id, activity.tools[1].id);
         assert!(activity.tools[1].input.contains("Second"));

@@ -308,10 +308,6 @@ pub(super) fn router() -> axum::Router<AppState> {
             axum::routing::post(runs::save),
         )
         .route(
-            "/threads/{thread}/runs/{id}/note",
-            axum::routing::post(runs::decide_note),
-        )
-        .route(
             "/threads/{thread}/runs/{id}/events",
             axum::routing::get(runs::events),
         )

@@ -2,10 +2,9 @@
 use crate::{
     AppState,
     middleware::User,
-    models::{Error, Result},
+    models::{Error, Result, conversation::RunKey},
     services::conversations as service,
     storage::conversations as store,
-    workers,
 };
 use axum::{
     Json,
@@ -88,70 +87,30 @@ pub(super) async fn send(
 async fn run_view(s: &AppState, u: Uuid, thread: Uuid, id: Uuid) -> Result<Value> {
     store::view(&s.pool, u, thread).await?;
     let mut view = store::run_view(&s.pool, thread, id).await?;
-    let persisted_status = view["status"].clone();
-    if let Some(live) = s.runs.get(id).await {
+    // A committed decision or terminal result wins over an older process
+    // snapshot, including the gap between the HTTP commit and worker wakeup.
+    if matches!(view["status"].as_str(), Some("running" | "cancelling"))
+        && let Some(live) = s.runs.get(id).await
+    {
         let snapshot = live.updates.borrow().clone();
-        if let (Some(target), Some(source)) = (view.as_object_mut(), snapshot.as_object()) {
+        if (snapshot["status"] == "saving"
+            || (view["status"] == "running"
+                && snapshot["revision"].as_i64() > view["revision"].as_i64()))
+            && let (Some(target), Some(source)) = (view.as_object_mut(), snapshot.as_object())
+        {
             target.extend(source.clone());
         }
     }
-    if persisted_status == "cancelling" {
-        view["status"] = persisted_status;
-    }
     Ok(view)
 }
-/// Decide on a recorded draft. The client cannot change the author, body or destination.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct NoteDecision {
-    /// Tool call belonging to the authorized, completed run.
-    call_id: String,
-    /// A positive decision creates the note in the same transaction as the recorded decision.
-    approve: bool,
-}
-
-/// Return the authoritative run directly from storage even if final SSE publication is pending.
-pub(super) async fn decide_note(
-    State(s): State<AppState>,
-    User(user): User,
-    Path((thread, id)): Path<(Uuid, Uuid)>,
-    Json(input): Json<NoteDecision>,
-) -> Result<Json<Value>> {
-    service::decide_note(&s, user, thread, id, &input.call_id, input.approve).await?;
-    Ok(Json(store::run_view(&s.pool, thread, id).await?))
-}
-/// Deliver one answer to a live Rig call. Acceptance does not imply persistence of a draft.
+/// Acknowledge only after the reply, business effects and continuation commit together.
 pub(super) async fn answer(
     State(s): State<AppState>,
     User(user): User,
     Path((thread, id, question)): Path<(Uuid, Uuid, Uuid)>,
     Json(reply): Json<crate::models::learning::Reply>,
 ) -> Result<StatusCode> {
-    let view = run_view(&s, user, thread, id).await?;
-    let key = question.to_string();
-    let preview = &view["questions"][&key];
-    if view["status"] != "running" || preview.is_null() {
-        return Err(Error::Conflict("question_closed"));
-    }
-    use crate::models::learning::Decision;
-    if reply.decision == Decision::Approve && preview["draft"].is_null() {
-        return Err(Error::Invalid("no_draft"));
-    }
-    if reply.decision == Decision::Answer {
-        crate::models::nonempty(&reply.feedback)?;
-    }
-    let live = s
-        .runs
-        .get(id)
-        .await
-        .ok_or(Error::Conflict("question_closed"))?;
-    live.questions
-        .lock()
-        .await
-        .remove(&question)
-        .ok_or(Error::Conflict("question_closed"))?
-        .send(reply)
-        .map_err(|_| Error::Conflict("question_closed"))?;
+    service::answer(&s, RunKey { user, thread, id }, question, reply).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -185,14 +144,21 @@ pub(super) async fn retry(
         Json(run_view(&s, u, thread, new).await?),
     ))
 }
-/// Save an existing in-memory result again, without accepting client-authored model output.
+/// Signal only the existing driver for this authorized run to retry its database operation.
 pub(super) async fn save(
     State(s): State<AppState>,
     User(u): User,
     Path((thread, id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
-    store::view(&s.pool, u, thread).await?;
-    workers::conversations::save(&s, u, thread, id).await?;
+    if run_view(&s, u, thread, id).await?["saveFailed"] != true {
+        return Err(Error::Conflict("result_unavailable"));
+    }
+    s.runs
+        .get(id)
+        .await
+        .ok_or(Error::Conflict("result_unavailable"))?
+        .retry_save()
+        .await?;
     Ok(Json(run_view(&s, u, thread, id).await?))
 }
 /// Subscribe to coalesced snapshots; reconnecting always sends the latest complete display snapshot.

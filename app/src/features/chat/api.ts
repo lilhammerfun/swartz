@@ -95,19 +95,6 @@ export function updateRun(
   });
 }
 
-/** Decide only on the stored proposal; the browser never submits a replacement body. */
-export function decideNote(
-  thread: string,
-  id: string,
-  callId: string,
-  approve: boolean,
-) {
-  return api<Run>(`/threads/${thread}/runs/${id}/note`, {
-    method: "POST",
-    body: JSON.stringify({ callId, approve }),
-  });
-}
-
 /** Keep separate passages distinct until the server verifies their order in the answer. */
 export function branchFromMessage(
   thread: string,

@@ -6,7 +6,6 @@ use crate::models::{
     learning::Coverage,
     textbook::{Change, Manuscript, Proposal, Settings},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 use std::sync::Arc;
@@ -27,10 +26,9 @@ pub(crate) struct Job {
     pub owner_id: Uuid,
 }
 
-/// Schedule independently after committing the learning decision or answer.
+/// Enqueue in the transaction that saves the learning decision or answer.
 /// A plan approval and the completed answer from the same run share a single job.
-pub(crate) async fn enqueue(pool: &PgPool, project: Uuid, run: Uuid) -> Result<bool> {
-    let mut tx = pool.begin().await?;
+pub(crate) async fn enqueue(tx: &mut sqlx::PgConnection, project: Uuid, run: Uuid) -> Result<bool> {
     let allowed = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM swartz.plan_revisions v
         JOIN swartz.projects p ON p.id=v.project_id AND p.deleted_at IS NULL
@@ -52,7 +50,7 @@ pub(crate) async fn enqueue(pool: &PgPool, project: Uuid, run: Uuid) -> Result<b
     .bind(project)
     .execute(&mut *tx)
     .await?;
-    let book = first(&mut tx, project).await?.ok_or(Error::NotFound)?;
+    let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
         "INSERT INTO swartz.textbook_jobs(book_id,run_id) VALUES($1,$2)
         ON CONFLICT(book_id,run_id) DO NOTHING",
@@ -62,7 +60,6 @@ pub(crate) async fn enqueue(pool: &PgPool, project: Uuid, run: Uuid) -> Result<b
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    tx.commit().await?;
     Ok(inserted > 0)
 }
 
@@ -237,57 +234,50 @@ pub(crate) async fn fail(pool: &PgPool, id: Uuid, code: &str) -> Result<()> {
     Ok(())
 }
 
-/// Only these explicit controls can resolve a preview or retry an interrupted operation.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Decision {
-    Approve,
-    Decline,
-    Defer,
-    Retry,
-    Dismiss,
+/// Version and content are read from one locked job, never from the browser.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Pending {
+    /// The source conversation for the job and common decision record.
+    pub run_id: Uuid,
+    /// Book authorized through the caller's locked project.
+    pub book_id: Uuid,
+    /// Only proposed or deferred previews can receive a decision.
+    pub status: String,
+    /// A review can only be applied to this exact head.
+    pub base_version: Option<i64>,
+    /// Content frozen by the editor for structural changes only.
+    pub proposal: Option<Json<Proposal>>,
 }
 
-/// The browser only sends an action for an existing job. Approval never takes
-/// replacement content from a caller or re-runs the editor on a changed outline.
-pub(crate) async fn decide(
-    pool: &PgPool,
-    user: Uuid,
+/// Serialize review with another decision or a retry of this job.
+pub(crate) async fn pending(
+    db: &mut sqlx::PgConnection,
     project: Uuid,
     id: Uuid,
-    decision: Decision,
-) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    learning::lock(&mut tx, user, project).await?;
-    let (book,status,version,proposal):(Uuid,String,Option<i64>,Option<Json<Proposal>>)=sqlx::query_as(
-        "SELECT b.id,j.status,j.base_version,j.proposal FROM swartz.textbook_jobs j
+) -> Result<Pending> {
+    sqlx::query_as(
+        "SELECT j.run_id,j.book_id,j.status,j.base_version,j.proposal FROM swartz.textbook_jobs j
          JOIN swartz.textbooks b ON b.id=j.book_id WHERE b.project_id=$1 AND j.id=$2 FOR UPDATE OF j")
-        .bind(project).bind(id).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
-    let next = match (status.as_str(), decision) {
-        ("failed", Decision::Retry) => "queued",
-        ("failed", Decision::Dismiss) => "declined",
-        ("proposed" | "deferred", Decision::Decline) => "declined",
-        ("proposed", Decision::Defer) => "deferred",
-        ("proposed" | "deferred", Decision::Approve) => {
-            let Json(p) = proposal.ok_or(Error::NotFound)?;
-            let (head, _) = revision(&mut tx, book, None)
-                .await?
-                .ok_or(Error::NotFound)?;
-            if Some(head) != version {
-                return Err(Error::VersionConflict(json!({"version":head})));
-            }
-            p.manuscript
-                .validate(settings(&mut tx, project).await?.outline_depth)?;
-            append(&mut tx, book, head + 1, &p.manuscript, &p.reason, None).await?;
-            "done"
-        }
-        _ => return Err(Error::Conflict("decision_expired")),
-    };
+        .bind(project).bind(id).fetch_optional(db).await?.ok_or(Error::NotFound)
+}
+
+/// Apply the exact reviewed manuscript against its original edition.
+pub(crate) async fn apply(db: &mut sqlx::PgConnection, project: Uuid, job: Pending) -> Result<()> {
+    let Json(p) = job.proposal.ok_or(Error::NotFound)?;
+    let (head, _) = revision(db, job.book_id, None)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if Some(head) != job.base_version {
+        return Err(Error::VersionConflict(json!({"version":head})));
+    }
+    p.manuscript
+        .validate(settings(db, project).await?.outline_depth)?;
+    append(db, job.book_id, head + 1, &p.manuscript, &p.reason, None).await
+}
+
+/// Retain a postponed preview for a later decision. A closed job has no pending content.
+pub(crate) async fn update(db: &mut sqlx::PgConnection, id: Uuid, next: &str) -> Result<()> {
     sqlx::query("UPDATE swartz.textbook_jobs SET status=$2,proposal=CASE WHEN $2='deferred' THEN proposal END,error=NULL WHERE id=$1")
-        .bind(id)
-        .bind(next)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+        .bind(id).bind(next).execute(db).await?;
     Ok(())
 }

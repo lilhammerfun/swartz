@@ -1,5 +1,6 @@
 //! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
 //! together. Only GitHub login and the external provider are replaced with fixtures.
+mod durability;
 mod textbooks;
 use crate::{clients::llm, config::Config, models::identity::Identity, services::auth, storage};
 use reqwest::{Client, Method, StatusCode, header};
@@ -197,12 +198,30 @@ async fn test_server(
     config.terminal_image = terminal_image.map(str::to_owned);
     let mut state = crate::state(config, pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
+    crate::workers::conversations::recover(&state)
+        .await
+        .unwrap();
     let server = tokio::spawn(async move {
         axum::serve(listener, crate::router(state)).await.unwrap();
     });
     let user = Account::new(pool, &origin, 1).await;
     let other = Account::new(pool, &origin, 2).await;
     (server, user, other)
+}
+
+/// Admit a tool-capable learner question and return its actual run path.
+async fn start_turn(reader: &Account, thread: &str, connection: &str, text: &str) -> String {
+    let path = format!("/threads/{thread}/runs");
+    let run = reader
+        .request(
+            Method::POST,
+            &path,
+            json!({"text":text,"connectionId":connection,
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4()}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    format!("{path}/{}", run["id"].as_str().unwrap())
 }
 
 /// Inspect the tool definitions that reached the provider, independent of registration order.
@@ -385,19 +404,12 @@ async fn automatic_chat_tools(pool: PgPool) {
     let body = |i: usize| serde_json::from_slice::<Value>(&requests[i].body).unwrap();
     assert_eq!(
         tool_names(&body(0)),
-        [
-            "bash",
-            "note_create",
-            "note_read",
-            "note_search",
-            "subagent"
-        ]
+        ["bash", "note_read", "note_search", "subagent"]
     );
     assert_eq!(
         tool_names(&body(1)),
         [
             "bash",
-            "note_create",
             "note_read",
             "note_search",
             "subagent",
@@ -408,7 +420,7 @@ async fn automatic_chat_tools(pool: PgPool) {
     assert_eq!(body(1)["reasoning_effort"], "high");
     assert_eq!(
         tool_names(&body(2)),
-        ["note_create", "note_read", "note_search", "subagent"]
+        ["note_read", "note_search", "subagent"]
     );
     server.abort();
 }
@@ -575,21 +587,21 @@ async fn personal_web_settings(pool: PgPool) {
     server.abort();
 }
 
-/// Exercise two actual tool dispatches and approve a draft only once through the owner's API.
+/// Model tools may consult notes. Only the manual note endpoint saves the resulting answer.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
-async fn notebook_tool_approval(pool: PgPool) {
+async fn notebook_tools_are_read_only(pool: PgPool) {
     let search = json!({"query":"radius"});
-    let draft = json!({"title":"Diameter","markdown":"Diameter is twice the radius."});
+    let second = json!({"query":"3 cm"});
     let call = |id: &str, name: &str, args: &Value| {
         json!({"role":"assistant","content": format!("Before {name}."),"tool_calls":[{
             "id":id,"type":"function","index":0,"function":{"name":name,"arguments":args.to_string()}
         }]})
     };
-    let response = "Review the proposed note.";
+    let response = "Diameter is twice the radius.";
     let model = SequencedHttpClient::new([
         notebook_turn(call("lookup", "note_search", &search), "tool_calls", 100),
-        notebook_turn(call("draft", "note_create", &draft), "tool_calls", 200),
+        notebook_turn(call("again", "note_search", &second), "tool_calls", 200),
         notebook_turn(json!({"role":"assistant","content":response}), "stop", 300),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
@@ -642,7 +654,7 @@ async fn notebook_tool_approval(pool: PgPool) {
     assert_eq!(timeline["runs"][0]["tools"], saved["tools"]);
     assert_eq!(
         saved["leadIns"],
-        json!({"0":"Before note_search.", "1":"Before note_create."})
+        json!({"0":"Before note_search.", "1":"Before note_search."})
     );
     assert_eq!(timeline["runs"][0]["leadIns"], saved["leadIns"]);
     assert_eq!(saved["attachments"], json!(["lesson.md"]));
@@ -653,7 +665,7 @@ async fn notebook_tool_approval(pool: PgPool) {
     assert_eq!(tools.len(), 2);
     for (tool, name, args) in [
         (&tools[0], "note_search", &search),
-        (&tools[1], "note_create", &draft),
+        (&tools[1], "note_search", &second),
     ] {
         assert_eq!(tool["name"], name);
         assert_eq!(tool["status"], "completed");
@@ -663,12 +675,7 @@ async fn notebook_tool_approval(pool: PgPool) {
         );
     }
     assert!(tools[0]["output"].as_str().unwrap().contains(&source));
-    assert!(
-        tools[1]["output"]
-            .as_str()
-            .unwrap()
-            .contains("pending_approval")
-    );
+    assert!(tools[1]["output"].as_str().unwrap().contains(&source));
 
     // Both tool results must reach the model before the final response.
     let requests = model.requests();
@@ -680,41 +687,26 @@ async fn notebook_tool_approval(pool: PgPool) {
             .contains("Use metric units.")
     );
     assert_eq!(body(0)["reasoning_effort"], "high");
-    for (index, expected) in [(1, source.as_str()), (2, "pending_approval")] {
+    for (index, expected) in [(1, source.as_str()), (2, source.as_str())] {
         let request = body(index);
         let result = request["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(result["role"], "tool");
-        assert_eq!(result["tool_call_id"], ["lookup", "draft"][index - 1]);
+        assert_eq!(result["tool_call_id"], ["lookup", "again"][index - 1]);
         assert!(result["content"].to_string().contains(expected), "{result}");
     }
 
-    let approval = format!("{path}/note");
-    let decision = json!({"callId":tools[1]["id"],"approve":true});
-    other
-        .request(
-            Method::POST,
-            &approval,
-            decision.clone(),
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+    assert!(!tool_names(&body(0)).contains(&"note_create"));
     let notes = format!("/notes?projectId={project}&q=Diameter");
     assert_eq!(user.get(&notes).await["items"], json!([]));
-    let (first, repeated) = tokio::join!(
-        user.request(Method::POST, &approval, decision.clone(), StatusCode::OK),
-        user.request(Method::POST, &approval, decision, StatusCode::OK),
-    );
-    let approved = &first["tools"][1];
-    assert_eq!(approved["decision"], "approved");
-    assert_eq!(approved, &repeated["tools"][1]);
-    let note_id = approved["noteId"].as_str().unwrap();
-    let list = user.get(&notes).await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
-    assert_eq!(list["items"][0]["id"], note_id);
-    assert_eq!(
-        user.get(&format!("/notes/{note_id}")).await["markdown"],
-        draft["markdown"]
-    );
+    let note_id = user
+        .create(
+            "/notes",
+            json!({"title":"Diameter","projectId":project,"markdown":response}),
+        )
+        .await;
+    let note_path = format!("/notes/{note_id}");
+    assert_eq!(user.get(&note_path).await["markdown"], response);
+    other.assert_missing(&note_path).await;
     assert_eq!(model.requests().len(), 3);
     server.abort();
 }
@@ -1201,7 +1193,6 @@ async fn subthread_lifecycle(pool: PgPool) {
         tool_names(&bodies[2]),
         [
             "ask_user",
-            "note_create",
             "note_read",
             "note_search",
             "record_learning",
@@ -1324,7 +1315,6 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     assert_eq!(
         tool_names(&body(0)),
         [
-            "note_create",
             "note_read",
             "note_search",
             "subagent",
@@ -1871,9 +1861,10 @@ async fn learning_collaboration(pool: PgPool) {
         plan_version: Some(2),
         plan: Some(serde_json::from_value(current["plan"].clone()).unwrap()),
     };
+    let mut tx = pool.begin().await.unwrap();
     assert!(matches!(
         storage::learning::approve(
-            &pool,
+            &mut tx,
             owner,
             project.parse().unwrap(),
             second.parse().unwrap(),
@@ -1882,6 +1873,7 @@ async fn learning_collaboration(pool: PgPool) {
         .await,
         Err(crate::models::Error::VersionConflict(_))
     ));
+    tx.rollback().await.unwrap();
     assert_eq!(user.get(&learning).await["goal"]["version"], 3);
     server.abort();
 }

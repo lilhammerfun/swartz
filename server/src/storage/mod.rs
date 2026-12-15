@@ -1,4 +1,5 @@
 //! PostgreSQL queries and row projections, isolated from HTTP and provider protocols.
+pub(crate) mod approvals;
 pub mod auth;
 pub mod connections;
 pub mod conversations;
@@ -6,6 +7,7 @@ pub(crate) mod goals;
 pub(crate) mod learning;
 pub mod notes;
 pub mod projects;
+pub(crate) mod sessions;
 pub(crate) mod study;
 pub(crate) mod textbooks;
 pub(crate) mod web;

@@ -1,6 +1,7 @@
 //! Learning drafts use a preorder list so arbitrary depth does not require recursive model schemas.
-use super::{Error, Result, nonempty};
+use super::{Error, Result, goals::GoalRevision, nonempty};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -73,8 +74,26 @@ impl Plan {
     }
 }
 
+/// Current project context shared by the project reader and the model.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Learning {
+    /// Latest approved goal or no goal.
+    pub goal: Option<GoalRevision>,
+    /// Current plan number, absent exactly when the plan is absent.
+    pub plan_version: Option<i64>,
+    /// Whole outline in display order.
+    pub plan: Option<Plan>,
+    /// The one project-wide selection, independent of discussion topics.
+    pub focus: Option<Uuid>,
+    /// Per-node explanation and skip facts, keyed by stable node ID.
+    pub states: Value,
+    /// Most recent linked exchange for the focus across live project chats, if any.
+    pub last_discussion: Option<Value>,
+}
+
 /// A single decision covers exactly the non-null snapshots in the preview.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
     /// Version shown to the agent, absent before first creation.
@@ -116,14 +135,13 @@ pub(crate) struct Reply {
     pub feedback: String,
 }
 
-/// Deferral and rejection both leave documents unchanged.
+/// Feedback (including a selected option) never authorizes a review.
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Decision {
     Answer,
-    Approve,
-    Decline,
-    Defer,
+    #[serde(untagged)]
+    Review(super::approval::Decision),
 }
 #[cfg(test)]
 mod tests {

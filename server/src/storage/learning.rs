@@ -3,30 +3,11 @@ use super::{goals, projects};
 use crate::models::{
     Error, Result,
     goals::GoalRevision,
-    learning::{Coverage, Draft, Plan, Progress},
+    learning::{Coverage, Draft, Learning, Plan, Progress},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
-
-/// Current project context shared by the project reader and the model.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Learning {
-    /// Latest approved goal or no goal.
-    pub goal: Option<GoalRevision>,
-    /// Current plan number, absent exactly when the plan is absent.
-    pub plan_version: Option<i64>,
-    /// Whole outline in display order.
-    pub plan: Option<Plan>,
-    /// The one project-wide selection, independent of discussion topics.
-    pub focus: Option<Uuid>,
-    /// Per-node explanation and skip facts, keyed by stable node ID.
-    pub states: Value,
-    /// Most recent linked exchange for the focus across live project chats, if any.
-    pub last_discussion: Option<Value>,
-}
 
 /// Resolve the latest tree under a project lock held by the caller.
 async fn latest(db: &mut PgConnection, project: Uuid) -> Result<Option<(i64, Json<Plan>)>> {
@@ -131,27 +112,26 @@ pub(crate) async fn lock(db: &mut PgConnection, user: Uuid, project: Uuid) -> Re
 /// A stale member aborts the whole batch, even if the proposed content matches.
 /// Check membership again because a root chat can move while a question is open.
 pub(crate) async fn approve(
-    pool: &PgPool,
+    tx: &mut PgConnection,
     user: Uuid,
     project: Uuid,
     thread: Uuid,
     draft: &Draft,
 ) -> Result<(Option<GoalRevision>, Option<i64>)> {
-    let mut tx = pool.begin().await?;
-    lock(&mut tx, user, project).await?;
+    lock(tx, user, project).await?;
     sqlx::query_scalar::<_,Uuid>("SELECT root.id FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id
         WHERE t.id=$1 AND t.owner_id=$2 AND root.project_id=$3 AND t.deleted_at IS NULL AND root.deleted_at IS NULL FOR SHARE OF root,t")
         .bind(thread).bind(user).bind(project).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
     let mut saved_goal = None;
     let mut saved_plan = None;
     if let Some(markdown) = &draft.goal {
-        let goal = goals::append(&mut tx, project, draft.goal_version, markdown).await?;
+        let goal = goals::append(tx, project, draft.goal_version, markdown).await?;
         if Some(goal.version) != draft.goal_version {
             saved_goal = Some(goal);
         }
     }
     if let Some(plan) = &draft.plan {
-        let previous = latest(&mut tx, project).await?;
+        let previous = latest(tx, project).await?;
         let version = previous.as_ref().map(|(v, _)| *v);
         if version != draft.plan_version {
             return Err(Error::VersionConflict(json!({"planVersion":version})));
@@ -180,7 +160,6 @@ pub(crate) async fn approve(
             saved_plan = Some(next);
         }
     }
-    tx.commit().await?;
     Ok((saved_goal, saved_plan))
 }
 

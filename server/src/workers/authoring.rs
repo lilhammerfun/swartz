@@ -8,16 +8,6 @@ use crate::{
 };
 use futures::FutureExt;
 use tokio::task::JoinSet;
-use uuid::Uuid;
-
-/// Scheduling failure must not undo a successfully saved goal, plan or answer.
-pub(crate) async fn enqueue(state: &AppState, project: Uuid, run: Uuid) {
-    match jobs::enqueue(&state.pool, project, run).await {
-        Ok(true) => state.editor.notify_one(),
-        Ok(false) => {}
-        Err(error) => tracing::error!(%project,%run,%error,"Unable to queue textbook edit"),
-    }
-}
 
 /// Drain pending work at startup and on committed signals. Bounded concurrency
 /// keeps separate projects responsive without parallel writes to the same book.

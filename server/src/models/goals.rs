@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 /// A complete snapshot, including the current goal when selected by highest version.
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Clone, Serialize, serde::Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalRevision {
     /// Project-local sequence number starting at one.

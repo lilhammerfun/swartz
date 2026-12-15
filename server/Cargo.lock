@@ -2583,6 +2583,7 @@ dependencies = [
  "reqwest",
  "reqwest-ssrf-guard",
  "rig",
+ "rig-memory",
  "schemars",
  "serde",
  "serde_json",

@@ -1,11 +1,13 @@
 //! Thread, message and run persistence; all live reads enforce the owning thread's visibility.
 use crate::models::{
     Error, Result,
-    conversation::{Outcome, passage_prefix, preview_text, visible_markdown},
+    conversation::{Checkpoint, Outcome, RunKey, passage_prefix, preview_text, visible_markdown},
 };
 use chrono::{DateTime, Utc};
+use rig::message::{Message, UserContent};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Internal thread row includes immutable context, never sent wholesale to the browser.
@@ -256,16 +258,37 @@ pub async fn rename(pool: &PgPool, user: Uuid, id: Uuid, title: &str) -> Result<
 pub async fn source_seq(db: &mut PgConnection, thread: Uuid, message: Uuid) -> Result<i64> {
     sqlx::query_scalar("SELECT m.seq FROM swartz.messages m JOIN swartz.runs r ON r.result_message_id=m.id AND r.thread_id=m.thread_id WHERE m.thread_id=$1 AND m.id=$2 AND r.status='succeeded'").bind(thread).bind(message).fetch_optional(db).await?.ok_or(Error::Conflict("source_not_completed"))
 }
-/// Read protocol-complete own history up to an immutable boundary.
-pub async fn history(db: &mut PgConnection, thread: Uuid, through: i64) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(
-        "SELECT native_message FROM swartz.messages WHERE thread_id=$1 AND seq<=$2 ORDER BY seq",
+/// Read the original user message and its exact prefix for an explicit retry.
+pub(crate) async fn retry_input(
+    db: &mut PgConnection,
+    thread: &Thread,
+    question: Uuid,
+) -> Result<(Message, Vec<Arc<Message>>)> {
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM swartz.messages WHERE thread_id=$1 AND id=$2 AND kind='user'",
     )
-    .bind(thread)
-    .bind(through)
-    .fetch_all(db)
-    .await?)
+    .bind(thread.id)
+    .bind(question)
+    .fetch_one(&mut *db)
+    .await?;
+    let mut history = history(db, thread, seq).await?;
+    let prompt = history.pop().ok_or(Error::Conflict("session_incomplete"))?;
+    Ok((Arc::unwrap_or_clone(prompt), history))
 }
+
+/// Combine the frozen parent prefix with the owner's completed Rig history.
+pub(crate) async fn history(
+    db: &mut PgConnection,
+    thread: &Thread,
+    through: i64,
+) -> Result<Vec<Arc<Message>>> {
+    let mut messages: Vec<Arc<Message>> =
+        serde_json::from_value(thread.inherited_messages.clone()).map_err(anyhow::Error::from)?;
+    messages.extend(super::sessions::history(db, thread.id, through).await?);
+    rig::conversation::pairing::validate(&messages).map_err(anyhow::Error::from)?;
+    Ok(messages)
+}
+
 /// Set or clear one owner's vote. Only a successful run's final answer is rateable.
 pub async fn answer_feedback(
     pool: &PgPool,
@@ -335,18 +358,27 @@ pub(crate) fn answer_text(parts: Vec<Value>) -> Result<String> {
     Ok(paragraphs.join("\n\n"))
 }
 
-/// Read the same public text for a timeline and a preview. Omit attachments, tool
-/// messages and the quote prefix added to the native first question for the model.
-pub(crate) fn display_text(native: Value, quote: Option<&str>) -> Result<String> {
-    use rig::message::{Message, UserContent};
-    let message: Message = serde_json::from_value(native).map_err(anyhow::Error::from)?;
-    let mut text = match &message {
+/// Project only visible text. In particular a tool answer is a User message
+/// in the wire protocol but must never become part of a question preview.
+fn public_text(message: &Message) -> String {
+    match message {
         Message::Assistant(answer) => answer.text(),
         Message::User { content } => match content.first() {
             Some(UserContent::Text(text)) => text.text().to_owned(),
+            Some(UserContent::ToolResult(_)) => String::new(),
             _ => message.rag_text().unwrap_or_default(),
         },
         _ => message.rag_text().unwrap_or_default(),
+    }
+}
+
+/// Legacy rows contain native messages. New rows hold text only; their
+/// protocol content, attachments and tool arguments live in the session log.
+pub(crate) fn display_text(native: Value, quote: Option<&str>) -> Result<String> {
+    let mut text = if let Some(text) = native.get("displayText").and_then(Value::as_str) {
+        text.to_owned()
+    } else {
+        public_text(&serde_json::from_value(native).map_err(anyhow::Error::from)?)
     };
     if let Some(quote) = quote {
         let prefix = passage_prefix(quote);
@@ -404,6 +436,7 @@ const RUN_VIEW: &str = "
         'id', r.id, 'threadId', r.thread_id, 'userMessageId', r.user_message_id,
         'connectionId', r.request_snapshot->>'connectionId', 'modelId', r.request_snapshot->>'modelId',
         'retryOf', r.retry_of, 'status', r.status, 'partialOutput', r.partial_output,
+        'questions', r.questions,
         'revision', r.revision, 'resultMessageId', r.result_message_id, 'errorCode', r.error_code,
         'canRetry', r.status = 'failed' AND r.answer_generated IS FALSE AND NOT EXISTS (
             SELECT 1 FROM swartz.runs x
@@ -416,7 +449,7 @@ const RUN_VIEW: &str = "
         FILTER (WHERE m.id IS NOT NULL), '[]'::jsonb)
     FROM swartz.runs r
     LEFT JOIN swartz.messages m ON m.thread_id=r.thread_id AND m.run_id=r.id
-        AND m.kind='assistant' AND m.id<>r.result_message_id
+        AND m.protocol_version=1 AND m.kind='assistant' AND m.id<>r.result_message_id
     WHERE r.thread_id = $1 AND ($2::uuid IS NULL OR r.id = $2)
     GROUP BY r.id
     ORDER BY r.started_at, r.id";
@@ -485,19 +518,78 @@ pub async fn duplicate(
 pub async fn busy(db: &mut PgConnection, thread: Uuid, question: Option<Uuid>) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM swartz.runs WHERE thread_id=$1 AND (status IN ('running','cancelling') OR (user_message_id=$2 AND status='succeeded')))").bind(thread).bind(question).fetch_one(db).await?)
 }
-/// Append one native message at the sequence allocated by the owning thread transaction.
-pub async fn append(
+/// Keep stable Swartz UUIDs and sequence numbers for feedback, quotations and
+/// books. Version two rows are display projections, never model history.
+async fn index_message(
     db: &mut PgConnection,
     thread: Uuid,
-    id: Uuid,
     seq: i64,
-    kind: &str,
-    native: Value,
+    message: &Message,
     run: Option<Uuid>,
-) -> Result<()> {
-    sqlx::query("INSERT INTO swartz.messages(id,thread_id,seq,kind,native_message,run_id) VALUES($1,$2,$3,$4,$5,$6)").bind(id).bind(thread).bind(seq).bind(kind).bind(native).bind(run).execute(db).await?;
-    Ok(())
+) -> Result<Uuid> {
+    let kind = match (run, message) {
+        (None, _) => "user",
+        (_, Message::Assistant(_)) => "assistant",
+        _ => "tool",
+    };
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO swartz.messages(id,thread_id,seq,kind,native_message,protocol_version,run_id)
+        VALUES($1,$2,$3,$4,$5,2,$6)",
+    )
+    .bind(id)
+    .bind(thread)
+    .bind(seq)
+    .bind(kind)
+    .bind(json!({"displayText":public_text(message)}))
+    .bind(run)
+    .execute(db)
+    .await?;
+    Ok(id)
 }
+
+/// A retry reuses this row and never appends a second user prompt.
+pub(crate) async fn question(
+    db: &mut PgConnection,
+    thread: &Thread,
+    prompt: &Message,
+) -> Result<Uuid> {
+    super::sessions::append(
+        db,
+        thread.id,
+        thread.next_seq,
+        &[Arc::new(prompt.clone())],
+        None,
+    )
+    .await?;
+    index_message(db, thread.id, thread.next_seq, prompt, None).await
+}
+
+/// Keep the SDK log and its relational projections at the same sequence in
+/// the caller's transaction. A partial tool batch can have only an aside.
+pub(crate) async fn append_turn(
+    db: &mut PgConnection,
+    thread: &Thread,
+    run: Uuid,
+    messages: &[Arc<Message>],
+    aside: Option<rig::conversation::Aside>,
+) -> Result<Option<Uuid>> {
+    super::sessions::append(db, thread.id, thread.next_seq, messages, aside).await?;
+    let mut next = thread.next_seq;
+    let mut answer = None;
+    for message in messages {
+        let id = index_message(db, thread.id, next, message, Some(run)).await?;
+        if matches!(message.as_ref(), Message::Assistant(_)) {
+            answer = Some(id);
+        }
+        next += 1;
+    }
+    if next != thread.next_seq {
+        advance(db, thread.id, next, None).await?;
+    }
+    Ok(answer)
+}
+
 /// Advance message allocation and derive a first-question title without model calls.
 pub async fn advance(
     db: &mut PgConnection,
@@ -509,7 +601,7 @@ pub async fn advance(
     Ok(())
 }
 /// A single admitted attempt binds an input snapshot to one question and idempotency key.
-pub struct Admission<'a> {
+pub(crate) struct Admission<'a> {
     /// Thread already authorized and locked by the admitting transaction.
     pub thread: Uuid,
     /// Fresh identity allocated for this execution attempt.
@@ -522,11 +614,13 @@ pub struct Admission<'a> {
     pub fingerprint: &'a str,
     /// Previous attempt being retried; absent for the initial request.
     pub retry: Option<Uuid>,
-    /// Native messages and model selection captured without credentials.
+    /// Model selection and attachment names, without credentials or transcript copies.
     pub input: Value,
+    /// Even a crash before the worker starts leaves the admitted attempt resumable.
+    pub checkpoint: Checkpoint,
 }
 /// Atomically admit a run with the user's fixed nonsecret model input.
-pub async fn admit(db: &mut PgConnection, admission: &Admission<'_>) -> Result<()> {
+pub(crate) async fn admit(db: &mut PgConnection, admission: &Admission<'_>) -> Result<()> {
     let Admission {
         thread,
         id,
@@ -535,8 +629,9 @@ pub async fn admit(db: &mut PgConnection, admission: &Admission<'_>) -> Result<(
         fingerprint,
         retry,
         input,
+        checkpoint,
     } = admission;
-    sqlx::query("INSERT INTO swartz.runs(id,thread_id,user_message_id,request_key,request_fingerprint,retry_of,status,request_snapshot) VALUES($1,$2,$3,$4,$5,$6,'running',$7)").bind(id).bind(thread).bind(question).bind(key).bind(fingerprint).bind(retry).bind(input).execute(db).await?;
+    sqlx::query("INSERT INTO swartz.runs(id,thread_id,user_message_id,request_key,request_fingerprint,retry_of,status,request_snapshot,checkpoint) VALUES($1,$2,$3,$4,$5,$6,'running',$7,$8)").bind(id).bind(thread).bind(question).bind(key).bind(fingerprint).bind(retry).bind(input).bind(checkpoint.encode()?).execute(db).await?;
     Ok(())
 }
 /// Publish final persisted state and output atomically with any appended protocol messages.
@@ -549,13 +644,8 @@ pub async fn finish(
     outcome: &Outcome,
     error: Option<&str>,
 ) -> Result<()> {
-    let mut activity = if result.is_some() {
-        json!(outcome.activity)
-    } else {
-        outcome.live_activity()
-    };
-    if let Some((project, items)) = &outcome.learning {
-        let items = items.lock().await;
+    let mut activity = outcome.live_activity();
+    let saved = if let Some((project, items)) = &outcome.learning {
         // The exchange can outlive its original project membership. Lock the root
         // before attributing it. A move or cancellation preserves the answer's
         // actual outcome without recording a lesson against the wrong project.
@@ -572,50 +662,144 @@ pub async fn finish(
             .await?
             .is_some();
         if saved {
-            super::learning::record(db, *project, id, &items).await?;
+            super::learning::record(db, *project, id, items).await?;
         }
-        // Only the public activity changes here. Rig's original pending result
-        // remains in the protocol history exactly as the model received it.
-        if let Some(tools) = activity["tools"].as_array_mut() {
-            for tool in tools
-                .iter_mut()
-                .filter(|t| t["name"] == "record_learning" && t["status"] == "completed")
-            {
-                tool["output"] = Value::String(
-                    json!({"status":if saved {"linked"} else {"not_saved"}}).to_string(),
-                );
-            }
+        saved
+    } else {
+        false
+    };
+    // Interrupted attempts also settle pending links. Rig's tool result stays
+    // exactly as the model received it, only the public activity changes.
+    if let Some(tools) = activity["tools"].as_array_mut() {
+        for tool in tools
+            .iter_mut()
+            .filter(|t| t["name"] == "record_learning" && t["status"] == "completed")
+        {
+            tool["output"] =
+                Value::String(json!({"status":if saved {"linked"} else {"not_saved"}}).to_string());
         }
     }
-    sqlx::query("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=revision+1 WHERE id=$1").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).execute(db).await?;
+    sqlx::query("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=greatest(revision,$8)+1,checkpoint=NULL,in_flight=false,questions='{}' WHERE id=$1").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).bind(outcome.revision).execute(db).await?;
     Ok(())
 }
-/// Persist a coarse stream snapshot; do not overwrite an already finalized record.
-pub async fn progress(pool: &PgPool, id: Uuid, output: &Outcome, revision: i64) -> Result<()> {
-    sqlx::query("UPDATE swartz.runs SET partial_output=$2,activity=$4,revision=greatest(revision,$3) WHERE id=$1 AND status IN ('running','cancelling')").bind(id).bind(json!([output.text])).bind(revision).bind(output.live_activity()).execute(pool).await?;
-    Ok(())
-}
-/// Only a successful, owned run may supply a note draft. Lock its decision against repeated clicks.
-pub async fn lock_activity(
-    db: &mut PgConnection,
-    user: Uuid,
-    thread: Uuid,
-    run: Uuid,
-) -> Result<Value> {
-    sqlx::query_scalar("SELECT r.activity FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
-        WHERE r.id=$1 AND t.id=$2 AND t.owner_id=$3 AND t.deleted_at IS NULL AND r.status='succeeded'
-        FOR UPDATE OF r")
-        .bind(run).bind(thread).bind(user).fetch_optional(db).await?.ok_or(Error::NotFound)
+/// Resume material is private to the driver and is never serialized as a run view.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Execution {
+    /// Decode only after finding a resumable checkpoint. A pre-upgrade
+    /// attempt may have a different request format and no safe continuation.
+    pub input: Value,
+    /// The serialized Rig machine, absent for terminal and pre-migration runs.
+    pub checkpoint: Option<Vec<u8>>,
+    /// Frozen requests awaiting user input, not owned by a browser or task.
+    pub questions: Value,
+    /// Latest committed display data for this execution.
+    pub activity: Value,
+    /// A partial provider response may be shown after interruption.
+    pub partial_output: Value,
+    /// Monotonic display ordering across restarts.
+    pub revision: i64,
+    /// The durable cancellation flag takes precedence over a resume.
+    pub status: String,
+    /// A crash after dispatch could have incurred a charge.
+    pub in_flight: bool,
+    /// Definite generation prevents retry of a partially executed run.
+    pub answer_generated: Option<bool>,
 }
 
-/// Store the decision and any new note ID as part of the locked run.
-pub async fn save_activity(db: &mut PgConnection, run: Uuid, activity: Value) -> Result<()> {
-    sqlx::query("UPDATE swartz.runs SET activity=$2,revision=revision+1 WHERE id=$1")
-        .bind(run)
-        .bind(activity)
-        .execute(db)
-        .await?;
-    Ok(())
+impl Execution {
+    /// Restore the display independently of Rig's private model and tool protocol.
+    pub(crate) fn output(&self) -> Result<Outcome> {
+        Ok(Outcome {
+            revision: self.revision,
+            generated: self.answer_generated,
+            activity: serde_json::from_value(self.activity.clone()).map_err(anyhow::Error::from)?,
+            lead_ins: self
+                .activity
+                .get("leadIns")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(anyhow::Error::from)?
+                .unwrap_or_default(),
+            text: self.partial_output[0]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            ..Default::default()
+        })
+    }
+
+    /// Old running attempts have no safe resume point and must not be replayed.
+    pub(crate) fn restore(&self) -> Result<Checkpoint> {
+        Checkpoint::decode(
+            self.checkpoint
+                .as_deref()
+                .ok_or(Error::Conflict("interrupted"))?,
+        )
+    }
+}
+
+/// A replying client acquires this lock after the thread lock. Readers in
+/// the single background executor do not hold it during external requests.
+pub(crate) async fn execution(db: &mut PgConnection, key: RunKey, lock: bool) -> Result<Execution> {
+    let mut sql = String::from(
+        "SELECT request_snapshot AS input,checkpoint,questions,activity,
+        partial_output,revision,status,in_flight,answer_generated FROM swartz.runs
+        WHERE thread_id=$1 AND id=$2",
+    );
+    if lock {
+        sql.push_str(" FOR UPDATE");
+    }
+    sqlx::query_as(&sql)
+        .bind(key.thread)
+        .bind(key.id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+/// Commit the new position and display data together. A stop that won the
+/// thread lock prevents the caller from starting another provider request.
+/// Return false on a replay of a committed revision, including a lost COMMIT
+/// acknowledgement. The caller must not append the same messages twice.
+pub(crate) async fn checkpoint(
+    db: &mut PgConnection,
+    id: Uuid,
+    checkpoint: &Checkpoint,
+    outcome: &Outcome,
+    in_flight: bool,
+    questions: &Value,
+) -> Result<bool> {
+    let saved = sqlx::query(
+        "UPDATE swartz.runs SET checkpoint=$2,activity=$3,partial_output=$4,
+        revision=$5,in_flight=$6,questions=$7,answer_generated=$8
+        WHERE id=$1 AND status='running' AND revision<$5",
+    )
+    .bind(id)
+    .bind(checkpoint.encode()?)
+    .bind(outcome.live_activity())
+    .bind(json!([outcome.text]))
+    .bind(outcome.revision)
+    .bind(in_flight)
+    .bind(questions)
+    .bind(outcome.generated)
+    .execute(&mut *db)
+    .await?;
+    if saved.rows_affected() == 1 {
+        return Ok(true);
+    }
+    let accepted: bool = sqlx::query_scalar(
+        "SELECT status='running' AND revision >= $2 FROM swartz.runs WHERE id=$1",
+    )
+    .bind(id)
+    .bind(outcome.revision)
+    .fetch_one(db)
+    .await?;
+    if accepted {
+        Ok(false)
+    } else {
+        Err(Error::Conflict("execution_changed"))
+    }
 }
 
 /// Mark cancellation requested, keeping the active slot occupied until execution ends.
@@ -632,10 +816,19 @@ pub async fn delete_tree(db: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
     sqlx::query("UPDATE swartz.threads SET deleted_at=now(),updated_at=now() WHERE id=ANY($1) AND deleted_at IS NULL").bind(&ids).execute(&mut *db).await?;
     Ok(sqlx::query_scalar("UPDATE swartz.runs SET status='cancelling' WHERE thread_id=ANY($1) AND status IN ('running','cancelling') RETURNING id").bind(&ids).fetch_all(db).await?)
 }
-/// Single-instance startup marks abandoned work interrupted; never replay a potentially charged call.
-pub async fn interrupt_abandoned(pool: &PgPool) -> Result<()> {
-    sqlx::query("UPDATE swartz.runs SET status='interrupted',finished_at=now(),error_code='interrupted',revision=revision+1 WHERE status IN ('running','cancelling')").execute(pool).await?;
-    Ok(())
+/// Resume only under the process-wide advisory lock. The worker handles
+/// cancelling, unavailable and in-flight attempts without replaying them.
+pub(crate) async fn unfinished(pool: &PgPool) -> Result<Vec<RunKey>> {
+    Ok(sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
+        "SELECT t.owner_id,r.thread_id,r.id
+        FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
+        WHERE r.status IN ('running','cancelling') ORDER BY r.started_at",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(user, thread, id)| RunKey { user, thread, id })
+    .collect())
 }
 
 /// Preserve an explicitly provided title when the first user question is admitted.

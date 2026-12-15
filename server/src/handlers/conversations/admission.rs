@@ -4,14 +4,14 @@ use crate::{
     AppState,
     models::{
         Error, Result,
-        conversation::{RunInput, RunOptions, can_retry, passage_prefix},
+        conversation::{Checkpoint, RunInput, RunKey, RunOptions, can_retry, passage_prefix},
         nonempty,
     },
     storage::{connections, conversations as store},
     workers,
 };
 use rig::message::{Message, UserContent};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 /// Admit input once, snapshot context, then dispatch outside the transaction and request lifetime.
@@ -95,12 +95,11 @@ pub(super) async fn send(
     {
         return Err(Error::Invalid("web_unavailable"));
     }
-    let mut history: Vec<Value> =
-        serde_json::from_value(row.inherited_messages).map_err(anyhow::Error::from)?;
-    history.extend(store::history(&mut tx, thread, row.next_seq - 1).await?);
+    let history = store::history(&mut tx, &row, row.next_seq - 1).await?;
     let question = if row.next_seq == 1 {
         row.selected_text
-            .map(|quote| passage_prefix(&quote) + &text)
+            .as_deref()
+            .map(|quote| passage_prefix(quote) + &text)
             .unwrap_or(text.to_owned())
     } else {
         text.to_owned()
@@ -112,19 +111,16 @@ pub(super) async fn send(
             json!(file)
         )));
     }
-    let prompt = serde_json::to_value(Message::User { content }).map_err(anyhow::Error::from)?;
+    let prompt = Message::User { content };
     let input = RunInput {
         connection_id: connection,
         provider_id: c.provider_id,
         model_id: model,
         options,
         attachments: attachments.into_iter().map(|f| f.name).collect(),
-        history,
-        prompt: prompt.clone(),
     };
     let run = Uuid::new_v4();
-    let message = Uuid::new_v4();
-    store::append(&mut tx, thread, message, row.next_seq, "user", prompt, None).await?;
+    let message = store::question(&mut tx, &row, &prompt).await?;
     // Only a newly admitted user message starts or extends a learning interval.
     crate::storage::study::talk(&mut tx, thread).await?;
     store::advance(
@@ -144,11 +140,20 @@ pub(super) async fn send(
             fingerprint: &fingerprint,
             retry: None,
             input: json!(input),
+            checkpoint: Checkpoint::new(prompt, history, supports_tools),
         },
     )
     .await?;
     tx.commit().await?;
-    workers::conversations::spawn(state.clone(), user, thread, run, input).await;
+    workers::conversations::spawn(
+        state.clone(),
+        RunKey {
+            user,
+            thread,
+            id: run,
+        },
+    )
+    .await;
     Ok(run)
 }
 /// Reuse the original question and history after a definite unanswered failure.
@@ -162,7 +167,7 @@ pub(super) async fn retry(
 ) -> Result<Uuid> {
     let fingerprint = format!("retry:{old}");
     let mut tx = state.pool.begin().await?;
-    store::thread(&mut tx, user, thread, true, false).await?;
+    let row = store::thread(&mut tx, user, thread, true, false).await?;
     if let Some((id, prior)) = store::duplicate(&mut tx, thread, key).await? {
         if prior != fingerprint {
             return Err(Error::Conflict("request_key_conflict"));
@@ -188,6 +193,12 @@ pub(super) async fn retry(
         return Err(Error::Invalid("web_unavailable"));
     }
     let id = Uuid::new_v4();
+    let (prompt, history) = store::retry_input(&mut tx, &row, original.user_message_id).await?;
+    let supports_tools = crate::clients::llm::supports_tools(
+        &input.provider_id,
+        &input.model_id,
+        input.options.effort,
+    )?;
     store::admit(
         &mut tx,
         &store::Admission {
@@ -197,11 +208,12 @@ pub(super) async fn retry(
             key,
             fingerprint: &fingerprint,
             retry: Some(old),
-            input: original.request_snapshot,
+            input: json!(input),
+            checkpoint: Checkpoint::new(prompt, history, supports_tools),
         },
     )
     .await?;
     tx.commit().await?;
-    workers::conversations::spawn(state.clone(), user, thread, id, input).await;
+    workers::conversations::spawn(state.clone(), RunKey { user, thread, id }).await;
     Ok(id)
 }

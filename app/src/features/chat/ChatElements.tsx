@@ -1,5 +1,5 @@
 "use client";
-/** Presentation for prompt context, citations and decisions. No provider or transport assumptions. */
+/** Presentation for prompt context and citations. No provider or transport assumptions. */
 import { IconCircleDashed, IconFile, IconX } from "@tabler/icons-react";
 import {
   Attachment,
@@ -16,13 +16,6 @@ import {
   HoverCardTrigger,
   HoverCardContent,
 } from "@/components/ui/hover-card";
-import {
-  Item,
-  ItemTitle,
-  ItemDescription,
-  ItemContent,
-  ItemActions,
-} from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
 
 /** Only show metadata. Reading and transferring files belong to the caller. */
@@ -164,47 +157,5 @@ export function InlineCitation({
         </span>
       </HoverCardContent>
     </HoverCard>
-  );
-}
-
-/** Let the parent decide when to replace an approval prompt with its outcome. */
-export function Confirmation({
-  title,
-  description,
-  onDecide,
-  disabled = false,
-}: {
-  title: string;
-  description: string;
-  onDecide: (approve: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Item variant="outline" size="sm">
-      <ItemContent>
-        <ItemTitle>{title}</ItemTitle>
-        <ItemDescription>{description}</ItemDescription>
-      </ItemContent>
-      <ItemActions>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecide(false)}
-        >
-          Deny
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecide(true)}
-        >
-          Approve
-        </Button>
-      </ItemActions>
-    </Item>
   );
 }

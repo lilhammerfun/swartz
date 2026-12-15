@@ -1,44 +1,23 @@
 "use client";
-/** Let the owner review a proposed note without giving model tools a database write. */
-import { useState } from "react";
+/** Preserve access to drafts produced before chat tools became read-only. */
 import Link from "next/link";
-import { useQueryClient } from "@tanstack/react-query";
-import type { Run, ToolActivity } from "@/lib/types";
-import { errorText } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import type { Run } from "@/lib/types";
 import { notesHref } from "@/features/workspace/navigation";
-import { Confirmation } from "./ChatElements";
-import { decideNote } from "./api";
 
-/** Only successfully completed runs can offer their recorded note drafts for a decision. */
+/** Previously saved notes keep their links. Unresolved drafts use the regular excerpt editor. */
 export function NoteProposals({
   run,
-  onDecided,
+  onAdd,
 }: {
   run: Run;
-  onDecided: (updated: Run) => void;
+  onAdd: (markdown: string) => void;
 }) {
-  const client = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const proposals = run.tools?.filter(
     (t) => t.name === "note_create" && t.status === "completed",
   );
   if (run.status !== "succeeded" || !proposals?.length) return null;
 
-  /** An uncertain response can be retried with the same call ID; the server decides once. */
-  async function decide(tool: ToolActivity, approve: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await decideNote(run.threadId, run.id, tool.id, approve);
-      onDecided(result);
-      void client.invalidateQueries({ queryKey: ["notes"] });
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <div className="grid min-w-0 gap-3 text-sm">
       {proposals.map((tool) => {
@@ -66,25 +45,24 @@ export function NoteProposals({
           <section
             key={tool.id}
             className="grid min-w-0 gap-2"
-            aria-label="Proposed note"
+            aria-label="Note draft"
           >
+            <h4 className="font-medium wrap-anywhere">{draft.title}</h4>
             <div className="max-h-64 overflow-y-auto rounded-md border p-3 whitespace-pre-wrap wrap-anywhere">
               {draft.markdown}
             </div>
-            <Confirmation
-              title={draft.title}
-              description="Save this draft to the notebook used for this question?"
-              disabled={busy}
-              onDecide={(approve) => void decide(tool, approve)}
-            />
+            <Button
+              type="button"
+              className="justify-self-start"
+              variant="outline"
+              size="sm"
+              onClick={() => onAdd(draft.markdown)}
+            >
+              Add to note
+            </Button>
           </section>
         );
       })}
-      {error && (
-        <div role="alert" className="text-destructive">
-          {error}
-        </div>
-      )}
     </div>
   );
 }

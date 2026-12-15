@@ -12,10 +12,10 @@ use crate::{
     },
     storage::{conversations as store, projects},
 };
-pub(crate) use generation::generate;
+pub(crate) use generation::{Progress, generate};
+pub(crate) use learning::answer;
 use rig::message::Message;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 /// Create a standalone conversation with no Tutor or notebook prerequisites.
@@ -71,17 +71,14 @@ pub async fn branch(
 ) -> Result<Uuid> {
     let mut tx = state.pool.begin().await?;
     store::lock_root(&mut tx, user, source).await?;
-    let mut source_row = store::thread(&mut tx, user, source, true, false).await?;
+    let source_row = store::thread(&mut tx, user, source, true, false).await?;
     let seq = store::source_seq(&mut tx, source, message).await?;
-    let mut history: Vec<Value> = serde_json::from_value(source_row.inherited_messages.take())
-        .map_err(anyhow::Error::from)?;
-    history.extend(store::history(&mut tx, source, seq).await?);
+    let history = store::history(&mut tx, &source_row, seq).await?;
     // The committed source is the last message in this exact history prefix.
     let last = history
         .last()
         .ok_or(Error::Conflict("source_not_completed"))?;
-    let Message::Assistant(answer) = Message::deserialize(last).map_err(anyhow::Error::from)?
-    else {
+    let Message::Assistant(answer) = last.as_ref() else {
         return Err(Error::Conflict("source_not_completed"));
     };
     let source_text = answer.text();
@@ -101,7 +98,7 @@ pub async fn branch(
         id,
         &title,
         Some((&source_row, message, &text, source_block_start)),
-        Value::Array(history),
+        json!(history),
     )
     .await?;
     tx.commit().await?;
@@ -143,7 +140,7 @@ pub async fn complete(
     let messages = &outcome.messages;
     let error = outcome.error.as_deref();
     let generated = outcome.generated;
-    let mut book_project = None;
+    let mut queued = false;
     let mut tx = state.pool.begin().await?;
     let row = store::thread(&mut tx, user, thread, true, true).await?;
     let record = store::run(&mut tx, thread, run).await?;
@@ -152,6 +149,8 @@ pub async fn complete(
     }
     if row.deleted_at.is_some() || record.status == "cancelling" || error == Some("cancelled") {
         store::finish(&mut tx, run, "cancelled", generated, None, outcome, None).await?;
+    } else if error == Some("interrupted") {
+        store::finish(&mut tx, run, "interrupted", generated, None, outcome, error).await?;
     } else if let Some(error) = error {
         store::finish(
             &mut tx,
@@ -164,34 +163,12 @@ pub async fn complete(
         )
         .await?;
     } else {
-        let mut next = row.next_seq;
-        let mut final_id = None;
-        // Rig's returned transcript starts with the already persisted prompt, and excludes input history.
-        for message in messages.iter().skip(1) {
-            let id = Uuid::new_v4();
-            let kind = if matches!(message, Message::Assistant { .. }) {
-                "assistant"
-            } else {
-                "tool"
-            };
-            store::append(
-                &mut tx,
-                thread,
-                id,
-                next,
-                kind,
-                serde_json::to_value(message).map_err(anyhow::Error::from)?,
-                Some(run),
-            )
-            .await?;
-            next += 1;
-            if kind == "assistant" {
-                final_id = Some(id);
-            }
+        let result = store::append_turn(&mut tx, &row, run, messages, None)
+            .await?
+            .ok_or(Error::Conflict("missing_final_answer"))?;
+        if let Some(project) = outcome.book_project {
+            queued = crate::storage::textbooks::jobs::enqueue(&mut tx, project, run).await?;
         }
-        let result = final_id.ok_or(Error::Conflict("missing_final_answer"))?;
-        book_project = outcome.book_project;
-        store::advance(&mut tx, thread, next, None).await?;
         store::finish(
             &mut tx,
             run,
@@ -204,59 +181,8 @@ pub async fn complete(
         .await?;
     }
     tx.commit().await?;
-    if let Some(project) = book_project {
-        crate::workers::authoring::enqueue(state, project, run).await;
+    if queued {
+        state.editor.notify_one();
     }
-    Ok(())
-}
-
-/// Resolve an explicit user decision once. The tool only proposed content; this is the only write.
-pub async fn decide_note(
-    state: &AppState,
-    user: Uuid,
-    thread: Uuid,
-    run: Uuid,
-    call: &str,
-    approve: bool,
-) -> Result<()> {
-    let mut tx = state.pool.begin().await?;
-    let mut activity = store::lock_activity(&mut tx, user, thread, run).await?;
-    let notebook: Option<Uuid> =
-        serde_json::from_value(activity["notebookId"].clone()).map_err(anyhow::Error::from)?;
-    let tool = activity["tools"]
-        .as_array_mut()
-        .and_then(|tools| {
-            tools.iter_mut().find(|t| {
-                t["name"] == "note_create" && t["id"] == call && t["status"] == "completed"
-            })
-        })
-        .ok_or(Error::NotFound)?;
-    if !tool["decision"].is_null() {
-        return Ok(());
-    }
-    if approve {
-        let draft: notes::CreateArgs =
-            serde_json::from_str(tool["input"].as_str().ok_or(Error::NotFound)?)
-                .map_err(anyhow::Error::from)?;
-        nonempty(&draft.title)?;
-        nonempty(&draft.markdown)?;
-        if let Some(project) = notebook {
-            projects::destination(&mut tx, user, project).await?;
-        }
-        let note = crate::storage::notes::create_note(
-            &mut tx,
-            user,
-            &draft.title,
-            &draft.markdown,
-            notebook,
-        )
-        .await?;
-        tool["noteId"] = note["id"].clone();
-        tool["decision"] = json!("approved");
-    } else {
-        tool["decision"] = json!("denied");
-    }
-    store::save_activity(&mut tx, run, activity).await?;
-    tx.commit().await?;
     Ok(())
 }

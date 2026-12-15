@@ -1,40 +1,57 @@
-//! Native Rig tools for a project turn. Web replies resume the same tool future via the live run.
+//! Rig tools prepare typed host actions. The driver commits them with the SDK
+//! state, releasing all model resources while an interaction awaits its owner.
 use crate::{
     models::{
         Error, Result as BusinessResult,
-        learning::{Coverage, Decision, Draft, Plan},
+        approval::{Decision as Approval, Review, Subject},
+        conversation::{Checkpoint, RunKey},
+        learning::{Coverage, Decision, Draft, Learning, Plan, Reply},
         nonempty,
     },
-    storage::{
-        goals,
-        learning::{self, Learning},
-    },
-    workers::conversations::LiveRun,
+    storage::{goals, learning, study, textbooks::jobs},
 };
-use rig::tool::{Tool, ToolContext, ToolExecutionError};
-use serde::Deserialize;
+use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
 use std::sync::Arc;
-use tokio::sync::{Mutex, oneshot};
 use uuid::Uuid;
 
 /// A run's authorized project and the exact versions disclosed to its model.
-#[derive(Clone)]
 pub(super) struct AskUser {
-    /// Shared storage and the independent book worker's wake signal.
-    pub state: crate::AppState,
-    /// The approving exchange supplies the initial model and draft material.
-    pub run: Uuid,
+    /// Used only to resolve an explicit restoration from immutable revisions.
+    pub pool: PgPool,
     /// Owner resolved by session authentication.
     pub user: Uuid,
-    /// Root project at dispatch, rechecked at save.
+    /// Project at dispatch, rechecked at save.
     pub project: Uuid,
-    /// Chat or branch in which the user will see the preview.
-    pub thread: Uuid,
-    /// Existing run snapshot channel and one-shot response senders.
-    pub live: LiveRun,
-    /// Initial learning context plus changes this turn has successfully saved.
-    pub context: Arc<Mutex<Learning>>,
+    /// Original learning context plus this run's committed decisions.
+    pub context: Arc<Learning>,
+}
+
+/// The exact server-resolved preview. This is host metadata, not the
+/// model's tool answer. An ordinary question has no draft.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Question {
+    /// The learner sees this question before responding.
+    question: String,
+    /// Suggestions have no authority to modify project data.
+    options: Vec<String>,
+    /// Original owner-scoped project, fixed before showing the request.
+    project_id: Uuid,
+    /// Complete changes with resolved identities and version preconditions.
+    draft: Option<Draft>,
+    /// Historical goal shown when restoring an earlier revision.
+    restore_goal: Option<i64>,
+    /// Historical plan shown when restoring an earlier revision.
+    restore_plan: Option<i64>,
+    /// Names used to show moves and renames against the model's original tree.
+    previous_titles: std::collections::HashMap<Uuid, String>,
+}
+
+impl ContextValue for Question {
+    const KEY: &'static str = "swartz.question";
 }
 
 /// Ordinary questions can offer suggestions. Only a separate draft gets approval controls.
@@ -74,7 +91,7 @@ impl AskUser {
         }
         let goal = if let Some(v) = args.restore_goal {
             Some(
-                goals::revision(&self.state.pool, self.user, self.project, v)
+                goals::revision(&self.pool, self.user, self.project, v)
                     .await?
                     .markdown,
             )
@@ -85,14 +102,14 @@ impl AskUser {
             nonempty(text)?;
         }
         let mut plan = if let Some(v) = args.restore_plan {
-            Some(learning::revision(&self.state.pool, self.user, self.project, v).await?)
+            Some(learning::revision(&self.pool, self.user, self.project, v).await?)
         } else {
             args.plan.take()
         };
         if goal.is_none() && plan.is_none() {
             return Err(Error::Invalid("supply_goal_plan_or_restore_version"));
         }
-        let context = self.context.lock().await;
+        let context = &self.context;
         if args.restore_plan.is_none()
             && let Some(p) = &mut plan
         {
@@ -144,8 +161,8 @@ impl Tool for AskUser {
         }})
     }
 
-    /// Publish only resolved content. An absent reply cannot advance this future or approve a write.
-    async fn call(&self, _: &mut ToolContext, mut args: Ask) -> Result<Value, Self::Error> {
+    /// Publish the frozen request to the driver, leaving the Rig call unanswered.
+    async fn call(&self, ctx: &mut ToolContext, mut args: Ask) -> Result<Value, Self::Error> {
         nonempty(&args.question).map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
         let draft = if let Some(proposal) = &mut args.draft {
             if !args.options.is_empty() {
@@ -161,12 +178,8 @@ impl Tool for AskUser {
         } else {
             None
         };
-        let id = Uuid::new_v4();
-        let key = id.to_string();
-        let (send, receive) = oneshot::channel();
-        self.live.questions.lock().await.insert(id, send);
         let previous_titles = if draft.as_ref().is_some_and(|d| d.plan.is_some()) {
-            let context = self.context.lock().await;
+            let context = &self.context;
             context
                 .plan
                 .iter()
@@ -176,95 +189,197 @@ impl Tool for AskUser {
         } else {
             Default::default()
         };
-        self.live.updates.send_modify(|view| {
-            view["questions"][&key]=json!({"question":args.question,"options":args.options,"projectId":self.project,
-                "draft":draft,"restoreGoal":args.draft.as_ref().and_then(|d|d.restore_goal),
-                "restorePlan":args.draft.as_ref().and_then(|d|d.restore_plan),"previousTitles":previous_titles});
-        });
-        let reply = receive
-            .await
-            .map_err(|_| ToolExecutionError::other("Question closed without a reply."))?;
-        self.live.updates.send_modify(|view| {
-            if let Some(map) = view["questions"].as_object_mut() {
-                map.remove(&key);
-            }
-        });
-        let mut result = json!(reply);
-        result["status"] = json!("not_saved");
-        if reply.decision == Decision::Answer {
-            result["message"] = json!(
-                "Feedback only. No Goal or Plan was saved. To make a requested change, submit a complete draft via ask_user without options for explicit approval."
-            );
-            // Preserve the actual response even if the estimate could not be extended.
-            let recorded: BusinessResult<()> = async {
-                let mut db = self.state.pool.acquire().await?;
-                crate::storage::study::talk(&mut db, self.thread).await
-            }
-            .await;
-            if let Err(error) = recorded {
-                tracing::warn!(thread=%self.thread,%error,"Could not extend study time for the reply");
-                result["studyTimeUpdated"] = json!(false);
-            }
-        }
-        if reply.decision == Decision::Approve
-            && let Some(draft) = draft
-        {
-            let mut context = self.context.lock().await;
-            let (goal, version) = learning::approve(
-                &self.state.pool,
-                self.user,
-                self.project,
-                self.thread,
-                &draft,
-            )
-            .await
-            .map_err(|e| {
-                ToolExecutionError::other(format!(
-                    "Could not confirm save: {e}. Do not retry without a new user decision."
-                ))
-            })?;
-            if goal.is_none() && version.is_none() {
-                result["status"] = json!("unchanged");
-                return Ok(result);
-            }
-            if let Some(plan) = draft.plan
-                && version.is_some()
-            {
-                context.plan = Some(plan);
-                context.plan_version = version;
-                result["nodes"] = json!(context.plan.as_ref().map(|p| {
-                    p.nodes
-                        .iter()
-                        .map(|n| json!({"id":n.id,"title":n.title}))
-                        .collect::<Vec<_>>()
-                }));
-            }
-            result["status"] = json!("saved");
-            if version == Some(1) {
-                crate::workers::authoring::enqueue(&self.state, self.project, self.run).await;
-            }
-            result["saved"] = json!({"projectId":self.project,"goalVersion":goal.as_ref().map(|g|g.version),"planVersion":version});
-            if goal.is_some() {
-                context.goal = goal;
-            }
-        }
-        Ok(result)
+        ctx.insert_result(Question {
+            question: args.question,
+            options: args.options,
+            project_id: self.project,
+            draft,
+            restore_goal: args.draft.as_ref().and_then(|d| d.restore_goal),
+            restore_plan: args.draft.as_ref().and_then(|d| d.restore_plan),
+            previous_titles,
+        })
+        .map_err(|e| ToolExecutionError::other(e.to_string()))?;
+        Ok(Value::Null)
     }
+}
+
+/// Resolve the exact pending Rig slot under the owning thread and run locks.
+/// A racing response, stop or deletion cannot reuse the same preview. No
+/// browser data can replace the approved document or the model call ID.
+pub(crate) async fn answer(
+    state: &crate::AppState,
+    key: RunKey,
+    id: Uuid,
+    reply: Reply,
+) -> BusinessResult<()> {
+    use crate::storage::conversations as store;
+    use rig::{
+        conversation::{Aside, Author},
+        run::{AgentRunStep, PendingToolCall},
+        tool::{ToolOutput, ToolResult},
+    };
+    let mut tx = state.pool.begin().await?;
+    let row = store::thread(&mut tx, key.user, key.thread, true, false).await?;
+    let saved = store::execution(&mut tx, key, true).await?;
+    let preview = &saved.questions[id.to_string()];
+    if saved.status != "running" || saved.in_flight || preview.is_null() {
+        return Err(Error::Conflict("question_closed"));
+    }
+    let question: Question =
+        serde_json::from_value(preview.clone()).map_err(anyhow::Error::from)?;
+    let mut checkpoint = saved.restore()?;
+    let mut output = saved.output()?;
+    let previous = checkpoint.agent.messages().len();
+    let AgentRunStep::CallTools { calls } =
+        checkpoint.agent.next_step().map_err(anyhow::Error::from)?
+    else {
+        return Err(Error::Conflict("question_closed"));
+    };
+    let Some(PendingToolCall::Execute(call)) = calls.into_iter().next() else {
+        return Err(Error::Conflict("question_closed"));
+    };
+    if call.name().as_str() != AskUser::NAME {
+        return Err(Error::Conflict("question_closed"));
+    }
+    let kind = if question.draft.is_some() && matches!(reply.decision, Decision::Review(_)) {
+        "swartz.decision"
+    } else {
+        "swartz.reply"
+    };
+    let result = respond(&mut tx, key, id, &mut checkpoint, question, &reply).await?;
+    let wake_editor = result["saved"]["planVersion"] == 1;
+    let aside = Aside::new(
+        kind,
+        Author::user(),
+        json!({"runId":key.id,"questionId":id,"decision":reply.decision,"saved":result["saved"]}),
+    );
+    let result = ToolResult::success(ToolOutput::json(result));
+    // Wire IDs are not exposed in the display projection. Recover this
+    // pending tool's ID from the authenticated machine, never the client.
+    if let Some(tool) = output.activity.tools.last_mut() {
+        tool.call = Some(call.id().clone());
+    }
+    output.activity.result(&call.tool_call().answer(&result));
+    checkpoint
+        .agent
+        .answer(call.answer(result))
+        .map_err(anyhow::Error::from)?;
+    store::append_turn(
+        &mut tx,
+        &row,
+        key.id,
+        &checkpoint.agent.messages()[previous..],
+        Some(aside),
+    )
+    .await?;
+    output.revision += 1;
+    if !store::checkpoint(&mut tx, key.id, &checkpoint, &output, false, &json!({})).await? {
+        return Err(Error::Conflict("question_closed"));
+    }
+    let live = state.runs.get(key.id).await;
+    tx.commit().await?;
+    if wake_editor {
+        state.editor.notify_one();
+    }
+    if let Some(live) = live {
+        live.resume.notify_one();
+    } else {
+        crate::workers::conversations::spawn(state.clone(), key).await;
+    }
+    Ok(())
+}
+
+/// Resolve one locked question. A choice is feedback even if it says "approve".
+/// Only the shared decision operation can run the versioned business write.
+pub(super) async fn respond(
+    db: &mut PgConnection,
+    key: RunKey,
+    id: Uuid,
+    checkpoint: &mut Checkpoint,
+    question: Question,
+    reply: &Reply,
+) -> BusinessResult<Value> {
+    let mut result = json!(reply);
+    result["status"] = json!("not_saved");
+    let project = question.project_id;
+    if checkpoint.project != Some(project) {
+        return Err(Error::Conflict("question_closed"));
+    }
+    let Decision::Review(decision) = reply.decision else {
+        nonempty(&reply.feedback)?;
+        study::talk(db, key.thread).await?;
+        result["message"] = json!(
+            "Feedback only. No Goal or Plan was saved. To make a requested change, submit a complete draft via ask_user without options for explicit approval."
+        );
+        return Ok(result);
+    };
+    let Some(draft) = question.draft else {
+        // The learner may skip a clarification without reviewing anything.
+        return if decision == Approval::Defer {
+            Ok(result)
+        } else {
+            Err(Error::Invalid("no_draft"))
+        };
+    };
+    let review = Review {
+        id,
+        run: key.id,
+        user: key.user,
+        subject: Subject::Learning,
+    };
+    let saved = crate::services::approvals::decide(db, review, decision, async |db| {
+        learning::approve(db, key.user, project, key.thread, &draft).await
+    })
+    .await?;
+    let Some((goal, version)) = saved else {
+        return Ok(result);
+    };
+    if goal.is_none() && version.is_none() {
+        result["status"] = json!("unchanged");
+        return Ok(result);
+    }
+    let context = checkpoint
+        .learning
+        .as_mut()
+        .ok_or(Error::Conflict("question_closed"))?;
+    if let Some(plan) = draft.plan
+        && version.is_some()
+    {
+        result["nodes"] = json!(
+            plan.nodes
+                .iter()
+                .map(|n| json!({"id":n.id,"title":n.title}))
+                .collect::<Vec<_>>()
+        );
+        context.plan = Some(plan);
+        context.plan_version = version;
+    }
+    if version == Some(1) {
+        jobs::enqueue(db, project, key.id).await?;
+    }
+    result["status"] = json!("saved");
+    result["saved"] = json!({"projectId":project,"goalVersion":goal.as_ref().map(|g|g.version),"planVersion":version});
+    if goal.is_some() {
+        context.goal = goal;
+    }
+    Ok(result)
 }
 
 /// The agent can associate this answer with existing subjects, never choose a different message.
 pub(super) struct RecordLearning {
     /// Valid subjects come from the disclosed or newly approved plan.
-    pub context: Arc<Mutex<Learning>>,
-    /// Staged facts travel with the answer until the worker commits it.
-    pub items: Arc<Mutex<Vec<Coverage>>>,
+    pub context: Arc<Learning>,
 }
 
 /// An answer may cover several independent subjects.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub(super) struct Record {
     /// Each entry links the current discussion and optionally advances explanation.
-    items: Vec<Coverage>,
+    pub items: Vec<Coverage>,
+}
+
+impl ContextValue for Record {
+    const KEY: &'static str = "swartz.coverage";
 }
 
 impl Tool for RecordLearning {
@@ -286,8 +401,8 @@ impl Tool for RecordLearning {
     }
 
     /// Do not advance progress for a cancelled or failed answer.
-    async fn call(&self, _: &mut ToolContext, args: Record) -> Result<Value, Self::Error> {
-        let context = self.context.lock().await;
+    async fn call(&self, ctx: &mut ToolContext, args: Record) -> Result<Value, Self::Error> {
+        let context = &self.context;
         if args.items.is_empty()
             || !context
                 .plan
@@ -298,7 +413,8 @@ impl Tool for RecordLearning {
                 "Use current plan node IDs.",
             ));
         }
-        self.items.lock().await.extend(args.items);
+        ctx.insert_result(args)
+            .map_err(|e| ToolExecutionError::other(e.to_string()))?;
         Ok(json!({"status":"pending_answer"}))
     }
 }

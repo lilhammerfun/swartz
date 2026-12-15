@@ -1,4 +1,4 @@
-//! Notebook-scoped Rig reads and note proposals. Only a separate user approval can save a draft.
+//! Notebook-scoped Rig reads. Learners save content through the existing Add to note action.
 use crate::storage::notes;
 use rig::{
     completion::ToolAnnotations,
@@ -169,83 +169,11 @@ impl Tool for NoteRead {
     }
 }
 
-/// Offer a draft through the tool call's arguments without taking any write capability.
-pub(crate) struct NoteCreate;
-
-/// The proposed note displayed to the user for review.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CreateArgs {
-    /// Proposed title in the current notebook.
-    pub(crate) title: String,
-    /// Complete proposed Markdown source, preserved for review.
-    pub(crate) markdown: String,
-}
-
-impl Tool for NoteCreate {
-    const NAME: &'static str = "note_create";
-    type Args = CreateArgs;
-    type Output = Value;
-    type Error = ToolExecutionError;
-
-    /// Tell the model that approval is separate from a successful call.
-    fn description(&self) -> String {
-        "Propose a new note when the user asks for one. This only drafts the note. \
-         The user must review and approve it after your final answer to save it. \
-         Do not claim it was saved or submit the same draft twice."
-            .into()
-    }
-
-    /// Keep notebook selection and authorization outside the model's control.
-    fn parameters(&self) -> Value {
-        json!({
-            "type":"object", "additionalProperties":false,
-            "properties":{
-                "title":{"type":"string","minLength":1},
-                "markdown":{"type":"string","minLength":1}
-            },
-            "required":["title","markdown"]
-        })
-    }
-
-    /// Signal approval readiness without copying the draft into the model's history again.
-    async fn call(&self, _: &mut ToolContext, draft: CreateArgs) -> Result<Value, Self::Error> {
-        if draft.title.trim().is_empty() || draft.markdown.trim().is_empty() {
-            return Err(ToolExecutionError::invalid_args(
-                "Provide a title and Markdown body.",
-            ));
-        }
-        Ok(json!({"status":"pending_approval"}))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Check the same notebook boundary for search, guessed IDs and continuation pages.
     use super::*;
     use crate::{models::identity::Identity, storage};
-
-    /// Incomplete drafts fail and complete drafts always require explicit approval.
-    #[tokio::test]
-    async fn draft_requires_approval() {
-        let mut ctx = ToolContext::new();
-        let draft = |title: &str, body: &str| CreateArgs {
-            title: title.into(),
-            markdown: body.into(),
-        };
-        assert!(NoteCreate.call(&mut ctx, draft(" ", "Body")).await.is_err());
-        assert!(
-            NoteCreate
-                .call(&mut ctx, draft("Title", "\n"))
-                .await
-                .is_err()
-        );
-        let result = NoteCreate
-            .call(&mut ctx, draft("Title", "Body"))
-            .await
-            .unwrap();
-        assert_eq!(result, json!({"status":"pending_approval"}));
-    }
 
     /// Use an independent account without a browser or a real provider.
     async fn account(pool: &PgPool, id: i64) -> Uuid {
