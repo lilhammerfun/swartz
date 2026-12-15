@@ -70,12 +70,18 @@ export type LearningReply = {
 /** Keep the visible outcome tied to committed revisions even if model prose differs. */
 export function learningOutcome(reply: LearningReply) {
   if (reply.decision === "approve" && reply.status === "saved") {
-    const documents = [
-      reply.saved?.goalVersion && `Goal v${reply.saved.goalVersion}`,
-      reply.saved?.planVersion && `Plan v${reply.saved.planVersion}`,
-    ].filter(Boolean);
-    if (documents.length)
-      return { title: documents.join(" · "), description: "Saved" };
+    const goal = reply.saved?.goalVersion;
+    const plan = reply.saved?.planVersion;
+    if (goal || plan)
+      return {
+        title:
+          goal && plan
+            ? "Goal and plan"
+            : goal
+              ? "Learning goal"
+              : "Learning plan",
+        description: "Saved",
+      };
   }
   return {
     title: {
@@ -108,4 +114,15 @@ export function outline(nodes: PlanNode[]) {
     path[node.depth] = (path[node.depth] ?? 0) + 1;
     return { ...node, number: path.join(".") };
   });
+}
+
+/** Group a numbered preorder outline at top-level boundaries for inline review.
+ * Keep descendants in their exact original order, including deeply nested topics. */
+export function planSections(nodes: PlanNode[]) {
+  const sections: ReturnType<typeof outline>[] = [];
+  for (const node of outline(nodes)) {
+    if (!sections.length || node.depth === 0) sections.push([]);
+    sections[sections.length - 1].push(node);
+  }
+  return sections;
 }

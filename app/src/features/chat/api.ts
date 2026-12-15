@@ -8,7 +8,14 @@ export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 export type PromptDraft = {
   text: string;
   attachments?: { name: string; text: string }[];
-  options?: { effort?: string; learningRequest?: "goal" | "plan" | "continue" };
+  options?: {
+    /** Selected provider effort or the provider default when omitted. */
+    effort?: string;
+    /** Project action explicitly requested by the learner. */
+    learningRequest?: "goal" | "plan" | "continue";
+    /** Exact saved goal or plan to preview. The displayed date is never parsed. */
+    restoreVersion?: number;
+  };
 };
 
 /** Capture the prompt and model selected when the user submits from the new-conversation screen. */

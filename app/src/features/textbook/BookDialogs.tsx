@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/controls";
+import { RevisionStamp, savedAt } from "@/components/RevisionStamp";
 import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/chat/ModelPicker";
@@ -138,6 +139,7 @@ export function BookSettings({
 /** Reversals are new editions. Opening an older one is read-only. */
 export function History({
   book,
+  reading,
   open,
   undo,
   busy,
@@ -145,11 +147,15 @@ export function History({
   close,
 }: Actions & {
   book: BookView;
+  /** Edition visible behind the dialog, which may be pinned to an earlier save. */
+  reading?: number;
   open: (version: number) => void;
   undo: (version: number) => void;
 }) {
   const [selected, setSelected] = useState<number>();
-  const head = book.history[0]?.version;
+  const dates = new Map(
+    book.history.map((entry) => [entry.version, entry.createdAt]),
+  );
   return (
     <Dialog
       title="Edition history"
@@ -158,79 +164,101 @@ export function History({
       className="!w-[min(42rem,calc(100vw-2rem))] !max-w-none"
     >
       <ol className="min-w-0 divide-y text-sm wrap-anywhere">
-        {book.history.map((entry) => (
-          <li key={entry.version} className="grid min-w-0 gap-2 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong>
-                v{entry.version}
-                {entry.version === head ? " · Current" : ""}
-              </strong>
-              <time
-                className="mr-auto text-xs text-muted-foreground"
-                dateTime={entry.createdAt}
-              >
-                {new Date(entry.createdAt).toLocaleString()}
-              </time>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => open(entry.version)}
-              >
-                Read v{entry.version}
-              </Button>
-              {entry.version > 1 && (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setSelected(entry.version)}
-                >
-                  Undo change
-                </Button>
-              )}
-            </div>
-            <MessageText>{entry.reason}</MessageText>
-            {selected === entry.version && (
-              <div className="grid gap-2 bg-muted p-3">
-                <p>
-                  Reverse the change made in v{entry.version}? Later independent
-                  edits will stay. Overlapping edits will stop the undo.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    disabled={busy}
-                    onClick={() => setSelected(undefined)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={busy}
-                    variant="default"
-                    onClick={() => undo(entry.version)}
-                  >
-                    Undo v{entry.version}
-                  </Button>
+        {book.history.map((entry) => {
+          const active = entry.version === reading;
+          const source = entry.undoOf ? dates.get(entry.undoOf) : null;
+          return (
+            <li
+              key={entry.version}
+              className="grid min-w-0 gap-2 py-4"
+              aria-current={active || undefined}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <RevisionStamp
+                  createdAt={entry.createdAt}
+                  current={entry.version === book.version}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {active ? (
+                    <span className="px-2 text-xs text-muted-foreground">
+                      Reading
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => open(entry.version)}
+                    >
+                      Read
+                    </Button>
+                  )}
+                  {entry.version > 1 && (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      aria-expanded={selected === entry.version}
+                      onClick={() =>
+                        setSelected(
+                          selected === entry.version
+                            ? undefined
+                            : entry.version,
+                        )
+                      }
+                    >
+                      Undo edit
+                    </Button>
+                  )}
                 </div>
-                {error && <p role="alert">{error}</p>}
               </div>
-            )}
-          </li>
-        ))}
+              {entry.undoOf ? (
+                <p className="text-muted-foreground">
+                  {source ? (
+                    <>
+                      Undid the edit from{" "}
+                      <time dateTime={source}>{savedAt(source)}</time>
+                    </>
+                  ) : (
+                    "Undid an earlier edit"
+                  )}
+                </p>
+              ) : (
+                <MessageText>{entry.reason}</MessageText>
+              )}
+              {selected === entry.version && (
+                <div className="grid gap-3 bg-muted p-3">
+                  <p>
+                    Undo this edit? Later edits will stay in place. If they
+                    overlap, nothing will change.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={busy}
+                      onClick={() => setSelected(undefined)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      disabled={busy}
+                      variant="default"
+                      onClick={() => undo(entry.version)}
+                    >
+                      Confirm undo
+                    </Button>
+                  </div>
+                  {error && <p role="alert">{error}</p>}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ol>
     </Dialog>
   );
 }
 
-/** Show the exact proposed chapter order, with inspectable bodies and evidence. */
-function Preview({
-  book,
-  label,
-  view,
-}: {
-  book: Manuscript;
-  label: string;
-  view: BookView;
-}) {
+/** Compare the same chapter order and prose the reader will see after approval. */
+function Preview({ book, label }: { book: Manuscript; label: string }) {
   const sections = numbered(book);
   return (
     <section className="min-w-0 wrap-anywhere">
@@ -252,18 +280,6 @@ function Preview({
             ) : (
               <p className="text-muted-foreground">Planned section</p>
             )}
-            {s.evidence && <MessageText>{s.evidence}</MessageText>}
-            {s.seeAlso.map((id) => (
-              <p key={id}>
-                See also · {sections.find((item) => item.id === id)?.title}
-              </p>
-            ))}
-            {s.incompleteLinks && <p>Some related sections are unavailable.</p>}
-            {s.sources.map((id) => (
-              <p className="text-muted-foreground" key={id}>
-                {view.sources[id]?.title ?? "Source unavailable"}
-              </p>
-            ))}
           </div>
         </details>
       ))}
@@ -308,12 +324,8 @@ export function Review({
           </MessageText>
         </details>
         <div className="grid min-w-0 gap-6 md:grid-cols-2">
-          <Preview
-            book={book.manuscript}
-            label={"Current · v" + job.baseVersion}
-            view={book}
-          />
-          <Preview book={proposal.manuscript} label="Proposed" view={book} />
+          <Preview book={book.manuscript} label="Current outline" />
+          <Preview book={proposal.manuscript} label="Proposed outline" />
         </div>
       </div>
       <div className="grid gap-2 border-t bg-background pt-3">

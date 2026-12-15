@@ -13,6 +13,9 @@ pub struct RunOptions {
     /// A lesson or document discussion explicitly started in the Learning panel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) learning_request: Option<super::learning::LearningRequest>,
+    /// Keep the selected revision stable across retries without parsing the displayed local date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) restore_version: Option<i64>,
     /// Restrict note tools to the authenticated user's current notebook.
     pub notebook: bool,
     /// Permit public web requests through the account's selected connection for this turn.

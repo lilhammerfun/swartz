@@ -44,6 +44,9 @@ pub(super) struct SendOptions {
     /// Request recent project context for an explicit Learning action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) learning_request: Option<crate::models::learning::LearningRequest>,
+    /// Exact goal or plan selected in history. A selection only requests a review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) restore_version: Option<i64>,
     /// Override access to notes scoped to the current project.
     pub(super) notebook: Option<bool>,
     /// Override automatic web access through the owner's configured provider.

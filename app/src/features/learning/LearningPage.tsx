@@ -1,0 +1,610 @@
+"use client";
+/** Inspect approved learning documents, select a topic, or start a new project conversation. */
+import { useState } from "react";
+import Link from "next/link";
+import { learningHref } from "@/features/workspace/navigation";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import {
+  IconRoute,
+  IconCheck,
+  IconArrowLeft,
+  IconMessageCircle,
+  IconHistory,
+} from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/controls";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
+import { RevisionStamp, savedAt } from "@/components/RevisionStamp";
+import { useRead } from "./useRead";
+import { api, errorText } from "@/lib/api";
+import type { Project } from "@/lib/types";
+import ModelPicker, {
+  type ModelPickerProps,
+} from "@/features/chat/ModelPicker";
+import MessageText from "@/features/chat/MessageText";
+import {
+  outline,
+  type Goal,
+  type Learning,
+  type Plan,
+  type Revision,
+  type Study,
+} from "./types";
+
+/** Projects share their model selection and conversation lifecycle with the workspace. */
+type Props = {
+  /** Current workspace project, never the ungrouped notebook. */
+  project: Project;
+  /** Use the same account and model as the project's new-chat composer. */
+  model: ModelPickerProps;
+  /** Return to the same project's chat or textbook without leaving the workspace. */
+  back: { href: string; label: string };
+  /** Prevent a second learning request while the first chat is being created. */
+  creating: boolean;
+  /** Submit an explicit learning request as a normal new chat. */
+  onStart: (
+    text: string,
+    request: "goal" | "plan" | "continue",
+    restoreVersion?: number,
+  ) => void;
+  /** Reveal an answer or its follow-up in the existing workspace. */
+  onOpen: (thread: string, message?: string) => void;
+};
+/** An answer linked to a plan item and the follow-ups that grew from it. */
+type Discussion = {
+  /** Source conversation. */
+  threadId: string;
+  /** Answer to reveal in the source conversation. */
+  messageId: string;
+  /** Source chat title. */
+  title: string;
+  /** Direct follow-ups to the answer. */
+  branches: { id: string; title: string }[];
+};
+
+/** Present estimates in rounded minutes without implying measured online time. */
+function duration(minutes: number) {
+  const total = Math.round(minutes);
+  return total >= 60
+    ? `${Math.floor(total / 60)}h ${total % 60}m`
+    : `${total}m`;
+}
+
+/** Invalidate project reads after a user action, without rewriting any snapshot locally. */
+function useChange() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) =>
+      api(path, {
+        method: body === undefined ? "POST" : "PUT",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["learning"] }),
+  });
+}
+
+/** Open real answer anchors and child conversations, including other roots in this project. */
+function Discussions({
+  path,
+  onOpen,
+}: {
+  path: string;
+  onOpen: Props["onOpen"];
+}) {
+  const { data, error } = useRead<Discussion[]>(path);
+  if (error) return <p role="alert">{errorText(error)}</p>;
+  if (!data) return <p>Loading discussions…</p>;
+  if (!data.length)
+    return <p className="text-muted-foreground">No linked discussions yet.</p>;
+  return (
+    <ul className="grid gap-2">
+      {data.map((link, i) => (
+        <li key={link.messageId}>
+          <button
+            className="text-left text-primary hover:underline"
+            onClick={() => onOpen(link.threadId, link.messageId)}
+          >
+            {link.title}{" "}
+            <span className="ml-1 text-xs text-muted-foreground">
+              Answer {data.length - i}
+            </span>
+          </button>
+          {link.branches.map((branch) => (
+            <button
+              key={branch.id}
+              className="block pl-4 text-left text-primary hover:underline"
+              onClick={() => onOpen(branch.id)}
+            >
+              ↳ {branch.title}
+            </button>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Reuse the same outline for historical plans without attributing today's progress to old versions. */
+function Tree({
+  plan,
+  current,
+  base,
+  study,
+  onOpen,
+}: {
+  plan: Plan;
+  current?: Learning;
+  base: string;
+  study?: Study;
+  onOpen: Props["onOpen"];
+}) {
+  const [linked, setLinked] = useState("");
+  const change = useChange();
+  return (
+    <div className="grid min-w-0 gap-3">
+      {plan.overview && <MessageText>{plan.overview}</MessageText>}
+      {outline(plan.nodes).map((node) => {
+        const state = current?.states[node.id],
+          focused = current?.focus === node.id;
+        const stage =
+          state &&
+          {
+            not_started: "Not started",
+            explaining: "Explaining",
+            explained: "Explained",
+          }[state.progress];
+        return (
+          <section
+            key={node.id}
+            className={`min-w-0 border-l-2 py-1 pl-3 ${focused ? "border-primary" : "border-border"}`}
+            style={{ marginInlineStart: `min(${node.depth}rem, 25%)` }}
+          >
+            <h3 className="font-medium">
+              <span className="mr-2 text-muted-foreground tabular-nums">
+                {node.number}
+              </span>
+              {node.title}
+            </h3>
+            {state && (
+              <div className="my-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {focused && <strong className="text-primary">Current</strong>}
+                {state.skipped && <span>Skipped</span>}
+                <span>{stage}</span>
+                {study?.nodes[node.id] != null && (
+                  <span>Est. {duration(study.nodes[node.id])}</span>
+                )}
+              </div>
+            )}
+            {node.markdown && <MessageText>{node.markdown}</MessageText>}
+            {state && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {!state.skipped && (
+                  <Button
+                    size="xs"
+                    variant={focused ? "tonal" : "outline"}
+                    disabled={change.isPending}
+                    onClick={() =>
+                      change.mutate({
+                        path: base + "/focus",
+                        body: focused ? null : node.id,
+                      })
+                    }
+                  >
+                    {focused ? "Deselect" : "Make current"}
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={change.isPending}
+                  onClick={() =>
+                    change.mutate({
+                      path: base + "/nodes/" + node.id + "/skipped",
+                      body: !state.skipped,
+                    })
+                  }
+                >
+                  {state.skipped ? "Include again" : "Skip"}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-expanded={linked === node.id}
+                  onClick={() => setLinked(linked === node.id ? "" : node.id)}
+                >
+                  <IconMessageCircle /> Discussions
+                </Button>
+              </div>
+            )}
+            {linked === node.id && (
+              <Discussions
+                path={base + "/nodes/" + node.id + "/links"}
+                onOpen={onOpen}
+              />
+            )}
+          </section>
+        );
+      })}
+      {change.error && <p role="alert">{errorText(change.error)}</p>}
+    </div>
+  );
+}
+
+/** Keep prior versions read-only. Restoration requests go back through a live Ask User preview. */
+function History({
+  base,
+  kind,
+  start,
+  onOpen,
+}: {
+  base: string;
+  kind: "goal" | "plan";
+  start?: Props["onStart"];
+  onOpen: Props["onOpen"];
+}) {
+  const path = base + "/" + kind + "/revisions";
+  const list = useRead<{ items: Revision[] }>(path);
+  const [choice, setChoice] = useState<number>();
+  const latest = list.data?.items[0];
+  const selected =
+    list.data?.items.find((item) => item.version === choice) ?? latest;
+  const version = selected?.version;
+  const entry = useQuery({
+    queryKey: ["learning", path, version],
+    enabled: !!version,
+    queryFn: ({ signal }) => api<Goal | Plan>(path + "/" + version, { signal }),
+  });
+  return (
+    <div className="grid min-w-0 gap-4">
+      {list.isPending && <Skeleton className="h-8 w-full" />}
+      {list.error && <p role="alert">{errorText(list.error)}</p>}
+      {list.data && (
+        <ol
+          className="max-h-48 min-w-0 overflow-y-auto overscroll-contain border-y py-1"
+          aria-label="Saved revisions"
+        >
+          {list.data.items.map((entry) => (
+            <li key={entry.version}>
+              <Button
+                variant={entry.version === version ? "tonal" : "ghost"}
+                className="h-auto w-full justify-between gap-3 py-2 whitespace-normal"
+                aria-pressed={entry.version === version}
+                onClick={() => setChoice(entry.version)}
+              >
+                <RevisionStamp
+                  createdAt={entry.createdAt}
+                  current={entry === latest}
+                />
+                {entry.version === version && (
+                  <IconCheck className="text-primary" aria-hidden="true" />
+                )}
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {entry.data && selected && selected !== latest && (
+        <Button
+          className="h-auto justify-self-start whitespace-normal"
+          disabled={!start}
+          onClick={() =>
+            start?.(
+              `Show me the learning ${kind} saved on ${savedAt(selected.createdAt)} for approval before restoring it.`,
+              kind,
+              selected.version,
+            )
+          }
+        >
+          Review in new chat
+        </Button>
+      )}
+      {entry.isLoading && <Skeleton className="h-20 w-full" />}
+      {entry.error && <p role="alert">{errorText(entry.error)}</p>}
+      {entry.data &&
+        ("markdown" in entry.data ? (
+          <MessageText>{entry.data.markdown}</MessageText>
+        ) : (
+          <Tree plan={entry.data} base={base} onOpen={onOpen} />
+        ))}
+    </div>
+  );
+}
+
+/** A pause preserves focus and only a new conversation turn resumes the estimate. */
+function StudySettings({ base, study }: { base: string; study: Study }) {
+  const change = useChange();
+  return (
+    <section className="grid min-w-0 gap-4 border-t pt-5">
+      <h2 className="text-lg">Study settings</h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <span className="text-muted-foreground">Estimated study time</span>
+        <span className="inline-flex items-baseline gap-2">
+          <strong className="font-medium tabular-nums">
+            {duration(study.minutes)}
+          </strong>
+          <span className="text-xs text-muted-foreground">
+            {study.active ? "Active" : "Paused"}
+          </span>
+        </span>
+      </div>
+      <form
+        className="grid gap-3"
+        key={JSON.stringify(study.settings)}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const values = new FormData(event.currentTarget);
+          change.mutate({
+            path: base + "/study",
+            body: {
+              dailyMinutes: Number(values.get("minutes")),
+              pauseDays: Number(values.get("days")),
+            },
+          });
+        }}
+      >
+        <div className="grid grid-cols-2 items-end gap-3">
+          <label className="grid gap-1.5">
+            Daily minutes
+            <Input
+              name="minutes"
+              type="number"
+              min={1}
+              required
+              defaultValue={study.settings.dailyMinutes}
+            />
+          </label>
+          <label className="grid gap-1.5">
+            Pause after (days)
+            <Input
+              name="days"
+              type="number"
+              min={1}
+              required
+              defaultValue={study.settings.pauseDays}
+            />
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={change.isPending}>Save settings</Button>
+          {study.active && (
+            <Button
+              variant="ghost"
+              type="button"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ path: base + "/study/pause" })}
+            >
+              Pause until next message
+            </Button>
+          )}
+        </div>
+        {change.error && <p role="alert">{errorText(change.error)}</p>}
+        {change.isSuccess && <span role="status">Updated</span>}
+      </form>
+      <details className="text-muted-foreground">
+        <summary className="cursor-pointer">How time is estimated</summary>
+        <p className="mt-2 leading-relaxed">
+          Each UTC day’s minutes are split between topics by how long each was
+          selected. Long gaps after your last chat are excluded. This estimate
+          doesn’t measure online time or mastery.
+        </p>
+      </details>
+    </section>
+  );
+}
+
+/** Use the same icon-only project destination in both workspace toolbars. */
+export function LearningLink({ projectId }: { projectId: string }) {
+  return (
+    <IconButton asChild type={undefined} label="Learning plan" side="bottom">
+      <Link href={learningHref(projectId)} scroll={false}>
+        <IconRoute aria-hidden="true" />
+      </Link>
+    </IconButton>
+  );
+}
+
+/** Keep the plan readable alongside independent goal and time settings. Only
+ * explicit chat actions create a conversation or send a learning request. */
+export default function LearningPage({
+  project,
+  back,
+  model,
+  creating,
+  onStart,
+  onOpen,
+}: Props) {
+  const base = "/projects/" + project.id;
+  const learning = useRead<Learning>(base + "/learning");
+  const { data } = learning;
+  const study = useRead<Study>(base + "/study");
+  const [history, setHistory] = useState<"goal" | "plan">();
+  const tools = model.groups
+    .find((g) => g.connection.id === model.connectionId)
+    ?.models.find((m) => m.id === model.value)?.tools;
+  const start = tools && !creating ? onStart : undefined;
+
+  /** The chat tool previews both new and revised documents for approval. */
+  function discuss(kind: "plan" | "goal") {
+    start?.(
+      `Help me ${data?.[kind] ? "revise" : "create"} my learning ${kind} for “${project.title}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.`,
+      kind,
+    );
+  }
+
+  const resume = (
+    <Button
+      variant={data?.plan ? "default" : "ghost"}
+      disabled={!start}
+      onClick={() =>
+        start?.(
+          "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.",
+          "continue",
+        )
+      }
+    >
+      <IconMessageCircle aria-hidden="true" />
+      Continue in new chat
+    </Button>
+  );
+
+  return (
+    <div className="primary-pane @container">
+      <header className="workspace-toolbar">
+        <IconButton asChild type={undefined} label={back.label} side="bottom">
+          <Link href={back.href} scroll={false}>
+            <IconArrowLeft aria-hidden="true" />
+          </Link>
+        </IconButton>
+        <h1 className="shrink-0 text-base">Learning plan</h1>
+        <ModelPicker {...model} disabled={creating || model.disabled} />
+      </header>
+      <div
+        className="min-h-0 flex-1 overflow-auto overscroll-contain text-sm wrap-anywhere"
+        key={history ?? "current"}
+      >
+        <div className="mx-auto grid max-w-[1120px] gap-5 p-4 pb-14 @[520px]:p-6">
+          {!tools && !model.connectionsLoading && (
+            <p className="text-muted-foreground">
+              Choose a model with tools to start a learning chat.
+            </p>
+          )}
+          {history ? (
+            <section className="mx-auto grid w-full min-w-0 max-w-[var(--reading-width)] gap-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg">
+                  {history === "plan" ? "Plan history" : "Goal history"}
+                </h2>
+                <Button variant="ghost" onClick={() => setHistory(undefined)}>
+                  <IconArrowLeft /> Back to current
+                </Button>
+              </div>
+              <History
+                base={base}
+                kind={history}
+                start={start}
+                onOpen={onOpen}
+              />
+            </section>
+          ) : (
+            <div className="grid min-w-0 items-start gap-6 @[680px]:grid-cols-[minmax(0,1fr)_minmax(272px,30%)] @[960px]:gap-10">
+              <section className="grid min-w-0 gap-5" aria-label="Plan">
+                {learning.isPending && <Skeleton className="h-64 w-full" />}
+                {learning.error && (
+                  <div role="alert" className="flex items-center gap-3">
+                    {errorText(learning.error)}
+                    <Button onClick={() => void learning.refetch()}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                {data &&
+                  (data.plan ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex grow items-center justify-between gap-2">
+                          <h2 className="text-lg">Outline</h2>
+                          <IconButton
+                            label="Plan history"
+                            onClick={() => setHistory("plan")}
+                          >
+                            <IconHistory />
+                          </IconButton>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            disabled={!start}
+                            onClick={() => discuss("plan")}
+                          >
+                            Revise in chat
+                          </Button>
+                          {resume}
+                        </div>
+                      </div>
+                      <Tree
+                        key={data.planVersion}
+                        plan={data.plan}
+                        current={data}
+                        base={base}
+                        study={study.data}
+                        onOpen={onOpen}
+                      />
+                    </>
+                  ) : (
+                    <Empty className="gap-4 bg-muted px-4 py-10 md:px-6">
+                      <EmptyHeader>
+                        <IconRoute
+                          className="mb-2 size-8 text-primary"
+                          aria-hidden="true"
+                        />
+                        <EmptyTitle>No plan yet</EmptyTitle>
+                        <EmptyDescription>
+                          Draft a plan in chat and review the topics before
+                          saving.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button
+                          variant="default"
+                          disabled={!start}
+                          onClick={() => discuss("plan")}
+                        >
+                          Create plan in chat
+                        </Button>
+                        {resume}
+                      </div>
+                    </Empty>
+                  ))}
+              </section>
+              <aside className="grid min-w-0 gap-6 border-t pt-5 @[680px]:border-t-0 @[680px]:border-l @[680px]:pt-0 @[680px]:pl-6">
+                {learning.isPending && <Skeleton className="h-24 w-full" />}
+                {data && (
+                  <section
+                    aria-label="Learning goal"
+                    className="grid min-w-0 justify-items-start gap-3"
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <h2 className="text-lg">Learning goal</h2>
+                      {data.goal && (
+                        <IconButton
+                          label="Goal history"
+                          onClick={() => setHistory("goal")}
+                        >
+                          <IconHistory />
+                        </IconButton>
+                      )}
+                    </div>
+                    {data.goal ? (
+                      <MessageText>{data.goal.markdown}</MessageText>
+                    ) : (
+                      <p className="leading-relaxed text-muted-foreground">
+                        What do you want to be able to do?
+                      </p>
+                    )}
+                    <Button disabled={!start} onClick={() => discuss("goal")}>
+                      {data.goal ? "Revise in chat" : "Create goal in chat"}
+                    </Button>
+                  </section>
+                )}
+                {study.isPending && <Skeleton className="h-48 w-full" />}
+                {study.error && (
+                  <div role="alert" className="grid gap-2">
+                    {errorText(study.error)}
+                    <Button onClick={() => void study.refetch()}>Retry</Button>
+                  </div>
+                )}
+                {study.data && <StudySettings base={base} study={study.data} />}
+              </aside>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

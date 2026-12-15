@@ -6,8 +6,6 @@ import ChatComposer from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
 import { NoteProposals } from "./NoteProposals";
 import { AskUser } from "@/features/learning/AskUser";
-import Link from "next/link";
-import { textbookHref } from "@/features/workspace/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, Suggestions } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
@@ -31,7 +29,14 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { ConversationSkeleton } from "@/components/LoadingViews";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   IconArrowUpRight,
   IconX,
@@ -98,18 +103,27 @@ type ThreadPaneProps = {
 };
 /** Give each thread an independent official scroll controller, including support-pane tabs. */
 export default function ThreadPane(props: ThreadPaneProps) {
+  const [openDrafts, setOpenDrafts] = useState(0);
+  // Following a growing response would scroll past a chapter as the reader opens it.
+  // Count mounted previews so closing a question or cancelling a run also releases it.
+  const previewRef = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    setOpenDrafts((count) => count + 1);
+    return () => setOpenDrafts((count) => count - 1);
+  }, []);
   return (
     <MessageScrollerProvider
       key={props.thread.id}
-      autoScroll
+      autoScroll={openDrafts === 0}
       defaultScrollPosition={scrolls.has(props.thread.id) ? "start" : "end"}
     >
-      <ThreadContent {...props} />
+      <ThreadContent {...props} previewRef={previewRef} />
     </MessageScrollerProvider>
   );
 }
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
+  previewRef,
   thread,
   threadCache,
   initialMessage,
@@ -124,7 +138,7 @@ function ThreadContent({
   onChanged,
   onSource,
   onDeleted,
-}: ThreadPaneProps) {
+}: ThreadPaneProps & { previewRef: Ref<HTMLDivElement> }) {
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const [timeline, setTimeline] = useState<Timeline>({
     items: [],
@@ -307,6 +321,11 @@ function ThreadContent({
     try {
       const accepted = await sendQuestion(thread.id, request);
       if (drafts.get(thread.id)?.request === request) updateDraft({ text: "" });
+      // Publish the first question even if the reader closes the pane before the reply.
+      if (thread.bookOrigin && !thread.questionPreview)
+        void client.invalidateQueries({
+          queryKey: ["textbook", thread.projectId],
+        });
       if (!mounted.current) return;
       setRun(accepted);
       subscribe(accepted.id);
@@ -499,36 +518,6 @@ function ThreadContent({
               {thread.selectedText}
             </blockquote>
           )}
-          {thread.bookOrigin && thread.projectId && (
-            <div className="flex flex-wrap justify-end gap-1">
-              <Button variant="ghost" className="text-button" asChild>
-                <Link
-                  href={textbookHref(
-                    thread.projectId,
-                    thread.bookOrigin.sectionId,
-                    thread.bookOrigin.version,
-                    null,
-                    thread.id,
-                  )}
-                  scroll={false}
-                >
-                  Textbook v{thread.bookOrigin.version}{" "}
-                  <IconArrowUpRight size={14} />
-                </Link>
-              </Button>
-              <Button variant="ghost" className="text-button" asChild>
-                <Link
-                  href={textbookHref(
-                    thread.projectId,
-                    thread.bookOrigin.sectionId,
-                  )}
-                  scroll={false}
-                >
-                  Current section
-                </Link>
-              </Button>
-            </div>
-          )}
           {thread.sourceThreadId && (
             <Button
               variant="ghost"
@@ -583,7 +572,7 @@ function ThreadContent({
                         <Attachments names={attached} />
                       ) : null}
                       {message.kind === "user" ? (
-                        <Bubble variant="muted">
+                        <Bubble variant="tinted">
                           <BubbleContent>
                             <div className="prose whitespace-pre-wrap">
                               {message.text}
@@ -713,7 +702,13 @@ function ThreadContent({
                     <AnswerContent run={run} streaming />
                     {run.status === "running" &&
                       Object.entries(run.questions ?? {}).map(([id, item]) => (
-                        <AskUser key={id} id={id} item={item} run={run} />
+                        <AskUser
+                          key={id}
+                          id={id}
+                          item={item}
+                          run={run}
+                          previewRef={previewRef}
+                        />
                       ))}
                     {run.saveFailed && (
                       <div className="error-bar">

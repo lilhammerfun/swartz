@@ -44,7 +44,15 @@ export function RunDetails({ run }: { run: Run }) {
             {leadIn && (
               <MessageText sources={run.sources}>{leadIn}</MessageText>
             )}
-            <Tool call={tool} active={active} />
+            <Tool
+              call={tool}
+              active={active}
+              awaitingReply={
+                tool.name === "ask_user" &&
+                run.status === "running" &&
+                Object.keys(run.questions ?? {}).length > 0
+              }
+            />
           </Fragment>
         );
       })}

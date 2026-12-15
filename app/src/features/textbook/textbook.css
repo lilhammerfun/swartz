@@ -108,43 +108,6 @@
   background: var(--selected);
   color: var(--accent-ink);
 }
-.book-related,
-.book-details {
-  border-top: 1px solid var(--line);
-  padding: 14px 0;
-  font-size: var(--text-body);
-}
-.book-prose + :is(.book-related, .book-details) {
-  margin-top: 36px;
-}
-.book-details summary,
-.book-related h3 {
-  font-weight: 600;
-}
-.book-details summary {
-  cursor: pointer;
-}
-.book-details[open] summary {
-  margin-bottom: 12px;
-}
-.book-related button,
-.book-details button {
-  display: block;
-  text-align: start;
-  color: var(--accent-ink);
-  margin-top: 10px;
-  line-height: 1.65;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.book-related button:hover,
-.book-details button:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.book-details button svg {
-  display: inline;
-}
 .book-neighbors {
   display: flex;
   justify-content: space-between;

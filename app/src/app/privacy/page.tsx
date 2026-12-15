@@ -2,7 +2,7 @@
 import PolicyPage, { SupportEmail } from "../PolicyPage";
 
 export const metadata = {
-  title: "Privacy Policy · Swartz",
+  title: "Swartz Privacy Policy",
   description:
     "How Swartz handles sign-in information, workspace content and data requests.",
 };

@@ -1,7 +1,7 @@
 /** Verify the review and history outline shares stable identities at any depth. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { learningOutcome, outline } from "./types.ts";
+import { learningOutcome, outline, planSections } from "./types.ts";
 
 test("answer wording and approval without a new revision cannot indicate a save", () => {
   for (const decision of ["answer", "decline", "defer", "approve"] as const) {
@@ -23,7 +23,25 @@ test("answer wording and approval without a new revision cannot indicate a save"
       status: "saved",
       saved: { goalVersion: 2, planVersion: null },
     }),
-    { title: "Goal v2", description: "Saved" },
+    { title: "Learning goal", description: "Saved" },
+  );
+  assert.deepEqual(
+    learningOutcome({
+      decision: "approve",
+      feedback: "",
+      status: "saved",
+      saved: { goalVersion: 3, planVersion: 5 },
+    }),
+    { title: "Goal and plan", description: "Saved" },
+  );
+  assert.deepEqual(
+    learningOutcome({
+      decision: "approve",
+      feedback: "",
+      status: "saved",
+      saved: { goalVersion: null, planVersion: 8 },
+    }),
+    { title: "Learning plan", description: "Saved" },
   );
 });
 
@@ -44,4 +62,22 @@ test("preorder numbering resets descendants and preserves identity on a move", (
     ["2", "0"],
   );
   assert.equal(nodes[2].depth, 2);
+});
+
+test("review sections keep every topic under its numbered parent in proposal order", () => {
+  const nodes = [0, 1, 2, 0, 1].map((depth, index) => ({
+    id: String(index),
+    depth,
+    title: "Shared",
+    markdown: "Body " + index,
+  }));
+  const sections = planSections(nodes);
+  assert.deepEqual(
+    sections.map((section) => section.map((n) => n.number)),
+    [
+      ["1", "1.1", "1.1.1"],
+      ["2", "2.1"],
+    ],
+  );
+  assert.deepEqual(sections.flat(), outline(nodes));
 });

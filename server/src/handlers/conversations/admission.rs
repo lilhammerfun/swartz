@@ -31,6 +31,17 @@ pub(super) async fn send(
     } = request;
     nonempty(&text)?;
     nonempty(&model)?;
+    if let Some(version) = requested.restore_version {
+        use crate::models::learning::LearningRequest;
+        if version < 1
+            || !matches!(
+                requested.learning_request,
+                Some(LearningRequest::Goal | LearningRequest::Plan)
+            )
+        {
+            return Err(Error::Invalid("invalid_restore_version"));
+        }
+    }
     if attachments.len() > 8
         || attachments
             .iter()
@@ -80,6 +91,7 @@ pub(super) async fn send(
     };
     let options = RunOptions {
         learning_request: requested.learning_request,
+        restore_version: requested.restore_version,
         notebook: requested.notebook.unwrap_or(supports_tools),
         subagent: requested.subagent.unwrap_or(supports_tools),
         terminal: requested.terminal.unwrap_or(supports_tools && has_terminal),

@@ -267,9 +267,11 @@ export default function WebSettings({
                 <ModelLogo providerId="tavily" className="size-5" />
                 Saved Tavily key
               </h2>
-              <p className="muted">
-                ••••{suffix} ·{" "}
-                {saved?.provider === "tavily" ? "In use" : "Inactive"}
+              <p className="muted flex flex-wrap gap-x-3">
+                <span>••••{suffix}</span>
+                <span>
+                  {saved?.provider === "tavily" ? "In use" : "Inactive"}
+                </span>
               </p>
             </div>
             <Button

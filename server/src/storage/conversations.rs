@@ -93,13 +93,13 @@ pub async fn lock_root(db: &mut PgConnection, user: Uuid, source: Uuid) -> Resul
     Ok(())
 }
 
-/// Read only the first question and its successful reply for inline branch previews.
+/// Project the first question and its successful reply for both book and chat discussions.
 /// Joining by the run's question prevents a later reply from filling a failed first turn.
 #[derive(sqlx::FromRow)]
 struct ThreadView {
     /// Owner-scoped public thread fields shared by tabs, lists and source links.
     identity: Value,
-    /// Native first question of a branch. Absent for roots and unasked follow-ups.
+    /// Native first question, absent for ordinary chats and drafts.
     question: Option<Value>,
     /// Final message of that question only, never tool activity or inherited context.
     answer: Option<Value>,
@@ -110,7 +110,10 @@ impl ThreadView {
     fn into_public(self) -> Result<Value> {
         let mut thread = self.identity;
         if let Some(question) = self.question {
-            let text = display_text(question, thread["selectedText"].as_str())?;
+            let quote = thread["selectedText"]
+                .as_str()
+                .or_else(|| thread["quote"].as_str());
+            let text = display_text(question, quote)?;
             thread["questionPreview"] = json!(preview_text(&text, 120));
         }
         if let Some(answer) = self.answer {
@@ -121,9 +124,8 @@ impl ThreadView {
     }
 }
 
-/// The source and related lists share one query. Root chats skip both preview lookups.
-const THREAD_VIEW: &str = "
-    SELECT jsonb_build_object(
+/// Keep the sidebar and subthread contract independent of the reader's quotation metadata.
+const THREAD_IDENTITY: &str = "jsonb_build_object(
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
         'sourceBlockStart', t.source_block_start,
@@ -132,7 +134,17 @@ const THREAD_VIEW: &str = "
             'sectionId',bq.section_id,'version',bq.version,'occurrence',bq.occurrence) END,
         'createdAt', t.created_at, 'updatedAt', t.updated_at,
         'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus', active.status
-    ) AS identity, q.native_message AS question,
+    )";
+
+/// A book discussion belongs to the quoted edition even when its chat title changes.
+const DISCUSSION_IDENTITY: &str = "jsonb_build_object(
+    'threadId',t.id,'title',t.title,'createdAt',t.created_at,
+    'version',bq.version,'sectionId',bq.section_id,'quote',bq.quote,
+    'occurrence',bq.occurrence,'heading',bq.heading
+)";
+
+/// Both projections enforce the same owner, live project, and first-turn constraints.
+const THREAD_VIEW: &str = " AS identity, q.native_message AS question,
     (SELECT m.native_message FROM swartz.runs r
      JOIN swartz.messages m ON m.thread_id=r.thread_id AND m.id=r.result_message_id
      WHERE r.thread_id=q.thread_id AND r.user_message_id=q.id AND r.status='succeeded'
@@ -142,14 +154,14 @@ const THREAD_VIEW: &str = "
     LEFT JOIN swartz.textbook_quotes bq ON bq.thread_id=t.id
     LEFT JOIN swartz.textbooks b ON b.id=bq.book_id AND b.project_id=root.project_id
     LEFT JOIN swartz.runs active ON active.thread_id=t.id AND active.status IN ('running','cancelling')
-    LEFT JOIN swartz.messages q ON t.source_thread_id IS NOT NULL
+    LEFT JOIN swartz.messages q ON (t.source_thread_id IS NOT NULL OR b.id IS NOT NULL)
         AND q.thread_id=t.id AND q.seq=1 AND q.kind='user'
     WHERE t.deleted_at IS NULL AND root.deleted_at IS NULL AND t.owner_id=";
 
 /// All detail and list queries start from the same live, owner-scoped projection.
-fn thread_query(user: Uuid) -> QueryBuilder<'static, Postgres> {
-    let mut query = QueryBuilder::new(THREAD_VIEW);
-    query.push_bind(user);
+fn thread_query(user: Uuid, identity: &'static str) -> QueryBuilder<'static, Postgres> {
+    let mut query = QueryBuilder::new("SELECT ");
+    query.push(identity).push(THREAD_VIEW).push_bind(user);
     query
 }
 
@@ -161,6 +173,8 @@ pub enum ThreadList {
     Project(Uuid),
     /// Main conversations without a project (Default).
     Ungrouped,
+    /// Dedicated root discussions in a book still attached to their project.
+    Textbook(Uuid),
     /// All descendants of the supplied root, independent of depth.
     Related(Uuid),
     /// Only direct branches of a source thread, optionally for one answer.
@@ -170,21 +184,33 @@ pub enum ThreadList {
 /// Apply provenance and keyset filters in PostgreSQL. The complete timeline
 /// requests all direct children, while list endpoints supply a page size.
 pub async fn list(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     user: Uuid,
     scope: ThreadList,
     before: Option<(DateTime<Utc>, Uuid)>,
     limit: Option<i64>,
 ) -> Result<Vec<Value>> {
-    let mut query = thread_query(user);
+    let mut query = thread_query(
+        user,
+        if matches!(scope, ThreadList::Textbook(_)) {
+            DISCUSSION_IDENTITY
+        } else {
+            THREAD_IDENTITY
+        },
+    );
     match scope {
         ThreadList::Roots | ThreadList::Project(_) | ThreadList::Ungrouped => {
-            query.push(" AND t.id=t.root_thread_id");
+            // Apply the boundary before pagination. A discussion whose project was
+            // removed remains accessible as an ordinary chat without a live book.
+            query.push(" AND t.id=t.root_thread_id AND b.id IS NULL");
             if let ThreadList::Project(id) = scope {
                 query.push(" AND t.project_id=").push_bind(id);
             } else if matches!(scope, ThreadList::Ungrouped) {
                 query.push(" AND t.project_id IS NULL");
             }
+        }
+        ThreadList::Textbook(book) => {
+            query.push(" AND b.id=").push_bind(book);
         }
         ThreadList::Related(root) => {
             query
@@ -212,7 +238,7 @@ pub async fn list(
     }
     query
         .build_query_as::<ThreadView>()
-        .fetch_all(pool)
+        .fetch_all(db)
         .await?
         .into_iter()
         .map(ThreadView::into_public)
@@ -220,7 +246,7 @@ pub async fn list(
 }
 /// Return a thread's readable identity and current active run.
 pub async fn view(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
-    thread_query(user)
+    thread_query(user, THREAD_IDENTITY)
         .push(" AND t.id=")
         .push_bind(id)
         .build_query_as::<ThreadView>()

@@ -523,9 +523,13 @@ small {
 }
 .run-feedback {
   margin: 12px 0;
+}
+/* Keep partial answers and their tool controls in the normal reading theme. */
+.run-feedback > small,
+.run-feedback > button {
   color: var(--caution);
 }
-.run-feedback button {
+.run-feedback > button {
   font-size: var(--text-detail);
   border-color: var(--line);
   margin-left: 8px;

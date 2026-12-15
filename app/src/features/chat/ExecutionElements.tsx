@@ -91,14 +91,18 @@ export function Step({
 export function Tool({
   call,
   active,
+  awaitingReply,
 }: {
   call: ToolActivity;
   active: boolean;
+  /** A live question is ready for input while the tool remains in progress. */
+  awaitingReply: boolean;
 }) {
   const { name, input, output, exitCode, truncated } = call;
   const status =
     !active && call.status === "running" ? "interrupted" : call.status;
   const failed = status === "failed";
+  const waiting = awaitingReply && status === "running";
   const tone = failed ? "error" : status === "running" ? "running" : undefined;
   const label = status[0].toUpperCase() + status.slice(1);
   if (name === "record_learning" && status === "completed" && output) {
@@ -224,12 +228,14 @@ export function Tool({
       title={
         name === "record_learning"
           ? "Learning progress"
-          : name === "ask_user"
-            ? "Ask user"
-            : name
+          : waiting
+            ? "Waiting for your reply"
+            : name === "ask_user"
+              ? "Ask user"
+              : name
       }
-      description={description}
-      status={tone}
+      description={waiting ? undefined : description}
+      status={waiting ? undefined : tone}
     >
       <div className="grid min-w-0 gap-2">
         <CodeSnippet title="Input" text={input} wrap />

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chatsHref,
+  learningHref,
   notesHref,
   textbookHref,
   settingsHref,
@@ -15,6 +16,24 @@ import type { Thread } from "../../lib/types.ts";
 const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
 const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
 const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
+
+test("learning opens only for a named project and survives sign-in without selecting a chat", () => {
+  const path = learningHref(projectId);
+  assert.equal(path, "/learning/?project=" + projectId);
+  assert.equal(workspaceReturnHref(path), path);
+  const url = new URL(path, "https://localhost");
+  url.searchParams.set("thread", threadId);
+  const target = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(target.view, "learning");
+  assert.equal(target.project, projectId);
+  assert.equal(target.thread, null);
+  assert.equal(target.invalid, false);
+  for (const query of ["", "project=ungrouped", "project=../chat"]) {
+    const invalid = workspaceLocation("/learning/", new URLSearchParams(query));
+    assert.equal(invalid.invalid, true);
+    assert.equal(invalid.project, null);
+  }
+});
 
 test("a textbook deep link preserves the selected edition and discussion without leaking the quote", () => {
   const path = textbookHref(projectId, noteId, 3, threadId);

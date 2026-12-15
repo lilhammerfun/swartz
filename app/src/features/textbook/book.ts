@@ -1,4 +1,5 @@
 /** Reader projections. Stable section IDs are independent of edition-local numbering. */
+import type { Thread } from "../../lib/types.ts";
 import { ApiError, errorText } from "../../lib/api.ts";
 
 /** The same heading can move or receive an introduction without losing its discussion. */
@@ -11,14 +12,6 @@ export type Section = {
   title: string;
   /** Full body, empty for a planned section. */
   markdown: string;
-  /** Supporting experiment, derivation or reference text. */
-  evidence: string;
-  /** Related section IDs, resolved in this edition. */
-  seeAlso: string[];
-  /** Some proposed references did not resolve in this edition. */
-  incompleteLinks: boolean;
-  /** Originating exchange IDs, resolved separately at read time. */
-  sources: string[];
 };
 
 /** One reading order and its associated explanations. */
@@ -54,11 +47,11 @@ export type Preferences = {
   authorModel: string | null;
 };
 
-export type Discussion = {
+export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
   /** Conversation opened from this passage. */
   threadId: string;
-  /** Display title from the current thread. */
-  title: string;
+  /** When the reader started this discussion, independent of the edition date. */
+  createdAt: string;
   /** Quoted edition, independent of the latest edition. */
   version: number;
   /** Section identity when the discussion was opened. */
@@ -92,11 +85,6 @@ export type BookView = {
     createdAt: string;
     undoOf: number | null;
   }[];
-  /** Live source paths keyed by originating run. */
-  sources: Record<
-    string,
-    { threadId: string; messageId: string; title: string }
-  >;
   /** Discussions still in this project. */
   discussions: Discussion[];
 };

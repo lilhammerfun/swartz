@@ -80,8 +80,8 @@ test("provider keys stay together even when created in a different order", () =>
   };
   const connections = groupConnections([first, another, second]);
   assert.deepEqual(connections, [first, second, another]);
-  assert.equal(connectionName(first, connections), "DeepSeek · ••••1144");
-  assert.equal(connectionName(second, connections), "DeepSeek · ••••3322");
+  assert.equal(connectionName(first, connections), "DeepSeek ••••1144");
+  assert.equal(connectionName(second, connections), "DeepSeek ••••3322");
 });
 
 test("the gateway host distinguishes an unnamed connection from a direct key", () => {
@@ -95,7 +95,7 @@ test("the gateway host distinguishes an unnamed connection from a direct key", (
   assert.equal(connectionName(direct, items), "DeepSeek");
   assert.equal(
     connectionName(gateway, items),
-    "DeepSeek · gateway.example.com",
+    "DeepSeek via gateway.example.com",
   );
 });
 
@@ -113,10 +113,10 @@ test("two keys with the same provider and name can be distinguished without a pl
   const connections = groups.map((group) => group.connection);
   assert.equal(
     connectionName(connections[0], connections),
-    "DeepSeek · Lab · ••••1144",
+    "DeepSeek (Lab) ••••1144",
   );
   assert.equal(
     connectionName(connections[1], connections),
-    "DeepSeek · Lab · ••••3322",
+    "DeepSeek (Lab) ••••3322",
   );
 });

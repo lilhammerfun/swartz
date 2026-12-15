@@ -218,9 +218,7 @@ export function AnswerBody({
                 aria-label={"Select block " + (index + 1)}
                 aria-pressed={selected}
                 title={
-                  selected
-                    ? "Deselect block"
-                    : "Select block · Shift-click for a range"
+                  selected ? "Deselect block" : "Shift-click to select a range"
                 }
                 onClick={(event) => toggle(index, event.shiftKey)}
               >

@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import {
   IconArrowLeft,
   IconArrowRight,
-  IconArrowUpRight,
+  IconChevronRight,
+  IconSparkles,
   IconMessageCirclePlus,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import type { Account } from "@/features/auth/session";
+import { AccountAvatar } from "@/features/workspace/AccountMenu";
 import MessageText from "@/features/chat/MessageText";
 import type { BookView, Discussion, Section } from "./book";
 
@@ -247,7 +250,91 @@ export function Contents({
   );
 }
 
-/** Keep knowledge evidence distinct from the conversations that motivated a revision. */
+// Comments only need a readable posting date. Full timestamps belong to edition history.
+const discussionDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+/** A private question and its first reply share one target. The original
+ * heading adds no context for a section-wide question, so show only real selections. */
+function DiscussionRow({
+  entry,
+  reader,
+  active,
+  readingVersion,
+  open,
+}: {
+  /** Owner-scoped excerpt, without the full conversation or tool transcript. */
+  entry: Discussion;
+  /** Use the same identity as the account menu without displaying an email. */
+  reader: Account;
+  /** Highlight the open discussion, including replies in a nested thread. */
+  active: boolean;
+  /** Compare with the visible edition, which may itself be historical. */
+  readingVersion?: number;
+  /** Return to the original passage and continue the conversation. */
+  open: (entry: Discussion) => void;
+}) {
+  return (
+    <li>
+      <Button
+        variant={active ? "tonal" : "ghost"}
+        className="group/discussion grid h-auto w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-2 py-4 text-left font-normal whitespace-normal"
+        onClick={() => open(entry)}
+        aria-current={active || undefined}
+        aria-label={`Open discussion about ${entry.questionPreview}`}
+      >
+        <AccountAvatar account={reader} size="sm" />
+        <span className="grid min-w-0 gap-2">
+          <span className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1">
+            <strong className="font-semibold">You</strong>
+            <time
+              dateTime={entry.createdAt}
+              className="text-xs text-muted-foreground"
+            >
+              {discussionDate.format(new Date(entry.createdAt))}
+            </time>
+            {readingVersion !== undefined &&
+              entry.version !== readingVersion && (
+                <span className="bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                  {entry.version < readingVersion
+                    ? "Earlier edition"
+                    : "Later edition"}
+                </span>
+              )}
+            <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary group-hover/discussion:underline">
+              {active ? "Viewing" : "Continue"}{" "}
+              <IconChevronRight className="size-3.5" aria-hidden="true" />
+            </span>
+          </span>
+          {!entry.heading && (
+            <span className="line-clamp-2 border-l-2 border-primary/40 pl-3 text-sm leading-relaxed text-muted-foreground">
+              {entry.quote}
+            </span>
+          )}
+          <span className="text-base leading-relaxed">
+            {entry.questionPreview}
+          </span>
+          {entry.answerPreview && (
+            <span className="mt-1 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+              <IconSparkles
+                aria-hidden="true"
+                className="mt-0.5 size-4 text-primary"
+              />
+              <span className="line-clamp-3">
+                <span className="sr-only">AI reply: </span>
+                {entry.answerPreview}
+              </span>
+            </span>
+          )}
+        </span>
+      </Button>
+    </li>
+  );
+}
+
+/** Keep the chapter and its reading order ahead of private questions and replies. */
 export function Reading({
   book,
   section,
@@ -257,7 +344,7 @@ export function Reading({
   ask,
   busy,
   discuss,
-  onOpen,
+  reader,
 }: {
   book: BookView;
   section: Numbered;
@@ -267,17 +354,15 @@ export function Reading({
   ask: (text: string, occurrence: number, heading?: boolean) => void;
   busy: boolean;
   discuss: (discussion: Discussion) => void;
-  onOpen: (thread: string, message?: string) => void;
+  reader: Account;
 }) {
   const index = sections.findIndex((s) => s.id === section.id);
   const previous = sections[index - 1],
     next = sections[index + 1];
+  // Opening a composer is not a posted comment. Unsent threads remain reusable by anchor.
   const discussions = book.discussions.filter(
-    (item) => item.sectionId === section.id,
+    (item) => item.sectionId === section.id && item.questionPreview,
   );
-  const references = section.seeAlso
-    .map((id) => sections.find((s) => s.id === id))
-    .filter((s) => s !== undefined);
   return (
     <div className="book-scroll">
       <article className="book-page">
@@ -296,11 +381,6 @@ export function Reading({
           </Button>
         </div>
         <h2>{section.title}</h2>
-        {origin && (
-          <blockquote className="origin-quote mb-5">
-            “{origin.quote}” · v{origin.version}
-          </blockquote>
-        )}
         {section.markdown ? (
           <Passage section={section} origin={origin} ask={ask} busy={busy} />
         ) : (
@@ -308,76 +388,62 @@ export function Reading({
             Planned section. New explanations from your chats can fill it in.
           </p>
         )}
-        {references.length > 0 && (
-          <section className="book-related">
-            <h3>See also</h3>
-            {references.map((s) => (
-              <button key={s.id} onClick={() => go(s.id)}>
-                {s.number} · {s.title}
+        {(previous || next) && (
+          <nav className="book-neighbors" aria-label="Section navigation">
+            {previous && (
+              <button onClick={() => go(previous.id)}>
+                <IconArrowLeft size={18} />
+                <span>{previous.title}</span>
               </button>
-            ))}
-          </section>
+            )}
+            {next && (
+              <button
+                className="ml-auto text-right"
+                onClick={() => go(next.id)}
+              >
+                <span>{next.title}</span>
+                <IconArrowRight size={18} />
+              </button>
+            )}
+          </nav>
         )}
-        {section.incompleteLinks && (
-          <p className="text-sm text-muted-foreground">
-            Some related sections couldn’t be linked.
-          </p>
-        )}
-        {section.evidence && (
-          <details className="book-details">
-            <summary>Evidence and further reading</summary>
-            <MessageText>{section.evidence}</MessageText>
-          </details>
-        )}
-        {section.sources.length > 0 && (
-          <details className="book-details">
-            <summary>Source conversations · {section.sources.length}</summary>
-            {section.sources.map((id) => {
-              const source = book.sources[id];
-              return source ? (
-                <button
-                  key={id}
-                  onClick={() => onOpen(source.threadId, source.messageId)}
-                >
-                  {source.title} <IconArrowUpRight size={15} />
-                </button>
-              ) : (
-                <p key={id} className="text-muted-foreground">
-                  Conversation unavailable
-                </p>
-              );
-            })}
-          </details>
-        )}
-        {discussions.length > 0 && (
-          <section className="book-related">
-            <h3>Discussions</h3>
-            {discussions.map((d) => (
-              <button key={d.threadId} onClick={() => discuss(d)}>
-                <span>
-                  v{d.version} · {d.title}
+        <section
+          aria-label="Discussions"
+          className="mt-8 min-w-0 border-t pt-5"
+        >
+          <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            {discussions.length > 0 && (
+              <h3 className="flex items-baseline gap-2 text-lg font-semibold">
+                Discussions
+                <span className="text-sm font-normal text-muted-foreground tabular-nums">
+                  {discussions.length}
                 </span>
-                <small className="line-clamp-2 text-muted-foreground">
-                  {d.quote}
-                </small>
-              </button>
-            ))}
-          </section>
-        )}
-        <nav className="book-neighbors" aria-label="Section navigation">
-          {previous && (
-            <button onClick={() => go(previous.id)}>
-              <IconArrowLeft size={18} />
-              <span>{previous.title}</span>
-            </button>
+              </h3>
+            )}
+            <Button
+              variant="ghost"
+              className="text-primary"
+              disabled={busy}
+              onClick={() => ask(section.title, 0, true)}
+            >
+              <IconMessageCirclePlus /> Ask a question
+            </Button>
+          </header>
+          {discussions.length > 0 && (
+            <ol className="divide-y">
+              {discussions.map((entry) => (
+                <DiscussionRow
+                  key={entry.threadId}
+                  entry={entry}
+                  reader={reader}
+                  active={origin?.threadId === entry.threadId}
+                  readingVersion={book.version}
+                  open={discuss}
+                />
+              ))}
+            </ol>
           )}
-          {next && (
-            <button className="ml-auto text-right" onClick={() => go(next.id)}>
-              <span>{next.title}</span>
-              <IconArrowRight size={18} />
-            </button>
-          )}
-        </nav>
+        </section>
       </article>
     </div>
   );

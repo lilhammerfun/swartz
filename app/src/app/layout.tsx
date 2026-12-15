@@ -5,7 +5,7 @@ import "../styles/components.css";
 import "../styles/workspace.css";
 import "../styles/markdown-editor.css";
 export const metadata: Metadata = {
-  title: "OpenSwartz · Chats and notes",
+  title: "OpenSwartz",
   description: "Explore ideas with AI and organize what you learn in notes.",
 };
 /** Load the saved theme before painting any public or signed-in page. */

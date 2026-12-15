@@ -32,13 +32,13 @@ export function NoteProposals({
               key={tool.id}
               href={notesHref(run.notebookId, undefined, tool.noteId)}
             >
-              Open note · {draft.title}
+              Open note “{draft.title}”
             </Link>
           );
         if (tool.decision === "denied")
           return (
             <span key={tool.id} className="text-muted-foreground">
-              Note declined · {draft.title}
+              Declined note “{draft.title}”
             </span>
           );
         return (

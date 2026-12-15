@@ -54,9 +54,9 @@ function displayLabel(connection: Connection) {
   const provider = providerName(connection.providerId);
   return [provider, connection.providerId].includes(connection.label)
     ? connection.baseUrl
-      ? provider + " · " + new URL(connection.baseUrl).host
+      ? provider + " via " + new URL(connection.baseUrl).host
       : provider
-    : provider + " · " + connection.label;
+    : `${provider} (${connection.label})`;
 }
 
 /** Distinguish saved keys with identical visible labels, even across default name spellings. */
@@ -69,7 +69,7 @@ export function connectionName(connection: Connection, items: Connection[]) {
       displayLabel(item) === label,
   );
   return duplicate
-    ? label + " · ••••" + (connection.keySuffix || connection.id.slice(0, 4))
+    ? label + " ••••" + (connection.keySuffix || connection.id.slice(0, 4))
     : label;
 }
 

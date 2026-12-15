@@ -3,6 +3,7 @@
  * of the open page, so editing never steals the reader's place. */
 import { type ReactNode, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   IconBook2,
@@ -11,14 +12,17 @@ import {
   IconSettings,
   IconX,
   IconLoader2,
-  IconArrowUpRight,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, IconButton } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
+import { savedAt } from "@/components/RevisionStamp";
+import type { Account } from "@/features/auth/session";
 import type { Project, Thread } from "@/lib/types";
 import type { ModelPickerProps } from "@/features/chat/ModelPicker";
+import { LearningLink } from "@/features/learning/LearningPage";
 import {
+  learningHref,
   textbookHref,
   type workspaceLocation,
 } from "@/features/workspace/navigation";
@@ -34,14 +38,16 @@ type Props = {
   route: ReturnType<typeof workspaceLocation>;
   /** Account model catalog, independent from the editor's stored choice. */
   model: ModelPickerProps;
-  /** Existing project learning controls, including plan approval via chat. */
-  learning: ReactNode;
-  /** Reveal an exchange in its original chat or nested branch. */
-  onOpen: (thread: string, message?: string) => void;
-  /** Keep the chat sidebar current after creating a real discussion. */
-  onCreated: () => void;
-  /** Use the same composer, timeline, tools and follow-up lifecycle as chat. */
-  renderDiscussion: (thread: Thread, close: () => void) => ReactNode;
+  /** Authenticated owner of the private reading discussions. */
+  reader: Account;
+  /** Focus the composer only after an explicit request to ask a question. */
+  onAsk: (thread: string) => void;
+  /** Keep follow-ups and source jumps inside this section's discussion pane. */
+  renderDiscussion: (
+    thread: Thread,
+    close: () => void,
+    open: (id: string) => void,
+  ) => ReactNode;
 };
 
 type Panel = "settings" | "history" | "contents" | "review";
@@ -51,9 +57,8 @@ export default function Textbook({
   project,
   route,
   model,
-  learning,
-  onOpen,
-  onCreated,
+  reader,
+  onAsk,
   renderDiscussion,
 }: Props) {
   const path = "/projects/" + project.id + "/textbook";
@@ -102,10 +107,19 @@ export default function Textbook({
     ) && !job;
   const editingError =
     latest.error ?? (route.version ? historical.error : null);
-  const old = !!book?.version && book.version !== current?.version;
+  const old =
+    !!book?.version && !!current?.version && book.version !== current.version;
+  const edition = book?.history.find((entry) => entry.version === book.version);
+  const thread = discussion.data;
+  // Nested follow-ups inherit the root's anchor. A bare thread ID never grants
+  // access to an unrelated chat through the private reader.
+  const anchor =
+    thread?.projectId === project.id
+      ? book?.discussions.find((item) => item.threadId === thread.rootThreadId)
+      : undefined;
   const selected = book?.discussions.find(
     (d) =>
-      d.threadId === (route.passage ?? route.discussion) &&
+      d.threadId === (route.passage ?? anchor?.threadId) &&
       d.sectionId === section?.id &&
       d.version === book.version,
   );
@@ -135,6 +149,34 @@ export default function Textbook({
   function discuss(d: Discussion) {
     navigate(d.sectionId, d.version, d.threadId);
   }
+  /** Reopen an unsent question at the exact same anchor, including repeated text. */
+  function ask(quote: string, occurrence: number, heading = false) {
+    if (!section || !book?.version) return;
+    const draft = book.discussions.find(
+      (item) =>
+        !item.questionPreview &&
+        item.sectionId === section.id &&
+        item.version === book.version &&
+        item.heading === heading &&
+        item.quote === quote &&
+        item.occurrence === occurrence,
+    );
+    if (draft) {
+      onAsk(draft.threadId);
+      discuss(draft);
+      return;
+    }
+    write.mutate({
+      endpoint: "/discussions",
+      body: {
+        version: book.version,
+        sectionId: section.id,
+        quote,
+        occurrence,
+        heading,
+      },
+    });
+  }
   /** Avoid leaving a dialog open when the URL targets another section. */
   function go(id: string) {
     setPanel(undefined);
@@ -150,7 +192,7 @@ export default function Textbook({
     onSuccess: async (result, { endpoint, body }) => {
       setPanel(undefined);
       if (result?.id) {
-        onCreated();
+        onAsk(result.id);
         navigate(section?.id ?? null, book?.version, result.id);
       }
       await client.invalidateQueries({ queryKey: ["textbook", project.id] });
@@ -177,7 +219,6 @@ export default function Textbook({
   const contents = section && (
     <Contents sections={sections} active={section.id} go={go} />
   );
-  const thread = discussion.data;
   return (
     <>
       <div className="primary-pane book-reader">
@@ -200,16 +241,15 @@ export default function Textbook({
           {current && (
             <>
               {current.version && (
-                <Button
-                  variant="ghost"
-                  aria-label="Edition history"
-                  title="Edition history"
+                <IconButton
+                  label="Edition history"
+                  side="bottom"
                   onClick={() => show("history")}
                 >
-                  <IconHistory />v{book?.version ?? current.version}
-                </Button>
+                  <IconHistory />
+                </IconButton>
               )}
-              {current.hasPlan && learning}
+              {current.hasPlan && <LearningLink projectId={project.id} />}
               <IconButton
                 label="Textbook settings"
                 onClick={() => show("settings")}
@@ -223,9 +263,20 @@ export default function Textbook({
           <div className="book-alerts">
             {old && (
               <div role="status">
-                Reading v{book?.version}
+                <span>
+                  {edition ? (
+                    <>
+                      Reading the edition from{" "}
+                      <time dateTime={edition.createdAt}>
+                        {savedAt(edition.createdAt)}
+                      </time>
+                    </>
+                  ) : (
+                    "Reading an earlier edition"
+                  )}
+                </span>
                 <Button variant="link" size="sm" onClick={openCurrent}>
-                  Open current v{current.version}
+                  Open latest
                 </Button>
               </div>
             )}
@@ -328,19 +379,25 @@ export default function Textbook({
             </h2>
             <p>
               {!book.hasPlan
-                ? "Open Learning to discuss a plan in chat. Once you approve it, your private textbook will take shape here."
+                ? "Discuss a plan in chat and approve it to start building your private textbook."
                 : working
                   ? "You can keep learning in chat. The outline and opening will appear here when ready."
                   : failed.length
                     ? "Your plan is saved. Retry the edit above or continue learning in chat."
                     : "Your next completed chat response in this project will start the private textbook."}
             </p>
-            {!book.hasPlan
-              ? learning
-              : !working &&
-                !failed.length && (
-                  <Button onClick={() => void latest.refetch()}>Refresh</Button>
-                )}
+            {!book.hasPlan ? (
+              <Button asChild variant="default">
+                <Link href={learningHref(project.id)} scroll={false}>
+                  Open learning plan
+                </Link>
+              </Button>
+            ) : (
+              !working &&
+              !failed.length && (
+                <Button onClick={() => void latest.refetch()}>Refresh</Button>
+              )
+            )}
           </section>
         ) : !section ? (
           <section className="book-empty">
@@ -363,21 +420,10 @@ export default function Textbook({
               sections={sections}
               origin={selected}
               go={go}
-              onOpen={onOpen}
+              reader={reader}
               discuss={discuss}
               busy={write.isPending}
-              ask={(quote, occurrence, heading = false) =>
-                write.mutate({
-                  endpoint: "/discussions",
-                  body: {
-                    version: book.version,
-                    sectionId: section.id,
-                    quote,
-                    occurrence,
-                    heading,
-                  },
-                })
-              }
+              ask={ask}
             />
           </div>
         )}
@@ -400,9 +446,11 @@ export default function Textbook({
           <History
             {...actions}
             book={current}
+            reading={book?.version}
             open={(version) => {
               show();
-              navigate(section?.id ?? null, version);
+              if (version === current.version) openCurrent();
+              else navigate(section?.id ?? null, version);
             }}
             undo={(version) =>
               write.mutate({
@@ -430,24 +478,18 @@ export default function Textbook({
         >
           <header className="support-header">
             <strong>Discussion</strong>
-            {thread?.projectId === project.id && thread.bookOrigin && (
-              <IconButton
-                label="Open in chat"
-                onClick={() => onOpen(thread.id)}
-              >
-                <IconArrowUpRight />
-              </IconButton>
-            )}
             <IconButton label="Close discussion" onClick={closeDiscussion}>
               <IconX />
             </IconButton>
           </header>
-          {discussion.isPending ? (
+          {discussion.isPending ||
+          (!book && !editingError) ||
+          (!anchor && (latest.isFetching || historical.isFetching)) ? (
             <p className="page-state">Loading discussion…</p>
-          ) : thread?.projectId === project.id &&
-            thread.bookOrigin &&
-            thread.bookOrigin.bookId === current?.id ? (
-            renderDiscussion(thread, closeDiscussion)
+          ) : thread && anchor ? (
+            renderDiscussion(thread, closeDiscussion, (id) =>
+              navigate(anchor.sectionId, anchor.version, id),
+            )
           ) : (
             <p className="page-state">This discussion is unavailable.</p>
           )}

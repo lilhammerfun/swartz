@@ -25,6 +25,7 @@ export function threadSubtree(id: string, threads: Thread[]) {
 export const workspaceAreas = [
   "chat",
   "notes",
+  "learning",
   "textbook",
   "settings",
 ] as const;
@@ -76,6 +77,11 @@ export function chatsHref(thread?: string | null, project?: string | null) {
   return href("chat", params);
 }
 
+/** Learning documents and study preferences belong to the project, not a chat. */
+export function learningHref(project: string) {
+  return href("learning", new URLSearchParams({ project }));
+}
+
 /** A selection never goes in a URL. Section and discussion IDs resolve it on the server. */
 export function textbookHref(
   project: string,
@@ -106,14 +112,8 @@ export function workspaceLocation(
   params: Pick<URLSearchParams, "get">,
 ) {
   const path = pathname.replace(/\/$/, "");
-  const view =
-    path === "/settings"
-      ? "settings"
-      : path === "/notes"
-        ? "notes"
-        : path === "/textbook"
-          ? "textbook"
-          : "chats";
+  const area = workspaceAreas.find((name) => path === "/" + name);
+  const view = !area || area === "chat" ? "chats" : area;
   const section = params.get("section") ?? settingsPages[0].id;
   const settingsPage =
     view === "settings"
@@ -129,8 +129,9 @@ export function workspaceLocation(
   const invalid =
     view === "settings"
       ? !settingsPage
-      : (path !== "/chat" && path !== "/notes" && path !== "/textbook") ||
-        (view === "textbook" && (!project || project === "ungrouped")) ||
+      : !area ||
+        ((view === "textbook" || view === "learning") &&
+          (!project || project === "ungrouped")) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||
         (passage !== null && !isUuid(passage)) ||

@@ -90,7 +90,7 @@ export default function ModelPicker({
   );
   const title =
     selected && value
-      ? connectionName(selected, connections) + " · " + value
+      ? value + " on " + connectionName(selected, connections)
       : "Choose model";
 
   /** Keep an explicit custom ID selectable even if the registry does not list it. */
@@ -208,7 +208,7 @@ export default function ModelPicker({
                             onReload(connection.id);
                           }}
                         >
-                          Couldn’t load models · Retry
+                          Retry loading models
                         </DropdownMenuItem>
                       ) : (
                         !group.models.length && (

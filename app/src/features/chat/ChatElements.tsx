@@ -144,7 +144,7 @@ export function InlineCitation({
             href={href}
             target="_blank"
             rel="noreferrer"
-            aria-label={"Source " + index + " · " + title}
+            aria-label={`Source ${index}, ${title}`}
           >
             {index}
           </a>

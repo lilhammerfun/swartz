@@ -2,7 +2,7 @@
 import PolicyPage, { SupportEmail } from "../PolicyPage";
 
 export const metadata = {
-  title: "Terms of Service · Swartz",
+  title: "Swartz Terms of Service",
   description:
     "Terms for accounts, content, AI providers and tools on openswartz.dev.",
 };

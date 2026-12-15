@@ -74,6 +74,13 @@ async fn resolve(
                 }
             }
             if supported {
+                // A history selection is an exact reference, not a request to reconstruct
+                // a document from a localized timestamp or to approve it automatically.
+                if let Some(version) = options.restore_version {
+                    instructions.push_str(&format!(
+                        "\nThe learner selected revision {version} for restoration. Use this exact number in the corresponding restore field of ask_user. Refer to the selection by date in the question."
+                    ));
+                }
                 instructions.push_str(match request {
                     LearningRequest::Continue => "\nContinue the lesson in this response based on the learner's chosen focus and known gaps. Do not automatically revise the learning documents.",
                     LearningRequest::Plan => "\nThe learner chose Plan. Use ask_user as your first action. Propose draft.plan immediately when the background, project discussions or goal establish a subject. A separate Goal is optional. If essential information is missing or an intended revision is unclear, ask one focused question through ask_user before drafting. For a restoration use draft.restorePlan with the requested version.",

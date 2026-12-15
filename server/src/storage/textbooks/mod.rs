@@ -161,12 +161,16 @@ pub(crate) async fn read(
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
-    let discussions:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('threadId',t.id,'title',t.title,
-        'version',q.version,'sectionId',q.section_id,'quote',q.quote,'occurrence',q.occurrence,'heading',q.heading)
-        FROM swartz.textbook_quotes q JOIN swartz.threads t ON t.id=q.thread_id
-        WHERE q.book_id=$1 AND t.owner_id=$2 AND t.project_id=$3 AND t.deleted_at IS NULL ORDER BY t.updated_at DESC")
-        .bind(book).bind(user).bind(project).fetch_all(&mut *tx).await?;
-    view["discussions"] = json!(discussions);
+    view["discussions"] = Value::Array(
+        conversations::list(
+            &mut *tx,
+            user,
+            conversations::ThreadList::Textbook(book),
+            None,
+            None,
+        )
+        .await?,
+    );
     tx.commit().await?;
     Ok(view)
 }
@@ -251,7 +255,7 @@ pub(crate) async fn undo(
         book,
         latest + 1,
         &restored,
-        &format!("Undo v{version}"),
+        "Undid an earlier edit",
         Some(version),
     )
     .await?;

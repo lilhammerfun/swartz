@@ -1801,8 +1801,14 @@ async fn learning_collaboration(pool: PgPool) {
         messages.contains("Keep this.") && messages.contains("# Area") && messages.contains(node)
     );
     for (version, decision) in [(2, "approve"), (3, "approve"), (3, "defer"), (3, "cancel")] {
+        let mut input = request();
+        let restoring = version == 3 && decision == "approve";
+        if restoring {
+            input["text"] = json!("Review my plan saved on Monday.");
+            input["options"] = json!({"learningRequest":"plan","restoreVersion":1});
+        }
         let run = user
-            .request(Method::POST, &runs, request(), StatusCode::ACCEPTED)
+            .request(Method::POST, &runs, input, StatusCode::ACCEPTED)
             .await;
         let path = format!("{runs}/{}", run["id"].as_str().unwrap());
         let (question, preview) = pending_question(&user, &path).await;
@@ -1823,7 +1829,11 @@ async fn learning_collaboration(pool: PgPool) {
             )
             .await;
         } else {
-            if version == 3 && decision == "approve" {
+            if restoring {
+                let requests = model.requests();
+                let prompt = String::from_utf8_lossy(&requests.last().unwrap().body);
+                assert!(prompt.contains("selected revision 1 for restoration"));
+                assert_eq!(preview["restorePlan"], 1);
                 assert_eq!(preview["draft"]["plan"], current["plan"]);
                 assert_eq!(preview["draft"]["goal"], "# Area");
             }

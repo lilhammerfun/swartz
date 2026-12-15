@@ -77,7 +77,7 @@ export default function AccountMenu({
           <Button
             variant="ghost"
             className="account-trigger"
-            aria-label={`${user.login} · Account menu`}
+            aria-label={`Account menu for ${user.login}`}
           >
             <AccountAvatar account={user} size="sm" />
             <span className="truncate">{user.login}</span>

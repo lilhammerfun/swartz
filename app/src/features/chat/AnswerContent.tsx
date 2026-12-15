@@ -12,6 +12,7 @@ function pendingLabel(run: Run, text: string) {
   if (run.status === "saving" && !run.saveFailed) return "Saving…";
   if (
     run.status === "running" &&
+    !Object.keys(run.questions ?? {}).length &&
     !text.trim() &&
     !run.reasoningSummary &&
     !run.tools?.some((tool) => tool.status === "running")

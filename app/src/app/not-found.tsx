@@ -1,7 +1,7 @@
 /** The static server returns this document for unknown browser addresses, including signed-out visits. */
 import { Button } from "@/components/ui/button";
 
-export const metadata = { title: "Page not found · OpenSwartz" };
+export const metadata = { title: "Page not found" };
 
 /** A normal link lets a visitor recover even before JavaScript loads. */
 export default function NotFound() {
