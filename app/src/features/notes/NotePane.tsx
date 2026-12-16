@@ -1,5 +1,6 @@
 "use client";
 /** Edit a note's title and Markdown while the shared draft owns autosave. */
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
@@ -24,6 +25,8 @@ export default function NotePane({
   focus?: Insertion;
   onFocused?: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const draft = useSyncExternalStore(
     notes.subscribe,
     () => notes.get(id),
@@ -56,10 +59,11 @@ export default function NotePane({
   /** Reload is explicit because replacing a conflicting draft would otherwise lose the user's writing. */
   function reload() {
     confirmation.confirm({
-      title: "Replace draft with saved version?",
-      description:
+      title: tr("Replace draft with saved version?"),
+      description: tr(
         "This replaces your current draft. Copy it or save a separate note first if you want to keep it.",
-      label: "Replace draft",
+      ),
+      label: tr("Replace draft"),
       action: async () => {
         notes.reload(await api<Note>(`/notes/${id}`));
       },
@@ -73,7 +77,7 @@ export default function NotePane({
         method: "POST",
         body: JSON.stringify({
           ...draft.note,
-          title: `${draft.note.title} (copy)`,
+          title: tr("{{title}} (copy)", { title: draft.note.title }),
         }),
       });
       notes.seed(note);
@@ -87,14 +91,14 @@ export default function NotePane({
     return error ? (
       <Alert variant="destructive" className="error-bar">
         {unavailable
-          ? "This note no longer exists or is not accessible."
-          : `Unable to load note: ${error}`}
+          ? tr("This note no longer exists or is not accessible.")
+          : tr("Unable to load note: {{error}}", { error })}
         {!unavailable && (
           <Button
             variant="ghost"
             onClick={() => setReadAttempt((value) => value + 1)}
           >
-            Reload
+            {tr("Reload")}
           </Button>
         )}
       </Alert>
@@ -106,11 +110,11 @@ export default function NotePane({
       <span className="sr-only" role="status">
         {
           {
-            saved: "Saved",
-            saving: "Saving",
-            pending: "Unsaved",
-            error: "Save failed",
-            conflict: "Version conflict",
+            saved: tr("Saved"),
+            saving: tr("Saving"),
+            pending: tr("Unsaved"),
+            error: tr("Save failed"),
+            conflict: tr("Version conflict"),
           }[draft.status]
         }
       </span>
@@ -125,18 +129,18 @@ export default function NotePane({
                   void navigator.clipboard.writeText(draft.note.markdown)
                 }
               >
-                Copy draft
+                {tr("Copy draft")}
               </Button>
               <Button variant="ghost" onClick={() => void saveCopy()}>
-                Save a copy
+                {tr("Save a copy")}
               </Button>
               <Button variant="ghost" onClick={() => void reload()}>
-                Load saved version
+                {tr("Load saved version")}
               </Button>
             </>
           ) : (
             <Button variant="ghost" onClick={() => void notes.flush(id)}>
-              Retry save
+              {tr("Retry save")}
             </Button>
           )}
         </Alert>
@@ -148,13 +152,13 @@ export default function NotePane({
           <div
             role="heading"
             aria-level={2}
-            aria-label={draft.note.title || "Untitled note"}
+            aria-label={draft.note.title || tr("Untitled note")}
           >
             <Input
               className="note-document-title"
-              aria-label="Note title"
+              aria-label={tr("Note title")}
               value={draft.note.title}
-              placeholder="Untitled note"
+              placeholder={tr("Untitled note")}
               onChange={(event) =>
                 notes.edit(id, { title: event.target.value })
               }

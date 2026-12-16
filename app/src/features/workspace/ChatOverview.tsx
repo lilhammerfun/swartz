@@ -1,9 +1,11 @@
 "use client";
 
-/** Open existing subthreads and project notes without leaving the current chat. */
+/** Open subthreads, project notes and the textbook without leaving the current chat. */
+import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import {
   createReactComponent,
+  IconBook2,
   IconBrandWikipedia,
   IconCheck,
   IconGitBranch,
@@ -53,11 +55,13 @@ function OverviewGroup<T extends Thread | NoteSummary>({
   collection: Collection<T>;
   active?: string;
 }) {
+  const { t: tr } = useTranslation();
+
   const Icon = label === "Subthreads" ? IconGitBranch : IconBrandWikipedia;
   return (
-    <DropdownMenuGroup aria-label={label}>
+    <DropdownMenuGroup aria-label={tr(label)}>
       <DropdownMenuLabel className="flex items-center gap-2 text-muted-foreground">
-        {label}
+        {tr(label)}
         {items.length > 0 && (
           <span className="library-count">{items.length}</span>
         )}
@@ -70,17 +74,20 @@ function OverviewGroup<T extends Thread | NoteSummary>({
             onRetry();
           }}
         >
-          <IconRefresh /> Retry {label.toLowerCase()}
+          <IconRefresh />{" "}
+          {label === "Subthreads" ? tr("Retry subthreads") : tr("Retry notes")}
         </DropdownMenuItem>
       ) : loading && !items.length ? (
         <Skeleton
           className="mx-2 my-1 h-5 w-2/3"
           role="status"
-          aria-label={`Loading ${label.toLowerCase()}`}
+          aria-label={tr("Loading {{name}}", { name: tr(label).toLowerCase() })}
         />
       ) : !items.length ? (
         <DropdownMenuItem disabled>
-          No {label.toLowerCase()} yet
+          {label === "Subthreads"
+            ? tr("No subthreads yet")
+            : tr("No notes yet")}
         </DropdownMenuItem>
       ) : (
         <div className="max-h-[min(32dvh,16rem)] overflow-y-auto">
@@ -93,7 +100,7 @@ function OverviewGroup<T extends Thread | NoteSummary>({
             >
               <Icon aria-hidden="true" />
               <span className="flex-1 truncate" title={item.title}>
-                {item.title || "Untitled note"}
+                {item.title || tr("Untitled note")}
               </span>
               {item.id === active && <IconCheck aria-hidden="true" />}
             </DropdownMenuItem>
@@ -108,13 +115,21 @@ function OverviewGroup<T extends Thread | NoteSummary>({
 export default function ChatOverview({
   subthreads,
   notes,
+  textbook,
   active,
 }: {
   subthreads: Collection<Thread>;
   notes: Collection<NoteSummary>;
+  /** Both entry points open the same project-specific tab. */
+  textbook?: { id: string; onOpen: () => void };
   active?: string;
 }) {
+  const { t: tr } = useTranslation();
+
   const [open, setOpen] = useState(false);
+  const label = textbook
+    ? tr("Subthreads, notes and textbook")
+    : tr("Subthreads and notes");
   const selectedThread = useRef<Thread | null>(null);
 
   /** Release the menu's focus trap before opening a prompt. Escape still returns to the trigger. */
@@ -132,8 +147,8 @@ export default function ChatOverview({
         <Button
           variant={open ? "default" : "ghost"}
           size="icon-sm"
-          aria-label="Subthreads and notes"
-          title="Subthreads and notes"
+          aria-label={label}
+          title={label}
           className="icon-button"
         >
           <SummaryIcon aria-hidden="true" />
@@ -157,6 +172,20 @@ export default function ChatOverview({
         />
         <DropdownMenuSeparator />
         <OverviewGroup label="Notes" collection={notes} active={active} />
+        {textbook && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={textbook.onOpen}
+              aria-current={active === textbook.id || undefined}
+              className="aria-current:text-[var(--accent-ink)]"
+            >
+              <IconBook2 aria-hidden="true" />
+              <span className="flex-1">{tr("Textbook")}</span>
+              {active === textbook.id && <IconCheck aria-hidden="true" />}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

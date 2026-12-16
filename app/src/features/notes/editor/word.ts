@@ -1,5 +1,6 @@
 /** Client-only Word export from the Markdown syntax tree, including off-screen blocks.
  * Remote image references stay local as captions; export never fetches their URLs. */
+import { translate } from "../../../lib/i18n.ts";
 import {
   Document,
   BorderStyle,
@@ -60,7 +61,7 @@ async function picture(image: NoteImage) {
       /* An unreadable image still contributes its accessible caption. */
     }
   }
-  return new TextRun("[" + (image.alt || "Image") + "]");
+  return new TextRun("[" + (image.alt || translate("Image")) + "]");
 }
 
 /** Emit ordinary text between syntax nodes and retain nested inline styles. */

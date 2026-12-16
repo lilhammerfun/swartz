@@ -1,6 +1,7 @@
 "use client";
 /** Load the canvas only for an explicit drawing action. PNG scene metadata lets the
  * note show a regular image without loading Excalidraw every time it opens. */
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import type {
   ExcalidrawImperativeAPI,
@@ -25,6 +26,8 @@ export default function DrawingDialog({
   onApply: (value: NoteImage) => void;
   onClose: () => void;
 }) {
+  const { t: tr, i18n } = useTranslation();
+
   const [canvas, setCanvas] = useState<{
     tools: DrawingTools;
     initial?: ExcalidrawInitialDataState;
@@ -50,7 +53,7 @@ export default function DrawingDialog({
     }
     load().catch(() => {
       if (!disposed)
-        setError("Unable to open the drawing. Close and try again.");
+        setError(tr("Unable to open the drawing. Close and try again."));
     });
     return () => {
       disposed = true;
@@ -61,7 +64,7 @@ export default function DrawingDialog({
     if (!canvas || !api.current) return;
     const elements = api.current.getSceneElements();
     if (!elements.length) {
-      setError("Add a shape or text before inserting the drawing.");
+      setError(tr("Add a shape or text before inserting the drawing."));
       return;
     }
     setBusy(true);
@@ -83,17 +86,19 @@ export default function DrawingDialog({
         ...image,
         src: await imageData(file),
         title: "Excalidraw",
-        alt: image?.alt ?? "Drawing",
+        alt: image?.alt ?? tr("Drawing"),
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to save the drawing.");
+      setError(
+        e instanceof Error ? e.message : tr("Unable to save the drawing."),
+      );
     } finally {
       setBusy(false);
     }
   }
   return (
     <Dialog
-      title={image ? "Edit drawing" : "New drawing"}
+      title={image ? tr("Edit drawing") : tr("New drawing")}
       busy={busy}
       onClose={onClose}
       className="note-drawing"
@@ -101,6 +106,7 @@ export default function DrawingDialog({
       <div className="min-h-0">
         {canvas ? (
           <canvas.tools.Excalidraw
+            langCode={i18n.language}
             initialData={canvas.initial}
             excalidrawAPI={(instance) => {
               api.current = instance;
@@ -122,7 +128,7 @@ export default function DrawingDialog({
           !error && (
             <Skeleton
               className="h-full w-full"
-              aria-label="Loading drawing editor"
+              aria-label={tr("Loading drawing editor")}
             />
           )
         )}
@@ -131,7 +137,7 @@ export default function DrawingDialog({
         {error && <Alert variant="destructive">{error}</Alert>}
         <div className="dialog-actions">
           <Button variant="outline" disabled={busy} onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button
             variant="outline"
@@ -139,7 +145,7 @@ export default function DrawingDialog({
             aria-busy={busy}
             onClick={apply}
           >
-            {image ? "Apply" : "Insert drawing"}
+            {image ? tr("Apply") : tr("Insert drawing")}
           </Button>
         </div>
       </div>

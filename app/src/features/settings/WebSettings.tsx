@@ -1,6 +1,7 @@
 "use client";
 
 /** Only direct DeepSeek connections can supply credentials to its official web APIs. */
+import { Trans, useTranslation } from "react-i18next";
 import { useState, type ComponentProps, type FormEvent } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -41,6 +42,8 @@ export default function WebSettings({
   refreshError,
   onChanged,
 }: ComponentProps<typeof Connections>) {
+  const { t: tr } = useTranslation();
+
   const settings = useQuery({
     queryKey: ["web-settings"],
     queryFn: ({ signal }) => api<Preferences>("/web-settings", { signal }),
@@ -66,7 +69,7 @@ export default function WebSettings({
     selected !== current || (selected === "tavily" && !!key.trim());
   const disabled = busy || refreshing || settings.isFetching;
   const choices = [
-    { id: "none", label: "Off", providerId: null },
+    { id: "none", label: tr("Off"), providerId: null },
     ...deepseek.map((item) => ({
       id: item.id,
       label: connectionName(item, deepseek),
@@ -104,7 +107,7 @@ export default function WebSettings({
         method: "PUT",
         body: JSON.stringify(input),
       });
-      refresh("Web search settings saved.");
+      refresh(tr("Web search settings saved."));
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -115,13 +118,14 @@ export default function WebSettings({
   /** Removing the personal key also clears its selection without switching providers. */
   function removeKey() {
     confirmation.confirm({
-      title: "Remove the Tavily key?",
-      description:
+      title: tr("Remove the Tavily key?"),
+      description: tr(
         "New questions will no longer be able to use this key. Your model connections and chat history will stay unchanged.",
-      label: "Remove key",
+      ),
+      label: tr("Remove key"),
       action: async () => {
         await api("/web-settings/tavily", { method: "DELETE" });
-        refresh("Tavily key removed.");
+        refresh(tr("Tavily key removed."));
       },
     });
   }
@@ -129,25 +133,26 @@ export default function WebSettings({
   return (
     <>
       <p className="muted">
-        Models that support tools can search and read public pages
-        automatically. Searches and page reads use your provider’s quota.
+        {tr(
+          "Models that support tools can search and read public pages automatically. Searches and page reads use your provider’s quota.",
+        )}
       </p>
       <div className="grid gap-1 border-b pb-5">
         <h2 className="flex items-center gap-2">
           <ModelLogo providerId="deepseek" className="size-5" />
-          Direct DeepSeek connections
+          {tr("Direct DeepSeek connections")}
         </h2>
         <p className="muted">
-          Search uses your chat’s DeepSeek connection automatically.
+          {tr("Search uses your chat’s DeepSeek connection automatically.")}
         </p>
       </div>
       <section className="grid gap-4 pt-5" aria-labelledby="other-models">
-        <h2 id="other-models">Gateways and other models</h2>
+        <h2 id="other-models">{tr("Gateways and other models")}</h2>
         {settings.error || refreshError ? (
           <Alert variant="destructive" className="error-bar">
             {settings.error ? errorText(settings.error) : refreshError}
             <Button variant="ghost" onClick={onChanged}>
-              Reload
+              {tr("Reload")}
             </Button>
           </Alert>
         ) : !settings.data || (refreshing && !items.length) ? (
@@ -160,7 +165,7 @@ export default function WebSettings({
           <form className="connection-form" onSubmit={save}>
             <div className="grid min-w-0 gap-2">
               <Label id="web-provider-label" htmlFor="web-provider">
-                Search and page reading
+                {tr("Search and page reading")}
               </Label>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -175,7 +180,7 @@ export default function WebSettings({
                       <ModelLogo providerId={choice.providerId} />
                     )}
                     <span id="web-provider-value" className="truncate">
-                      {choice?.label ?? "Connection removed"}
+                      {choice?.label ?? tr("Connection removed")}
                     </span>
                     <IconChevronDown className="ml-auto" />
                   </Button>
@@ -185,7 +190,7 @@ export default function WebSettings({
                   className="w-(--radix-dropdown-menu-trigger-width)"
                 >
                   <DropdownMenuRadioGroup
-                    aria-label="Search and page reading"
+                    aria-label={tr("Search and page reading")}
                     value={selected}
                     onValueChange={(id) => {
                       if (id === selected) return;
@@ -206,20 +211,23 @@ export default function WebSettings({
               </DropdownMenu>
               {!deepseek.length && (
                 <p className="muted">
-                  To use DeepSeek here,{" "}
-                  <Link
-                    className="underline"
-                    href={settingsHref("connections")}
-                  >
-                    add a model connection
-                  </Link>
-                  .
+                  <Trans
+                    i18nKey="To use DeepSeek here, <connection>add a model connection</connection>."
+                    components={{
+                      connection: (
+                        <Link
+                          className="underline"
+                          href={settingsHref("connections")}
+                        />
+                      ),
+                    }}
+                  />
                 </p>
               )}
             </div>
             {selected === "tavily" && (
               <div className="grid gap-2">
-                <Label htmlFor="web-tavily">Tavily API key</Label>
+                <Label htmlFor="web-tavily">{tr("Tavily API key")}</Label>
                 <Input
                   id="web-tavily"
                   type="password"
@@ -227,7 +235,7 @@ export default function WebSettings({
                   required={!hasKey}
                   disabled={disabled}
                   placeholder={
-                    hasKey ? "Leave blank to keep your saved key" : "tvly-…"
+                    hasKey ? tr("Leave blank to keep your saved key") : "tvly-…"
                   }
                   value={key}
                   onChange={(event) => {
@@ -237,7 +245,7 @@ export default function WebSettings({
                   }}
                 />
                 <p className="muted">
-                  Your key is encrypted and saved to your account.
+                  {tr("Your key is encrypted and saved to your account.")}
                 </p>
               </div>
             )}
@@ -251,7 +259,7 @@ export default function WebSettings({
                   (selected === "tavily" && !hasKey && !key.trim())
                 }
               >
-                {busy && <Spinner />} Save changes
+                {busy && <Spinner />} {tr("Save changes")}
               </Button>
               <span className="muted" role="status">
                 {notice}
@@ -265,12 +273,12 @@ export default function WebSettings({
             <div>
               <h2 className="flex items-center gap-2">
                 <ModelLogo providerId="tavily" className="size-5" />
-                Saved Tavily key
+                {tr("Saved Tavily key")}
               </h2>
               <p className="muted flex flex-wrap gap-x-3">
                 <span>••••{suffix}</span>
                 <span>
-                  {saved?.provider === "tavily" ? "In use" : "Inactive"}
+                  {saved?.provider === "tavily" ? tr("In use") : tr("Inactive")}
                 </span>
               </p>
             </div>
@@ -281,7 +289,7 @@ export default function WebSettings({
               onClick={removeKey}
             >
               <IconTrash />
-              Remove key
+              {tr("Remove key")}
             </Button>
           </div>
         )}

@@ -1,6 +1,7 @@
 "use client";
 /** shadcn/ui sidebar primitives, adapted to Swartz tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/sidebar.json (MIT). */
 
+import { useTranslation } from "react-i18next";
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
@@ -28,13 +29,21 @@ const SIDEBAR_WIDTH = "216px";
 const SIDEBAR_WIDTH_MOBILE = "min(280px, 86vw)";
 const SIDEBAR_WIDTH_ICON = "3rem";
 
+/** Desktop pinning is independent of the temporary navigation drawer. */
 type SidebarContextProps = {
+  /** Styling state for the inline sidebar. */
   state: "expanded" | "collapsed";
+  /** Whether the desktop sidebar occupies layout space. */
   open: boolean;
+  /** Pin or collapse the desktop sidebar. */
   setOpen: (open: boolean) => void;
-  openMobile: boolean;
-  setOpenMobile: (open: boolean) => void;
+  /** The overlay is transient at every screen width. */
+  drawerOpen: boolean;
+  /** Close the overlay after navigating without changing desktop pinning. */
+  setDrawerOpen: (open: boolean) => void;
+  /** Narrow screens only support the overlay. */
   isMobile: boolean;
+  /** Collapse an inline sidebar or toggle the overlay. */
   toggleSidebar: () => void;
 };
 
@@ -50,7 +59,7 @@ function useSidebar() {
   return context;
 }
 
-/** Keep desktop expansion independent from the modal navigation on small screens. */
+/** Keep desktop pinning independent from temporary navigation at any width. */
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -65,7 +74,7 @@ function SidebarProvider({
   onOpenChange?: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
-  const [openMobile, setOpenMobile] = React.useState(false);
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -74,6 +83,7 @@ function SidebarProvider({
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value;
+      if (openState) setDrawerOpen(false);
       if (setOpenProp) {
         setOpenProp(openState);
       } else {
@@ -83,14 +93,15 @@ function SidebarProvider({
     [setOpenProp, open],
   );
 
-  // Helper to toggle the sidebar.
+  // The hamburger opens the drawer. Only the explicit pin action resizes content.
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-  }, [isMobile, setOpen, setOpenMobile]);
+    if (!isMobile && open) setOpen(false);
+    else setDrawerOpen((visible) => !visible);
+  }, [isMobile, open, setOpen]);
 
-  // Release the Sheet when resizing back to the desktop layout.
+  // A temporary drawer must not replace the desktop preference after a resize.
   React.useEffect(() => {
-    if (!isMobile) setOpenMobile(false);
+    setDrawerOpen(false);
   }, [isMobile]);
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
@@ -103,11 +114,11 @@ function SidebarProvider({
       open,
       setOpen,
       isMobile,
-      openMobile,
-      setOpenMobile,
+      drawerOpen,
+      setDrawerOpen,
       toggleSidebar,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar],
+    [state, open, setOpen, isMobile, drawerOpen, setDrawerOpen, toggleSidebar],
   );
 
   return (
@@ -135,7 +146,7 @@ function SidebarProvider({
   );
 }
 
-/** Render an inline desktop sidebar or a focus-trapped mobile Sheet. */
+/** Reuse the same menu in the fixed column and the temporary Sheet. */
 function Sidebar({
   side = "left",
   variant = "sidebar",
@@ -148,7 +159,9 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { t: tr } = useTranslation();
+
+  const { isMobile, state, drawerOpen, setDrawerOpen } = useSidebar();
   const opener = React.useRef<HTMLElement | null>(null);
 
   if (collapsible === "none") {
@@ -166,15 +179,15 @@ function Sidebar({
     );
   }
 
-  if (isMobile) {
+  if (isMobile || (collapsible === "offcanvas" && state === "collapsed")) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen} {...props}>
         <SheetContent
           onOpenAutoFocus={() => {
             opener.current = document.activeElement as HTMLElement | null;
           }}
           onCloseAutoFocus={(event) => {
-            // The rail and toolbar both open this Sheet without a SheetTrigger.
+            // The workspace toolbar opens the Sheet without a SheetTrigger.
             if (opener.current?.isConnected) {
               event.preventDefault();
               opener.current.focus();
@@ -182,22 +195,28 @@ function Sidebar({
           }}
           data-sidebar="sidebar"
           data-slot="sidebar"
-          data-mobile="true"
+          data-mobile={isMobile || undefined}
+          showCloseButton={false}
           className={cn(
-            "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+            "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground",
+            !isMobile &&
+              "inset-y-2 h-auto border shadow-md data-[state=open]:duration-150 data-[state=closed]:duration-150",
+            !isMobile && (side === "left" ? "left-2" : "right-2"),
             className,
           )}
           style={
             {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              "--sidebar-width": isMobile
+                ? SIDEBAR_WIDTH_MOBILE
+                : SIDEBAR_WIDTH,
             } as React.CSSProperties
           }
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Workspace navigation</SheetTitle>
+            <SheetTitle>{tr("Workspace navigation")}</SheetTitle>
             <SheetDescription>
-              Navigate chats, notes or settings.
+              {tr("Navigate chats, notes or settings.")}
             </SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
@@ -324,7 +343,7 @@ function SidebarMenuButton({
   tooltip?: string | React.ComponentProps<typeof TooltipContent>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const Comp = asChild ? Slot.Root : "button";
-  const { isMobile, state } = useSidebar();
+  const { isMobile, state, drawerOpen } = useSidebar();
 
   const button = (
     <Comp
@@ -353,7 +372,7 @@ function SidebarMenuButton({
       <TooltipContent
         side="right"
         align="center"
-        hidden={state !== "collapsed" || isMobile}
+        hidden={state !== "collapsed" || isMobile || drawerOpen}
         {...tooltip}
       />
     </Tooltip>

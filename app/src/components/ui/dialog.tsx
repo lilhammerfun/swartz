@@ -1,6 +1,7 @@
 "use client";
 /** shadcn/ui dialog primitives, adapted to Swartz tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/dialog.json (MIT). */
 
+import { useTranslation } from "react-i18next";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { IconX as XIcon } from "@tabler/icons-react";
@@ -46,6 +47,8 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -64,7 +67,7 @@ function DialogContent({
             className="absolute top-4 right-4 rounded-xs text-foreground ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{tr("Close")}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

@@ -1,11 +1,13 @@
 "use client";
 
 /** The same entry point signs in returning users and registers newly verified identities. */
+import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LanguagePicker } from "@/components/Language";
 import { ThemeButton, useTheme } from "@/components/ui/controls";
 import { chatsHref } from "@/features/workspace/navigation";
 import { api, apiUrl, ApiError, errorText } from "@/lib/api";
@@ -14,6 +16,8 @@ import EmailAccess from "./EmailAccess";
 
 /** Restore a deep link for a live session before presenting new login actions. */
 export default function Login() {
+  const { t: tr } = useTranslation();
+
   const [failed, setFailed] = useState(false);
   const [sessionError, setSessionError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -44,7 +48,8 @@ export default function Login() {
   }, [attempt]);
   return (
     <main className="login">
-      <div className="login-theme">
+      <div className="login-theme flex items-center gap-1">
+        <LanguagePicker compact />
         <ThemeButton {...theme} />
       </div>
       <div className="login-card">
@@ -66,21 +71,21 @@ export default function Login() {
             href="/about/"
             className="text-sm font-medium text-[var(--accent-ink)] underline-offset-4 hover:underline"
           >
-            About
+            {tr("About")}
           </a>
         </div>
-        <h1>Sign in or sign up</h1>
+        <h1>{tr("Sign in or sign up")}</h1>
         {sessionError ? (
           <Alert variant="destructive" className="error-bar">
-            Could not load sign-in options. {sessionError}
+            {tr("Could not load sign-in options.")} {sessionError}
             <Button variant="ghost" onClick={() => setAttempt((n) => n + 1)}>
-              Retry
+              {tr("Retry")}
             </Button>
           </Alert>
         ) : !methods ? (
           <div
             className="grid gap-3"
-            aria-label="Checking sign-in options"
+            aria-label={tr("Checking sign-in options")}
             aria-busy="true"
           >
             <Skeleton className="h-10" />
@@ -93,7 +98,7 @@ export default function Login() {
           <>
             {failed && (
               <Alert variant="destructive" className="error-bar">
-                Sign-in was not completed. Try again.
+                {tr("Sign-in was not completed. Try again.")}
               </Alert>
             )}
             <div className="grid gap-3">
@@ -112,7 +117,7 @@ export default function Login() {
                       height="40"
                       alt=""
                     />
-                    Continue with Google
+                    {tr("Continue with Google")}
                   </a>
                 </Button>
               )}
@@ -120,7 +125,7 @@ export default function Login() {
                 <Button asChild className="login-button" variant="outline">
                   <a href={apiUrl("/auth/github/start")}>
                     <IconBrandGithub className="size-5" />
-                    Continue with GitHub
+                    {tr("Continue with GitHub")}
                   </a>
                 </Button>
               )}
@@ -130,15 +135,20 @@ export default function Login() {
               aria-hidden="true"
             >
               <span className="h-px flex-1 bg-border" />
-              or
+              {tr("or")}
               <span className="h-px flex-1 bg-border" />
             </div>
             <EmailAccess available={methods.email} />
           </>
         )}
         <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:whitespace-nowrap [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
-          By continuing, you agree to the <a href="/terms/">Terms of Service</a>
-          . See our <a href="/privacy/">Privacy Policy</a>.
+          <Trans
+            i18nKey="By continuing, you agree to the <terms>Terms of Service</terms>. See our <privacy>Privacy Policy</privacy>."
+            components={{
+              terms: <a href="/terms/" />,
+              privacy: <a href="/privacy/" />,
+            }}
+          />
         </footer>
       </div>
     </main>

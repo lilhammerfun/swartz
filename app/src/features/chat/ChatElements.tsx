@@ -1,6 +1,12 @@
 "use client";
 /** Presentation for prompt context and citations. No provider or transport assumptions. */
-import { IconCircleDashed, IconFile, IconX } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
+import {
+  IconBook2,
+  IconCircleDashed,
+  IconFile,
+  IconX,
+} from "@tabler/icons-react";
 import {
   Attachment,
   AttachmentGroup,
@@ -18,6 +24,47 @@ import {
 } from "@/components/ui/hover-card";
 import { Progress } from "@/components/ui/progress";
 
+/** Render the learner's own selection, without inserting the surrounding lesson in the UI. */
+export function TextbookQuote({
+  quote,
+  onRemove,
+}: {
+  quote: string;
+  onRemove?: () => void;
+}) {
+  const { t: tr } = useTranslation();
+
+  return (
+    <div
+      className="flex w-full min-w-0 items-start gap-2 border-l-2 border-primary bg-muted px-3 py-2 text-left text-sm text-muted-foreground"
+      aria-label={tr("Textbook quote")}
+      role="group"
+    >
+      <IconBook2
+        className="mt-0.5 size-4 shrink-0 text-primary"
+        aria-hidden="true"
+      />
+      <span
+        className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
+        title={quote}
+      >
+        {quote}
+      </span>
+      {onRemove && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label={tr("Remove textbook quote")}
+          onClick={onRemove}
+        >
+          <IconX />
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** Only show metadata. Reading and transferring files belong to the caller. */
 export function Attachments({
   names,
@@ -26,6 +73,8 @@ export function Attachments({
   names: string[];
   onRemove?: (index: number) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <AttachmentGroup className="max-h-28 max-w-full overflow-y-auto">
       {names.map((name, index) => (
@@ -40,7 +89,7 @@ export function Attachments({
             <AttachmentActions>
               <AttachmentAction
                 type="button"
-                aria-label={"Remove " + name}
+                aria-label={tr("Remove {{name}}", { name })}
                 onClick={() => onRemove(index)}
               >
                 <IconX />
@@ -55,13 +104,14 @@ export function Attachments({
 
 /** Report supplied token counts without inferring cost or estimating usage from text length. */
 export function ContextUsage({ used, limit }: { used: number; limit: number }) {
+  const { t: tr, i18n } = useTranslation();
+
   if (limit <= 0) return null;
   const percent = Math.round((100 * used) / limit);
-  const label =
-    used.toLocaleString("en-US") +
-    " of " +
-    limit.toLocaleString("en-US") +
-    " tokens";
+  const label = tr("{{used}} of {{limit}} tokens", {
+    used: used.toLocaleString(i18n.language),
+    limit: limit.toLocaleString(i18n.language),
+  });
   return (
     <HoverCard openDelay={150}>
       <HoverCardTrigger asChild>
@@ -70,15 +120,18 @@ export function ContextUsage({ used, limit }: { used: number; limit: number }) {
           variant="ghost"
           size="sm"
           className="composer-context text-muted-foreground"
-          aria-label={"Context: " + label}
+          aria-label={tr("Context: {{label}}", { label })}
         >
           <IconCircleDashed />
           {used > 0 && used < limit / 100 ? "<1" : percent}%
         </Button>
       </HoverCardTrigger>
       <HoverCardContent side="top" align="start" className="grid gap-2 text-sm">
-        <strong>Last model input</strong>
-        <Progress value={Math.min(percent, 100)} aria-label="Context used" />
+        <strong>{tr("Last model input")}</strong>
+        <Progress
+          value={Math.min(percent, 100)}
+          aria-label={tr("Context used")}
+        />
         {label}
       </HoverCardContent>
     </HoverCard>
@@ -93,11 +146,13 @@ export function Suggestions({
   items: string[];
   onPick: (prompt: string) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <div
       className="flex flex-wrap gap-2"
       role="group"
-      aria-label="Suggested questions"
+      aria-label={tr("Suggested questions")}
     >
       {items.map((item) => (
         <Button
@@ -130,6 +185,8 @@ export function InlineCitation({
   /** Only an index already present in the Markdown belongs to a quoted passage. */
   generated: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <HoverCard openDelay={150}>
       <HoverCardTrigger asChild>
@@ -144,7 +201,10 @@ export function InlineCitation({
             href={href}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Source ${index}, ${title}`}
+            aria-label={tr("Source {{number}}, {{title}}", {
+              number: index,
+              title,
+            })}
           >
             {index}
           </a>

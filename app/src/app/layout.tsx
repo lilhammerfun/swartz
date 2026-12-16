@@ -1,4 +1,5 @@
 /** Shared static document; no user or model credentials enter prerendered HTML. */
+import { LanguageProvider } from "@/components/Language";
 import type { Metadata } from "next";
 import "../styles/design-tokens.css";
 import "../styles/components.css";
@@ -19,7 +20,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <LanguageProvider>{children}</LanguageProvider>
+      </body>
     </html>
   );
 }

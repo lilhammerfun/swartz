@@ -3,7 +3,10 @@
 use crate::{
     AppState,
     middleware::User,
-    models::{Result, textbook::Settings},
+    models::{
+        Result,
+        textbook::{Selection, Settings},
+    },
     services::authoring,
     storage::textbooks,
 };
@@ -85,7 +88,7 @@ async fn discuss(
     State(s): State<AppState>,
     User(user): User,
     Path(project): Path<Uuid>,
-    Json(selection): Json<textbooks::Selection>,
+    Json(selection): Json<Selection>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let id = textbooks::discuss(&s.pool, user, project, selection).await?;
     Ok((StatusCode::CREATED, Json(json!({"id":id}))))

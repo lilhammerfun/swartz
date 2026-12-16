@@ -1,14 +1,12 @@
 //! Owner-scoped book reading, preferences, version switches and anchored discussions.
 //! A project lock serializes writes. No model call holds a transaction open.
+pub(crate) mod images;
 pub(crate) mod jobs;
 use super::{connections, conversations, learning, projects};
 use crate::models::{
-    Error, Result,
-    conversation::visible_markdown,
-    nonempty,
-    textbook::{Manuscript, Proposal, Settings},
+    Error, Result, nonempty,
+    textbook::{Manuscript, Proposal, Selection, Settings},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
@@ -124,6 +122,7 @@ pub(crate) async fn read(
         .bind(book).fetch_all(&mut *tx).await?;
     view["history"] = json!(history);
     let mut runs = Vec::new();
+    let mut pictures = std::collections::HashSet::new();
     if let Some((v, content)) = revision(&mut tx, book, version).await? {
         view["version"] = json!(v);
         runs.extend(
@@ -132,6 +131,7 @@ pub(crate) async fn read(
                 .iter()
                 .flat_map(|s| s.sources.iter().copied()),
         );
+        pictures.extend(content.image_urls());
         view["manuscript"] = content.for_reader();
     } else if version.is_some() {
         return Err(Error::NotFound);
@@ -144,10 +144,14 @@ pub(crate) async fn read(
     view["jobs"]=Value::Array(jobs.into_iter().map(|(mut job,proposal)|{
         if let Some(Json(p))=proposal{
             runs.extend(p.manuscript.sections.iter().flat_map(|s|s.sources.iter().copied()));
+            pictures.extend(p.manuscript.image_urls());
             job["proposal"]=json!({"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
         }
         job
     }).collect());
+    if !pictures.is_empty() {
+        view["images"] = images::references(&mut tx, book, pictures.into_iter().collect()).await?;
+    }
     view["sources"] = sqlx::query_scalar(
         "SELECT coalesce(jsonb_object_agg(r.id,
         jsonb_build_object('threadId',t.id,'messageId',r.result_message_id,'title',t.title)),'{}')
@@ -263,22 +267,30 @@ pub(crate) async fn undo(
     Ok(())
 }
 
-/// A quote selects a specific occurrence in rendered text, never a similar
-/// passage from another version. The entire section is a valid selection.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Selection {
-    /// Edition the learner was actually reading.
+/// The current chat authorizes an edition through its live root project.
+/// Neither the client nor the model chooses a project or another account's book.
+pub(crate) async fn chat_edition<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    user: Uuid,
+    thread: Uuid,
     version: i64,
-    /// Stable section within that edition.
-    section_id: Uuid,
-    /// Selected visible text, retained with the discussion.
-    quote: String,
-    /// Zero-based occurrence among identical passages in this section.
-    occurrence: i32,
-    /// Anchor a whole-section question to its real heading, including planned sections.
-    #[serde(default)]
-    heading: bool,
+) -> Result<Manuscript> {
+    sqlx::query_scalar::<_, Json<Manuscript>>(
+        "SELECT r.manuscript FROM swartz.threads t
+         JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
+         JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=t.owner_id
+         JOIN swartz.textbooks b ON b.project_id=p.id AND b.origin_plan=1
+         JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=$3
+         WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
+           AND root.deleted_at IS NULL AND p.deleted_at IS NULL",
+    )
+    .bind(thread)
+    .bind(user)
+    .bind(version)
+    .fetch_optional(db)
+    .await?
+    .map(|book| book.0)
+    .ok_or(Error::Invalid("invalid_passage"))
 }
 
 /// Open a real conversation anchored in the immutable edition. Its first user
@@ -295,26 +307,7 @@ pub(crate) async fn discuss(
     let (_, m) = revision(&mut tx, book, Some(input.version))
         .await?
         .ok_or(Error::NotFound)?;
-    let section = m
-        .sections
-        .iter()
-        .find(|s| s.id == input.section_id)
-        .ok_or(Error::NotFound)?;
-    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let quote = normalize(&input.quote);
-    if input.heading {
-        if input.quote != section.title || input.occurrence != 0 {
-            return Err(Error::Invalid("invalid_passage"));
-        }
-    } else if quote.is_empty()
-        || input.occurrence < 0
-        || normalize(&visible_markdown(&section.markdown))
-            .match_indices(&quote)
-            .nth(input.occurrence as usize)
-            .is_none()
-    {
-        return Err(Error::Invalid("invalid_passage"));
-    }
+    let (section, _) = input.resolve(&m)?;
     let thread = Uuid::new_v4();
     conversations::insert(&mut tx, user, thread, &section.title, None, json!([])).await?;
     conversations::set_project(&mut tx, user, thread, Some(project)).await?;

@@ -1,4 +1,5 @@
 /** Web projections of immutable learning documents and separate project facts. */
+import { translate } from "../../lib/i18n.ts";
 export type PlanNode = {
   /** Stable across renames, moves and restoration. */
   id: string;
@@ -76,22 +77,24 @@ export function learningOutcome(reply: LearningReply) {
       return {
         title:
           goal && plan
-            ? "Goal and plan"
+            ? translate("Goal and plan")
             : goal
-              ? "Learning goal"
-              : "Learning plan",
-        description: "Saved",
+              ? translate("Learning goal")
+              : translate("Learning plan"),
+        description: translate("Saved"),
       };
   }
   return {
     title: {
-      answer: "Feedback",
-      defer: "Deferred",
-      decline: "Declined",
-      approve: "Reviewed",
+      answer: translate("Feedback"),
+      defer: translate("Deferred"),
+      decline: translate("Declined"),
+      approve: translate("Reviewed"),
     }[reply.decision],
     description:
-      reply.status === "unchanged" ? "Already current" : "No changes saved",
+      reply.status === "unchanged"
+        ? translate("Already current")
+        : translate("No changes saved"),
   };
 }
 

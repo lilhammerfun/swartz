@@ -1,9 +1,12 @@
 "use client";
 /** Match the rendered Markdown blocks to the same syntax tree for both selection modes. */
+import { useTranslation } from "react-i18next";
 import {
   Children,
   createContext,
   useContext,
+  useEffect,
+  useRef,
   useMemo,
   type ReactNode,
 } from "react";
@@ -36,19 +39,31 @@ export type Passage = {
   | { kind: "blocks"; passages: string[]; indexes: number[]; anchor: number }
 );
 
-/** The thread owns the active selection so switching answers cannot combine their passages. */
-export const AnswerSelection = createContext<{
-  /** Original Markdown for this completed answer only. */
-  source: string;
-  /** Current native range or checked blocks in this answer. */
-  selection?: Passage;
-  /** Direct children attached to this answer, including those with no question yet. */
-  branches: Thread[];
-  /** Open the existing child thread without submitting a question. */
-  onBranch: (thread: Thread) => void;
-  /** Share both selection modes with the thread's action bar. */
-  onChange: (value: Passage | null) => void;
-} | null>(null);
+/** Textbook discussions quote one contiguous range in an edition. */
+export type TextPassage = Extract<Passage, { kind: "text" }>;
+
+/** Readers share Markdown extraction without acquiring chat checkboxes or branches. */
+export const AnswerSelection = createContext<
+  | {
+      /** Original section Markdown, used for copying and note creation. */
+      source: string;
+      /** Track native selection without offering noncontiguous excerpts. */
+      onText: (value: TextPassage | null) => void;
+    }
+  | {
+      /** Original Markdown for this completed answer only. */
+      source: string;
+      /** Current native range or checked blocks in this answer. */
+      selection?: Passage;
+      /** Direct children attached to this answer, including those with no question yet. */
+      branches: Thread[];
+      /** Open the existing child thread without submitting a question. */
+      onBranch: (thread: Thread) => void;
+      /** Share both selection modes with the thread's action bar. */
+      onChange: (value: Passage | null) => void;
+    }
+  | null
+>(null);
 
 /** Map a native selection to visible character offsets within one block. Ignore
  * display-only controls and whitespace that table layouts add or remove. */
@@ -84,12 +99,12 @@ function blockRange(block: Element, range: Range) {
   return { from: before, to: before + selected, total };
 }
 
-/** Resolve a native selection within one answer and keep its live range for the toolbar. */
+/** Resolve a native selection within one Markdown body and keep its live range for the toolbar. */
 function textPassage(
   body: HTMLElement,
   nodes: ElementContent[],
   source: string,
-): Passage | null {
+): TextPassage | null {
   const selection = window.getSelection();
   if (
     !selection ||
@@ -106,10 +121,14 @@ function textPassage(
   let markdown = "";
   let previousEnd: number | undefined;
   for (const [index, node] of nodes.entries()) {
-    const element = body.children[index]?.querySelector(
-      ".answer-block-content",
-    );
-    if (!element) continue;
+    const block = body.children[index];
+    if (!block) continue;
+    // Long sections have many unrelated blocks. Only walk selected text nodes.
+    if (!range.intersectsNode(block)) {
+      canFollowUp = true;
+      continue;
+    }
+    const element = block.querySelector(".answer-block-content") ?? block;
     const { from, to, total } = blockRange(element, range);
     if (from > 0 || to < total) canFollowUp = true;
     if (from === to) continue;
@@ -141,10 +160,36 @@ export function AnswerBody({
   children,
   node,
 }: ExtraProps & { children?: ReactNode }) {
+  const { t: tr } = useTranslation();
+
   const context = useContext(AnswerSelection);
   const nodes = node?.children ?? [];
-  const blocks = useMemo(() => nodes.map(answerBlock), [nodes]);
+  const body = useRef<HTMLDivElement>(null);
+  const onText = context && "onText" in context ? context.onText : undefined;
+  const markdown = context?.source;
+  // A reader has one section, including keyboard and touch selections. Chat
+  // listens on the active message instead of subscribing every answer globally.
+  useEffect(() => {
+    const root = body.current;
+    if (!root || !onText || !markdown) return;
+    const update = () => {
+      if (!document.activeElement?.closest(".selection-toolbar"))
+        onText(textPassage(root, nodes, markdown));
+    };
+    document.addEventListener("selectionchange", update);
+    return () => document.removeEventListener("selectionchange", update);
+  }, [nodes, markdown, onText]);
+  const blocks = useMemo(
+    () => (onText ? [] : nodes.map(answerBlock)),
+    [nodes, onText],
+  );
   if (!context) return children;
+  if ("onText" in context)
+    return (
+      <div className="space-y-4" ref={body}>
+        {children}
+      </div>
+    );
   const { source, selection, onChange, branches, onBranch } = context;
   const checked = selection?.kind === "blocks" ? selection : null;
   const byBlock = new Map<number, Thread[]>();
@@ -215,10 +260,14 @@ export function AnswerBody({
                 variant="ghost"
                 size="icon-sm"
                 className="answer-gutter select-none"
-                aria-label={"Select block " + (index + 1)}
+                aria-label={tr("Select block {{number}}", {
+                  number: index + 1,
+                })}
                 aria-pressed={selected}
                 title={
-                  selected ? "Deselect block" : "Shift-click to select a range"
+                  selected
+                    ? tr("Deselect block")
+                    : tr("Shift-click to select a range")
                 }
                 onClick={(event) => toggle(index, event.shiftKey)}
               >

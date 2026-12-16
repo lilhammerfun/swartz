@@ -1,11 +1,17 @@
 "use client";
 /** AI Elements disclosures for public activity, tool results and code diagnostics. */
+import { useTranslation } from "react-i18next";
 import type { ComponentProps, ReactNode } from "react";
 import Link from "next/link";
 import { textbookHref } from "@/features/workspace/navigation";
 import type { ToolActivity } from "@/lib/types";
 import { learningOutcome, type LearningReply } from "@/features/learning/types";
-import { IconRobot, IconTerminal2, IconTool } from "@tabler/icons-react";
+import {
+  IconBook2,
+  IconRobot,
+  IconTerminal2,
+  IconTool,
+} from "@tabler/icons-react";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -98,25 +104,37 @@ export function Tool({
   /** A live question is ready for input while the tool remains in progress. */
   awaitingReply: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   const { name, input, output, exitCode, truncated } = call;
   const status =
     !active && call.status === "running" ? "interrupted" : call.status;
   const failed = status === "failed";
   const waiting = awaitingReply && status === "running";
   const tone = failed ? "error" : status === "running" ? "running" : undefined;
-  const label = status[0].toUpperCase() + status.slice(1);
+  const label = tr(status[0].toUpperCase() + status.slice(1));
+  if (name === "read_sections") {
+    return (
+      <Step
+        icon={<IconBook2 />}
+        title={tr("Read textbook")}
+        description={label}
+        status={tone}
+      />
+    );
+  }
   if (name === "record_learning" && status === "completed" && output) {
     const result = (JSON.parse(output) as { status: string }).status;
     return (
       <Step
         icon={<IconTool />}
-        title="Learning plan"
+        title={tr("Learning plan")}
         description={
           result === "linked"
-            ? "Answer linked"
+            ? tr("Answer linked")
             : result === "not_saved" || !active
-              ? "Not recorded"
-              : "Waiting for answer"
+              ? tr("Not recorded")
+              : tr("Waiting for answer")
         }
       />
     );
@@ -134,7 +152,9 @@ export function Tool({
         )}
         {reply.studyTimeUpdated === false && (
           <p role="status">
-            Your reply was received. Estimated study time could not be updated.
+            {tr(
+              "Your reply was received. Estimated study time could not be updated.",
+            )}
           </p>
         )}
         {reply.status === "saved" &&
@@ -144,7 +164,7 @@ export function Tool({
               className="mt-2 inline-block text-primary underline underline-offset-4"
               href={textbookHref(reply.saved.projectId)}
             >
-              Open private textbook
+              {tr("Open private textbook")}
             </Link>
           )}
       </Step>
@@ -154,17 +174,17 @@ export function Tool({
     return (
       <Step
         icon={<IconRobot />}
-        title="Subagent"
+        title={tr("Subagent")}
         description={label}
         status={tone}
       >
         <dl className="grid gap-1 whitespace-pre-wrap wrap-anywhere">
-          <dt className="text-xs text-muted-foreground">Task</dt>
+          <dt className="text-xs text-muted-foreground">{tr("Task")}</dt>
           <dd>{input}</dd>
           {output != null && (
             <>
               <dt className="mt-1 text-xs text-muted-foreground">
-                {failed ? "Error" : "Result"}
+                {failed ? tr("Error") : tr("Result")}
               </dt>
               <dd>{output}</dd>
             </>
@@ -175,14 +195,14 @@ export function Tool({
   }
   if (name === "bash") {
     const outcome = truncated
-      ? "Output limit reached"
+      ? tr("Output limit reached")
       : exitCode != null
-        ? "Exit " + exitCode
+        ? tr("Exit {{code}}", { code: exitCode })
         : label;
     return (
       <Step
         icon={<IconTerminal2 />}
-        title="Terminal"
+        title={tr("Terminal")}
         description={outcome}
         status={tone}
       >
@@ -198,7 +218,9 @@ export function Tool({
           {output && (
             <CodeSnippet
               title={
-                failed && exitCode == null && !truncated ? "Error" : "Output"
+                failed && exitCode == null && !truncated
+                  ? tr("Error")
+                  : tr("Output")
               }
               text={output}
               wrap
@@ -207,7 +229,7 @@ export function Tool({
           )}
           {truncated && (
             <span className="text-xs text-destructive">
-              Stopped after 16 KiB of output.
+              {tr("Stopped after 16 KiB of output.")}
             </span>
           )}
         </div>
@@ -217,31 +239,31 @@ export function Tool({
   const description =
     name === "note_create" && status === "completed"
       ? call.decision === "approved"
-        ? "Saved"
+        ? tr("Saved")
         : call.decision === "denied"
-          ? "Declined"
-          : "Draft prepared"
+          ? tr("Declined")
+          : tr("Draft prepared")
       : label;
   return (
     <Step
       icon={<IconTool />}
       title={
         name === "record_learning"
-          ? "Learning progress"
+          ? tr("Learning progress")
           : waiting
-            ? "Waiting for your reply"
+            ? tr("Waiting for your reply")
             : name === "ask_user"
-              ? "Ask user"
-              : name
+              ? tr("Ask user")
+              : tr(name)
       }
       description={waiting ? undefined : description}
       status={waiting ? undefined : tone}
     >
       <div className="grid min-w-0 gap-2">
-        <CodeSnippet title="Input" text={input} wrap />
+        <CodeSnippet title={tr("Input")} text={input} wrap />
         {output !== undefined && (
           <CodeSnippet
-            title={failed ? "Error" : "Output"}
+            title={failed ? tr("Error") : tr("Output")}
             text={output}
             wrap
             error={failed}

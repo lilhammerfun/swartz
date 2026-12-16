@@ -1,5 +1,6 @@
 "use client";
 /** Shared controls use the Terminal theme while preserving Radix focus behavior. */
+import { useTranslation } from "react-i18next";
 import {
   useEffect,
   useRef,
@@ -86,6 +87,8 @@ export function Dialog({
   busy?: boolean;
   restoreFocus?: () => boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   const returnFocus = useRef<HTMLElement | null>(
     typeof document === "undefined"
       ? null
@@ -126,7 +129,7 @@ export function Dialog({
         <header className="dialog-header">
           <DialogTitle>{title}</DialogTitle>
           <IconButton
-            label={`Close ${title}`}
+            label={tr("Close {{title}}", { title })}
             disabled={busy}
             onClick={onClose}
           >
@@ -153,6 +156,8 @@ type Confirmation = {
 
 /** Confirm destructive operations before calling the API; keep failures visible in the same dialog. */
 export function useConfirmation() {
+  const { t: tr } = useTranslation();
+
   const [request, setRequest] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -219,7 +224,7 @@ export function useConfirmation() {
           )}
           <AlertDialogFooter className="dialog-actions">
             <AlertDialogCancel ref={cancel} disabled={busy}>
-              Cancel
+              {tr("Cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
@@ -229,7 +234,7 @@ export function useConfirmation() {
                 void run();
               }}
             >
-              {busy ? "Processing…" : request?.label}
+              {busy ? tr("Processing…") : request?.label}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -260,9 +265,11 @@ export function useTheme() {
 
 /** Let visitors switch themes before signing in. */
 export function ThemeButton({ dark, applyTheme }: ReturnType<typeof useTheme>) {
+  const { t: tr } = useTranslation();
+
   return (
     <IconButton
-      label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      label={dark ? tr("Switch to light mode") : tr("Switch to dark mode")}
       onClick={() => applyTheme(!dark)}
     >
       {dark ? <IconSun size={17} /> : <IconMoon size={17} />}

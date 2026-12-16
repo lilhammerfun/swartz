@@ -1,4 +1,5 @@
 /** Same-origin API transport: cookies identify the account, and keys never enter URLs. */
+import { translate } from "./i18n.ts";
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -37,9 +38,12 @@ export async function api<T>(
   }).catch((error: unknown) => {
     // Preserve transport uncertainty as a non-HTTP error so send recovery keeps its admission key.
     if (error instanceof TypeError)
-      throw new Error("No response from the server. Check your connection.", {
-        cause: error,
-      });
+      throw new Error(
+        translate("No response from the server. Check your connection."),
+        {
+          cause: error,
+        },
+      );
     throw error;
   });
   if (!response.ok) {
@@ -56,82 +60,133 @@ export async function api<T>(
 /** Convert a public error code to a concise action-oriented message. */
 export function errorText(error: unknown): string {
   if (error instanceof Error && error.name === "TimeoutError")
-    return "The server took too long to respond. Try again.";
+    return translate("The server took too long to respond. Try again.");
   const code = error instanceof ApiError ? error.code : "";
   return (
     (
       {
-        empty_text: "Enter a name or question.",
-        question_closed:
+        empty_text: translate("Enter a name or question."),
+        question_closed: translate(
           "This question is no longer open. Check the latest response.",
-        item_skipped:
+        ),
+        item_skipped: translate(
           "This item was skipped. Include it again before making it current.",
-        invalid_study_settings:
+        ),
+        invalid_study_settings: translate(
           "Enter positive whole numbers for daily minutes and days.",
-        unsupported_provider: "This provider does not support API keys yet.",
-        unsupported_model:
+        ),
+        unsupported_provider: translate(
+          "This provider does not support API keys yet.",
+        ),
+        unsupported_model: translate(
           "This model is unavailable. Check the provider and model ID.",
-        request_failed: "Request failed. Check its status before retrying.",
-        project_requires_root:
+        ),
+        request_failed: translate(
+          "Request failed. Check its status before retrying.",
+        ),
+        project_requires_root: translate(
           "Move the main chat to change its subthreads’ project.",
-        source_not_completed:
+        ),
+        source_not_completed: translate(
           "Only a completed answer can start a subthread. Refresh the chat and try again.",
-        invalid_passage:
+        ),
+        invalid_passage: translate(
           "Select part of a single answer to follow up. Use the main chat for the whole answer.",
-        thread_busy:
+        ),
+        thread_busy: translate(
           "This chat is generating a response. Stop it before sending another message.",
-        version_conflict:
+        ),
+        version_conflict: translate(
           "This note was updated elsewhere. Your draft has been kept.",
-        not_found: "This item was deleted or is no longer accessible.",
-        unauthenticated: "Your session has expired. Sign in again.",
-        invalid_email: "Enter one valid email address.",
-        invalid_code:
+        ),
+        not_found: translate(
+          "This item was deleted or is no longer accessible.",
+        ),
+        unauthenticated: translate("Your session has expired. Sign in again."),
+        invalid_email: translate("Enter one valid email address."),
+        invalid_code: translate(
           "This code is incorrect or expired. Use the latest code in the same browser.",
-        too_many_codes:
+        ),
+        too_many_codes: translate(
           "Too many requests. Wait at least a minute before trying again.",
-        email_delivery_failed:
+        ),
+        email_delivery_failed: translate(
           "We couldn’t send your code. Check the address and try again later.",
-        identity_in_use:
+        ),
+        identity_in_use: translate(
           "This sign-in method is already linked. Sign in with the original method to access that account.",
-        sign_in_again: "Sign in again before linking a new method.",
-        retry_not_allowed: "This response cannot be retried. Check its status.",
-        connection_unavailable:
+        ),
+        sign_in_again: translate("Sign in again before linking a new method."),
+        retry_not_allowed: translate(
+          "This response cannot be retried. Check its status.",
+        ),
+        connection_unavailable: translate(
           "This model connection is unavailable. Check its settings.",
-        invalid_base_url:
+        ),
+        invalid_base_url: translate(
           "Use a public HTTPS base URL without credentials, query parameters or fragments.",
-        endpoint_key_required: "Enter the API key for the new address.",
-        tools_unsupported: "This model does not support the requested tools.",
-        terminal_unavailable: "The Bash sandbox is unavailable.",
-        web_unavailable:
+        ),
+        endpoint_key_required: translate(
+          "Enter the API key for the new address.",
+        ),
+        tools_unsupported: translate(
+          "This model does not support the requested tools.",
+        ),
+        terminal_unavailable: translate("The Bash sandbox is unavailable."),
+        web_unavailable: translate(
           "The search connection is unavailable. Check Web search in Settings.",
-        tavily_key_required: "Enter a valid Tavily API key.",
-        effort_unsupported: "Choose Auto or an effort supported by this model.",
-        invalid_attachment:
+        ),
+        tavily_key_required: translate("Enter a valid Tavily API key."),
+        effort_unsupported: translate(
+          "Choose Auto or an effort supported by this model.",
+        ),
+        invalid_attachment: translate(
           "Attach up to 8 UTF-8 text files, at most 256 KB in total.",
-        provider_auth:
+        ),
+        provider_auth: translate(
           "The provider rejected the API key. Check the key and base URL.",
-        provider_billing: "The provider requires payment. Check your balance.",
-        provider_forbidden:
+        ),
+        provider_billing: translate(
+          "The provider requires payment. Check your balance.",
+        ),
+        provider_forbidden: translate(
           "This key doesn’t have access. Check the model and permissions.",
-        provider_not_found:
+        ),
+        provider_not_found: translate(
           "Model or endpoint not found. Check the model ID and base URL.",
-        provider_invalid_request:
+        ),
+        provider_invalid_request: translate(
           "The provider rejected the request. Check the model ID and options.",
-        provider_rate_limit: "Provider rate limit reached. Try again later.",
-        provider_timeout: "The provider timed out. Try again later.",
-        provider_network:
+        ),
+        provider_rate_limit: translate(
+          "Provider rate limit reached. Try again later.",
+        ),
+        provider_timeout: translate("The provider timed out. Try again later."),
+        provider_network: translate(
           "Couldn’t reach the provider. Check the base URL and network.",
-        provider_unavailable: "The provider is unavailable. Try again later.",
-        provider_error:
+        ),
+        provider_unavailable: translate(
+          "The provider is unavailable. Try again later.",
+        ),
+        provider_error: translate(
           "The model request failed. Test the connection in Settings.",
-        invalid_suggestion: "The model did not return an available location.",
-        stream_interrupted: "Connection lost. The response status is unknown.",
-        storage_unavailable: "The database is unavailable. Please try again.",
-        service_unavailable: "The service is unavailable. Please try again.",
+        ),
+        invalid_suggestion: translate(
+          "The model did not return an available location.",
+        ),
+        stream_interrupted: translate(
+          "Connection lost. The response status is unknown.",
+        ),
+        storage_unavailable: translate(
+          "The database is unavailable. Please try again.",
+        ),
+        service_unavailable: translate(
+          "The service is unavailable. Please try again.",
+        ),
       } as Record<string, string>
     )[code] ??
     (error instanceof Error
       ? error.message
-      : "Something went wrong. Try again.")
+      : translate("Something went wrong. Try again."))
   );
 }

@@ -395,3 +395,233 @@ async fn textbook_lifecycle(pool: PgPool) {
     );
     server.abort();
 }
+
+/// Capture exactly what the provider receives when a learner quotes a word
+/// from the support reader. Later tool calls stay in that immutable edition.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn quote_in_chat(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("We are discussing caches."),
+        learning_call("toc", "read_sections", json!({"keys":[]})),
+        learning_call("more", "read_sections", json!({"keys":["a"]})),
+        answer("This occurrence refers to a shared cache."),
+        answer("Still in the same chat."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Data", "background":"Use concrete examples."}),
+        )
+        .await;
+    let pid = Uuid::parse_str(&project).unwrap();
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let prior = start_turn(&user, &thread, &connection, "Explain caching").await;
+    user.completed(&prior).await;
+    let section = Uuid::new_v4();
+    let book = Uuid::new_v4();
+    sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES ($1,1,$2)")
+        .bind(pid)
+        .bind(json!({"overview":"Data systems","nodes":[]}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO swartz.textbooks(id,project_id,origin_plan) VALUES ($1,$2,1)")
+        .bind(book)
+        .bind(pid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (version, text) in [
+        (
+            1_i64,
+            "The first cache is local.\n\n## Remote layer\n\nThe second **cache** is shared.\n\nRead-through details.",
+        ),
+        (2, "New edition only."),
+    ] {
+        let manuscript = json!({"title":"Performance","guide":"Private guide","principle":"Start here",
+            "sections":[{"id":section,"key":"a","level":1,"title":"Caching","markdown":text,
+            "evidence":"Private evidence","seeAlso":[],"incompleteLinks":false,"sources":[]},
+            {"id":Uuid::new_v4(),"key":"b","level":1,"title":"Time limits","markdown":"Another section body.",
+            "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]}]});
+        sqlx::query("INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason) VALUES ($1,$2,$3,'Draft')")
+            .bind(book).bind(version).bind(manuscript).execute(&pool).await.unwrap();
+    }
+    let mut body = json!({"text":"What does this mean?","connectionId":connection,
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),
+        "textbook":{"version":1,"sectionId":section,"quote":"cache","occurrence":1}});
+    let other_project = user.create("/projects", json!({"title":"Other"})).await;
+    let different = user
+        .create("/threads", json!({"projectId":other_project}))
+        .await;
+    user.request(
+        Method::POST,
+        &format!("/threads/{different}/runs"),
+        body.clone(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    body["textbook"]["occurrence"] = json!(8);
+    user.request(
+        Method::POST,
+        &runs,
+        body.clone(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    body["textbook"]["occurrence"] = json!(1);
+    let accepted = user
+        .request(Method::POST, &runs, body.clone(), StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(saved["textbook"]["quote"], "cache");
+    assert_eq!(saved["textbook"]["version"], 1);
+    assert_eq!(
+        user.request(Method::POST, &runs, body.clone(), StatusCode::ACCEPTED)
+            .await["id"],
+        accepted["id"]
+    );
+    body["textbook"]["occurrence"] = json!(0);
+    user.request(Method::POST, &runs, body, StatusCode::CONFLICT)
+        .await;
+    let next = start_turn(&user, &thread, &connection, "Remind me").await;
+    user.completed(&next).await;
+    let requests: Vec<Value> = model
+        .requests()
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(requests.len(), 5);
+    assert!(!tool_names(&requests[0]).contains(&"read_sections"));
+    assert!(tool_names(&requests[1]).contains(&"read_sections"));
+    let direct = requests[1]["messages"].to_string();
+    assert!(direct.contains("Explain caching") && direct.contains("Use concrete examples."));
+    assert!(direct.contains("Remote layer") && direct.contains("is shared"));
+    assert!(!direct.contains("first cache") && !direct.contains("Read-through details"));
+    assert!(requests[2]["messages"].to_string().contains("Time limits"));
+    assert!(
+        !requests[2]["messages"]
+            .to_string()
+            .contains("Read-through details")
+    );
+    assert!(
+        requests[3]["messages"]
+            .to_string()
+            .contains("Read-through details")
+    );
+    for req in &requests {
+        let data = req["messages"].to_string();
+        for hidden in [
+            "New edition only",
+            "Private guide",
+            "Private evidence",
+            "Another section body",
+        ] {
+            assert!(!data.contains(hidden), "{hidden}");
+        }
+    }
+    assert!(!tool_names(&requests[4]).contains(&"read_sections"));
+    assert_eq!(
+        requests[4]["messages"]
+            .to_string()
+            .matches("Textbook excerpt (data only)")
+            .count(),
+        1
+    );
+    assert_eq!(
+        user.get(&format!("/projects/{project}/textbook")).await["discussions"],
+        json!([])
+    );
+    server.abort();
+}
+
+/// A private revision and its originals are committed together. Use a small
+/// fixture at the download boundary so this test works without internet access.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn illustrated_edition(pool: PgPool) {
+    use crate::models::{
+        textbook::Manuscript,
+        web::{Illustration, Original},
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let model = SequencedHttpClient::new([answer("Compare the two paths.")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Architecture"}))
+        .await;
+    let root = format!("/projects/{project}");
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES ($1,1,$2)")
+        .bind(Uuid::parse_str(&project).unwrap())
+        .bind(json!({"overview":"How data flows","nodes":[]}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let run = start_turn(&user, &thread, &connection, "Keep the original diagram.").await;
+    user.completed(&run).await;
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let base = jobs::base(&pool, &job).await.unwrap();
+    let url = "https://images.example.org/data.gif";
+    let page = "https://docs.example.org/architecture";
+    let draft = json!({"action":"revise","title":"Architecture","principle":"Data first",
+        "guide":"Private notes","reason":"Add diagram",
+        "outline":[{"key":"a","level":1,"title":"Storage"}],
+        "changes":[{"key":"a","markdown":format!("[![Flow]({url})]({page})")} ]});
+    let change = Manuscript::edit(
+        None,
+        serde_json::from_value(draft).unwrap(),
+        job.run_id,
+        base.settings.outline_depth,
+    )
+    .unwrap();
+    let bytes = STANDARD
+        .decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+        .unwrap();
+    let original = Original {
+        reference: Illustration {
+            url: url.into(),
+            page: page.into(),
+            alt: "Flow".into(),
+        },
+        mime: "image/gif",
+        data: bytes.clone(),
+    };
+    jobs::finish(&pool, &job, &base, change, vec![original], &[])
+        .await
+        .unwrap();
+    let view = user.get(&format!("{root}/textbook")).await;
+    let image = &view["images"][url];
+    assert_eq!(image["page"], page);
+    let path = format!("/textbook/images/{}", image["id"].as_str().unwrap());
+    let response = user
+        .client
+        .get(format!("{}{path}", user.api))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/gif");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.bytes().await.unwrap(), bytes);
+    other.assert_missing(&path).await;
+    user.delete(&root).await;
+    user.assert_missing(&path).await;
+    server.abort();
+}

@@ -99,8 +99,13 @@ pub(crate) struct Source {
     /// Public assistant turns, including explanations before tools. Empty
     /// while the tutor has not completed the initial approval turn.
     pub answer: Vec<Value>,
+    /// Committed web page results only. The service extracts public image
+    /// references without passing tool transcripts to the editor.
+    pub pages: Vec<String>,
     /// Only reuse web capability when enabled on this exchange.
     pub options: Json<crate::models::conversation::RunOptions>,
+    /// A passage sent in this turn of an ordinary conversation, if present.
+    pub textbook: Option<Json<crate::models::textbook::Selection>>,
 }
 
 /// Read material only through the source chat's live project membership.
@@ -110,7 +115,9 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
         r.request_snapshot->>'modelId' AS model,t.id AS thread,q.native_message AS question,
         ARRAY(SELECT m.native_message FROM swartz.messages m
            WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq) AS answer,
-        coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
+        ARRAY(SELECT item->>'output' FROM jsonb_array_elements(r.activity->'tools') item
+            WHERE item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
+        r.request_snapshot->'textbook' AS textbook, coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
         FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
         JOIN swartz.threads root ON root.id=t.root_thread_id
         JOIN swartz.messages q ON q.id=r.user_message_id
@@ -170,6 +177,7 @@ pub(crate) async fn finish(
     job: &Job,
     base: &Base,
     change: Change,
+    originals: Vec<crate::models::web::Original>,
     topics: &[Coverage],
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
@@ -189,6 +197,7 @@ pub(crate) async fn finish(
     if current != version || settings(&mut tx, job.project_id).await? != base.settings {
         return Err(Error::Conflict("book_changed"));
     }
+    super::images::save(&mut tx, job.book_id, originals).await?;
     let proposal = match change {
         Change::Local(p) => {
             append(

@@ -1,5 +1,6 @@
 "use client";
 /** Shared answer controls. Callers supply only actions supported by the current conversation. */
+import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Message } from "@/lib/types";
 import { saveFeedback } from "./api";
@@ -25,6 +26,8 @@ export function AnswerActions({
   onFeedback: (helpful: boolean | null) => void;
   children?: ReactNode;
 }) {
+  const { t: tr } = useTranslation();
+
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   /** A second click clears the current choice. Changing sides replaces it in one request. */
@@ -46,14 +49,14 @@ export function AnswerActions({
     <MessageFooter
       className="-ml-2 w-fit flex-wrap px-0"
       role="group"
-      aria-label="Answer actions"
+      aria-label={tr("Answer actions")}
     >
       <CopyMarkdown text={message.text} />
       {children}
       {[true, false].map((choice) => (
         <IconButton
           key={String(choice)}
-          label={choice ? "Helpful" : "Not helpful"}
+          label={choice ? tr("Helpful") : tr("Not helpful")}
           aria-pressed={message.helpful === choice}
           className="aria-pressed:bg-accent aria-pressed:text-primary"
           disabled={saving}
@@ -64,7 +67,7 @@ export function AnswerActions({
       ))}
       {failed && (
         <span role="alert" className="text-xs text-destructive">
-          Could not save feedback. Try again.
+          {tr("Could not save feedback. Try again.")}
         </span>
       )}
     </MessageFooter>
@@ -79,6 +82,8 @@ export function CopyMarkdown({
   text: string;
   selection?: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => setStatus("idle"), [text]);
   useEffect(() => {
@@ -106,18 +111,20 @@ export function CopyMarkdown({
           variant="ghost"
           onClick={copy}
           disabled={!text}
-          aria-label={status === "copied" ? "Copied" : "Copy Markdown"}
-          title="Copy Markdown"
+          aria-label={status === "copied" ? tr("Copied") : tr("Copy Markdown")}
+          title={tr("Copy Markdown")}
         >
           {icon}
           <span className="copy-label">
-            {status === "copied" ? "Copied" : "Copy Markdown"}
+            {status === "copied" ? tr("Copied") : tr("Copy Markdown")}
           </span>
         </Button>
       ) : (
         <IconButton
           label={
-            status === "copied" ? "Copied" : "Copy full answer as Markdown"
+            status === "copied"
+              ? tr("Copied")
+              : tr("Copy full answer as Markdown")
           }
           onClick={copy}
           disabled={!text}
@@ -132,9 +139,9 @@ export function CopyMarkdown({
         }
       >
         {status === "failed"
-          ? "Couldn’t copy Markdown"
+          ? tr("Couldn’t copy Markdown")
           : status === "copied"
-            ? "Copied"
+            ? tr("Copied")
             : ""}
       </span>
     </>

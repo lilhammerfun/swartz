@@ -1,5 +1,6 @@
 "use client";
 /** CodeMirror keeps Markdown as the document; inactive syntax is styled in place for reading. */
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { IconX } from "@tabler/icons-react";
@@ -49,6 +50,8 @@ export default function MarkdownEditor({
   focus?: Insertion;
   onFocused?: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const value = note.markdown;
   const latestNote = useRef(note);
   latestNote.current = note;
@@ -74,7 +77,7 @@ export default function MarkdownEditor({
       const src = await imageData(file);
       if (view !== editor.current) return;
       if (doc !== view.state.doc)
-        throw new Error("The note changed. Insert the image again.");
+        throw new Error(tr("The note changed. Insert the image again."));
       placeImage(
         view,
         latestNote.current,
@@ -84,7 +87,9 @@ export default function MarkdownEditor({
       view.focus();
       setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to insert the image.");
+      setError(
+        e instanceof Error ? e.message : tr("Unable to insert the image."),
+      );
     }
   }
   useEffect(() => {
@@ -121,9 +126,9 @@ export default function MarkdownEditor({
             },
           }),
           EditorView.lineWrapping,
-          placeholder("Start writing or paste something from a chat…"),
+          placeholder(tr("Start writing or paste something from a chat…")),
           liveMarkdown,
-          EditorView.contentAttributes.of({ "aria-label": "Note content" }),
+          EditorView.contentAttributes.of({ "aria-label": tr("Note content") }),
           EditorView.updateListener.of((update) => {
             if (
               update.docChanged &&
@@ -206,7 +211,7 @@ export default function MarkdownEditor({
     const view = editor.current;
     if (!view) return;
     if (image && image.doc !== view.state.doc)
-      throw new Error("The note changed. Reopen the image to edit it.");
+      throw new Error(tr("The note changed. Reopen the image to edit it."));
     placeImage(view, note, next, image ?? view.state.selection.main, !!image);
     setDrawing(false);
     setImage(undefined);
@@ -225,14 +230,17 @@ export default function MarkdownEditor({
       const url = URL.createObjectURL(blob);
       anchor.href = url;
       anchor.download =
-        (note.title.trim() || "Untitled note").replace(/[\\/:*?"<>|]/g, "_") +
+        (note.title.trim() || tr("Untitled note")).replace(
+          /[\\/:*?"<>|]/g,
+          "_",
+        ) +
         "." +
         type;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       setError("");
     } catch {
-      setError("Unable to download this note. Try again.");
+      setError(tr("Unable to download this note. Try again."));
     }
   }
   return (
@@ -249,7 +257,7 @@ export default function MarkdownEditor({
       {error && (
         <Alert variant="destructive" className="error-bar">
           {error}
-          <IconButton label="Dismiss" onClick={() => setError("")}>
+          <IconButton label={tr("Dismiss")} onClick={() => setError("")}>
             <IconX />
           </IconButton>
         </Alert>

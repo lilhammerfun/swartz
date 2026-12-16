@@ -1,5 +1,6 @@
 "use client";
-/** Account actions shared by the expanded sidebar, rail and mobile drawer. */
+/** Account actions shared by the desktop sidebar and mobile drawer. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import Link from "next/link";
 import { SidebarFooter } from "@/components/ui/sidebar";
@@ -67,6 +68,8 @@ export default function AccountMenu({
   finishNavigation: () => void;
   logout: () => Promise<void>;
 }) {
+  const { t: tr } = useTranslation();
+
   // GitHub profiles without a public name use the login as their display name.
   const name = user.displayName.trim();
   const showName = name && name !== user.login;
@@ -77,7 +80,9 @@ export default function AccountMenu({
           <Button
             variant="ghost"
             className="account-trigger"
-            aria-label={`Account menu for ${user.login}`}
+            aria-label={tr("Account menu for {{account}}", {
+              account: user.login,
+            })}
           >
             <AccountAvatar account={user} size="sm" />
             <span className="truncate">{user.login}</span>
@@ -105,17 +110,19 @@ export default function AccountMenu({
               onNavigate={finishNavigation}
             >
               <IconSettings />
-              Settings
+              {tr("Settings")}
             </Link>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => theme.applyTheme(!theme.dark)}>
             {theme.dark ? <IconSun /> : <IconMoon />}
-            {theme.dark ? "Switch to light mode" : "Switch to dark mode"}
+            {theme.dark
+              ? tr("Switch to light mode")
+              : tr("Switch to dark mode")}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void logout()}>
             <IconLogout />
-            Sign out
+            {tr("Sign out")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

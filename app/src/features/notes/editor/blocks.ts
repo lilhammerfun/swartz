@@ -1,5 +1,6 @@
 /** Multi-line previews affect vertical layout, so CodeMirror must receive them directly
  * from state before computing the viewport. Entering a block exposes its original source. */
+import { translate } from "../../../lib/i18n.ts";
 import { syntaxTree } from "@codemirror/language";
 import {
   StateEffect,
@@ -38,7 +39,7 @@ class Diagram extends WidgetType {
     const button = document.createElement("button");
     button.className = "md-diagram";
     button.type = "button";
-    button.setAttribute("aria-label", "Edit Mermaid diagram");
+    button.setAttribute("aria-label", translate("Edit Mermaid diagram"));
     button.setAttribute("aria-busy", "true");
     button.onclick = () => {
       view.dispatch({
@@ -67,12 +68,14 @@ class Diagram extends WidgetType {
       );
       if (!button.isConnected) return;
       const image = document.createElement("img");
-      image.alt = "Mermaid diagram";
+      image.alt = translate("Mermaid diagram");
       image.onload = () => view.requestMeasure();
       image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
       button.replaceChildren(image);
     } catch {
-      button.textContent = "Unable to display diagram. Edit Mermaid source";
+      button.textContent = translate(
+        "Unable to display diagram. Edit Mermaid source",
+      );
     } finally {
       button.removeAttribute("aria-busy");
       if (button.isConnected) view.requestMeasure();

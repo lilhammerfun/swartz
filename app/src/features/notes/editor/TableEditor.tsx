@@ -1,6 +1,7 @@
 "use client";
 /** Cells edit source ranges in the parent CodeMirror history. The table view
  * owns transient focus only, never an independent note or save timer. */
+import { useTranslation } from "react-i18next";
 import { useState, useLayoutEffect, type KeyboardEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EditorState, type StateCommand } from "@codemirror/state";
@@ -79,6 +80,8 @@ function TableEditor({
   table: TableData;
   source: string;
 }) {
+  const { t: tr } = useTranslation();
+
   const [selected, setSelected] = useState([0, 0]);
   const [row, col] = selected;
   const [editing, setEditing] = useState(false);
@@ -154,7 +157,10 @@ function TableEditor({
       <tr key={r}>
         {rows[r].map((cell, c) => {
           const active = editing && row === r && col === c;
-          const label = "Row " + (r + 1) + ", column " + (c + 1);
+          const label = tr("Row {{row}}, column {{column}}", {
+            row: r + 1,
+            column: c + 1,
+          });
           return (
             <Tag
               key={c}
@@ -223,8 +229,8 @@ function TableEditor({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            aria-label="Table actions"
-            title="Table actions"
+            aria-label={tr("Table actions")}
+            title={tr("Table actions")}
             variant="ghost"
             size="icon-xs"
           >
@@ -233,22 +239,22 @@ function TableEditor({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => change("add-row")}>
-            Insert row below
+            {tr("Insert row below")}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => change("add-column")}>
-            Insert column right
+            {tr("Insert column right")}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!row}
             onSelect={() => change("remove-row")}
           >
-            Delete row
+            {tr("Delete row")}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={columns < 2}
             onSelect={() => change("remove-column")}
           >
-            Delete column
+            {tr("Delete column")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
@@ -256,7 +262,7 @@ function TableEditor({
               requestAnimationFrame(() => view.focus());
             }}
           >
-            Edit Markdown
+            {tr("Edit Markdown")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

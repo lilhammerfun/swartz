@@ -1,6 +1,7 @@
 "use client";
 /** Shared note controls for regular, stacked and expanded editors. Format actions use
  * the mounted editor's selection; opening a menu never replaces the editor instance. */
+import { useTranslation } from "react-i18next";
 import { useRef, useState, type RefObject } from "react";
 import { EditorView } from "@codemirror/view";
 import { type StateCommand } from "@codemirror/state";
@@ -95,6 +96,8 @@ export function EditorToolbar({
   onDraw: () => void;
   onDownload: (type: "md" | "docx") => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const picker = useRef<HTMLInputElement>(null);
   const [emojis, setEmojis] = useState(false);
   const [entries, setEntries] = useState<ReturnType<typeof outline> | null>(
@@ -112,7 +115,7 @@ export function EditorToolbar({
     return (
       <IconButton
         key={label}
-        label={label}
+        label={tr(label)}
         disabled={editingCell && !cellCommands.has(command)}
         side="bottom"
         onMouseDown={(event) => event.preventDefault()}
@@ -127,19 +130,23 @@ export function EditorToolbar({
       className="editor-toolbar"
       data-expanded={expanded}
       role="toolbar"
-      aria-label="Markdown formatting"
+      aria-label={tr("Markdown formatting")}
     >
       {groups.map((group, index) => (
         <div className="editor-format-actions" key={group[0][0]}>
           {index === 0 && (
             <Popover open={emojis} onOpenChange={setEmojis}>
               <PopoverTrigger asChild>
-                <IconButton label="Emoji" side="bottom" disabled={editingCell}>
+                <IconButton
+                  label={tr("Emoji")}
+                  side="bottom"
+                  disabled={editingCell}
+                >
                   <IconMoodSmile />
                 </IconButton>
               </PopoverTrigger>
               <PopoverContent
-                aria-label="Insert emoji"
+                aria-label={tr("Insert emoji")}
                 className="grid w-fit grid-cols-6 gap-1 p-2"
                 onCloseAutoFocus={(event) => event.preventDefault()}
               >
@@ -175,7 +182,7 @@ export function EditorToolbar({
           }}
         />
         <IconButton
-          label="Insert image"
+          label={tr("Insert image")}
           disabled={editingCell}
           side="bottom"
           onClick={() => picker.current?.click()}
@@ -184,7 +191,7 @@ export function EditorToolbar({
         </IconButton>
         {action(["Insert table", IconTable, commands.table])}
         <IconButton
-          label="Draw with Excalidraw"
+          label={tr("Draw with Excalidraw")}
           side="bottom"
           disabled={editingCell}
           onClick={onDraw}
@@ -198,7 +205,7 @@ export function EditorToolbar({
       </div>
       <div className="editor-format-actions">
         <IconButton
-          label={expanded ? "Exit full screen" : "Full screen"}
+          label={expanded ? tr("Exit full screen") : tr("Full screen")}
           side="bottom"
           aria-pressed={expanded}
           onClick={onExpand}
@@ -214,12 +221,12 @@ export function EditorToolbar({
           }
         >
           <PopoverTrigger asChild>
-            <IconButton label="Outline" side="bottom">
+            <IconButton label={tr("Outline")} side="bottom">
               <IconListTree />
             </IconButton>
           </PopoverTrigger>
           <PopoverContent
-            aria-label="Document outline"
+            aria-label={tr("Document outline")}
             className="max-h-[60dvh] overflow-auto p-1"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
@@ -248,22 +255,24 @@ export function EditorToolbar({
                 </Button>
               ))
             ) : (
-              <p className="p-2 text-sm text-muted-foreground">No headings</p>
+              <p className="p-2 text-sm text-muted-foreground">
+                {tr("No headings")}
+              </p>
             )}
           </PopoverContent>
         </Popover>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton label="Download" side="bottom">
+            <IconButton label={tr("Download")} side="bottom">
               <IconDownload />
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => onDownload("md")}>
-              Markdown (.md)
+              {tr("Markdown (.md)")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onDownload("docx")}>
-              Word (.docx)
+              {tr("Word (.docx)")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

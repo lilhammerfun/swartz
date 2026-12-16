@@ -1,6 +1,7 @@
 "use client";
 
 /** Select the shared workspace scope and manage projects from the sidebar header. */
+import { useTranslation } from "react-i18next";
 import {
   IconPencil,
   IconPlus,
@@ -23,39 +24,35 @@ import { ProjectAvatar, ProjectOptions } from "./ProjectPicker";
 export default function ProjectSwitcher({
   projects,
   current,
-  compact,
   onChange,
   onEdit,
   onDelete,
 }: {
   projects: Project[];
   current?: Project;
-  compact: boolean;
   onChange: (id: string | null) => void;
   onEdit: (project: Project | null) => void;
   onDelete: (project: Project) => void;
 }) {
-  const title = current?.title ?? "Default";
+  const { t: tr } = useTranslation();
+
+  const title = current?.title ?? tr("Default");
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton
           className="navigation-header min-w-0"
-          aria-label={`Switch project: ${title}`}
+          aria-label={tr("Switch project: {{title}}", { title })}
           title={title}
         >
           <ProjectAvatar project={current} />
-          {!compact && (
-            <>
-              <span className="flex-1 truncate">{title}</span>
-              <IconSelector />
-            </>
-          )}
+          <span className="flex-1 truncate">{title}</span>
+          <IconSelector />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        side={compact ? "right" : "bottom"}
+        side="bottom"
         className="w-(--radix-dropdown-menu-trigger-width) min-w-48"
       >
         <ProjectOptions
@@ -67,20 +64,20 @@ export default function ProjectSwitcher({
         <DropdownMenuGroup>
           <DropdownMenuItem onSelect={() => onEdit(null)}>
             <IconPlus />
-            New project
+            {tr("New project")}
           </DropdownMenuItem>
           {current && (
             <>
               <DropdownMenuItem onSelect={() => onEdit(current)}>
                 <IconPencil />
-                Edit project
+                {tr("Edit project")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => onDelete(current)}
               >
                 <IconTrash />
-                Delete project
+                {tr("Delete project")}
               </DropdownMenuItem>
             </>
           )}

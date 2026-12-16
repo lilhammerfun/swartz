@@ -1,5 +1,6 @@
 "use client";
 /** Give the chat pane direct access to the current project's notebook without leaving the chat. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { IconFilePlus, IconFolderOpen } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
@@ -31,6 +32,8 @@ export default function SupportNotes({
   onOpen: (note: NoteSummary) => void;
   onCreate: () => Promise<void>;
 }) {
+  const { t: tr } = useTranslation();
+
   const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
   const recent = recentNotes(items).slice(0, 3);
@@ -47,12 +50,12 @@ export default function SupportNotes({
   }
 
   return (
-    <section className="support-notes" aria-label="Notes">
-      <h2>Notes</h2>
+    <section className="support-notes" aria-label={tr("Notes")}>
+      <h2>{tr("Notes")}</h2>
       <div className="support-shortcuts">
         <Button onClick={create} disabled={creating}>
           <IconFilePlus className="size-5" aria-hidden="true" />
-          {creating ? "Creating…" : "New note"}
+          {creating ? tr("Creating…") : tr("New note")}
         </Button>
         <Button
           aria-haspopup="dialog"
@@ -60,29 +63,29 @@ export default function SupportNotes({
           onClick={() => setBrowsing(true)}
         >
           <IconFolderOpen className="size-5" aria-hidden="true" />
-          Open note
+          {tr("Open note")}
         </Button>
       </div>
       {loading ? (
-        <div role="status" aria-label="Loading notes">
+        <div role="status" aria-label={tr("Loading notes")}>
           <Skeleton className="h-5 w-2/3" />
         </div>
       ) : error ? (
         <Alert variant="destructive" className="error-bar">
           {error}
           <Button variant="outline" onClick={onRetry}>
-            Retry notes
+            {tr("Retry notes")}
           </Button>
         </Alert>
       ) : (
-        <SupportList title="Recent notes" items={recent}>
+        <SupportList title={tr("Recent notes")} items={recent}>
           {(note) => (
             <NoteChoice variant="ghost" note={note} onChoose={onOpen} />
           )}
         </SupportList>
       )}
       {browsing && (
-        <Dialog title="Open note" onClose={() => setBrowsing(false)}>
+        <Dialog title={tr("Open note")} onClose={() => setBrowsing(false)}>
           <NoteBrowser
             items={items}
             projectId={projectId}

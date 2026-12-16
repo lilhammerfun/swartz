@@ -1,6 +1,7 @@
 "use client";
 
 /** Manage each provider's saved connections inline. A key lives only in the active form. */
+import { useTranslation } from "react-i18next";
 import { useEffect, useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
@@ -48,6 +49,8 @@ export default function Connections({
   refreshError: string;
   refreshing: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   const [providers, setProviders] = useState<string[]>();
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -76,10 +79,11 @@ export default function Connections({
   /** Removing a key leaves messages and notes intact, including past model choices. */
   function remove(item: Connection) {
     confirmation.confirm({
-      title: "Remove “" + item.label + "”?",
-      description:
+      title: tr("Remove “{{name}}”?", { name: item.label }),
+      description: tr(
         "This key will no longer be available for new messages. Existing chats and notes will be kept.",
-      label: "Remove connection",
+      ),
+      label: tr("Remove connection"),
       action: async () => {
         await api("/model-connections/" + item.id, { method: "DELETE" });
         setEditor(undefined);
@@ -110,8 +114,9 @@ export default function Connections({
   return (
     <>
       <p className="muted">
-        Connect a provider to use its models in chat. API keys are encrypted on
-        the server. Each provider bills you directly.
+        {tr(
+          "Connect a provider to use its models in chat. API keys are encrypted on the server. Each provider bills you directly.",
+        )}
       </p>
       <label className="relative mb-4 block">
         <IconSearch
@@ -121,8 +126,8 @@ export default function Connections({
         <Input
           type="search"
           className="pl-8"
-          aria-label="Search providers"
-          placeholder="Search providers"
+          aria-label={tr("Search providers")}
+          placeholder={tr("Search providers")}
           value={query}
           disabled={saving}
           onChange={(e) => {
@@ -133,17 +138,17 @@ export default function Connections({
       </label>
       {refreshError && (
         <Alert variant="destructive" className="error-bar">
-          Unable to refresh connections. {refreshError}
+          {tr("Unable to refresh connections.")} {refreshError}
           <Button variant="ghost" onClick={onChanged}>
-            Reload
+            {tr("Reload")}
           </Button>
         </Alert>
       )}
       {loadError && (
         <Alert variant="destructive" className="error-bar">
-          Unable to load providers. {loadError}
+          {tr("Unable to load providers.")} {loadError}
           <Button variant="ghost" onClick={() => setAttempt((n) => n + 1)}>
-            Reload
+            {tr("Reload")}
           </Button>
         </Alert>
       )}
@@ -151,16 +156,16 @@ export default function Connections({
         <Skeleton
           className="h-14 w-full"
           role="status"
-          aria-label="Loading providers"
+          aria-label={tr("Loading providers")}
         />
       )}
       {providers && !refreshing && !refreshError && !visible.length && (
         <p className="muted">
-          {query ? "No matching providers." : "No providers available."}
+          {query ? tr("No matching providers.") : tr("No providers available.")}
         </p>
       )}
       <ul
-        aria-label="Model providers"
+        aria-label={tr("Model providers")}
         aria-busy={refreshing}
         className="divide-y border-y"
       >
@@ -182,8 +187,8 @@ export default function Connections({
                     variant={connections.length ? "ghost" : "outline"}
                     aria-label={
                       connections.length
-                        ? "Add another " + name + " key"
-                        : "Configure " + name
+                        ? tr("Add another {{name}} key", { name })
+                        : tr("Configure {{name}}", { name })
                     }
                     disabled={busy}
                     onClick={() => setEditor({ provider: id })}
@@ -191,10 +196,10 @@ export default function Connections({
                     {connections.length ? (
                       <>
                         <IconPlus />
-                        Add key
+                        {tr("Add key")}
                       </>
                     ) : (
-                      "Configure"
+                      tr("Configure")
                     )}
                   </Button>
                 )}
@@ -226,9 +231,9 @@ export default function Connections({
                         size="sm"
                         variant="ghost"
                         disabled={busy || editing}
-                        aria-label={"Test " + item.label}
+                        aria-label={tr("Test {{name}}", { name: item.label })}
                       >
-                        Test
+                        {tr("Test")}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent align="end" collisionPadding={12}>
@@ -242,14 +247,14 @@ export default function Connections({
                     </PopoverContent>
                   </Popover>
                   <IconButton
-                    label={"Edit " + item.label}
+                    label={tr("Edit {{name}}", { name: item.label })}
                     disabled={busy}
                     onClick={() => setEditor({ provider: id, item })}
                   >
                     <IconPencil />
                   </IconButton>
                   <IconButton
-                    label={"Remove " + item.label}
+                    label={tr("Remove {{name}}", { name: item.label })}
                     disabled={busy}
                     onClick={() => remove(item)}
                   >
@@ -288,6 +293,8 @@ function ConnectionTest({
   item: Connection;
   models: ModelGroup["models"];
 }) {
+  const { t: tr } = useTranslation();
+
   const inputId = useId();
   const [model, setModel] = useState(models[0]?.id ?? "");
   const test = useMutation({
@@ -312,7 +319,7 @@ function ConnectionTest({
       }}
     >
       <div className="grid gap-2">
-        <Label htmlFor={inputId}>Model ID</Label>
+        <Label htmlFor={inputId}>{tr("Model ID")}</Label>
         <div className="relative flex items-center">
           <ModelLogo
             providerId={item.providerId}
@@ -335,7 +342,7 @@ function ConnectionTest({
                   variant="ghost"
                   size="icon-sm"
                   className="absolute right-0"
-                  aria-label="Choose a test model"
+                  aria-label={tr("Choose a test model")}
                   disabled={test.isPending}
                 >
                   <IconChevronDown />
@@ -362,7 +369,7 @@ function ConnectionTest({
         </div>
       </div>
       <p className="text-xs wrap-anywhere text-muted-foreground">
-        Sends a short prompt to{" "}
+        {tr("Sends a short prompt to")}{" "}
         {item.baseUrl ? (
           new URL(item.baseUrl).host
         ) : (
@@ -374,20 +381,21 @@ function ConnectionTest({
             {providerName(item.providerId)}
           </>
         )}
-        . Charges may apply.
+        {tr(". Charges may apply.")}
       </p>
       {test.isError && (
         <p role="alert" className="text-destructive">
           {errorText(test.error)}
         </p>
       )}
-      {test.isSuccess && <p role="status">Connection successful.</p>}
+      {test.isSuccess && <p role="status">{tr("Connection successful.")}</p>}
       <Button
         size="sm"
         type="submit"
         disabled={test.isPending || !model.trim()}
       >
-        {test.isPending && <Spinner />}Test connection
+        {test.isPending && <Spinner />}
+        {tr("Test connection")}
       </Button>
     </form>
   );
@@ -409,6 +417,8 @@ function ConnectionForm({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(item?.baseUrl ?? "");
   const changed = baseUrl.trim() !== (item?.baseUrl ?? "");
@@ -442,26 +452,28 @@ function ConnectionForm({
   return (
     <form
       className="connection-form pt-3 pb-1"
-      aria-label={name + " connection"}
+      aria-label={tr("{{name}} connection", { name })}
       onSubmit={save}
     >
       <Label>
-        Base URL (optional)
+        {tr("Base URL (optional)")}
         <Input
           type="url"
           autoComplete="off"
           spellCheck={false}
           disabled={busy}
-          placeholder={"Default " + name + " endpoint"}
+          placeholder={tr("Default {{name}} endpoint", { name })}
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
         />
         <span className="text-xs font-normal text-muted-foreground">
-          For a gateway, enter its API root, e.g. https://gateway.example.com/v1
+          {tr(
+            "For a gateway, enter its API root, e.g. https://gateway.example.com/v1",
+          )}
         </span>
       </Label>
       <Label>
-        API key
+        {tr("API key")}
         <Input
           autoFocus
           disabled={busy}
@@ -472,15 +484,15 @@ function ConnectionForm({
           required={needsKey}
           placeholder={
             !needsKey
-              ? "Leave blank to keep the current key"
+              ? tr("Leave blank to keep the current key")
               : baseUrl.trim()
-                ? "Gateway API key"
-                : name + " API key"
+                ? tr("Gateway API key")
+                : tr("{{name}} API key", { name })
           }
         />
       </Label>
       <Label>
-        Connection name (optional)
+        {tr("Connection name (optional)")}
         <Input
           disabled={busy}
           value={label}
@@ -495,7 +507,7 @@ function ConnectionForm({
       )}
       <div className="form-actions">
         <Button disabled={busy} type="button" onClick={onClose}>
-          Cancel
+          {tr("Cancel")}
         </Button>
         <Button
           variant="default"
@@ -503,7 +515,7 @@ function ConnectionForm({
           disabled={busy || (needsKey && !key.trim())}
         >
           {busy && <Spinner aria-hidden="true" />}
-          {busy ? "Saving…" : "Save connection"}
+          {busy ? tr("Saving…") : tr("Save connection")}
         </Button>
       </div>
     </form>

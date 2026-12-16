@@ -1,5 +1,6 @@
 "use client";
 /** Share one rendering path for a streaming answer, saved Markdown and interrupted output. */
+import { translate } from "../../lib/i18n.ts";
 import { Spinner } from "@/components/ui/spinner";
 import type { Run, Thread } from "@/lib/types";
 import MessageText from "./MessageText";
@@ -8,8 +9,8 @@ import { AnswerSelection, type Passage } from "./AnswerBody";
 
 /** Use a temporary waiting cue only while the next model turn has no visible content. */
 function pendingLabel(run: Run, text: string) {
-  if (run.status === "cancelling") return "Stopping…";
-  if (run.status === "saving" && !run.saveFailed) return "Saving…";
+  if (run.status === "cancelling") return translate("Stopping…");
+  if (run.status === "saving" && !run.saveFailed) return translate("Saving…");
   if (
     run.status === "running" &&
     !Object.keys(run.questions ?? {}).length &&
@@ -17,7 +18,7 @@ function pendingLabel(run: Run, text: string) {
     !run.reasoningSummary &&
     !run.tools?.some((tool) => tool.status === "running")
   )
-    return "Thinking…";
+    return translate("Thinking…");
   return null;
 }
 

@@ -1,6 +1,8 @@
 "use client";
 
 /** Present project notes and search results as cards; the workspace owns navigation and mutations. */
+import { i18n } from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { useLayoutEffect, useRef } from "react";
 import { noteHref } from "@/features/workspace/navigation";
@@ -34,7 +36,7 @@ import { imageCaptions } from "./image-captions";
 
 /** Format the recorded usage time, never substituting it for a modification timestamp. */
 function usageDate(value: string) {
-  return new Intl.DateTimeFormat("en", {
+  return new Intl.DateTimeFormat(i18n.language, {
     month: "short",
     day: "numeric",
   }).format(new Date(value));
@@ -56,10 +58,12 @@ function NoteCardGrid({
   onDelete,
   onVisit,
 }: NoteCardGridProps) {
+  const { t: tr } = useTranslation();
+
   return (
     <ul className="note-card-grid">
       {items.map((note) => {
-        const title = note.title || "Untitled note";
+        const title = note.title || tr("Untitled note");
         const preview = imageCaptions(note.preview).trim();
         return (
           <li key={note.id} className="relative">
@@ -84,9 +88,9 @@ function NoteCardGrid({
                   </ItemDescription>
                 )}
                 {note.lastUsedAt && (
-                  <time dateTime={note.lastUsedAt} title="Last used">
+                  <time dateTime={note.lastUsedAt} title={tr("Last used")}>
                     <IconClock size={14} aria-hidden="true" />
-                    <span className="sr-only">Last used </span>
+                    <span className="sr-only">{tr("Last used")} </span>
                     {usageDate(note.lastUsedAt)}
                   </time>
                 )}
@@ -98,7 +102,7 @@ function NoteCardGrid({
                   variant="ghost"
                   size="icon-sm"
                   className="absolute top-2 right-2"
-                  aria-label={`Actions for ${title}`}
+                  aria-label={tr("Actions for {{title}}", { title })}
                 >
                   <IconDots size={16} />
                 </Button>
@@ -114,7 +118,7 @@ function NoteCardGrid({
                   onSelect={() => onDelete(note)}
                 >
                   <IconTrash size={14} />
-                  Delete
+                  {tr("Delete")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -147,6 +151,8 @@ export default function NotesHome({
   scrollKey: string;
   scrollPositions: Map<string, number>;
 }) {
+  const { t: tr } = useTranslation();
+
   const scrollArea = useRef<HTMLElement>(null);
   // The workspace scrolls inside this element, so browser document scroll restoration cannot restore it.
   // Store only offsets, not a second navigation stack or a copy of query state.
@@ -164,31 +170,31 @@ export default function NotesHome({
       onScroll={(event) =>
         scrollPositions.set(scrollKey, event.currentTarget.scrollTop)
       }
-      aria-label={term ? "Note search results" : "Notes"}
+      aria-label={term ? tr("Note search results") : tr("Notes")}
     >
       {!term && recent.length > 0 && (
-        <section aria-label="Recently used" className="library-section">
+        <section aria-label={tr("Recently used")} className="library-section">
           <div className="library-section-heading">
-            <h2>Recently used</h2>
+            <h2>{tr("Recently used")}</h2>
           </div>
           <NoteCardGrid items={recent} {...cardActions} />
         </section>
       )}
 
       <section
-        aria-label={term ? "Matching notes" : "Note list"}
+        aria-label={term ? tr("Matching notes") : tr("Note list")}
         className="library-section"
       >
         <div className="library-section-heading">
           <h2>
-            {term ? "Matching notes" : "All notes"}
+            {term ? tr("Matching notes") : tr("All notes")}
             {!searching && !error && (
               <span className="library-count">{visible.length}</span>
             )}
           </h2>
           {term && (
             <Button variant="outline" size="sm" onClick={onClearSearch}>
-              Clear search
+              {tr("Clear search")}
             </Button>
           )}
         </div>
@@ -196,7 +202,7 @@ export default function NotesHome({
           <div
             className="note-card-grid"
             role="status"
-            aria-label="Loading notes"
+            aria-label={tr("Loading notes")}
           >
             {[0, 1, 2].map((index) => (
               <div key={index} className="note-card" aria-hidden="true">
@@ -214,7 +220,7 @@ export default function NotesHome({
           <Alert variant="destructive" className="error-bar">
             {error}
             <Button variant="outline" onClick={onRetry}>
-              {term ? "Retry search" : "Retry notes"}
+              {term ? tr("Retry search") : tr("Retry notes")}
             </Button>
           </Alert>
         ) : visible.length > 0 ? (
@@ -224,12 +230,14 @@ export default function NotesHome({
             {term ? <IconSearch size={28} /> : <IconBrandWikipedia size={32} />}
             <EmptyHeader>
               <EmptyTitle>
-                {term ? "No matching notes" : "No notes yet"}
+                {term ? tr("No matching notes") : tr("No notes yet")}
               </EmptyTitle>
               <EmptyDescription>
                 {term
-                  ? "Try another keyword or clear the search."
-                  : "Create a note or select text in a chat and choose Add to note."}
+                  ? tr("Try another keyword or clear the search.")
+                  : tr(
+                      "Create a note or select text in a chat and choose Add to note.",
+                    )}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

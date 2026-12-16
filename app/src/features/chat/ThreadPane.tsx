@@ -1,15 +1,17 @@
 "use client";
 /** Show one thread's own messages, run and origin. Inherited history stays on the server. */
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
-import ChatComposer from "./ChatComposer";
+import ChatComposer, { type QuoteTarget } from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
 import { NoteProposals } from "./NoteProposals";
 import { AskUser } from "@/features/learning/AskUser";
 import { useQueryClient } from "@tanstack/react-query";
-import { Attachments, Suggestions } from "./ChatElements";
+import { Attachments, Suggestions, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
-import { AnswerActions, CopyMarkdown } from "./AnswerActions";
+import { AnswerActions } from "./AnswerActions";
+import { SelectionToolbar } from "./SelectionToolbar";
 import type { ModelPickerProps } from "./ModelPicker";
 import type { ModelChoice } from "./model-options";
 import {
@@ -27,21 +29,11 @@ import {
   useMessageScroller,
 } from "@/components/ui/message-scroller";
 import { Alert } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
 import { ConversationSkeleton } from "@/components/LoadingViews";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import {
   IconArrowUpRight,
-  IconX,
   IconEdit,
-  IconGitBranch,
   IconBrandWikipedia,
 } from "@tabler/icons-react";
 import {
@@ -76,6 +68,8 @@ type ThreadPaneProps = {
   thread: Thread;
   /** Live titles for direct branch links, including a child's first question. */
   threadCache: Record<string, Thread>;
+  /** The support reader can target only the root composer, never another tab. */
+  quoteRef?: Ref<QuoteTarget>;
   /** Already submitted question transferred from the new-chat screen. */
   initialMessage?: InitialMessage;
   /** Clear the handoff so reopening a thread never submits it again. */
@@ -124,6 +118,7 @@ export default function ThreadPane(props: ThreadPaneProps) {
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
   previewRef,
+  quoteRef,
   thread,
   threadCache,
   initialMessage,
@@ -139,6 +134,8 @@ function ThreadContent({
   onSource,
   onDeleted,
 }: ThreadPaneProps & { previewRef: Ref<HTMLDivElement> }) {
+  const { t: tr } = useTranslation();
+
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const [timeline, setTimeline] = useState<Timeline>({
     items: [],
@@ -152,9 +149,7 @@ function ThreadContent({
   const latest = timeline.runs.at(-1);
   const modelSelection = selectionFor(thread.id, latest);
   const runs = new Map(timeline.runs.map((r) => [r.id, r]));
-  const fileNames = new Map(
-    timeline.runs.map((r) => [r.userMessageId, r.attachments]),
-  );
+  const questions = new Map(timeline.runs.map((r) => [r.userMessageId, r]));
   const { connectionId, value: modelId } = modelSelection;
   const initialMessageStarted = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -166,7 +161,6 @@ function ThreadContent({
     message: Message;
     value: Passage;
   } | null>(null);
-  const toolbar = useRef<HTMLDivElement>(null);
   const reading = useRef<AbortController | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -241,7 +235,7 @@ function ThreadContent({
       },
       interrupted() {
         if (mounted.current)
-          setError("Connection lost. Checking the response status…");
+          setError(tr("Connection lost. Checking the response status…"));
       },
     });
   }
@@ -293,7 +287,7 @@ function ThreadContent({
   }, [thread.id, refreshVersion]);
   /** Keep unsent text in memory while its tab is closed. Never persist it across sign-out. */
   function updateDraft(next: ChatDraft) {
-    if (next.text || next.attachments?.length || next.options)
+    if (next.text || next.attachments?.length || next.textbook || next.options)
       drafts.set(thread.id, next);
     else drafts.delete(thread.id);
     if (mounted.current) setDraft(next);
@@ -308,16 +302,17 @@ function ThreadContent({
       return;
     setBusy(true);
     setError("");
-    const { options, attachments } = message ?? draft;
+    const { options, attachments, textbook } = message ?? draft;
     const request = draft.request ?? {
       options,
       attachments,
+      textbook,
       requestKey: crypto.randomUUID(),
       text,
       connectionId: connection,
       modelId: model,
     };
-    updateDraft({ text, options, attachments, request });
+    updateDraft({ text, options, attachments, textbook, request });
     try {
       const accepted = await sendQuestion(thread.id, request);
       if (drafts.get(thread.id)?.request === request) updateDraft({ text: "" });
@@ -337,8 +332,14 @@ function ThreadContent({
         e.status < 500 &&
         drafts.get(thread.id)?.request === request
       )
-        updateDraft({ text, options, attachments });
-      setError(errorText(e));
+        updateDraft({ text, options, attachments, textbook });
+      setError(
+        textbook && e instanceof ApiError && e.code === "invalid_passage"
+          ? tr(
+              "This passage is unavailable. Remove the quote or select it again in this project.",
+            )
+          : errorText(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -439,76 +440,6 @@ function ThreadContent({
           : undefined,
     });
   }
-  // Keep checked blocks available while scrolling. A native range instead has a
-  // floating action bar anchored to its current screen position.
-  useLayoutEffect(() => {
-    const element = toolbar.current;
-    if (!element || !selection) return;
-    const { value } = selection;
-    /** Keep the bubble with its range while the reader scrolls or resizes a pane. */
-    function position() {
-      if (!element || value.kind !== "text") return;
-      const rect = value.range.getBoundingClientRect();
-      const bounds = viewport.current?.getBoundingClientRect();
-      element.style.visibility =
-        bounds && (rect.bottom < bounds.top || rect.top > bounds.bottom)
-          ? "hidden"
-          : "visible";
-      const { width, height } = element.getBoundingClientRect();
-      element.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-      element.style.top = `${Math.max(8, rect.top - height - 4)}px`;
-    }
-    /** Browsers can dispatch copy to the document body when selecting static text.
-     * Only handle the exact live range that produced this toolbar. */
-    function copy(event: ClipboardEvent) {
-      const current = window.getSelection();
-      if (
-        value.kind !== "text" ||
-        !event.clipboardData ||
-        !current?.rangeCount ||
-        current.getRangeAt(0) !== value.range ||
-        current.isCollapsed
-      )
-        return;
-      event.preventDefault();
-      event.clipboardData.setData("text/plain", value.markdown);
-    }
-    /** Leave block selection intact for further checks, including Shift-click. */
-    function dismiss(event: Event) {
-      if (
-        event.target instanceof Node &&
-        element?.contains(event.target) &&
-        event.type !== "keydown"
-      )
-        return;
-      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-      if (
-        value.kind === "blocks" &&
-        event.type === "pointerdown" &&
-        event.target instanceof Element &&
-        event.target.closest(".answer-body[data-selecting]")
-      )
-        return;
-      if (event instanceof KeyboardEvent && value.kind === "text")
-        window.getSelection()?.removeAllRanges();
-      setSelection(null);
-    }
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", dismiss);
-    if (value.kind === "text") {
-      position();
-      document.addEventListener("copy", copy);
-      document.addEventListener("scroll", position, true);
-      window.addEventListener("resize", position);
-    }
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", dismiss);
-      document.removeEventListener("copy", copy);
-      document.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [selection]);
   return (
     <section className="thread-pane" aria-label={thread.title}>
       {(thread.selectedText || thread.sourceThreadId) && (
@@ -530,14 +461,14 @@ function ThreadContent({
                 )
               }
             >
-              View source <IconArrowUpRight size={14} />
+              {tr("View source")} <IconArrowUpRight size={14} />
             </Button>
           )}
         </div>
       )}
       <MessageScroller className="flex-1">
         <MessageScrollerViewport
-          aria-label="Chat scroll area"
+          aria-label={tr("Chat scroll area")}
           ref={viewport}
           onScroll={(event) => {
             if (!restorePosition.current)
@@ -546,14 +477,15 @@ function ThreadContent({
         >
           <MessageScrollerContent
             className="messages-content"
-            aria-label="Chat messages"
+            aria-label={tr("Chat messages")}
           >
             {loading && <ConversationSkeleton />}
             {timeline.items.map((message) => {
               const completed = message.runId
                 ? runs.get(message.runId)
                 : undefined;
-              const attached = fileNames.get(message.id);
+              const question = questions.get(message.id);
+              const attached = question?.attachments;
               return (
                 <MessageScrollerItem
                   key={message.id}
@@ -564,10 +496,15 @@ function ThreadContent({
                     className={`message ${message.kind}`}
                     align={message.kind === "user" ? "end" : "start"}
                     role="group"
-                    aria-label={message.kind === "user" ? "Question" : "Answer"}
+                    aria-label={
+                      message.kind === "user" ? tr("Question") : tr("Answer")
+                    }
                     id={`message-${message.id}`}
                   >
                     <MessageContent>
+                      {question?.textbook && (
+                        <TextbookQuote quote={question.textbook.quote} />
+                      )}
                       {attached?.length ? (
                         <Attachments names={attached} />
                       ) : null}
@@ -601,7 +538,7 @@ function ThreadContent({
                       )}
                       {message.kind === "user" && (
                         <IconButton
-                          label="Use question again"
+                          label={tr("Use question again")}
                           disabled={!!draft.text || busy || !!draft.request}
                           onClick={() => fill(message.text)}
                         >
@@ -630,7 +567,7 @@ function ThreadContent({
                           }
                         >
                           <IconButton
-                            label="Add full answer to note"
+                            label={tr("Add full answer to note")}
                             disabled={!message.text.trim()}
                             onClick={() => excerpt(message)}
                           >
@@ -651,9 +588,9 @@ function ThreadContent({
                             <AnswerContent run={r} />
                             <small>
                               {r.status === "cancelled"
-                                ? "Stopped"
+                                ? tr("Stopped")
                                 : r.status === "interrupted"
-                                  ? "Run interrupted"
+                                  ? tr("Run interrupted")
                                   : errorText(
                                       new ApiError(
                                         r.errorCode ?? "provider_error",
@@ -666,7 +603,7 @@ function ThreadContent({
                                 variant="ghost"
                                 onClick={() => void act(r.id, "retries")}
                               >
-                                Retry
+                                {tr("Retry")}
                               </Button>
                             )}
                           </div>
@@ -681,12 +618,13 @@ function ThreadContent({
               !busy &&
               !draft.text &&
               !draft.attachments?.length &&
+              !draft.textbook &&
               latest?.status === "succeeded" && (
                 <Suggestions
                   items={[
-                    "Explain with an example",
-                    "Quiz me on this",
-                    "Summarize the key points",
+                    tr("Explain with an example"),
+                    tr("Quiz me on this"),
+                    tr("Summarize the key points"),
                   ]}
                   onPick={fill}
                 />
@@ -696,7 +634,7 @@ function ThreadContent({
                 <ChatMessage
                   className="message assistant streaming"
                   role="group"
-                  aria-label="Answer"
+                  aria-label={tr("Answer")}
                 >
                   <MessageContent>
                     <AnswerContent run={run} streaming />
@@ -712,12 +650,12 @@ function ThreadContent({
                       ))}
                     {run.saveFailed && (
                       <div className="error-bar">
-                        Response not saved
+                        {tr("Response not saved")}
                         <Button
                           variant="ghost"
                           onClick={() => void act(run.id, "save")}
                         >
-                          Retry save
+                          {tr("Retry save")}
                         </Button>
                       </div>
                     )}
@@ -734,7 +672,9 @@ function ThreadContent({
       </MessageScroller>
       {(error || loadError) && (
         <Alert variant="destructive" className="error-bar">
-          {loadError ? `Unable to load chat: ${loadError}` : error}
+          {loadError
+            ? tr("Unable to load chat: {{error}}", { error: loadError })
+            : error}
           <Button
             variant="ghost"
             onClick={() => {
@@ -743,67 +683,28 @@ function ThreadContent({
               void load();
             }}
           >
-            Refresh status
+            {tr("Refresh status")}
           </Button>
         </Alert>
       )}
       {selection && (
-        <div
+        <SelectionToolbar
           key={selection.value.kind}
-          ref={toolbar}
-          role="group"
-          aria-label="Selected answer actions"
-          className="selection-toolbar"
-          data-mode={selection.value.kind}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {selection.value.kind === "blocks" && (
-            <span role="status" className="selection-count">
-              {selection.value.indexes.length}
-              <span className="count-label"> selected</span>
-            </span>
-          )}
-          <CopyMarkdown text={selection.value.markdown} selection />
-          <Button
-            variant="outline"
-            className="note-action"
-            onClick={() => {
-              excerpt(selection.message, selection.value.markdown);
-              setSelection(null);
-              window.getSelection()?.removeAllRanges();
-            }}
-          >
-            <IconBrandWikipedia size={14} />
-            Add to note
-          </Button>
-          {selection.message.canBranch && selection.value.canFollowUp && (
-            <Button
-              variant="outline"
-              className="follow-up"
-              disabled={!!branching}
-              aria-busy={branching === selection.message.id}
-              onClick={() => void branch()}
-            >
-              {branching === selection.message.id ? (
-                <Spinner />
-              ) : (
-                <IconGitBranch size={14} />
-              )}
-              Follow up
-            </Button>
-          )}
-          {selection.value.kind === "blocks" && (
-            <IconButton
-              label="Clear selection"
-              onClick={() => setSelection(null)}
-            >
-              <IconX />
-            </IconButton>
-          )}
-        </div>
+          label={tr("Selected answer actions")}
+          value={selection.value}
+          onClear={() => setSelection(null)}
+          onAdd={(markdown) => excerpt(selection.message, markdown)}
+          onFollowUp={
+            selection.message.canBranch && selection.value.canFollowUp
+              ? branch
+              : undefined
+          }
+          busy={!!branching}
+        />
       )}
       <ChatComposer
         inputRef={input}
+        quoteRef={quoteRef}
         draft={draft}
         onDraftChange={updateDraft}
         context={

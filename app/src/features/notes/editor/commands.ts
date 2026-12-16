@@ -1,4 +1,5 @@
 /** Toolbar and keyboard commands edit the same Markdown document in single undo steps. */
+import { translate } from "../../../lib/i18n.ts";
 import { isolateHistory, redo, undo } from "@codemirror/commands";
 import {
   type ChangeSpec,
@@ -37,7 +38,7 @@ function inline(mark: string, fallback: string): StateCommand {
     const { state } = target;
     let { from, to } = state.selection.main;
     const selected = state.sliceDoc(from, to);
-    let text = selected || fallback;
+    let text = selected || translate(fallback);
     const code = mark === "`";
     const delimiter = code ? codeFence(text, 1) : mark;
     const pad = code && (text.startsWith("`") || text.endsWith("`")) ? " " : "";
@@ -271,7 +272,7 @@ export const commands = {
   link: (target) => {
     const { state } = target;
     const { from, to } = state.selection.main;
-    const label = state.sliceDoc(from, to) || "link text";
+    const label = state.sliceDoc(from, to) || translate("link text");
     const text = "[" + label + "](https://)";
     return insertText(text, label.length + 3, text.length - 1)(target);
   },

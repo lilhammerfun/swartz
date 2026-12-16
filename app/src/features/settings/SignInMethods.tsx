@@ -1,6 +1,7 @@
 "use client";
 
 /** The owner explicitly verifies each sign-in method. Matching addresses never merge accounts. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +23,8 @@ export default function SignInMethods({
   account: Account;
   logout: () => Promise<void>;
 }) {
+  const { t: tr } = useTranslation();
+
   const client = useQueryClient();
   const methods = useQuery({
     queryKey: ["sign-in-methods"],
@@ -32,13 +35,13 @@ export default function SignInMethods({
   const [busy, setBusy] = useState("");
   const [again, setAgain] = useState(false);
   const [notice, setNotice] = useState(
-    result === "success" ? "Sign-in method linked." : "",
+    result === "success" ? tr("Sign-in method linked.") : "",
   );
   const [error, setError] = useState(
     result === "in_use"
       ? errorText(new ApiError("identity_in_use", 409))
       : result === "failed"
-        ? "Linking was cancelled or expired. Try again."
+        ? tr("Linking was cancelled or expired. Try again.")
         : "",
   );
 
@@ -65,7 +68,7 @@ export default function SignInMethods({
   function emailLinked() {
     setBusy("");
     setShowEmail(false);
-    setNotice("Email linked.");
+    setNotice(tr("Email linked."));
     void client.invalidateQueries({ queryKey: ["session"] });
   }
   const rows = [
@@ -91,7 +94,7 @@ export default function SignInMethods({
     },
     {
       id: "email",
-      name: "Email",
+      name: tr("Email"),
       label: account.email,
       icon: <IconMail className="size-5" />,
     },
@@ -112,10 +115,11 @@ export default function SignInMethods({
         </div>
       </div>
       <section aria-labelledby="sign-in-methods" className="grid gap-2">
-        <h2 id="sign-in-methods">Sign-in methods</h2>
+        <h2 id="sign-in-methods">{tr("Sign-in methods")}</h2>
         <p className="muted">
-          Link a new method here to keep using this account’s chats, notes and
-          connections. Separate accounts can’t be merged.
+          {tr(
+            "Link a new method here to keep using this account’s chats, notes and connections. Separate accounts can’t be merged.",
+          )}
         </p>
         {notice && (
           <div
@@ -133,10 +137,11 @@ export default function SignInMethods({
         )}
         {again && (
           <Alert className="error-bar">
-            Sign in again with your current method, then return to Profile
-            within 15 minutes to link another one.
+            {tr(
+              "Sign in again with your current method, then return to Profile within 15 minutes to link another one.",
+            )}
             <Button variant="outline" onClick={() => void logout()}>
-              Sign out
+              {tr("Sign out")}
             </Button>
           </Alert>
         )}
@@ -150,7 +155,7 @@ export default function SignInMethods({
           <Alert variant="destructive" className="error-bar">
             {errorText(methods.error)}
             <Button variant="ghost" onClick={() => void methods.refetch()}>
-              Reload
+              {tr("Reload")}
             </Button>
           </Alert>
         ) : (
@@ -172,12 +177,12 @@ export default function SignInMethods({
                     </div>
                     {!methods.data[id] ? (
                       <span className="text-xs text-muted-foreground">
-                        Not configured
+                        {tr("Not configured")}
                       </span>
                     ) : label ? (
                       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <IconCheck className="size-4" />
-                        Linked
+                        {tr("Linked")}
                       </span>
                     ) : (
                       <Button
@@ -195,8 +200,8 @@ export default function SignInMethods({
                       >
                         {busy === id && <Spinner />}
                         {id === "email" && showEmail
-                          ? "Cancel"
-                          : "Link " + name}
+                          ? tr("Cancel")
+                          : tr("Link {{name}}", { name })}
                       </Button>
                     )}
                   </div>

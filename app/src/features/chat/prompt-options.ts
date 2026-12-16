@@ -1,4 +1,5 @@
 /** Read text attachments before admission so a reconnect can replay exactly the same question. */
+import { translate } from "../../lib/i18n.ts";
 import type { PromptDraft } from "./api.ts";
 import type { ModelGroup } from "./model-options.ts";
 
@@ -14,11 +15,13 @@ export async function attachTextFiles(
     current.reduce((n, file) => n + bytes.encode(file.text).length, 0) +
     files.reduce((n, file) => n + file.size, 0);
   if (current.length + files.length > 8 || size > 256 * 1024)
-    throw new Error("Attach up to 8 files, at most 256 KB in total.");
+    throw new Error(
+      translate("Attach up to 8 files, at most 256 KB in total."),
+    );
   const documents = await Promise.all(
     files.map(async (file) => {
       if (bytes.encode(file.name).length > 255 || !file.name.trim())
-        throw new Error("Choose a shorter file name.");
+        throw new Error(translate("Choose a shorter file name."));
       try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(
           await file.arrayBuffer(),
@@ -29,7 +32,12 @@ export async function attachTextFiles(
         // The same action works for binary data, unreadable files and invalid UTF-8.
       }
       throw new Error(
-        file.name + " cannot be read as UTF-8 text. Choose a text file.",
+        translate(
+          "{{name}} cannot be read as UTF-8 text. Choose a text file.",
+          {
+            name: file.name,
+          },
+        ),
       );
     }),
   );

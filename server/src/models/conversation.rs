@@ -1,4 +1,5 @@
 //! Per-run conversation input and states; mutable project background is resolved at execution.
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rig::{AgentRun, message::Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -72,6 +73,9 @@ pub struct RunInput {
     /// Display labels only. File contents live in the native user message.
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Optional per-question anchor. The resolved excerpt lives in the session log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) textbook: Option<super::textbook::Selection>,
 }
 
 /// Prefix only the first branch question for the model. The reading view already
@@ -80,28 +84,53 @@ pub fn passage_prefix(quote: &str) -> String {
     format!("Selected passage:\n{quote}\n\nMy question:\n")
 }
 
-/// Read the answer as displayed text for both quotations and short inline previews.
-pub fn visible_markdown(answer: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, TagEnd};
+/// Visit the same rendered words for answer previews, quote validation and
+/// contextual reading. Block boundaries identify the surrounding prose or row
+/// without exposing Markdown link destinations as selected text.
+pub(crate) fn visible_blocks(answer: &str, mut visit: impl FnMut(TagEnd, &str)) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut visible = String::new();
+    let mut block = String::new();
+    // Alt text is an attribute, not a selectable text node. Counting it would
+    // associate a repeated word with a different paragraph in the reader.
+    let mut image_depth = 0;
     for event in Parser::new_ext(answer, options) {
         match event {
-            Event::Text(text) | Event::Code(text) => visible.push_str(&text),
-            Event::SoftBreak
-            | Event::HardBreak
-            | Event::Rule
-            | Event::End(
-                TagEnd::Paragraph
+            Event::Start(Tag::Image { .. }) => image_depth += 1,
+            Event::End(TagEnd::Image) => image_depth -= 1,
+            _ if image_depth > 0 => {}
+            Event::Text(text) | Event::Code(text) => block.push_str(&text),
+            Event::SoftBreak | Event::HardBreak | Event::Rule | Event::End(TagEnd::TableCell) => {
+                block.push(' ')
+            }
+            Event::End(
+                tag @ (TagEnd::Paragraph
                 | TagEnd::Heading(_)
-                | TagEnd::TableCell
                 | TagEnd::Item
-                | TagEnd::CodeBlock,
-            ) => visible.push(' '),
+                | TagEnd::CodeBlock
+                | TagEnd::TableHead
+                | TagEnd::TableRow),
+            ) => {
+                if !block.trim().is_empty() {
+                    visit(tag, &block);
+                }
+                block.clear();
+            }
             _ => {}
         }
     }
+    if !block.trim().is_empty() {
+        visit(TagEnd::Paragraph, &block);
+    }
+}
+
+/// Separate adjacent blocks so previews and selected phrases agree across paragraphs.
+pub fn visible_markdown(answer: &str) -> String {
+    let mut visible = String::new();
+    visible_blocks(answer, |_, block| {
+        visible.push_str(block);
+        visible.push(' ');
+    });
     visible
 }
 

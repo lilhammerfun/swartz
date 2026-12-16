@@ -1,4 +1,5 @@
 /** Resolve project-scoped note previews. Only confirmPlacement may modify a draft or create a note. */
+import { translate } from "../../lib/i18n.ts";
 import { api } from "../../lib/api.ts";
 import type { Note, NoteSummary } from "../../lib/types.ts";
 import { markdownBlocks, type Block, type Excerpt } from "./excerpt.ts";
@@ -29,7 +30,9 @@ async function readTarget(
     saved.projectId !== projectId ||
     (draft && draft.note.projectId !== projectId)
   )
-    throw new Error("This note moved. Choose another note in this project.");
+    throw new Error(
+      translate("This note moved. Choose another note in this project."),
+    );
   if (
     draft &&
     (draft.status !== "saved" || draft.note.version >= saved.version)
@@ -125,7 +128,7 @@ export async function confirmPlacement(
       method: "POST",
       body: JSON.stringify({
         projectId,
-        title: title.trim() || "Untitled note",
+        title: title.trim() || translate("Untitled note"),
         markdown: text,
       }),
     });

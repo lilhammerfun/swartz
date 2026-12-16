@@ -1,5 +1,7 @@
 "use client";
 /** Read a short reminder beside the original passage without loading a child timeline. */
+import { useTranslation } from "react-i18next";
+import { translate } from "../../lib/i18n.ts";
 import { useState } from "react";
 import {
   IconArrowUpRight,
@@ -23,8 +25,8 @@ export function branchSummary(thread: Thread) {
     .replace(/^(.{120}).+$/u, "$1…");
   const activity = thread.activeRunId
     ? thread.activeRunStatus === "cancelling"
-      ? "Stopping"
-      : "Generating"
+      ? translate("Stopping")
+      : translate("Generating")
     : null;
   return {
     quote,
@@ -42,6 +44,8 @@ export function BranchPreview({
   thread: Thread;
   onOpen: (thread: Thread) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [open, setOpen] = useState(false);
   const { quote, question, reply, activity } = branchSummary(thread);
   return (
@@ -49,7 +53,7 @@ export function BranchPreview({
       className="branch-preview select-none"
       data-draft={!question || undefined}
       role="group"
-      aria-label="Follow-up"
+      aria-label={tr("Follow-up")}
       open={open}
       onOpenChange={setOpen}
     >
@@ -66,9 +70,11 @@ export function BranchPreview({
         className="branch-open"
         aria-describedby={quote ? `quote-${thread.id}` : undefined}
         onClick={() => onOpen(thread)}
-        title="Open subthread"
+        title={tr("Open subthread")}
       >
-        <span className="branch-question">{question || "Ask a question"}</span>
+        <span className="branch-question">
+          {question || tr("Ask a question")}
+        </span>
         {activity && <span className="branch-status">{activity}</span>}
         <IconArrowUpRight aria-hidden="true" />
       </Button>
@@ -81,14 +87,14 @@ export function BranchPreview({
             className="branch-more"
             aria-describedby={`branch-${thread.id}`}
           >
-            {open ? "View less" : "View more"}
+            {open ? tr("View less") : tr("View more")}
             <IconChevronDown aria-hidden="true" />
           </Button>
         </CollapsibleTrigger>
       )}
       {reply && (
         <CollapsibleContent className="branch-excerpt">
-          <div className="branch-reply" aria-label="Answer preview">
+          <div className="branch-reply" aria-label={tr("Answer preview")}>
             {reply}
           </div>
         </CollapsibleContent>

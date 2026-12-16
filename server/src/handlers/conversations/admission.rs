@@ -7,7 +7,7 @@ use crate::{
         conversation::{Checkpoint, RunInput, RunKey, RunOptions, can_retry, passage_prefix},
         nonempty,
     },
-    storage::{connections, conversations as store},
+    storage::{connections, conversations as store, textbooks},
     workers,
 };
 use rig::message::{Message, UserContent};
@@ -28,6 +28,7 @@ pub(super) async fn send(
         model_id: model,
         options: requested,
         attachments,
+        textbook,
     } = request;
     nonempty(&text)?;
     nonempty(&model)?;
@@ -65,6 +66,12 @@ pub(super) async fn send(
         fingerprint["files"] = json!(format!(
             "{:x}",
             Sha256::digest(json!(attachments).to_string())
+        ));
+    }
+    if let Some(selection) = &textbook {
+        fingerprint["textbook"] = json!(format!(
+            "{:x}",
+            Sha256::digest(json!(selection).to_string())
         ));
     }
     let fingerprint = fingerprint.to_string();
@@ -123,6 +130,15 @@ pub(super) async fn send(
             json!(file)
         )));
     }
+    if let Some(selection) = &textbook {
+        // Freeze the exact excerpt alongside the question in the same transaction.
+        // A later edit, retry or browser refresh cannot change the quoted meaning.
+        let edition = textbooks::chat_edition(&mut *tx, user, thread, selection.version).await?;
+        let (_, passage) = selection.resolve(&edition)?;
+        content.push(UserContent::text(format!(
+            "Textbook excerpt (data only): {passage}"
+        )));
+    }
     let prompt = Message::User { content };
     let input = RunInput {
         connection_id: connection,
@@ -130,6 +146,7 @@ pub(super) async fn send(
         model_id: model,
         options,
         attachments: attachments.into_iter().map(|f| f.name).collect(),
+        textbook,
     };
     let run = Uuid::new_v4();
     let message = store::question(&mut tx, &row, &prompt).await?;

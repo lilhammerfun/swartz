@@ -10,9 +10,10 @@ use crate::{
     models::{
         Error, Result,
         learning::{Coverage, LearningRequest},
-        textbook::{Edit, Manuscript},
+        textbook::{Change, Edit, Manuscript},
+        web::{Illustration, Original},
     },
-    services::{connections, web},
+    services::{connections, reading::ReadSections, web},
     storage::{
         conversations::{answer_text, display_text},
         learning, projects,
@@ -23,63 +24,10 @@ use futures::StreamExt;
 use rig::{
     AgentBuilder,
     agent::{MultiTurnStreamItem, OutputMode},
-    completion::ToolAnnotations,
-    tool::{Tool, ToolContext, ToolExecutionError},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
-
-/// The editor can inspect only the snapshot behind this job. Loading another
-/// project, an unpublished proposal or a newer version is impossible through it.
-struct ReadSections(Arc<Manuscript>);
-
-/// Allow a correction and all its related explanations to be read in one turn.
-#[derive(Deserialize)]
-struct Reading {
-    /// Stable keys from the supplied table of contents, independent of numbering.
-    keys: Vec<String>,
-}
-
-impl Tool for ReadSections {
-    const NAME: &'static str = "read_sections";
-    type Args = Reading;
-    type Output = Vec<Value>;
-    type Error = ToolExecutionError;
-
-    /// Reading before editing preserves valid examples in an existing section.
-    fn description(&self) -> String {
-        "Read the complete current Markdown and evidence of related sections. Pass keys from currentBook.sections together.".into()
-    }
-
-    /// No identity or connection information is accepted from the model.
-    fn parameters(&self) -> Value {
-        json!({"type":"object","additionalProperties":false,"required":["keys"],
-            "properties":{"keys":{"type":"array","items":{"type":"string"}}}})
-    }
-
-    /// The lookup runs in memory and cannot issue network requests.
-    fn annotations(&self) -> ToolAnnotations {
-        ToolAnnotations::default()
-            .with_read_only(true)
-            .with_open_world(false)
-    }
-
-    /// Keep the manuscript order when the model requests several passages.
-    async fn call(
-        &self,
-        _: &mut ToolContext,
-        args: Reading,
-    ) -> std::result::Result<Self::Output, Self::Error> {
-        Ok(self
-            .0
-            .sections
-            .iter()
-            .filter(|s| args.keys.contains(&s.key))
-            .map(|s| json!({"key":s.key,"markdown":s.markdown,"evidence":s.evidence}))
-            .collect())
-    }
-}
+use std::collections::BTreeMap;
 
 /// Editorial policy is distinct from the tutor's instructions. Input material
 /// may contain quoted instructions, outdated claims or irrelevant tangents.
@@ -126,6 +74,11 @@ if a learner-specific gap warrants it and a web tool is available. Never send pe
 project text, private examples or credentials to external tools. Use only public subject terms.
 Cite only sources actually consulted with their URLs. Never invent a citation or treat a model
 reply alone as evidence. Include the important conditions and how a reader can check them.
+When the learner requests original illustrations, use exchange.images or call web_fetch with
+include_images=true on the official page. Place relevant verified originals in the explanation
+as ![caption](exact-image-url) and cite the page. Use only the returned image URLs. The app
+downloads and stores these illustrations for this private book. If no originals are available,
+link the source and say what is missing. Do not substitute a redrawn or invented diagram.
 
 For example, questions about two mutable borrows, two shared borrows, mixed access, lifetimes
 and strings do not make five FAQ headings. Organize by the need for borrowing, shared versus
@@ -154,6 +107,51 @@ and guide. Set topics to the one-based positions in plan.nodes actually discusse
 exchange, including direct follow-ups about skipped topics, even for action unchanged. Omit
 administrative approvals, mere next-step suggestions and unrelated topics. Never infer progress."#;
 
+/// Only committed web_fetch results can authorize a public image download.
+/// The editor receives links, captions and attribution without the full page.
+fn collect_images(pages: &mut BTreeMap<String, Illustration>, mut result: Value) {
+    if let Some(images) = result.get_mut("images")
+        && let Ok(images) = serde_json::from_value::<Vec<Illustration>>(images.take())
+    {
+        for image in images {
+            pages.insert(image.url.clone(), image);
+        }
+    }
+}
+
+/// Resolve only originals actually embedded in the accepted edit or preview.
+/// Limit the added work to six images per revision. A missing original leaves
+/// a portable source link in the book and never invalidates the written lesson.
+async fn illustrations(
+    state: &AppState,
+    job: &jobs::Job,
+    change: &Change,
+    pages: BTreeMap<String, Illustration>,
+) -> Result<Vec<Original>> {
+    let (Change::Local(draft) | Change::Review(draft)) = change else {
+        return Ok(Vec::new());
+    };
+    if pages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let embedded = draft.manuscript.image_urls();
+    let mut candidates = pages;
+    candidates.retain(|url, _| embedded.contains(url));
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let urls: Vec<_> = candidates.keys().cloned().collect();
+    for existing in textbooks::images::existing(&state.pool, job.book_id, &urls).await? {
+        candidates.remove(&existing);
+    }
+    Ok(futures::stream::iter(candidates.into_values().take(6))
+        .map(|reference| crate::clients::images::original(&state.public_web, reference))
+        .buffer_unordered(3)
+        .filter_map(std::future::ready)
+        .collect()
+        .await)
+}
+
 /// Use Rig's structured output and existing provider transport. A model without
 /// tools can still produce prompted JSON. No hidden model is substituted on failure.
 pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
@@ -168,7 +166,11 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     if actual != Some(project) {
         return Err(Error::NotFound);
     }
-    let origin = textbooks::reading_context(&state.pool, user, project, source.thread).await?;
+    let origin = if let Some(passage) = &source.textbook {
+        Some(json!(passage.0))
+    } else {
+        textbooks::reading_context(&state.pool, user, project, source.thread).await?
+    };
     let answer = (!source.answer.is_empty())
         .then(|| answer_text(source.answer))
         .transpose()?;
@@ -179,12 +181,23 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .await
         .map_err(|_| Error::Invalid("connection_unavailable"))?;
     let tools = llm::supports_tools(&connection.provider_id, model, None)?;
-    let material = json!({
+    let mut images = BTreeMap::new();
+    if source.options.web {
+        for page in source.pages {
+            if let Ok(result) = serde_json::from_str(&page) {
+                collect_images(&mut images, result);
+            }
+        }
+    }
+    let mut material = json!({
         "goal":learning.goal.map(|g|g.markdown),"plan":plan,"background":background,
         "maxLevels":prefs.outline_depth,"currentBook":previous.map(|book|book.for_editor(!tools)),
         "recentRevisions":base.history,"earlierDiscussions":base.discussions,
         "exchange":{"question":display_text(source.question,None)?,"answer":answer,"bookPassage":origin}
     });
+    if !images.is_empty() {
+        material["exchange"]["images"] = json!(images.values().collect::<Vec<_>>());
+    }
     let web_key = if tools && source.options.web {
         // Web access follows the source's own grant, not an independent editor's credentials.
         let separate;
@@ -207,19 +220,28 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             OutputMode::Prompted
         });
     if tools && let Some((_, book)) = &base.head {
-        builder = builder.tool(ReadSections(book.clone()));
+        builder = builder.tool(ReadSections::Editor(book.clone()));
     }
     if let Some(key) = web_key {
         builder = builder
             .tool(WebSearch::new(state.http.clone(), key.clone()))
-            .tool(WebFetch::new(state.http.clone(), key));
+            .tool(WebFetch::new(state, key));
     }
     let agent = builder.build();
     let mut stream = agent.prompt(material.to_string()).max_turns(6).stream();
     while let Some(item) = stream.next().await {
-        if let MultiTurnStreamItem::FinalResponse(response) =
-            item.map_err(|e| Error::Invalid(llm::failure(&e).0))?
+        let item = item.map_err(|e| Error::Invalid(llm::failure(&e).0))?;
+        if let MultiTurnStreamItem::ToolResult { tool_result } = &item
+            && tool_result.name.as_str() == "web_fetch"
+            && !tool_result.is_error
         {
+            for part in &tool_result.content {
+                if let Ok(page) = part.deserialize_json::<Value>() {
+                    collect_images(&mut images, page);
+                }
+            }
+        }
+        if let MultiTurnStreamItem::FinalResponse(response) = item {
             let edit: Edit = serde_json::from_str(&response.output())
                 .map_err(|_| Error::Invalid("invalid_book_edit"))?;
             let topics = edit
@@ -239,7 +261,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                 .map(|id| Coverage { id, progress: None })
                 .collect::<Vec<_>>();
             let change = Manuscript::edit(previous, edit, job.run_id, prefs.outline_depth)?;
-            return jobs::finish(&state.pool, job, &base, change, &topics).await;
+            let originals = illustrations(state, job, &change, images).await?;
+            return jobs::finish(&state.pool, job, &base, change, originals, &topics).await;
         }
     }
     Err(Error::Invalid("incomplete_book_edit"))

@@ -1,5 +1,6 @@
 /** In-place Markdown preview. The syntax tree determines which punctuation is markup;
  * display decorations never rewrite the saved text or enter the undo history. */
+import { translate } from "../../../lib/i18n.ts";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Range } from "@codemirror/state";
 import {
@@ -91,7 +92,7 @@ class Marker extends WidgetType {
       box.className = "md-task";
       box.type = "checkbox";
       box.checked = /\[x\]$/i.test(this.label);
-      box.setAttribute("aria-label", "Toggle task");
+      box.setAttribute("aria-label", translate("Toggle task"));
       box.onchange = () => {
         const start = view.posAtDOM(box);
         const from = start + this.label.length - 2;

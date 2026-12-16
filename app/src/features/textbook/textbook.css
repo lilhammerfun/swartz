@@ -3,11 +3,14 @@
 .book-reader {
   container: reader / inline-size;
 }
+.tab-content > .book-reader {
+  height: 100%;
+}
 .book-reader .workspace-toolbar {
   gap: 4px;
   min-width: 0;
 }
-.book-reader h1 {
+.book-reader .workspace-toolbar :is(h1, h2) {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;

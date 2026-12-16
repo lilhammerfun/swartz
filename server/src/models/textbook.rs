@@ -1,12 +1,101 @@
 //! Private book revisions. The editor uses stable keys shared with its knowledge map.
 //! The application assigns enduring IDs, checks the outline and decides whether
 //! a proposed revision requires the reader's consent before it can take effect.
-use super::{Error, Result, nonempty};
+use super::{Error, Result, conversation::visible_blocks, nonempty};
+use pulldown_cmark::TagEnd;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+
+/// A quote selects a specific occurrence in rendered text, never a similar
+/// passage from another version. The entire section is a valid selection.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Selection {
+    /// Edition the learner was actually reading.
+    pub version: i64,
+    /// Stable section within that edition.
+    pub section_id: Uuid,
+    /// Selected visible text, as seen by the learner.
+    pub quote: String,
+    /// Zero-based occurrence among identical passages in this section.
+    pub occurrence: i32,
+    /// Anchor a whole-section question to its real heading, including planned sections.
+    #[serde(default)]
+    pub heading: bool,
+}
+
+impl Selection {
+    /// Locate the exact occurrence in a signed-off edition. Give a tutor only
+    /// the selected blocks and their headings. Separate prefix and suffix so
+    /// two occurrences in the same paragraph remain distinguishable.
+    pub fn resolve<'a>(&self, book: &'a Manuscript) -> Result<(&'a Section, Value)> {
+        let invalid = || Error::Invalid("invalid_passage");
+        let mut path = Vec::new();
+        let section = book
+            .sections
+            .iter()
+            .find(|s| {
+                path.truncate((s.level - 1) as usize);
+                path.push(s.title.as_str());
+                s.id == self.section_id
+            })
+            .ok_or_else(invalid)?;
+        let mut context = json!({
+            "book": book.title, "edition": self.version, "section": path,
+            "key": section.key, "selected": self.quote,
+        });
+        if self.heading {
+            if self.quote != section.title || self.occurrence != 0 {
+                return Err(invalid());
+            }
+            return Ok((section, context));
+        }
+        let needle = self.quote.split_whitespace().collect::<Vec<_>>().join(" ");
+        if needle.is_empty() || self.occurrence < 0 {
+            return Err(invalid());
+        }
+        // Track UTF-8 byte positions in exactly the same normalized text that
+        // the browser uses for the ordinal. Never search the raw Markdown.
+        let mut blocks = Vec::new();
+        let mut text = String::new();
+        visible_blocks(&section.markdown, |kind, block| {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            let start = text.len();
+            text.push_str(&block.split_whitespace().collect::<Vec<_>>().join(" "));
+            blocks.push((kind, start..text.len()));
+        });
+        let (start, _) = text
+            .match_indices(&needle)
+            .nth(self.occurrence as usize)
+            .ok_or_else(invalid)?;
+        let end = start + needle.len();
+        let first = blocks.partition_point(|(_, range)| range.end <= start);
+        let last = blocks.partition_point(|(_, range)| range.start < end) - 1;
+        context["before"] = json!(&text[blocks[first].1.start..start]);
+        context["after"] = json!(&text[end..blocks[last].1.end]);
+        if let Some((_, range)) = blocks[..first]
+            .iter()
+            .rev()
+            .find(|(kind, _)| matches!(kind, TagEnd::Heading(_)))
+        {
+            context["heading"] = json!(&text[range.clone()]);
+        }
+        if blocks[first].0 == TagEnd::TableRow
+            && let Some((_, range)) = blocks[..first]
+                .iter()
+                .rev()
+                .find(|(kind, _)| *kind == TagEnd::TableHead)
+        {
+            context["columns"] = json!(&text[range.clone()]);
+        }
+        Ok((section, context))
+    }
+}
 
 /// The effective project preferences. An absent pair follows the model of the
 /// source exchange. A removed explicit connection must not switch providers.
@@ -150,6 +239,20 @@ pub(crate) enum Change {
 }
 
 impl Manuscript {
+    /// Use the Markdown parser to exclude links, code samples and prose that
+    /// mentions a URL without actually embedding an illustration.
+    pub fn image_urls(&self) -> HashSet<String> {
+        use pulldown_cmark::{Event, Parser, Tag};
+        self.sections
+            .iter()
+            .flat_map(|section| Parser::new(&section.markdown))
+            .filter_map(|event| match event {
+                Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.into_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Always give the editor the private map and complete reading order. Models
     /// without tool access also need the bodies in their original request.
     pub fn for_editor(&self, inline_text: bool) -> Value {
@@ -459,6 +562,39 @@ mod tests {
             panic!("The initial draft must be readable")
         };
         p.manuscript
+    }
+
+    /// Resolve the second occurrence in the exact block, preserving a table
+    /// header but excluding unrelated rows, paragraphs and link destinations.
+    #[test]
+    fn selected_blocks_follow_the_rendered_occurrence() {
+        let mut book = opening();
+        book.sections[1].markdown = "对象不在这里。\n\n[![对象](https://example.org/diagram.png)](https://example.org)\n\n## 维修\n\n这个**对象**属于[设备](https://example.org)。\n\n|状态|含义|\n|---|---|\n|A|待修|\n|B|已修|\n\n其他内容。".into();
+        let mut selection = Selection {
+            version: 2,
+            section_id: book.sections[1].id,
+            quote: "对象".into(),
+            occurrence: 1,
+            heading: false,
+        };
+        let (_, excerpt) = selection.resolve(&book).unwrap();
+        assert_eq!(excerpt["section"], json!(["Borrowing", "Access"]));
+        assert_eq!(excerpt["heading"], "维修");
+        assert_eq!(excerpt["before"], "这个");
+        assert_eq!(excerpt["after"], "属于设备。");
+        assert!(!excerpt.to_string().contains("example.org"));
+        selection.occurrence = 2;
+        assert!(selection.resolve(&book).is_err());
+        selection.quote = "已修".into();
+        selection.occurrence = 0;
+        let (_, row) = selection.resolve(&book).unwrap();
+        assert_eq!(row["columns"], "状态 含义");
+        assert_eq!(row["before"], "B ");
+        assert!(!row.to_string().contains("待修"));
+        selection.quote = "设备。\n状态\t含义".into();
+        let (_, across) = selection.resolve(&book).unwrap();
+        assert_eq!(across["before"], "这个对象属于");
+        assert_eq!(across["after"], "");
     }
 
     /// A new subdivision is local. Moving an established primary group ahead

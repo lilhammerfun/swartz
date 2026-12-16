@@ -1,5 +1,8 @@
 "use client";
 /** Inspect approved learning documents, select a topic, or start a new project conversation. */
+import { translate } from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
+import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { useState } from "react";
 import Link from "next/link";
 import { learningHref } from "@/features/workspace/navigation";
@@ -73,8 +76,11 @@ type Discussion = {
 function duration(minutes: number) {
   const total = Math.round(minutes);
   return total >= 60
-    ? `${Math.floor(total / 60)}h ${total % 60}m`
-    : `${total}m`;
+    ? translate("{{hours}}h {{minutes}}m", {
+        hours: Math.floor(total / 60),
+        minutes: total % 60,
+      })
+    : translate("{{minutes}}m", { minutes: total });
 }
 
 /** Invalidate project reads after a user action, without rewriting any snapshot locally. */
@@ -98,11 +104,17 @@ function Discussions({
   path: string;
   onOpen: Props["onOpen"];
 }) {
+  const { t: tr } = useTranslation();
+
   const { data, error } = useRead<Discussion[]>(path);
   if (error) return <p role="alert">{errorText(error)}</p>;
-  if (!data) return <p>Loading discussions…</p>;
+  if (!data) return <p>{tr("Loading discussions…")}</p>;
   if (!data.length)
-    return <p className="text-muted-foreground">No linked discussions yet.</p>;
+    return (
+      <p className="text-muted-foreground">
+        {tr("No linked discussions yet.")}
+      </p>
+    );
   return (
     <ul className="grid gap-2">
       {data.map((link, i) => (
@@ -113,7 +125,7 @@ function Discussions({
           >
             {link.title}{" "}
             <span className="ml-1 text-xs text-muted-foreground">
-              Answer {data.length - i}
+              {tr("Answer")} {data.length - i}
             </span>
           </button>
           {link.branches.map((branch) => (
@@ -145,6 +157,8 @@ function Tree({
   study?: Study;
   onOpen: Props["onOpen"];
 }) {
+  const { t: tr } = useTranslation();
+
   const [linked, setLinked] = useState("");
   const change = useChange();
   return (
@@ -156,9 +170,9 @@ function Tree({
         const stage =
           state &&
           {
-            not_started: "Not started",
-            explaining: "Explaining",
-            explained: "Explained",
+            not_started: tr("Not started"),
+            explaining: tr("Explaining"),
+            explained: tr("Explained"),
           }[state.progress];
         return (
           <section
@@ -174,11 +188,15 @@ function Tree({
             </h3>
             {state && (
               <div className="my-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {focused && <strong className="text-primary">Current</strong>}
-                {state.skipped && <span>Skipped</span>}
+                {focused && (
+                  <strong className="text-primary">{tr("Current")}</strong>
+                )}
+                {state.skipped && <span>{tr("Skipped")}</span>}
                 <span>{stage}</span>
                 {study?.nodes[node.id] != null && (
-                  <span>Est. {duration(study.nodes[node.id])}</span>
+                  <span>
+                    {tr("Est.")} {duration(study.nodes[node.id])}
+                  </span>
                 )}
               </div>
             )}
@@ -197,7 +215,7 @@ function Tree({
                       })
                     }
                   >
-                    {focused ? "Deselect" : "Make current"}
+                    {focused ? tr("Deselect") : tr("Make current")}
                   </Button>
                 )}
                 <Button
@@ -211,7 +229,7 @@ function Tree({
                     })
                   }
                 >
-                  {state.skipped ? "Include again" : "Skip"}
+                  {state.skipped ? tr("Include again") : tr("Skip")}
                 </Button>
                 <Button
                   size="xs"
@@ -219,7 +237,7 @@ function Tree({
                   aria-expanded={linked === node.id}
                   onClick={() => setLinked(linked === node.id ? "" : node.id)}
                 >
-                  <IconMessageCircle /> Discussions
+                  <IconMessageCircle /> {tr("Discussions")}
                 </Button>
               </div>
             )}
@@ -249,6 +267,8 @@ function History({
   start?: Props["onStart"];
   onOpen: Props["onOpen"];
 }) {
+  const { t: tr } = useTranslation();
+
   const path = base + "/" + kind + "/revisions";
   const list = useRead<{ items: Revision[] }>(path);
   const [choice, setChoice] = useState<number>();
@@ -268,7 +288,7 @@ function History({
       {list.data && (
         <ol
           className="max-h-48 min-w-0 overflow-y-auto overscroll-contain border-y py-1"
-          aria-label="Saved revisions"
+          aria-label={tr("Saved revisions")}
         >
           {list.data.items.map((entry) => (
             <li key={entry.version}>
@@ -296,13 +316,16 @@ function History({
           disabled={!start}
           onClick={() =>
             start?.(
-              `Show me the learning ${kind} saved on ${savedAt(selected.createdAt)} for approval before restoring it.`,
+              tr(
+                "Show me the learning {{kind}} saved on {{time}} for approval before restoring it.",
+                { kind: tr(kind), time: savedAt(selected.createdAt) },
+              ),
               kind,
               selected.version,
             )
           }
         >
-          Review in new chat
+          {tr("Review in new chat")}
         </Button>
       )}
       {entry.isLoading && <Skeleton className="h-20 w-full" />}
@@ -319,18 +342,22 @@ function History({
 
 /** A pause preserves focus and only a new conversation turn resumes the estimate. */
 function StudySettings({ base, study }: { base: string; study: Study }) {
+  const { t: tr } = useTranslation();
+
   const change = useChange();
   return (
     <section className="grid min-w-0 gap-4 border-t pt-5">
-      <h2 className="text-lg">Study settings</h2>
+      <h2 className="text-lg">{tr("Study settings")}</h2>
       <div className="flex flex-wrap items-baseline justify-between gap-1">
-        <span className="text-muted-foreground">Estimated study time</span>
+        <span className="text-muted-foreground">
+          {tr("Estimated study time")}
+        </span>
         <span className="inline-flex items-baseline gap-2">
           <strong className="font-medium tabular-nums">
             {duration(study.minutes)}
           </strong>
           <span className="text-xs text-muted-foreground">
-            {study.active ? "Active" : "Paused"}
+            {study.active ? tr("Active") : tr("Paused")}
           </span>
         </span>
       </div>
@@ -351,7 +378,7 @@ function StudySettings({ base, study }: { base: string; study: Study }) {
       >
         <div className="grid grid-cols-2 items-end gap-3">
           <label className="grid gap-1.5">
-            Daily minutes
+            {tr("Daily minutes")}
             <Input
               name="minutes"
               type="number"
@@ -361,7 +388,7 @@ function StudySettings({ base, study }: { base: string; study: Study }) {
             />
           </label>
           <label className="grid gap-1.5">
-            Pause after (days)
+            {tr("Pause after (days)")}
             <Input
               name="days"
               type="number"
@@ -372,7 +399,7 @@ function StudySettings({ base, study }: { base: string; study: Study }) {
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button disabled={change.isPending}>Save settings</Button>
+          <Button disabled={change.isPending}>{tr("Save settings")}</Button>
           {study.active && (
             <Button
               variant="ghost"
@@ -380,19 +407,21 @@ function StudySettings({ base, study }: { base: string; study: Study }) {
               disabled={change.isPending}
               onClick={() => change.mutate({ path: base + "/study/pause" })}
             >
-              Pause until next message
+              {tr("Pause until next message")}
             </Button>
           )}
         </div>
         {change.error && <p role="alert">{errorText(change.error)}</p>}
-        {change.isSuccess && <span role="status">Updated</span>}
+        {change.isSuccess && <span role="status">{tr("Updated")}</span>}
       </form>
       <details className="text-muted-foreground">
-        <summary className="cursor-pointer">How time is estimated</summary>
+        <summary className="cursor-pointer">
+          {tr("How time is estimated")}
+        </summary>
         <p className="mt-2 leading-relaxed">
-          Each UTC day’s minutes are split between topics by how long each was
-          selected. Long gaps after your last chat are excluded. This estimate
-          doesn’t measure online time or mastery.
+          {tr(
+            "Each UTC day’s minutes are split between topics by how long each was selected. Long gaps after your last chat are excluded. This estimate doesn’t measure online time or mastery.",
+          )}
         </p>
       </details>
     </section>
@@ -401,8 +430,15 @@ function StudySettings({ base, study }: { base: string; study: Study }) {
 
 /** Use the same icon-only project destination in both workspace toolbars. */
 export function LearningLink({ projectId }: { projectId: string }) {
+  const { t: tr } = useTranslation();
+
   return (
-    <IconButton asChild type={undefined} label="Learning plan" side="bottom">
+    <IconButton
+      asChild
+      type={undefined}
+      label={tr("Learning plan")}
+      side="bottom"
+    >
       <Link href={learningHref(projectId)} scroll={false}>
         <IconRoute aria-hidden="true" />
       </Link>
@@ -420,6 +456,8 @@ export default function LearningPage({
   onStart,
   onOpen,
 }: Props) {
+  const { t: tr } = useTranslation();
+
   const base = "/projects/" + project.id;
   const learning = useRead<Learning>(base + "/learning");
   const { data } = learning;
@@ -433,7 +471,14 @@ export default function LearningPage({
   /** The chat tool previews both new and revised documents for approval. */
   function discuss(kind: "plan" | "goal") {
     start?.(
-      `Help me ${data?.[kind] ? "revise" : "create"} my learning ${kind} for “${project.title}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.`,
+      tr(
+        "Help me {{action}} my learning {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.",
+        {
+          action: data?.[kind] ? tr("revise") : tr("create"),
+          kind: tr(kind),
+          project: project.title,
+        },
+      ),
       kind,
     );
   }
@@ -444,27 +489,29 @@ export default function LearningPage({
       disabled={!start}
       onClick={() =>
         start?.(
-          "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.",
+          tr(
+            "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.",
+          ),
           "continue",
         )
       }
     >
       <IconMessageCircle aria-hidden="true" />
-      Continue in new chat
+      {tr("Continue in new chat")}
     </Button>
   );
 
   return (
     <div className="primary-pane @container">
-      <header className="workspace-toolbar">
+      <WorkspaceToolbar>
         <IconButton asChild type={undefined} label={back.label} side="bottom">
           <Link href={back.href} scroll={false}>
             <IconArrowLeft aria-hidden="true" />
           </Link>
         </IconButton>
-        <h1 className="shrink-0 text-base">Learning plan</h1>
+        <h1 className="truncate text-base">{tr("Learning plan")}</h1>
         <ModelPicker {...model} disabled={creating || model.disabled} />
-      </header>
+      </WorkspaceToolbar>
       <div
         className="min-h-0 flex-1 overflow-auto overscroll-contain text-sm wrap-anywhere"
         key={history ?? "current"}
@@ -472,17 +519,17 @@ export default function LearningPage({
         <div className="mx-auto grid max-w-[1120px] gap-5 p-4 pb-14 @[520px]:p-6">
           {!tools && !model.connectionsLoading && (
             <p className="text-muted-foreground">
-              Choose a model with tools to start a learning chat.
+              {tr("Choose a model with tools to start a learning chat.")}
             </p>
           )}
           {history ? (
             <section className="mx-auto grid w-full min-w-0 max-w-[var(--reading-width)] gap-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg">
-                  {history === "plan" ? "Plan history" : "Goal history"}
+                  {history === "plan" ? tr("Plan history") : tr("Goal history")}
                 </h2>
                 <Button variant="ghost" onClick={() => setHistory(undefined)}>
-                  <IconArrowLeft /> Back to current
+                  <IconArrowLeft /> {tr("Back to current")}
                 </Button>
               </div>
               <History
@@ -494,13 +541,13 @@ export default function LearningPage({
             </section>
           ) : (
             <div className="grid min-w-0 items-start gap-6 @[680px]:grid-cols-[minmax(0,1fr)_minmax(272px,30%)] @[960px]:gap-10">
-              <section className="grid min-w-0 gap-5" aria-label="Plan">
+              <section className="grid min-w-0 gap-5" aria-label={tr("Plan")}>
                 {learning.isPending && <Skeleton className="h-64 w-full" />}
                 {learning.error && (
                   <div role="alert" className="flex items-center gap-3">
                     {errorText(learning.error)}
                     <Button onClick={() => void learning.refetch()}>
-                      Retry
+                      {tr("Retry")}
                     </Button>
                   </div>
                 )}
@@ -509,9 +556,9 @@ export default function LearningPage({
                     <>
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="flex grow items-center justify-between gap-2">
-                          <h2 className="text-lg">Outline</h2>
+                          <h2 className="text-lg">{tr("Outline")}</h2>
                           <IconButton
-                            label="Plan history"
+                            label={tr("Plan history")}
                             onClick={() => setHistory("plan")}
                           >
                             <IconHistory />
@@ -522,7 +569,7 @@ export default function LearningPage({
                             disabled={!start}
                             onClick={() => discuss("plan")}
                           >
-                            Revise in chat
+                            {tr("Revise in chat")}
                           </Button>
                           {resume}
                         </div>
@@ -543,10 +590,11 @@ export default function LearningPage({
                           className="mb-2 size-8 text-primary"
                           aria-hidden="true"
                         />
-                        <EmptyTitle>No plan yet</EmptyTitle>
+                        <EmptyTitle>{tr("No plan yet")}</EmptyTitle>
                         <EmptyDescription>
-                          Draft a plan in chat and review the topics before
-                          saving.
+                          {tr(
+                            "Draft a plan in chat and review the topics before saving.",
+                          )}
                         </EmptyDescription>
                       </EmptyHeader>
                       <div className="flex flex-wrap justify-center gap-2">
@@ -555,7 +603,7 @@ export default function LearningPage({
                           disabled={!start}
                           onClick={() => discuss("plan")}
                         >
-                          Create plan in chat
+                          {tr("Create plan in chat")}
                         </Button>
                         {resume}
                       </div>
@@ -566,14 +614,14 @@ export default function LearningPage({
                 {learning.isPending && <Skeleton className="h-24 w-full" />}
                 {data && (
                   <section
-                    aria-label="Learning goal"
+                    aria-label={tr("Learning goal")}
                     className="grid min-w-0 justify-items-start gap-3"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <h2 className="text-lg">Learning goal</h2>
+                      <h2 className="text-lg">{tr("Learning goal")}</h2>
                       {data.goal && (
                         <IconButton
-                          label="Goal history"
+                          label={tr("Goal history")}
                           onClick={() => setHistory("goal")}
                         >
                           <IconHistory />
@@ -584,11 +632,13 @@ export default function LearningPage({
                       <MessageText>{data.goal.markdown}</MessageText>
                     ) : (
                       <p className="leading-relaxed text-muted-foreground">
-                        What do you want to be able to do?
+                        {tr("What do you want to be able to do?")}
                       </p>
                     )}
                     <Button disabled={!start} onClick={() => discuss("goal")}>
-                      {data.goal ? "Revise in chat" : "Create goal in chat"}
+                      {data.goal
+                        ? tr("Revise in chat")
+                        : tr("Create goal in chat")}
                     </Button>
                   </section>
                 )}
@@ -596,7 +646,9 @@ export default function LearningPage({
                 {study.error && (
                   <div role="alert" className="grid gap-2">
                     {errorText(study.error)}
-                    <Button onClick={() => void study.refetch()}>Retry</Button>
+                    <Button onClick={() => void study.refetch()}>
+                      {tr("Retry")}
+                    </Button>
                   </div>
                 )}
                 {study.data && <StudySettings base={base} study={study.data} />}

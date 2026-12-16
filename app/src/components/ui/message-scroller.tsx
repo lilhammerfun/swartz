@@ -1,6 +1,7 @@
 /** shadcn/ui primitives for AI Elements, adapted to project tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/message-scroller.json (MIT). */
 "use client";
 
+import { useTranslation } from "react-i18next";
 import * as React from "react";
 import {
   MessageScroller as MessageScrollerPrimitive,
@@ -96,6 +97,8 @@ function MessageScrollerButton({
   ...props
 }: React.ComponentProps<typeof MessageScrollerPrimitive.Button> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  const { t: tr } = useTranslation();
+
   return (
     <MessageScrollerPrimitive.Button
       data-slot="message-scroller-button"
@@ -114,7 +117,9 @@ function MessageScrollerButton({
         <>
           <ArrowDownIcon />
           <span className="sr-only">
-            {direction === "end" ? "Jump to latest message" : "Back to top"}
+            {direction === "end"
+              ? tr("Jump to latest message")
+              : tr("Back to top")}
           </span>
         </>
       )}

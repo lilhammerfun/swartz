@@ -1,5 +1,6 @@
 "use client";
 /** Edit explicit project settings without changing chat history or notebook content. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Dialog } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,8 @@ export default function ProjectDialog({
   onSaved: (project: Project) => void;
   onClose: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [title, setTitle] = useState(project?.title ?? "");
   const [background, setBackground] = useState(project?.background ?? "");
   const [busy, setBusy] = useState(false);
@@ -46,7 +49,7 @@ export default function ProjectDialog({
   }
   return (
     <Dialog
-      title={project ? "Edit project" : "New project"}
+      title={project ? tr("Edit project") : tr("New project")}
       onClose={onClose}
       busy={busy}
     >
@@ -57,7 +60,7 @@ export default function ProjectDialog({
           void save();
         }}
       >
-        <Label htmlFor="project-name">Name</Label>
+        <Label htmlFor="project-name">{tr("Name")}</Label>
         <Input
           id="project-name"
           autoFocus
@@ -66,7 +69,8 @@ export default function ProjectDialog({
           onChange={(event) => setTitle(event.target.value)}
         />
         <Label htmlFor="project-background">
-          Background <span className="text-muted-foreground">(optional)</span>
+          {tr("Background")}{" "}
+          <span className="text-muted-foreground">{tr("(optional)")}</span>
         </Label>
         <Textarea
           id="project-background"
@@ -80,8 +84,9 @@ export default function ProjectDialog({
           id="project-background-help"
           className="text-sm text-muted-foreground"
         >
-          Used for future responses in this project’s chats and subthreads,
-          including existing chats.
+          {tr(
+            "Used for future responses in this project’s chats and subthreads, including existing chats.",
+          )}
         </p>
         {error && <Alert variant="destructive">{error}</Alert>}
         <footer className="dialog-actions">
@@ -91,14 +96,14 @@ export default function ProjectDialog({
             disabled={busy}
             onClick={onClose}
           >
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button
             variant="outline"
             type="submit"
             disabled={busy || !title.trim()}
           >
-            {busy ? "Saving…" : "Save project"}
+            {busy ? tr("Saving…") : tr("Save project")}
           </Button>
         </footer>
       </form>

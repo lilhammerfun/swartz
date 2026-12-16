@@ -1,5 +1,6 @@
 "use client";
 /** Edit display metadata separately from the image bytes and the embedded drawing scene. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Dialog } from "@/components/ui/controls";
 import { Alert } from "@/components/ui/alert";
@@ -23,12 +24,14 @@ export function ImageDialog({
   onDraw: () => void;
   onClose: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [alt, setAlt] = useState(image.alt);
   const [width, setWidth] = useState(String(image.width ?? ""));
   const [align, setAlign] = useState(image.align ?? "");
   const [error, setError] = useState("");
   return (
-    <Dialog title="Image" onClose={onClose}>
+    <Dialog title={tr("Image")} onClose={onClose}>
       <form
         className="dialog-form"
         onSubmit={(event) => {
@@ -44,7 +47,7 @@ export function ImageDialog({
             setError(
               error instanceof Error
                 ? error.message
-                : "Unable to update the image.",
+                : tr("Unable to update the image."),
             );
           }
         }}
@@ -56,30 +59,34 @@ export function ImageDialog({
           referrerPolicy="no-referrer"
         />
         <label>
-          Alternative text
+          {tr("Alternative text")}
           <Input value={alt} onChange={(event) => setAlt(event.target.value)} />
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label>
-            Width (px)
+            {tr("Width (px)")}
             <Input
               type="number"
               min="1"
-              placeholder="Automatic"
+              placeholder={tr("Automatic")}
               value={width}
               onChange={(event) => setWidth(event.target.value)}
             />
           </label>
           <label>
-            Alignment
+            {tr("Alignment")}
             <NativeSelect
               value={align}
               onChange={(event) => setAlign(event.target.value)}
             >
-              <NativeSelectOption value="">Default</NativeSelectOption>
-              <NativeSelectOption value="left">Left</NativeSelectOption>
-              <NativeSelectOption value="center">Center</NativeSelectOption>
-              <NativeSelectOption value="right">Right</NativeSelectOption>
+              <NativeSelectOption value="">{tr("Default")}</NativeSelectOption>
+              <NativeSelectOption value="left">{tr("Left")}</NativeSelectOption>
+              <NativeSelectOption value="center">
+                {tr("Center")}
+              </NativeSelectOption>
+              <NativeSelectOption value="right">
+                {tr("Right")}
+              </NativeSelectOption>
             </NativeSelect>
           </label>
         </div>
@@ -88,14 +95,14 @@ export function ImageDialog({
           {image.title === "Excalidraw" &&
             image.src.startsWith("data:image/png;base64,") && (
               <Button variant="outline" type="button" onClick={onDraw}>
-                Edit drawing
+                {tr("Edit drawing")}
               </Button>
             )}
           <Button variant="outline" type="button" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button variant="outline" type="submit">
-            Apply
+            {tr("Apply")}
           </Button>
         </div>
       </form>

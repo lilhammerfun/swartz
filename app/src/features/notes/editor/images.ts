@@ -1,5 +1,6 @@
 /** Images remain portable Markdown. A resized image uses a small HTML subset;
  * never mount the note's HTML, styles or event handlers into the editor. */
+import { translate } from "../../../lib/i18n.ts";
 import { Facet, type EditorState, type Text } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
@@ -142,15 +143,17 @@ export class ImagePreview extends WidgetType {
     button.dataset.align = this.image.align ?? "left";
     button.setAttribute(
       "aria-label",
-      "Edit image: " + (this.image.alt || "Image"),
+      translate("Edit image: {{label}}", {
+        label: this.image.alt || translate("Image"),
+      }),
     );
     const img = document.createElement("img");
-    img.alt = this.image.alt || "Image";
+    img.alt = this.image.alt || translate("Image");
     img.referrerPolicy = "no-referrer";
     if (this.image.width) img.width = this.image.width;
     img.onload = () => view.requestMeasure();
     img.onerror = () => {
-      img.alt = "Image unavailable: " + img.alt;
+      img.alt = translate("Image unavailable: {{label}}", { label: img.alt });
     };
     img.src = this.image.src;
     button.append(img);
@@ -170,13 +173,14 @@ export class ImagePreview extends WidgetType {
 /** Keep binary data in a portable image URL; PNG drawings include their editable scene. */
 export async function imageData(file: Blob) {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type))
-    throw new Error("Choose a PNG, JPEG, GIF or WebP image.");
+    throw new Error(translate("Choose a PNG, JPEG, GIF or WebP image."));
   if (Math.ceil(file.size / 3) * 4 >= maxNoteBytes)
-    throw new Error(oversizedImage);
+    throw new Error(translate(oversizedImage));
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Unable to read this image."));
+    reader.onerror = () =>
+      reject(new Error(translate("Unable to read this image.")));
     reader.readAsDataURL(file);
   });
 }
@@ -204,6 +208,6 @@ export function placeImage(
       notePayload({ ...note, markdown: changes.apply(state.doc).toString() }),
     ]).size > maxNoteBytes
   )
-    throw new Error(oversizedImage);
+    throw new Error(translate(oversizedImage));
   edit({ changes, selection: { anchor: from + insert.length } })(view);
 }

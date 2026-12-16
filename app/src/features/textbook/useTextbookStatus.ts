@@ -1,6 +1,7 @@
 /** Follow the active project's editor while the user stays in chat or reads.
  * Poll only while work can advance without a decision. The text, sources and
  * revision history are fetched once when the current reader needs an update. */
+import { useTranslation } from "react-i18next";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -23,6 +24,8 @@ function editing(jobs: Status["jobs"]) {
 
 /** Share the same invalidation key as book decisions and saved chat replies. */
 export function useTextbookStatus(project?: string) {
+  const { t: tr } = useTranslation();
+
   const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["textbook", project, "status"],
@@ -50,8 +53,9 @@ export function useTextbookStatus(project?: string) {
   }, [client, data, project]);
 
   if (!data) return;
-  if (data.jobs.some((j) => j.status === "proposed")) return "Review";
-  if (data.jobs.some((j) => j.status === "deferred")) return "Deferred";
-  if (data.jobs.some((j) => j.status === "failed")) return "Edit failed";
-  if (editing(data.jobs)) return data.version ? "Editing…" : "Drafting…";
+  if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");
+  if (data.jobs.some((j) => j.status === "deferred")) return tr("Deferred");
+  if (data.jobs.some((j) => j.status === "failed")) return tr("Edit failed");
+  if (editing(data.jobs))
+    return data.version ? tr("Editing…") : tr("Drafting…");
 }

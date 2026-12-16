@@ -1,4 +1,5 @@
 /** Note drafts and serial autosave live outside tabs so closing a view cannot discard edits. */
+import { translate } from "../../lib/i18n.ts";
 import { api, ApiError, errorText } from "../../lib/api.ts";
 import type { Note } from "../../lib/types.ts";
 /** Selection in the new Markdown plus the exact document to restore on the first undo. */
@@ -105,7 +106,7 @@ export class NoteStore {
       offset > before.length
     )
       throw new Error(
-        "The note changed. Choose it again to review the new text.",
+        translate("The note changed. Choose it again to review the new text."),
       );
     const left = before.slice(0, offset);
     const right = before.slice(offset);
@@ -150,12 +151,14 @@ export class NoteStore {
     const moving = destination !== undefined;
     if (!d || this.saving.has(id) || d.status === "conflict") {
       if (!moving) return;
-      if (!d) throw new Error("This note is no longer available.");
+      if (!d) throw new Error(translate("This note is no longer available."));
       if (d.status === "conflict")
         throw new Error(
-          "Resolve the note’s version conflict before moving it.",
+          translate("Resolve the note’s version conflict before moving it."),
         );
-      throw new Error("This note is saving. Try moving it again in a moment.");
+      throw new Error(
+        translate("This note is saving. Try moving it again in a moment."),
+      );
     }
     if (!moving && d.revision === d.savedRevision) return;
     clearTimeout(this.timers.get(id));

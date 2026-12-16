@@ -1,5 +1,6 @@
 "use client";
 /** Share project identities and destinations across navigation, chats and notes. */
+import { useTranslation } from "react-i18next";
 import { createAvatar } from "@dicebear/core";
 import * as initials from "@dicebear/initials";
 import { IconFolder } from "@tabler/icons-react";
@@ -17,11 +18,13 @@ import type { Project } from "@/lib/types";
 
 /** Generate one initial locally for the header, switcher and move menus. */
 export function ProjectAvatar({ project }: { project?: Project }) {
+  const { t: tr } = useTranslation();
+
   const title = project?.title;
   const src = useMemo(
     () =>
       createAvatar(initials, {
-        seed: title ?? "Default",
+        seed: title ?? tr("Default"),
         chars: 1,
         backgroundColor: title
           ? ["d58b33", "4779ba", "258470", "97549b", "ba5963"]
@@ -47,6 +50,8 @@ export function ProjectOptions({
   projectId: string | null;
   onChange: (id: string | null) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <DropdownMenuRadioGroup
       value={projectId ?? "ungrouped"}
@@ -57,7 +62,7 @@ export function ProjectOptions({
     >
       <DropdownMenuRadioItem value="ungrouped" showIndicator={false}>
         <ProjectAvatar />
-        Default
+        {tr("Default")}
       </DropdownMenuRadioItem>
       {projects.map((project) => (
         <DropdownMenuRadioItem
@@ -87,15 +92,17 @@ export default function ProjectPicker({
   busy?: boolean;
   onChange: (id: string | null) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   if (!projects.length) return null;
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger disabled={busy}>
         <IconFolder size={15} />
-        Move to project…
+        {tr("Move to project…")}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
-        <DropdownMenuLabel>Move to</DropdownMenuLabel>
+        <DropdownMenuLabel>{tr("Move to")}</DropdownMenuLabel>
         <ProjectOptions
           projects={projects}
           projectId={projectId}

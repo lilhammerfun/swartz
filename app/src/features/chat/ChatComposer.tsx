@@ -1,6 +1,14 @@
 "use client";
 /** AI Elements Prompt Input composition, connected to the existing run lifecycle and per-thread draft. */
-import { type Ref, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  type Ref,
+  type RefObject,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import type { TextbookSelection } from "@/lib/types";
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
@@ -24,14 +32,18 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Attachments, ContextUsage } from "./ChatElements";
+import { Attachments, ContextUsage, TextbookQuote } from "./ChatElements";
 import type { PromptDraft } from "./api";
 import { attachTextFiles, modelEfforts } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
+/** Keep the main draft in its composer when the adjacent reader requests a quote. */
+export type QuoteTarget = (selection: TextbookSelection) => boolean;
+
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
   inputRef,
+  quoteRef,
   draft,
   onDraftChange,
   onSend,
@@ -45,7 +57,9 @@ export default function ChatComposer({
   context,
 }: {
   /** Let the owning thread focus its own prompt without querying other panes. */
-  inputRef?: Ref<HTMLTextAreaElement>;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Only the main chat accepts quotes from the support pane. */
+  quoteRef?: Ref<QuoteTarget>;
   /** The draft holds text, reasoning effort and attachments. The server supplies available tools. */
   draft: PromptDraft;
   onDraftChange: (draft: PromptDraft) => void;
@@ -60,7 +74,11 @@ export default function ChatComposer({
   /** Only display known usage and model limits. */
   context?: { used: number; limit: number };
 }) {
+  const { t: tr } = useTranslation();
+
   const form = useRef<HTMLFormElement>(null);
+  const ownInput = useRef<HTMLTextAreaElement>(null);
+  const input = inputRef ?? ownInput;
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState("");
   const { text: value, options = {}, attachments: files = [] } = draft;
@@ -69,11 +87,21 @@ export default function ChatComposer({
     modelSelection.connectionId,
     modelSelection.value,
   );
-  const titles = (level: string) =>
-    level.charAt(0).toUpperCase() + level.slice(1);
-  const efforts = ["Auto", ...levels.map(titles)];
-  const effort = titles(options.effort ?? "auto");
+  /** Localize labels only. The composer and API always exchange the original provider IDs. */
+  const effortTitle = (level: string) =>
+    tr(level.charAt(0).toUpperCase() + level.slice(1));
+  const efforts = ["auto", ...levels];
+  const effort = options.effort ?? "auto";
   const locked = busy || recovering || reading;
+  // The current draft may already have a frozen request for retry. Do not
+  // change its payload or race a pending local file read.
+  useImperativeHandle(quoteRef, () => (selection) => {
+    if (locked) return false;
+    onDraftChange({ ...draft, textbook: selection });
+    // On small screens the primary composer is revealed by this same click.
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+    return true;
+  });
   /** Apply changes only to this question. A repeat admission retains the exact original options. */
   function setOptions(next: PromptDraft["options"]) {
     onDraftChange({ ...draft, options: next });
@@ -88,7 +116,9 @@ export default function ChatComposer({
       onDraftChange({ ...draft, attachments: added });
     } catch (error) {
       setFileError(
-        error instanceof Error ? error.message : "Unable to read this file.",
+        error instanceof Error
+          ? error.message
+          : tr("Unable to read this file."),
       );
     } finally {
       setReading(false);
@@ -132,8 +162,23 @@ export default function ChatComposer({
       />
       <InputGroup
         className="bg-background dark:bg-background"
-        aria-label="Ask a question"
+        aria-label={tr("Ask a question")}
       >
+        {draft.textbook && (
+          <InputGroupAddon align="block-start">
+            <TextbookQuote
+              quote={draft.textbook.quote}
+              onRemove={
+                locked
+                  ? undefined
+                  : () => {
+                      onDraftChange({ ...draft, textbook: undefined });
+                      input.current?.focus({ preventScroll: true });
+                    }
+              }
+            />
+          </InputGroupAddon>
+        )}
         {files.length > 0 && (
           <InputGroupAddon align="block-start">
             <Attachments
@@ -152,9 +197,11 @@ export default function ChatComposer({
           </InputGroupAddon>
         )}
         <InputGroupTextarea
-          ref={inputRef}
-          aria-label="Ask a question"
-          placeholder={isBranch ? "Ask about this passage" : "Ask a question"}
+          ref={input}
+          aria-label={tr("Ask a question")}
+          placeholder={
+            isBranch ? tr("Ask about this passage") : tr("Ask a question")
+          }
           className="min-h-20 max-h-52 p-3"
           value={value}
           disabled={busy || reading}
@@ -179,8 +226,8 @@ export default function ChatComposer({
             type="button"
             variant="outline"
             size="icon-sm"
-            aria-label="Attach files"
-            title="Attach UTF-8 text files (up to 8 files, 256 KB total)"
+            aria-label={tr("Attach files")}
+            title={tr("Attach UTF-8 text files (up to 8 files, 256 KB total)")}
             disabled={locked}
             onClick={() => fileInput.current?.click()}
           >
@@ -208,35 +255,39 @@ export default function ChatComposer({
                 variant="outline"
                 size="sm"
                 className="composer-effort"
-                title={"Effort: " + effort}
-                aria-label={"Effort: " + effort}
+                title={tr("Effort: {{effort}}", {
+                  effort: effortTitle(effort),
+                })}
+                aria-label={tr("Effort: {{effort}}", {
+                  effort: effortTitle(effort),
+                })}
                 disabled={locked}
               >
                 <IconAdjustmentsHorizontal className="effort-icon" />
-                <span>{effort}</span>
+                <span>{effortTitle(effort)}</span>
                 <IconChevronDown />
               </InputGroupButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top">
-              <DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
+              <DropdownMenuLabel>{tr("Reasoning effort")}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={effort}
                 onValueChange={(level) =>
                   setOptions({
                     ...options,
-                    effort: level === "Auto" ? undefined : level.toLowerCase(),
+                    effort: level === "auto" ? undefined : level,
                   })
                 }
               >
                 {efforts.map((option) => (
                   <DropdownMenuRadioItem key={option} value={option}>
-                    {option}
+                    {effortTitle(option)}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
               {efforts.length === 1 && (
                 <DropdownMenuLabel className="max-w-52 whitespace-normal text-xs font-normal text-muted-foreground">
-                  This model does not list adjustable effort levels.
+                  {tr("This model does not list adjustable effort levels.")}
                 </DropdownMenuLabel>
               )}
             </DropdownMenuContent>
@@ -249,16 +300,18 @@ export default function ChatComposer({
               onClick={onStop}
               disabled={busy || stopping}
               aria-label={
-                stopping ? "Stopping or saving response" : "Stop generating"
+                stopping
+                  ? tr("Stopping or saving response")
+                  : tr("Stop generating")
               }
             >
               {stopping ? <Spinner aria-hidden="true" /> : <IconPlayerStop />}
               <span>
                 {runStatus === "saving"
-                  ? "Saving"
+                  ? tr("Saving")
                   : stopping
-                    ? "Stopping"
-                    : "Stop"}
+                    ? tr("Stopping")
+                    : tr("Stop")}
               </span>
             </InputGroupButton>
           ) : (
@@ -267,14 +320,14 @@ export default function ChatComposer({
               variant="default"
               size={recovering ? "sm" : "icon-sm"}
               className="composer-action"
-              title={recovering ? "Check message status" : undefined}
+              title={recovering ? tr("Check message status") : undefined}
               disabled={!canSend}
               aria-label={
                 busy
-                  ? "Sending"
+                  ? tr("Sending")
                   : recovering
-                    ? "Check message status"
-                    : "Send message"
+                    ? tr("Check message status")
+                    : tr("Send message")
               }
             >
               {busy ? (
@@ -282,7 +335,7 @@ export default function ChatComposer({
               ) : recovering ? (
                 <>
                   <IconRefresh />
-                  <span>Check message status</span>
+                  <span>{tr("Check message status")}</span>
                 </>
               ) : (
                 <IconArrowUp />

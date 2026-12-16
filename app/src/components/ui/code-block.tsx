@@ -1,6 +1,7 @@
 "use client";
 /** Code-Block primitives for AI Elements. Adapted from https://ui.shadcn.com/r/styles/radix-nova/code-block.json (MIT). */
 
+import { useTranslation } from "react-i18next";
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
@@ -98,6 +99,8 @@ function CodeBlockCopyButton({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button> & { value: string }) {
+  const { t: tr } = useTranslation();
+
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
@@ -116,7 +119,7 @@ function CodeBlockCopyButton({
         data-copied={copied || undefined}
         variant={variant}
         size={size}
-        aria-label={copied ? "Copied" : "Copy"}
+        aria-label={copied ? tr("Copied") : tr("Copy")}
         className={cn(className)}
         onClick={(event) => {
           onClick?.(event);
@@ -130,7 +133,7 @@ function CodeBlockCopyButton({
         {copied ? <IconCheck /> : <IconCopy />}
       </Button>
       <span aria-live="polite" className="sr-only">
-        {copied ? "Copied" : ""}
+        {copied ? tr("Copied") : ""}
       </span>
     </>
   );

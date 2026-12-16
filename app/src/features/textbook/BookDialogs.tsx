@@ -1,5 +1,6 @@
 "use client";
 /** Project preferences and explicit reader decisions over immutable book versions. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,8 @@ export function BookSettings({
   settings: Preferences;
   save: (settings: Preferences) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [dedicated, setDedicated] = useState(!!settings.authorConnection);
   const [choice, setChoice] = useState({
     connectionId: settings.authorConnection ?? model.connectionId,
@@ -50,7 +53,7 @@ export function BookSettings({
     (!choice.modelId ||
       !model.groups.some((g) => g.connection.id === choice.connectionId));
   return (
-    <Dialog title="Textbook settings" onClose={close} busy={busy}>
+    <Dialog title={tr("Textbook settings")} onClose={close} busy={busy}>
       <form
         className="grid min-w-0 gap-5 text-sm"
         onSubmit={(e) => {
@@ -65,13 +68,13 @@ export function BookSettings({
       >
         <label className="flex items-center justify-between gap-4">
           <span>
-            Maximum outline depth
+            {tr("Maximum outline depth")}
             <small className="mt-1 block text-muted-foreground">
-              Chapters count as level 1.
+              {tr("Chapters count as level 1.")}
             </small>
           </span>
           <Input
-            aria-label="Maximum outline depth"
+            aria-label={tr("Maximum outline depth")}
             className="w-20"
             type="number"
             min={1}
@@ -82,7 +85,7 @@ export function BookSettings({
           />
         </label>
         <fieldset className="grid min-w-0 gap-3 border-t pt-3">
-          <legend className="pr-3 font-medium">Editing model</legend>
+          <legend className="pr-3 font-medium">{tr("Editing model")}</legend>
           <label className="flex items-center gap-2">
             <input
               type="radio"
@@ -90,7 +93,7 @@ export function BookSettings({
               checked={!dedicated}
               onChange={() => setDedicated(false)}
             />
-            Use each chat’s model
+            {tr("Use each chat’s model")}
           </label>
           <label className="flex items-center gap-2">
             <input
@@ -99,7 +102,7 @@ export function BookSettings({
               checked={dedicated}
               onChange={() => setDedicated(true)}
             />
-            Use a separate model
+            {tr("Use a separate model")}
           </label>
           {dedicated && (
             <div className="min-w-0">
@@ -111,24 +114,24 @@ export function BookSettings({
               />
               {missing && (
                 <p className="mt-2 text-muted-foreground">
-                  Select an available connection and model.
+                  {tr("Select an available connection and model.")}
                 </p>
               )}
             </div>
           )}
           <p className="text-muted-foreground">
-            The editor uses this project’s learning material and conversations
-            to revise your private textbook. Your provider may charge for these
-            background requests.
+            {tr(
+              "The editor uses this project’s learning material and conversations to revise your private textbook. Your provider may charge for these background requests.",
+            )}
           </p>
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="dialog-actions">
           <Button type="button" onClick={close} disabled={busy}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button type="submit" variant="default" disabled={busy || missing}>
-            Save settings
+            {tr("Save settings")}
           </Button>
         </div>
       </form>
@@ -152,13 +155,15 @@ export function History({
   open: (version: number) => void;
   undo: (version: number) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [selected, setSelected] = useState<number>();
   const dates = new Map(
     book.history.map((entry) => [entry.version, entry.createdAt]),
   );
   return (
     <Dialog
-      title="Edition history"
+      title={tr("Edition history")}
       onClose={close}
       busy={busy}
       className="!w-[min(42rem,calc(100vw-2rem))] !max-w-none"
@@ -181,7 +186,7 @@ export function History({
                 <div className="flex flex-wrap items-center gap-2">
                   {active ? (
                     <span className="px-2 text-xs text-muted-foreground">
-                      Reading
+                      {tr("Reading")}
                     </span>
                   ) : (
                     <Button
@@ -190,7 +195,7 @@ export function History({
                       disabled={busy}
                       onClick={() => open(entry.version)}
                     >
-                      Read
+                      {tr("Read")}
                     </Button>
                   )}
                   {entry.version > 1 && (
@@ -206,7 +211,7 @@ export function History({
                         )
                       }
                     >
-                      Undo edit
+                      {tr("Undo edit")}
                     </Button>
                   )}
                 </div>
@@ -215,11 +220,11 @@ export function History({
                 <p className="text-muted-foreground">
                   {source ? (
                     <>
-                      Undid the edit from{" "}
+                      {tr("Undid the edit from")}{" "}
                       <time dateTime={source}>{savedAt(source)}</time>
                     </>
                   ) : (
-                    "Undid an earlier edit"
+                    tr("Undid an earlier edit")
                   )}
                 </p>
               ) : (
@@ -228,22 +233,23 @@ export function History({
               {selected === entry.version && (
                 <div className="grid gap-3 bg-muted p-3">
                   <p>
-                    Undo this edit? Later edits will stay in place. If they
-                    overlap, nothing will change.
+                    {tr(
+                      "Undo this edit? Later edits will stay in place. If they overlap, nothing will change.",
+                    )}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button
                       disabled={busy}
                       onClick={() => setSelected(undefined)}
                     >
-                      Cancel
+                      {tr("Cancel")}
                     </Button>
                     <Button
                       disabled={busy}
                       variant="default"
                       onClick={() => undo(entry.version)}
                     >
-                      Confirm undo
+                      {tr("Confirm undo")}
                     </Button>
                   </div>
                   {error && <p role="alert">{error}</p>}
@@ -258,7 +264,17 @@ export function History({
 }
 
 /** Compare the same chapter order and prose the reader will see after approval. */
-function Preview({ book, label }: { book: Manuscript; label: string }) {
+function Preview({
+  book,
+  label,
+  images,
+}: {
+  book: Manuscript;
+  label: string;
+  images: BookView["images"];
+}) {
+  const { t: tr } = useTranslation();
+
   const sections = numbered(book);
   return (
     <section className="min-w-0 wrap-anywhere">
@@ -276,9 +292,9 @@ function Preview({ book, label }: { book: Manuscript; label: string }) {
           </summary>
           <div className="my-3 min-w-0">
             {s.markdown ? (
-              <MessageText>{s.markdown}</MessageText>
+              <MessageText images={images ?? {}}>{s.markdown}</MessageText>
             ) : (
-              <p className="text-muted-foreground">Planned section</p>
+              <p className="text-muted-foreground">{tr("Planned section")}</p>
             )}
           </div>
         </details>
@@ -300,11 +316,13 @@ export function Review({
   job: Job;
   decide: (decision: "approve" | "defer" | "decline") => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const proposal = job.proposal;
   if (!proposal || !book.manuscript) return null;
   return (
     <Dialog
-      title="Review textbook reorganization"
+      title={tr("Review textbook reorganization")}
       onClose={close}
       busy={busy}
       className="!w-[min(70rem,calc(100vw-2rem))] !max-w-none grid-rows-[auto_minmax(0,1fr)_auto]"
@@ -316,27 +334,37 @@ export function Review({
         <MessageText>{proposal.reason}</MessageText>
         <details open className="text-muted-foreground">
           <summary className="mb-2 cursor-pointer font-semibold text-foreground">
-            How the material moves and what may change
+            {tr("How the material moves and what may change")}
           </summary>
           <MessageText>
             {proposal.impact ||
-              "The current reading path or existing explanations would change. Compare both outlines before approving."}
+              tr(
+                "The current reading path or existing explanations would change. Compare both outlines before approving.",
+              )}
           </MessageText>
         </details>
         <div className="grid min-w-0 gap-6 md:grid-cols-2">
-          <Preview book={book.manuscript} label="Current outline" />
-          <Preview book={proposal.manuscript} label="Proposed outline" />
+          <Preview
+            images={book.images}
+            book={book.manuscript}
+            label={tr("Current outline")}
+          />
+          <Preview
+            images={book.images}
+            book={proposal.manuscript}
+            label={tr("Proposed outline")}
+          />
         </div>
       </div>
       <div className="grid gap-2 border-t bg-background pt-3">
         {error && <p role="alert">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button disabled={busy} onClick={() => decide("decline")}>
-            Decline
+            {tr("Decline")}
           </Button>
           {job.status !== "deferred" && (
             <Button disabled={busy} onClick={() => decide("defer")}>
-              Defer
+              {tr("Defer")}
             </Button>
           )}
           <Button
@@ -344,7 +372,7 @@ export function Review({
             variant="default"
             onClick={() => decide("approve")}
           >
-            Approve reorganization
+            {tr("Approve reorganization")}
           </Button>
         </div>
       </div>

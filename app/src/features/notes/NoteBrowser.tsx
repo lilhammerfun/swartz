@@ -1,5 +1,6 @@
 "use client";
 /** Shared note discovery for navigation and explicit excerpt targets; selecting is delegated to the caller. */
+import { useTranslation } from "react-i18next";
 import { useId, useState } from "react";
 import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,8 @@ export function NoteChoice({
   disabled?: boolean;
   variant?: "outline" | "ghost";
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <Button
       variant={variant}
@@ -41,7 +44,7 @@ export function NoteChoice({
       onClick={() => onChoose(note)}
     >
       <IconBrandWikipedia size={16} aria-hidden="true" />
-      <span>{note.title || "Untitled note"}</span>
+      <span>{note.title || tr("Untitled note")}</span>
     </Button>
   );
 }
@@ -62,6 +65,8 @@ export default function NoteBrowser({
   onChoose: (note: NoteSummary) => void;
   onCreate: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const id = useId();
   const [mode, setMode] = useState<string>(defaultMode);
   const [query, setQuery] = useState("");
@@ -78,35 +83,37 @@ export default function NoteBrowser({
       ? recentNotes(items)
       : items;
   return (
-    <section className="note-browser" aria-label="Find a note">
+    <section className="note-browser" aria-label={tr("Find a note")}>
       <div className="note-browser-tools">
         <label className="sr-only" htmlFor={`${id}-search`}>
-          Search notes
+          {tr("Search notes")}
         </label>
         <Input
           id={`${id}-search`}
-          placeholder="Search notes"
+          placeholder={tr("Search notes")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           disabled={disabled}
         />
         <Button variant="outline" disabled={disabled} onClick={onCreate}>
           <IconPlus size={15} />
-          New note
+          {tr("New note")}
         </Button>
       </div>
       {!term && (
         <div className="note-browser-navigation">
           <NativeSelect
-            aria-label="Browse notes"
+            aria-label={tr("Browse notes")}
             value={mode}
             onChange={(event) => setMode(event.target.value)}
             disabled={disabled}
           >
             <NativeSelectOption value="recent">
-              Recently used
+              {tr("Recently used")}
             </NativeSelectOption>
-            <NativeSelectOption value="all">All notes</NativeSelectOption>
+            <NativeSelectOption value="all">
+              {tr("All notes")}
+            </NativeSelectOption>
           </NativeSelect>
         </div>
       )}
@@ -116,7 +123,7 @@ export default function NoteBrowser({
         <Alert variant="destructive" className="error-bar">
           {error}
           <Button variant="outline" onClick={retry}>
-            Retry
+            {tr("Retry")}
           </Button>
         </Alert>
       ) : (
@@ -133,10 +140,10 @@ export default function NoteBrowser({
             <Empty className="nav-empty">
               <EmptyDescription>
                 {term
-                  ? "No notes found"
+                  ? tr("No notes found")
                   : mode === "recent"
-                    ? "No recently used notes"
-                    : "No notes yet"}
+                    ? tr("No recently used notes")
+                    : tr("No notes yet")}
               </EmptyDescription>
             </Empty>
           )}

@@ -1,6 +1,7 @@
 "use client";
 /** shadcn/ui sheet primitives, adapted to Swartz tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/sheet.json (MIT). */
 
+import { useTranslation } from "react-i18next";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { IconX as XIcon } from "@tabler/icons-react";
@@ -46,6 +47,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -69,7 +72,7 @@ function SheetContent({
         {showCloseButton && (
           <SheetPrimitive.Close className="absolute top-4 right-4 rounded-xs text-foreground ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
             <XIcon className="size-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{tr("Close")}</span>
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Content>

@@ -1,6 +1,11 @@
 /** HTTP contracts for thread history, branching, and server-executed chat turns. */
 import { api, apiUrl } from "../../lib/api.ts";
-import type { Message, Thread, Run } from "../../lib/types.ts";
+import type {
+  Message,
+  Thread,
+  Run,
+  TextbookSelection,
+} from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 
@@ -8,6 +13,8 @@ export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 export type PromptDraft = {
   text: string;
   attachments?: { name: string; text: string }[];
+  /** Only an explicitly quoted passage is included when the learner sends. */
+  textbook?: TextbookSelection;
   options?: {
     /** Selected provider effort or the provider default when omitted. */
     effort?: string;

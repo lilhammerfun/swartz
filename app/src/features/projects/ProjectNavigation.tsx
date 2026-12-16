@@ -1,5 +1,6 @@
 "use client";
 /** List chats in the selected project and keep membership changes in their action menu. */
+import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import ProjectPicker from "./ProjectPicker";
 import { chatsHref } from "@/features/workspace/navigation";
@@ -32,10 +33,12 @@ export default function ProjectNavigation({
   onMoveChat: (thread: Thread, projectId: string | null) => void;
   movingProject: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <nav aria-labelledby="project-conversations-label">
       <h2 id="project-conversations-label" className="section-label">
-        Chats
+        {tr("Chats")}
       </h2>
       {pages.isLoading && <NavigationSkeleton />}
       <ul>
@@ -81,7 +84,7 @@ export default function ProjectNavigation({
           disabled={pages.isFetching}
           onClick={() => void pages.refetch()}
         >
-          Retry chats
+          {tr("Retry chats")}
         </Button>
       ) : (
         pages.hasNextPage && (
@@ -91,10 +94,10 @@ export default function ProjectNavigation({
             onClick={() => void pages.fetchNextPage()}
           >
             {pages.isFetchingNextPage
-              ? "Loading…"
+              ? tr("Loading…")
               : pages.isFetchNextPageError
-                ? "Retry older chats"
-                : "Load older chats"}
+                ? tr("Retry older chats")
+                : tr("Load older chats")}
           </Button>
         )
       )}

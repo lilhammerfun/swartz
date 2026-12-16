@@ -22,6 +22,8 @@ pub struct AppState {
     pub pool: PgPool,
     /// Shared HTTP connection pool; each request supplies its own user credentials.
     pub http: reqwest::Client,
+    /// Credential-free, DNS-filtered HTTPS pool for public articles and their illustrations.
+    pub(crate) public_web: reqwest::Client,
     /// Credential-free Rig transport options. Each turn supplies the owner's key on a clone.
     pub model_transport: rig::providers::registry::ConnectOptions,
     /// Short-lived OAuth attempts bound to the initiating browser.
@@ -52,6 +54,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
     Ok(AppState {
         config: Arc::new(config),
         pool,
+        public_web: clients::images::client()?,
         model_transport: rig::providers::registry::ConnectOptions::new()
             .http(rig::http_client::ReqwestClient::from(models)),
         http: client().build()?,
@@ -65,6 +68,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 pub fn router(state: AppState) -> Router {
     let v1 = handlers::router()
         .merge(controllers::web::router())
+        .merge(controllers::textbook_images::router())
         .merge(controllers::auth::router());
     let api = Router::new()
         .nest("/v1", v1)

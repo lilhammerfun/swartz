@@ -1,11 +1,15 @@
 "use client";
 /** A private reading workspace. The current edition is refreshed independently
  * of the open page, so editing never steals the reader's place. */
+import { useTranslation } from "react-i18next";
+import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { type ReactNode, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  IconArrowLeft,
+  IconArrowsMaximize,
   IconBook2,
   IconHistory,
   IconListTree,
@@ -18,7 +22,7 @@ import { Dialog, IconButton } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import { savedAt } from "@/components/RevisionStamp";
 import type { Account } from "@/features/auth/session";
-import type { Project, Thread } from "@/lib/types";
+import type { Project, Thread, TextbookSelection } from "@/lib/types";
 import type { ModelPickerProps } from "@/features/chat/ModelPicker";
 import { LearningLink } from "@/features/learning/LearningPage";
 import {
@@ -31,15 +35,25 @@ import { BookSettings, History, Review } from "./BookDialogs";
 import { Contents, Reading } from "./Reading";
 import "./textbook.css";
 
+/** The page reads these fields from its URL. A tab owns only its reading position. */
+type BookRoute = Pick<
+  ReturnType<typeof workspaceLocation>,
+  "bookSection" | "version" | "discussion" | "passage"
+>;
+
 type Props = {
   /** Authenticated project already resolved by the workspace. */
   project: Project;
-  /** Validated edition, section and optional quotation discussion. */
-  route: ReturnType<typeof workspaceLocation>;
+  /** A page uses a validated address. A support tab keeps the chat address intact. */
+  route?: BookRoute;
+  /** Stage a selection in the adjacent chat, without creating a discussion. */
+  onQuote?: (selection: TextbookSelection) => void;
   /** Account model catalog, independent from the editor's stored choice. */
   model: ModelPickerProps;
   /** Authenticated owner of the private reading discussions. */
   reader: Account;
+  /** Reuse the workspace note picker for a Markdown selection. */
+  onAdd: (markdown: string) => void;
   /** Focus the composer only after an explicit request to ask a question. */
   onAsk: (thread: string) => void;
   /** Keep follow-ups and source jumps inside this section's discussion pane. */
@@ -55,15 +69,28 @@ type Panel = "settings" | "history" | "contents" | "review";
 /** Query an older version only on explicit navigation; the latest book owns pending work. */
 export default function Textbook({
   project,
-  route,
+  route: pageRoute,
+  onQuote,
   model,
   reader,
+  onAdd,
   onAsk,
   renderDiscussion,
 }: Props) {
+  const { t: tr } = useTranslation();
+
   const path = "/projects/" + project.id + "/textbook";
   const router = useRouter();
   const client = useQueryClient();
+  const [tabRoute, setTabRoute] = useState<BookRoute>({
+    bookSection: null,
+    version: null,
+    discussion: null,
+    passage: null,
+  });
+  const route = pageRoute ?? tabRoute;
+  const embedded = !pageRoute;
+  const Heading = embedded ? "h2" : "h1";
   const [panel, setPanel] = useState<Panel>();
   const [pinned, setPinned] = useState<BookView>();
   const latest = useQuery({
@@ -91,7 +118,8 @@ export default function Textbook({
     if (route.version) setPinned(undefined);
   }, [current, route.version, latest.isFetching, pinned]);
   const book = route.version
-    ? historical.data
+    ? (historical.data ??
+      (current?.version === route.version ? current : undefined))
     : pinned && current && pinned.version !== current.version
       ? { ...current, version: pinned.version, manuscript: pinned.manuscript }
       : current;
@@ -132,6 +160,15 @@ export default function Textbook({
     thread?: string | null,
     replace = false,
   ) {
+    if (embedded) {
+      setTabRoute({
+        bookSection: id,
+        version: version ?? null,
+        discussion: thread ?? null,
+        passage: null,
+      });
+      return;
+    }
     const href = textbookHref(project.id, id, version, thread);
     if (replace) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
@@ -149,9 +186,20 @@ export default function Textbook({
   function discuss(d: Discussion) {
     navigate(d.sectionId, d.version, d.threadId);
   }
-  /** Reopen an unsent question at the exact same anchor, including repeated text. */
+  /** An adjacent chat takes an explicit selection only. Chapter discussions
+   * retain their own immutable anchors and reusable unsent questions. */
   function ask(quote: string, occurrence: number, heading = false) {
     if (!section || !book?.version) return;
+    const selection = {
+      version: book.version,
+      sectionId: section.id,
+      quote,
+      occurrence,
+    };
+    if (onQuote && !heading) {
+      onQuote(selection);
+      return;
+    }
     const draft = book.discussions.find(
       (item) =>
         !item.questionPreview &&
@@ -168,13 +216,7 @@ export default function Textbook({
     }
     write.mutate({
       endpoint: "/discussions",
-      body: {
-        version: book.version,
-        sectionId: section.id,
-        quote,
-        occurrence,
-        heading,
-      },
+      body: { ...selection, heading },
     });
   }
   /** Avoid leaving a dialog open when the URL targets another section. */
@@ -221,44 +263,67 @@ export default function Textbook({
   );
   return (
     <>
-      <div className="primary-pane book-reader">
-        <header className="workspace-toolbar">
+      <div
+        className="primary-pane book-reader"
+        hidden={embedded && !!route.discussion}
+      >
+        <WorkspaceToolbar showSidebarToggle={!embedded}>
           {section && (
             <Button
               className="book-toc-toggle"
               variant="ghost"
               size="icon-sm"
-              aria-label="Table of contents"
-              title="Table of contents"
+              aria-label={tr("Table of contents")}
+              title={tr("Table of contents")}
               onClick={() => show("contents")}
             >
               <IconListTree />
             </Button>
           )}
-          <h1 title={book?.manuscript?.title}>
-            {book?.manuscript?.title ?? "Textbook"}
-          </h1>
-          {current && (
-            <>
-              {current.version && (
-                <IconButton
-                  label="Edition history"
-                  side="bottom"
-                  onClick={() => show("history")}
-                >
-                  <IconHistory />
-                </IconButton>
-              )}
-              {current.hasPlan && <LearningLink projectId={project.id} />}
-              <IconButton
-                label="Textbook settings"
-                onClick={() => show("settings")}
+          <Heading title={book?.manuscript?.title}>
+            {book?.manuscript?.title ?? tr("Textbook")}
+          </Heading>
+          {embedded ? (
+            <IconButton
+              label={tr("Open full textbook")}
+              side="bottom"
+              asChild
+              type={undefined}
+            >
+              <Link
+                href={textbookHref(
+                  project.id,
+                  section?.id ?? route.bookSection,
+                  old ? book?.version : route.version,
+                )}
+                scroll={false}
               >
-                <IconSettings />
-              </IconButton>
-            </>
+                <IconArrowsMaximize />
+              </Link>
+            </IconButton>
+          ) : (
+            current && (
+              <>
+                {current.version && (
+                  <IconButton
+                    label={tr("Edition history")}
+                    side="bottom"
+                    onClick={() => show("history")}
+                  >
+                    <IconHistory />
+                  </IconButton>
+                )}
+                {current.hasPlan && <LearningLink projectId={project.id} />}
+                <IconButton
+                  label={tr("Textbook settings")}
+                  onClick={() => show("settings")}
+                >
+                  <IconSettings />
+                </IconButton>
+              </>
+            )
           )}
-        </header>
+        </WorkspaceToolbar>
         {current && (
           <div className="book-alerts">
             {old && (
@@ -266,40 +331,42 @@ export default function Textbook({
                 <span>
                   {edition ? (
                     <>
-                      Reading the edition from{" "}
+                      {tr("Reading the edition from")}{" "}
                       <time dateTime={edition.createdAt}>
                         {savedAt(edition.createdAt)}
                       </time>
                     </>
                   ) : (
-                    "Reading an earlier edition"
+                    tr("Reading an earlier edition")
                   )}
                 </span>
                 <Button variant="link" size="sm" onClick={openCurrent}>
-                  Open latest
+                  {tr("Open latest")}
                 </Button>
               </div>
             )}
             {job && (
               <div role="status">
                 {job.status === "deferred"
-                  ? "Review deferred. Editing will resume after your decision."
-                  : "A reorganization needs your approval."}
+                  ? tr(
+                      "Review deferred. Editing will resume after your decision.",
+                    )
+                  : tr("A reorganization needs your approval.")}
                 <Button
                   size="sm"
                   variant="default"
                   onClick={() => show("review")}
                 >
                   {job.status === "deferred"
-                    ? "Resume review"
-                    : "Review changes"}
+                    ? tr("Resume review")
+                    : tr("Review changes")}
                 </Button>
               </div>
             )}
             {working && current.version && (
               <div role="status">
-                <IconLoader2 className="animate-spin" size={15} /> Reviewing
-                recent discussions…
+                <IconLoader2 className="animate-spin" size={15} />{" "}
+                {tr("Reviewing recent discussions…")}
               </div>
             )}
             {failed.map((f) => (
@@ -314,7 +381,7 @@ export default function Textbook({
                     write.mutate({ endpoint: "/jobs/" + f.id, body: "retry" })
                   }
                 >
-                  Retry edit
+                  {tr("Retry edit")}
                 </Button>
                 {current.version && (
                   <Button
@@ -328,7 +395,7 @@ export default function Textbook({
                       })
                     }
                   >
-                    Dismiss
+                    {tr("Dismiss")}
                   </Button>
                 )}
               </div>
@@ -337,7 +404,7 @@ export default function Textbook({
               <div role="alert">
                 {actions.error}
                 <Button size="sm" variant="ghost" onClick={() => write.reset()}>
-                  Close
+                  {tr("Close")}
                 </Button>
               </div>
             )}
@@ -351,15 +418,17 @@ export default function Textbook({
                 void (route.version ? historical : latest).refetch()
               }
             >
-              Retry
+              {tr("Retry")}
             </Button>
             {route.version && (
-              <Button onClick={() => navigate(null)}>Current edition</Button>
+              <Button onClick={() => navigate(null)}>
+                {tr("Current edition")}
+              </Button>
             )}
           </div>
         ) : !book ? (
           <p className="page-state" role="status">
-            Loading textbook…
+            {tr("Loading textbook…")}
           </p>
         ) : !book.manuscript ? (
           <section className="book-empty">
@@ -370,47 +439,57 @@ export default function Textbook({
             )}
             <h2>
               {!book.hasPlan
-                ? "Start with a learning plan"
+                ? tr("Start with a learning plan")
                 : working
-                  ? "Preparing your first edition"
+                  ? tr("Preparing your first edition")
                   : failed.length
-                    ? "The first draft couldn’t be completed"
-                    : "Your learning plan is ready"}
+                    ? tr("The first draft couldn’t be completed")
+                    : tr("Your learning plan is ready")}
             </h2>
             <p>
               {!book.hasPlan
-                ? "Discuss a plan in chat and approve it to start building your private textbook."
+                ? tr(
+                    "Discuss a plan in chat and approve it to start building your private textbook.",
+                  )
                 : working
-                  ? "You can keep learning in chat. The outline and opening will appear here when ready."
+                  ? tr(
+                      "You can keep learning in chat. The outline and opening will appear here when ready.",
+                    )
                   : failed.length
-                    ? "Your plan is saved. Retry the edit above or continue learning in chat."
-                    : "Your next completed chat response in this project will start the private textbook."}
+                    ? tr(
+                        "Your plan is saved. Retry the edit above or continue learning in chat.",
+                      )
+                    : tr(
+                        "Your next completed chat response in this project will start the private textbook.",
+                      )}
             </p>
             {!book.hasPlan ? (
               <Button asChild variant="default">
                 <Link href={learningHref(project.id)} scroll={false}>
-                  Open learning plan
+                  {tr("Open learning plan")}
                 </Link>
               </Button>
             ) : (
               !working &&
               !failed.length && (
-                <Button onClick={() => void latest.refetch()}>Refresh</Button>
+                <Button onClick={() => void latest.refetch()}>
+                  {tr("Refresh")}
+                </Button>
               )
             )}
           </section>
         ) : !section ? (
           <section className="book-empty">
-            <h2>Section unavailable in this edition</h2>
-            <p>The original passage remains with its discussion.</p>
+            <h2>{tr("Section unavailable in this edition")}</h2>
+            <p>{tr("The original passage remains with its discussion.")}</p>
             <Button onClick={() => navigate(null, route.version)}>
-              Open this edition
+              {tr("Open this edition")}
             </Button>
           </section>
         ) : (
           <div className="book-layout">
             <aside className="book-toc">
-              <h2>Contents</h2>
+              <h2>{tr("Contents")}</h2>
               {contents}
             </aside>
             <Reading
@@ -421,6 +500,7 @@ export default function Textbook({
               origin={selected}
               go={go}
               reader={reader}
+              onAdd={onAdd}
               discuss={discuss}
               busy={write.isPending}
               ask={ask}
@@ -428,7 +508,7 @@ export default function Textbook({
           </div>
         )}
         {panel === "contents" && (
-          <Dialog title="Contents" onClose={() => show()}>
+          <Dialog title={tr("Contents")} onClose={() => show()}>
             {contents}
           </Dialog>
         )}
@@ -473,25 +553,44 @@ export default function Textbook({
       </div>
       {route.discussion && (
         <aside
-          aria-label="Textbook discussion"
-          className="support-pane book-discussion"
+          aria-label={tr("Textbook discussion")}
+          className={
+            embedded
+              ? "book-discussion flex h-full min-h-0 flex-col"
+              : "support-pane book-discussion"
+          }
         >
           <header className="support-header">
-            <strong>Discussion</strong>
-            <IconButton label="Close discussion" onClick={closeDiscussion}>
-              <IconX />
-            </IconButton>
+            {embedded && (
+              <IconButton
+                label={tr("Back to textbook")}
+                onClick={closeDiscussion}
+              >
+                <IconArrowLeft />
+              </IconButton>
+            )}
+            <strong>{tr("Discussion")}</strong>
+            {!embedded && (
+              <IconButton
+                label={tr("Close discussion")}
+                onClick={closeDiscussion}
+              >
+                <IconX />
+              </IconButton>
+            )}
           </header>
           {discussion.isPending ||
           (!book && !editingError) ||
           (!anchor && (latest.isFetching || historical.isFetching)) ? (
-            <p className="page-state">Loading discussion…</p>
+            <p className="page-state">{tr("Loading discussion…")}</p>
           ) : thread && anchor ? (
             renderDiscussion(thread, closeDiscussion, (id) =>
               navigate(anchor.sectionId, anchor.version, id),
             )
           ) : (
-            <p className="page-state">This discussion is unavailable.</p>
+            <p className="page-state">
+              {tr("This discussion is unavailable.")}
+            </p>
           )}
         </aside>
       )}

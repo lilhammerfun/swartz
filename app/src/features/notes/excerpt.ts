@@ -1,12 +1,12 @@
-/** Build an exact chat excerpt and stable insertion choices from the editor's Markdown dialect. */
+/** Build an exact Markdown excerpt and stable insertion choices from the editor's Markdown dialect. */
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { imageCaptions } from "./image-captions.ts";
 import type { Message, Run } from "../../lib/types.ts";
 import type { ModelChoice } from "../chat/model-options.ts";
 
-/** A chat selection is transient. The note never depends on the lifetime of the thread. */
+/** The excerpt is independent of the thread or textbook once saved. */
 export type Excerpt = ModelChoice & {
-  /** Frozen project scope of the source chat, including Default. */
+  /** Frozen project scope of the source, including Default. */
   projectId: string | null;
   /** Original Markdown for the full answer, a text range or the selected blocks. */
   text: string;

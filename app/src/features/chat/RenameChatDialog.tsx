@@ -1,5 +1,6 @@
 "use client";
 /** Keep unsaved chat titles and request errors local to the active dialog. */
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,8 @@ export default function RenameChatDialog({
   onSaved: (thread: Thread) => void;
   onClose: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const [title, setTitle] = useState(thread.title);
   const [formError, setFormError] = useState("");
   const [formBusy, setFormBusy] = useState(false);
@@ -42,7 +45,7 @@ export default function RenameChatDialog({
 
   return (
     <Dialog
-      title={thread.sourceThreadId ? "Rename subthread" : "Rename chat"}
+      title={thread.sourceThreadId ? tr("Rename subthread") : tr("Rename chat")}
       onClose={onClose}
       busy={formBusy}
     >
@@ -54,7 +57,7 @@ export default function RenameChatDialog({
         }}
       >
         <Label>
-          {thread.sourceThreadId ? "Subthread name" : "Chat name"}
+          {thread.sourceThreadId ? tr("Subthread name") : tr("Chat name")}
           <Input
             autoFocus
             value={title}
@@ -73,14 +76,14 @@ export default function RenameChatDialog({
             disabled={formBusy}
             onClick={onClose}
           >
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button
             variant="outline"
             type="submit"
             disabled={formBusy || !title.trim()}
           >
-            {formBusy ? "Saving…" : "Save name"}
+            {formBusy ? tr("Saving…") : tr("Save name")}
           </Button>
         </footer>
       </form>

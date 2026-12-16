@@ -1,5 +1,6 @@
 "use client";
 /** Show one pending Rig question and review the server's complete, immutable proposal inline. */
+import { useTranslation } from "react-i18next";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import { IconChevronRight, IconRoute, IconTarget } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,8 @@ function DraftDocument({
   /** The unmodified document preview, mounted only when opened. */
   children: ReactNode;
 }) {
+  const { t: tr } = useTranslation();
+
   const Icon = kind === "goal" ? IconTarget : IconRoute;
   const history = useRead<{ items: Revision[] }>(
     `/projects/${projectId}/${kind}/revisions`,
@@ -54,7 +57,11 @@ function DraftDocument({
         >
           <Icon className="text-primary" aria-hidden="true" />
           <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span>{restore ? `Restore ${kind}` : `Proposed ${kind}`}</span>
+            <span>
+              {restore
+                ? tr("Restore {{kind}}", { kind: tr(kind) })
+                : tr("Proposed {{kind}}", { kind: tr(kind) })}
+            </span>
             <span className="flex flex-wrap gap-x-3 text-xs font-normal text-muted-foreground">
               {source && (
                 <time dateTime={source.createdAt}>
@@ -63,7 +70,9 @@ function DraftDocument({
               )}
               {count != null && (
                 <span>
-                  {count} {count === 1 ? "topic" : "topics"}
+                  {count === 1
+                    ? tr("1 topic")
+                    : tr("{{total}} topics", { total: count })}
                 </span>
               )}
             </span>
@@ -89,6 +98,8 @@ function DraftDocument({
 /** Reveal a complete section at a time. Preserve the order, numbers and prior
  * identities of all descendants without adding a nested scrolling surface. */
 function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
+  const { t: tr } = useTranslation();
+
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
       {plan.overview && <MessageText>{plan.overview}</MessageText>}
@@ -155,10 +166,12 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
                         item.draft?.planVersion) && (
                         <small className="text-muted-foreground">
                           {previous
-                            ? `Keeps progress from “${previous}”`
+                            ? tr("Keeps progress from “{{title}}”", {
+                                title: previous,
+                              })
                             : item.restorePlan
-                              ? "Restored item"
-                              : "New item"}
+                              ? tr("Restored item")
+                              : tr("New item")}
                         </small>
                       )}
                     </div>
@@ -185,6 +198,8 @@ export function AskUser({
   id: string;
   item: Question;
 }) {
+  const { t: tr } = useTranslation();
+
   const [feedback, setFeedback] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -212,7 +227,7 @@ export function AskUser({
   return (
     <section
       className="my-3 grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere"
-      aria-label="Your input requested"
+      aria-label={tr("Your input requested")}
     >
       <MessageText>{item.question}</MessageText>
       <Item
@@ -246,14 +261,18 @@ export function AskUser({
             className="text-sm leading-relaxed text-muted-foreground"
           >
             {!draft
-              ? "Your answer won’t change the goal or plan."
+              ? tr("Your answer won’t change the goal or plan.")
               : draft.plan && !draft.planVersion
-                ? "On approval, your selected model will create and update your private textbook. Provider charges may apply."
+                ? tr(
+                    "On approval, your selected model will create and update your private textbook. Provider charges may apply.",
+                  )
                 : draft.plan
-                  ? "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history."
+                  ? tr(
+                      "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.",
+                    )
                   : draft.planVersion
-                    ? "Your current plan will stay in place."
-                    : "Only approval saves the goal."}
+                    ? tr("Your current plan will stay in place.")
+                    : tr("Only approval saves the goal.")}
           </p>
           {!draft && item.options.length > 0 && (
             <div className="grid min-w-0 grid-cols-1 gap-2">
@@ -278,13 +297,13 @@ export function AskUser({
           {(!draft || editing) && (
             <Textarea
               autoFocus={editing}
-              aria-label="Your feedback"
+              aria-label={tr("Your feedback")}
               aria-describedby={hint}
               rows={2}
               placeholder={
                 draft
-                  ? "Suggest changes without approving…"
-                  : "Write your answer…"
+                  ? tr("Suggest changes without approving…")
+                  : tr("Write your answer…")
               }
               value={feedback}
               disabled={busy}
@@ -305,14 +324,14 @@ export function AskUser({
                     disabled={busy}
                     onClick={() => void respond("defer")}
                   >
-                    Not now
+                    {tr("Not now")}
                   </Button>
                   <Button
                     variant="ghost"
                     disabled={busy}
                     onClick={() => void respond("decline")}
                   >
-                    Decline
+                    {tr("Decline")}
                   </Button>
                 </ItemActions>
                 <ItemActions className="w-full flex-col items-stretch @[360px]:w-auto @[360px]:flex-row @[360px]:ml-auto">
@@ -323,7 +342,7 @@ export function AskUser({
                       setEditing(true);
                     }}
                   >
-                    Suggest changes
+                    {tr("Suggest changes")}
                   </Button>
                   <Button
                     variant="default"
@@ -333,8 +352,8 @@ export function AskUser({
                     onClick={() => void respond("approve")}
                   >
                     {draft.goal != null && draft.plan
-                      ? "Approve goal and plan"
-                      : "Approve and save"}
+                      ? tr("Approve goal and plan")
+                      : tr("Approve and save")}
                   </Button>
                 </ItemActions>
               </>
@@ -350,7 +369,7 @@ export function AskUser({
                       setEditing(false);
                     }}
                   >
-                    Cancel
+                    {tr("Cancel")}
                   </Button>
                 ) : (
                   <Button
@@ -358,7 +377,7 @@ export function AskUser({
                     disabled={busy}
                     onClick={() => void respond("defer")}
                   >
-                    Not now
+                    {tr("Not now")}
                   </Button>
                 )}
                 <Button
@@ -366,7 +385,7 @@ export function AskUser({
                   disabled={busy || !feedback.trim()}
                   onClick={() => void respond("answer")}
                 >
-                  {draft ? "Send feedback" : "Send answer"}
+                  {draft ? tr("Send feedback") : tr("Send answer")}
                 </Button>
               </>
             )}

@@ -1,5 +1,6 @@
 "use client";
 /** Select the model and its billing connection together in the menu or searchable catalog. */
+import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { defaultFilter } from "cmdk";
 import Link from "next/link";
@@ -78,6 +79,8 @@ export default function ModelPicker({
   onSelect,
   onReload,
 }: ModelPickerProps) {
+  const { t: tr } = useTranslation();
+
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -90,8 +93,11 @@ export default function ModelPicker({
   );
   const title =
     selected && value
-      ? value + " on " + connectionName(selected, connections)
-      : "Choose model";
+      ? tr("{{model}} on {{connection}}", {
+          model: value,
+          connection: connectionName(selected, connections),
+        })
+      : tr("Choose model");
 
   /** Keep an explicit custom ID selectable even if the registry does not list it. */
   function options(group: ModelGroup) {
@@ -127,7 +133,7 @@ export default function ModelPicker({
             variant="outline"
             size="sm"
             ref={trigger}
-            aria-label={"Model: " + title}
+            aria-label={tr("Model: {{title}}", { title })}
             title={title}
             className="model-combobox"
             disabled={disabled || connectionsLoading}
@@ -137,10 +143,10 @@ export default function ModelPicker({
             )}
             <span>
               {connectionsLoading
-                ? "Loading models…"
+                ? tr("Loading models…")
                 : connectionsError
-                  ? "Models unavailable"
-                  : value || "Choose model"}
+                  ? tr("Models unavailable")
+                  : value || tr("Choose model")}
             </span>
             <IconChevronDown />
           </InputGroupButton>
@@ -157,7 +163,7 @@ export default function ModelPicker({
                 {connectionsError}
               </DropdownMenuLabel>
               <DropdownMenuItem onSelect={onRetryConnections}>
-                Retry connections
+                {tr("Retry connections")}
               </DropdownMenuItem>
             </>
           )}
@@ -169,7 +175,7 @@ export default function ModelPicker({
                 }}
               >
                 <IconSearch />
-                Search or enter model ID
+                {tr("Search or enter model ID")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <div className="max-h-[min(45vh,22rem)] overflow-y-auto">
@@ -197,7 +203,9 @@ export default function ModelPicker({
                         <Skeleton
                           className="mx-2 my-1 h-6 w-2/3"
                           role="status"
-                          aria-label={"Loading models for " + name}
+                          aria-label={tr("Loading models for {{name}}", {
+                            name,
+                          })}
                         />
                       ) : error ? (
                         <DropdownMenuItem
@@ -208,12 +216,12 @@ export default function ModelPicker({
                             onReload(connection.id);
                           }}
                         >
-                          Retry loading models
+                          {tr("Retry loading models")}
                         </DropdownMenuItem>
                       ) : (
                         !group.models.length && (
                           <DropdownMenuItem disabled>
-                            No catalog models
+                            {tr("No catalog models")}
                           </DropdownMenuItem>
                         )
                       )}
@@ -245,14 +253,14 @@ export default function ModelPicker({
           ) : (
             !connectionsError && (
               <DropdownMenuLabel className="text-muted-foreground">
-                Connect a provider to choose a model.
+                {tr("Connect a provider to choose a model.")}
               </DropdownMenuLabel>
             )
           )}
           <DropdownMenuItem asChild>
             <Link href={settingsHref("connections")} scroll={false}>
               <IconSettings />
-              Manage connections
+              {tr("Manage connections")}
             </Link>
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -266,10 +274,11 @@ export default function ModelPicker({
           }}
         >
           <DialogHeader className="sr-only">
-            <DialogTitle>Choose model</DialogTitle>
+            <DialogTitle>{tr("Choose model")}</DialogTitle>
             <DialogDescription>
-              Search all configured providers or use a custom model ID with a
-              specific connection.
+              {tr(
+                "Search all configured providers or use a custom model ID with a specific connection.",
+              )}
             </DialogDescription>
           </DialogHeader>
           <Command
@@ -282,14 +291,14 @@ export default function ModelPicker({
             }
           >
             <CommandInput
-              aria-label="Search or enter a model ID"
-              placeholder="Search providers, models or model IDs"
+              aria-label={tr("Search or enter a model ID")}
+              placeholder={tr("Search providers, models or model IDs")}
               className="pr-10"
               value={query}
               onValueChange={setQuery}
             />
             <CommandList>
-              <CommandEmpty>No matching models</CommandEmpty>
+              <CommandEmpty>{tr("No matching models")}</CommandEmpty>
               {groups.map((group) => {
                 const name = connectionName(group.connection, connections);
                 const id = group.connection.id;
@@ -334,7 +343,7 @@ export default function ModelPicker({
                 );
               })}
               {custom && (
-                <CommandGroup heading="Custom model ID">
+                <CommandGroup heading={tr("Custom model ID")}>
                   {groups
                     .filter(
                       (group) =>
@@ -348,7 +357,9 @@ export default function ModelPicker({
                         onSelect={() => choose(connection.id, custom)}
                       >
                         <ModelLogo modelId={custom} />
-                        <span className="truncate">Use “{custom}”</span>
+                        <span className="truncate">
+                          {tr("Use “{{model}}”", { model: custom })}
+                        </span>
                         <span className="ml-auto flex max-w-1/2 items-center gap-1.5 text-muted-foreground">
                           <ModelLogo providerId={connection.providerId} />
                           <span className="truncate">

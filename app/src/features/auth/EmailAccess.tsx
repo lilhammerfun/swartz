@@ -1,6 +1,7 @@
 "use client";
 
 /** One browser-bound code form covers initial sign-in, registration and explicit email linking. */
+import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { api, ApiError, errorText } from "@/lib/api";
 import { Alert } from "@/components/ui/alert";
@@ -21,6 +22,8 @@ export default function EmailAccess({
   onLinked?: () => void;
   onSignInAgain?: () => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const id = useId();
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
@@ -94,14 +97,19 @@ export default function EmailAccess({
             className="text-sm leading-5 text-muted-foreground"
             role="status"
           >
-            Enter the code we sent to{" "}
-            <strong className="break-all font-medium text-foreground">
-              {address.trim()}
-            </strong>
-            . It expires in 10 minutes.
+            <Trans
+              i18nKey="Enter the code we sent to <address/>. It expires in 10 minutes."
+              components={{
+                address: (
+                  <strong className="break-all font-medium text-foreground">
+                    {address.trim()}
+                  </strong>
+                ),
+              }}
+            />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor={id}>Verification code</Label>
+            <Label htmlFor={id}>{tr("Verification code")}</Label>
             <Input
               key="verification"
               id={id}
@@ -129,7 +137,7 @@ export default function EmailAccess({
             disabled={busy || code.length !== 6}
           >
             {busy && <Spinner />}
-            {linking ? "Verify and link email" : "Verify and sign in"}
+            {linking ? tr("Verify and link email") : tr("Verify and sign in")}
           </Button>
           <div className="flex flex-wrap items-center justify-between gap-1">
             <Button
@@ -144,7 +152,7 @@ export default function EmailAccess({
                 setError("");
               }}
             >
-              Change email
+              {tr("Change email")}
             </Button>
             <Button
               type="button"
@@ -153,14 +161,16 @@ export default function EmailAccess({
               disabled={busy || cooldown > 0}
               onClick={() => void send()}
             >
-              {cooldown > 0 ? "Resend in " + cooldown + "s" : "Resend code"}
+              {cooldown > 0
+                ? tr("Resend in {{seconds}}s", { seconds: cooldown })
+                : tr("Resend code")}
             </Button>
           </div>
         </>
       ) : (
         <>
           <div className="grid gap-2">
-            <Label htmlFor={id}>Email address</Label>
+            <Label htmlFor={id}>{tr("Email address")}</Label>
             <Input
               key="address"
               id={id}
@@ -187,11 +197,11 @@ export default function EmailAccess({
             disabled={!available || busy || !address.trim()}
           >
             {busy && <Spinner />}{" "}
-            {linking ? "Send verification code" : "Continue with email"}
+            {linking ? tr("Send verification code") : tr("Continue with email")}
           </Button>
           {!available && (
             <p className="text-sm text-muted-foreground" role="status">
-              Email sign-in isn’t configured on this server yet.
+              {tr("Email sign-in isn’t configured on this server yet.")}
             </p>
           )}
         </>

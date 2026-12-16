@@ -1,5 +1,6 @@
 "use client";
 /** Preserve access to drafts produced before chat tools became read-only. */
+import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { Run } from "@/lib/types";
@@ -13,6 +14,8 @@ export function NoteProposals({
   run: Run;
   onAdd: (markdown: string) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const proposals = run.tools?.filter(
     (t) => t.name === "note_create" && t.status === "completed",
   );
@@ -32,20 +35,20 @@ export function NoteProposals({
               key={tool.id}
               href={notesHref(run.notebookId, undefined, tool.noteId)}
             >
-              Open note “{draft.title}”
+              {tr("Open note “{{title}}”", { title: draft.title })}
             </Link>
           );
         if (tool.decision === "denied")
           return (
             <span key={tool.id} className="text-muted-foreground">
-              Declined note “{draft.title}”
+              {tr("Declined note “{{title}}”", { title: draft.title })}
             </span>
           );
         return (
           <section
             key={tool.id}
             className="grid min-w-0 gap-2"
-            aria-label="Note draft"
+            aria-label={tr("Note draft")}
           >
             <h4 className="font-medium wrap-anywhere">{draft.title}</h4>
             <div className="max-h-64 overflow-y-auto rounded-md border p-3 whitespace-pre-wrap wrap-anywhere">
@@ -58,7 +61,7 @@ export function NoteProposals({
               size="sm"
               onClick={() => onAdd(draft.markdown)}
             >
-              Add to note
+              {tr("Add to note")}
             </Button>
           </section>
         );

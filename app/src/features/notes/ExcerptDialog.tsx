@@ -1,5 +1,6 @@
 "use client";
-/** Review the exact chat excerpt in context before changing a note. */
+/** Review the exact Markdown excerpt in context before changing a note. */
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { IconSparkles } from "@tabler/icons-react";
 import { Dialog } from "@/components/ui/controls";
@@ -49,6 +50,8 @@ export default function ExcerptDialog({
   onClose: () => void;
   onAdded: (note: Note, range: Insertion) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const { projectId, question, connectionId, modelId } = excerpt;
   const [includeQuestion, setIncludeQuestion] = useState(!!question);
   const text = excerptText(
@@ -84,10 +87,11 @@ export default function ExcerptDialog({
     } catch (error) {
       if (!controller.signal.aborted)
         setError(
-          errorText(error) +
-            (target === "suggest"
-              ? " Choose a note manually or try again."
-              : ""),
+          target === "suggest"
+            ? tr("{{error}} Choose a note manually or try again.", {
+                error: errorText(error),
+              })
+            : errorText(error),
         );
     } finally {
       if (!controller.signal.aborted) setLoading(null);
@@ -119,7 +123,7 @@ export default function ExcerptDialog({
   const canSuggest = items.length > 0 && connectionId && modelId;
   return (
     <Dialog
-      title="Add to note"
+      title={tr("Add to note")}
       onClose={onClose}
       busy={busy}
       className="excerpt-dialog"
@@ -130,12 +134,14 @@ export default function ExcerptDialog({
           <div className="excerpt-target">
             <div aria-live="polite">
               <span className="excerpt-caption">
-                {placement.suggested ? "Suggested location" : "Destination"}
+                {placement.suggested
+                  ? tr("Suggested location")
+                  : tr("Destination")}
               </span>
               <strong>
                 {placement.note
-                  ? placement.note.title || "Untitled note"
-                  : "New note"}
+                  ? placement.note.title || tr("Untitled note")
+                  : tr("New note")}
               </strong>
               {section && section !== before && (
                 <span className="excerpt-caption">{section.snippet}</span>
@@ -148,13 +154,13 @@ export default function ExcerptDialog({
                 setPlacement(null);
               }}
             >
-              Change note
+              {tr("Change note")}
             </Button>
           </div>
           {placement.note ? (
             placement.blocks.length > 0 && (
               <label>
-                Insert at
+                {tr("Insert at")}
                 <NativeSelect
                   disabled={busy}
                   value={placement.index}
@@ -167,13 +173,15 @@ export default function ExcerptDialog({
                   }
                 >
                   <NativeSelectOption value={0}>
-                    Beginning of note
+                    {tr("Beginning of note")}
                   </NativeSelectOption>
                   {placement.blocks.map((block, i) => (
                     <NativeSelectOption key={block.end} value={i + 1}>
                       {i === placement.blocks.length - 1
-                        ? "End of note"
-                        : "After “" + block.snippet.slice(0, 68) + "”"}
+                        ? tr("End of note")
+                        : tr("After “{{snippet}}”", {
+                            snippet: block.snippet.slice(0, 68),
+                          })}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
@@ -181,11 +189,11 @@ export default function ExcerptDialog({
             )
           ) : (
             <label>
-              Note title
+              {tr("Note title")}
               <Input
                 disabled={busy}
                 value={title}
-                placeholder="Untitled note"
+                placeholder={tr("Untitled note")}
                 onChange={(event) => setTitle(event.target.value)}
               />
             </label>
@@ -199,10 +207,10 @@ export default function ExcerptDialog({
             disabled={!!loading}
             onChange={(event) => setIncludeQuestion(event.target.checked)}
           />
-          Include question
+          {tr("Include question")}
         </label>
       ) : null}
-      <section aria-label="Insertion preview" className="excerpt-context">
+      <section aria-label={tr("Insertion preview")} className="excerpt-context">
         {before && <p>{before.tail}</p>}
         <blockquote className="excerpt-preview" tabIndex={0}>
           {text}
@@ -220,7 +228,7 @@ export default function ExcerptDialog({
         <Alert variant="destructive" className="error-bar">
           {notesError}
           <Button variant="outline" onClick={onRetryNotes}>
-            Retry notes
+            {tr("Retry notes")}
           </Button>
         </Alert>
       ) : (
@@ -239,12 +247,13 @@ export default function ExcerptDialog({
                     <IconSparkles size={16} />
                   )}
                   {loading === "suggest"
-                    ? "Finding a location…"
-                    : "Suggest a location"}
+                    ? tr("Finding a location…")
+                    : tr("Suggest a location")}
                 </Button>
                 <p className="excerpt-caption">
-                  Shares this excerpt, note outlines and previews in this
-                  project with{" "}
+                  {tr(
+                    "Shares this excerpt, note outlines and previews in this project with",
+                  )}{" "}
                   <span className="inline-block max-w-full wrap-anywhere">
                     <ModelLogo
                       providerId={providerId}
@@ -253,7 +262,7 @@ export default function ExcerptDialog({
                     />
                     {modelId}
                   </span>
-                  . Up to two model requests.
+                  {tr(". Up to two model requests.")}
                 </p>
               </div>
             )}
@@ -268,14 +277,14 @@ export default function ExcerptDialog({
         )
       )}
       <div className="dialog-actions">
-        {loading === "read" && <Spinner aria-label="Loading note" />}
+        {loading === "read" && <Spinner aria-label={tr("Loading note")} />}
         <Button disabled={busy} onClick={onClose}>
-          Cancel
+          {tr("Cancel")}
         </Button>
         {placement && (
           <Button variant="default" disabled={busy} onClick={() => void add()}>
             {busy && <Spinner />}
-            {placement.note ? "Insert into note" : "Create note"}
+            {placement.note ? tr("Insert into note") : tr("Create note")}
           </Button>
         )}
       </div>

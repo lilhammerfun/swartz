@@ -34,6 +34,9 @@ pub(super) struct Send {
     /// Small UTF-8 files are additional text parts in the user message.
     #[serde(default)]
     pub(super) attachments: Vec<Attachment>,
+    /// A reference from the adjacent reader, scoped to this question only.
+    #[serde(default)]
+    pub(super) textbook: Option<crate::models::textbook::Selection>,
 }
 
 /// Only HTTP requests distinguish omitted tool switches from explicit opt-outs.

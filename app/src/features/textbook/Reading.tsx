@@ -1,5 +1,7 @@
 "use client";
 /** Read a single section without turning the learning plan into a reading checklist. */
+import { i18n } from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import {
   IconArrowLeft,
@@ -12,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import type { Account } from "@/features/auth/session";
 import { AccountAvatar } from "@/features/workspace/AccountMenu";
 import MessageText from "@/features/chat/MessageText";
+import { AnswerSelection, type TextPassage } from "@/features/chat/AnswerBody";
+import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
 import type { BookView, Discussion, Section } from "./book";
 
 /** Match the server's whitespace normalization while retaining the exact DOM
@@ -79,77 +83,40 @@ function locate(root: HTMLElement, passage: Discussion) {
  * The API resolves repeated text by occurrence within this exact edition. */
 function Passage({
   section,
+  images,
   origin,
   ask,
+  onAdd,
   busy,
 }: {
   section: Section;
+  images: BookView["images"];
   origin?: Discussion;
   ask: (text: string, occurrence: number) => void;
+  /** Preview this excerpt in the active project before saving to a note. */
+  onAdd: (markdown: string) => void;
   busy: boolean;
 }) {
+  const { t: tr } = useTranslation();
+
   const body = useRef<HTMLDivElement>(null);
-  const action = useRef<HTMLButtonElement>(null);
-  const [selected, setSelected] = useState<{
-    /** Exact text the reader saw, retaining layout whitespace for the discussion. */
-    text: string;
-    /** Prefix to inspect once on submission, never on every selection or scroll. */
-    before: Range;
-    /** Viewport coordinates for the contextual action. */
-    x: number;
-    /** Place the action above or below the highlighted range. */
-    y: number;
-  }>();
-  useEffect(() => {
-    const root = body.current;
-    if (!root) return;
-    /** Ignore selection in an adjacent chat and prevent toolbar clicks from losing the range. */
-    function update() {
-      if (!root || document.activeElement === action.current) return;
-      const selection = window.getSelection();
-      if (
-        !selection?.rangeCount ||
-        selection.isCollapsed ||
-        !root.contains(selection.anchorNode) ||
-        !root.contains(selection.focusNode)
-      ) {
-        setSelected(undefined);
-        return;
-      }
-      const range = selection.getRangeAt(0);
-      const text = selection.toString().trim();
-      if (!text) {
-        setSelected(undefined);
-        return;
-      }
-      const before = range.cloneRange();
-      before.selectNodeContents(root);
-      before.setEnd(range.startContainer, range.startOffset);
-      const rect = range.getBoundingClientRect();
-      const bounds = root.closest(".book-scroll")?.getBoundingClientRect();
-      if (!bounds || rect.bottom < bounds.top || rect.top > bounds.bottom) {
-        setSelected(undefined);
-        return;
-      }
-      setSelected({
-        text,
-        before,
-        x: Math.max(8, Math.min(rect.left, window.innerWidth - 166)),
-        y:
-          rect.top < 52
-            ? Math.min(window.innerHeight - 44, rect.bottom + 5)
-            : rect.top - 40,
-      });
-    }
-    document.addEventListener("selectionchange", update);
-    document.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    return () => {
-      document.removeEventListener("selectionchange", update);
-      document.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
+  const [selected, setSelected] = useState<TextPassage | null>(null);
+
+  /** Count preceding occurrences only when starting a discussion. The API
+   * matches the visible quote, while notes and the clipboard keep Markdown. */
+  function followUp() {
+    if (!selected || !body.current) return;
+    const { range, passages } = selected;
+    const before = range.cloneRange();
+    before.selectNodeContents(body.current);
+    before.setEnd(range.startContainer, range.startOffset);
+    const needle = passages.trim().replace(/\s+/g, " ");
+    const prefix = passageIndex(before.cloneContents()).text;
+    ask(passages, prefix.split(needle).length - 1);
+    window.getSelection()?.removeAllRanges();
+    setSelected(null);
+  }
+
   useEffect(() => {
     if (!origin || origin.heading || !body.current) return;
     const root = body.current;
@@ -182,28 +149,25 @@ function Passage({
         ref={body}
         className="book-prose"
         tabIndex={0}
-        aria-label="Section text"
+        aria-label={tr("Section text")}
       >
-        <MessageText>{section.markdown}</MessageText>
+        <AnswerSelection.Provider
+          value={{ source: section.markdown, onText: setSelected }}
+        >
+          <MessageText selectable images={images ?? {}}>
+            {section.markdown}
+          </MessageText>
+        </AnswerSelection.Provider>
       </div>
       {selected && (
-        <Button
-          ref={action}
-          variant="default"
-          disabled={busy}
-          className="fixed z-40 shadow-md"
-          style={{ left: selected.x, top: selected.y }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            const needle = selected.text.replace(/\s+/g, " ");
-            const prefix = passageIndex(selected.before.cloneContents()).text;
-            ask(selected.text, prefix.split(needle).length - 1);
-            window.getSelection()?.removeAllRanges();
-            setSelected(undefined);
-          }}
-        >
-          <IconMessageCirclePlus /> Ask about this
-        </Button>
+        <SelectionToolbar
+          label={tr("Selected passage actions")}
+          value={selected}
+          onClear={() => setSelected(null)}
+          onAdd={onAdd}
+          onFollowUp={followUp}
+          busy={busy}
+        />
       )}
     </>
   );
@@ -221,12 +185,14 @@ export function Contents({
   active: string;
   go: (id: string) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const selected = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     selected.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
   return (
-    <nav className="book-outline" aria-label="Table of contents">
+    <nav className="book-outline" aria-label={tr("Table of contents")}>
       {sections.map((s) => (
         <button
           type="button"
@@ -234,7 +200,7 @@ export function Contents({
           ref={s.id === active ? selected : undefined}
           aria-current={s.id === active ? "location" : undefined}
           data-planned={!s.markdown || undefined}
-          title={!s.markdown ? "Planned section" : s.title}
+          title={!s.markdown ? tr("Planned section") : s.title}
           style={{ paddingInlineStart: Math.min(60, (s.level - 1) * 14) + 10 }}
           className={s.level === 1 ? "book-chapter" : undefined}
           onClick={() => go(s.id)}
@@ -242,19 +208,13 @@ export function Contents({
           <span>{s.number}</span>
           <span>
             {s.title}
-            {!s.markdown && <span className="sr-only"> (Planned)</span>}
+            {!s.markdown && <span className="sr-only"> {tr("(Planned)")}</span>}
           </span>
         </button>
       ))}
     </nav>
   );
 }
-
-// Comments only need a readable posting date. Full timestamps belong to edition history.
-const discussionDate = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 /** A private question and its first reply share one target. The original
  * heading adds no context for a section-wide question, so show only real selections. */
@@ -276,6 +236,8 @@ function DiscussionRow({
   /** Return to the original passage and continue the conversation. */
   open: (entry: Discussion) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   return (
     <li>
       <Button
@@ -283,28 +245,33 @@ function DiscussionRow({
         className="group/discussion grid h-auto w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-2 py-4 text-left font-normal whitespace-normal"
         onClick={() => open(entry)}
         aria-current={active || undefined}
-        aria-label={`Open discussion about ${entry.questionPreview}`}
+        aria-label={tr("Open discussion about {{question}}", {
+          question: entry.questionPreview,
+        })}
       >
         <AccountAvatar account={reader} size="sm" />
         <span className="grid min-w-0 gap-2">
           <span className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1">
-            <strong className="font-semibold">You</strong>
+            <strong className="font-semibold">{tr("You")}</strong>
             <time
               dateTime={entry.createdAt}
               className="text-xs text-muted-foreground"
             >
-              {discussionDate.format(new Date(entry.createdAt))}
+              {new Intl.DateTimeFormat(i18n.language, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }).format(new Date(entry.createdAt))}
             </time>
             {readingVersion !== undefined &&
               entry.version !== readingVersion && (
                 <span className="bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                   {entry.version < readingVersion
-                    ? "Earlier edition"
-                    : "Later edition"}
+                    ? tr("Earlier edition")
+                    : tr("Later edition")}
                 </span>
               )}
             <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary group-hover/discussion:underline">
-              {active ? "Viewing" : "Continue"}{" "}
+              {active ? tr("Viewing") : tr("Continue")}{" "}
               <IconChevronRight className="size-3.5" aria-hidden="true" />
             </span>
           </span>
@@ -323,7 +290,7 @@ function DiscussionRow({
                 className="mt-0.5 size-4 text-primary"
               />
               <span className="line-clamp-3">
-                <span className="sr-only">AI reply: </span>
+                <span className="sr-only">{tr("AI reply:")} </span>
                 {entry.answerPreview}
               </span>
             </span>
@@ -342,6 +309,7 @@ export function Reading({
   origin,
   go,
   ask,
+  onAdd,
   busy,
   discuss,
   reader,
@@ -352,10 +320,14 @@ export function Reading({
   origin?: Discussion;
   go: (id: string) => void;
   ask: (text: string, occurrence: number, heading?: boolean) => void;
+  /** Preview this excerpt in the active project before saving to a note. */
+  onAdd: (markdown: string) => void;
   busy: boolean;
   discuss: (discussion: Discussion) => void;
   reader: Account;
 }) {
+  const { t: tr } = useTranslation();
+
   const index = sections.findIndex((s) => s.id === section.id);
   const previous = sections[index - 1],
     next = sections[index + 1];
@@ -368,28 +340,39 @@ export function Reading({
       <article className="book-page">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="book-number">
-            {section.level === 1 ? "Chapter" : "Section"} {section.number}
+            {section.level === 1
+              ? tr("Chapter {{number}}", { number: section.number })
+              : tr("Section {{number}}", { number: section.number })}
           </p>
           <Button
             variant="ghost"
             size="sm"
             disabled={busy}
-            title="Ask a question or give feedback about this section"
+            title={tr("Ask a question or give feedback about this section")}
             onClick={() => ask(section.title, 0, true)}
           >
-            <IconMessageCirclePlus /> Discuss
+            <IconMessageCirclePlus /> {tr("Discuss")}
           </Button>
         </div>
         <h2>{section.title}</h2>
         {section.markdown ? (
-          <Passage section={section} origin={origin} ask={ask} busy={busy} />
+          <Passage
+            images={book.images}
+            section={section}
+            origin={origin}
+            ask={ask}
+            onAdd={onAdd}
+            busy={busy}
+          />
         ) : (
           <p className="my-5 text-muted-foreground">
-            Planned section. New explanations from your chats can fill it in.
+            {tr(
+              "Planned section. New explanations from your chats can fill it in.",
+            )}
           </p>
         )}
         {(previous || next) && (
-          <nav className="book-neighbors" aria-label="Section navigation">
+          <nav className="book-neighbors" aria-label={tr("Section navigation")}>
             {previous && (
               <button onClick={() => go(previous.id)}>
                 <IconArrowLeft size={18} />
@@ -407,29 +390,17 @@ export function Reading({
             )}
           </nav>
         )}
-        <section
-          aria-label="Discussions"
-          className="mt-8 min-w-0 border-t pt-5"
-        >
-          <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            {discussions.length > 0 && (
-              <h3 className="flex items-baseline gap-2 text-lg font-semibold">
-                Discussions
-                <span className="text-sm font-normal text-muted-foreground tabular-nums">
-                  {discussions.length}
-                </span>
-              </h3>
-            )}
-            <Button
-              variant="ghost"
-              className="text-primary"
-              disabled={busy}
-              onClick={() => ask(section.title, 0, true)}
-            >
-              <IconMessageCirclePlus /> Ask a question
-            </Button>
-          </header>
-          {discussions.length > 0 && (
+        {discussions.length > 0 && (
+          <section
+            aria-label={tr("Discussions")}
+            className="mt-8 min-w-0 border-t pt-5"
+          >
+            <h3 className="mb-2 flex items-baseline gap-2 text-lg font-semibold">
+              {tr("Discussions")}
+              <span className="text-sm font-normal text-muted-foreground tabular-nums">
+                {discussions.length}
+              </span>
+            </h3>
             <ol className="divide-y">
               {discussions.map((entry) => (
                 <DiscussionRow
@@ -442,8 +413,8 @@ export function Reading({
                 />
               ))}
             </ol>
-          )}
-        </section>
+          </section>
+        )}
       </article>
     </div>
   );

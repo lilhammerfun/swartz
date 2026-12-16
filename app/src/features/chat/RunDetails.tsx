@@ -1,5 +1,6 @@
 "use client";
 /** Show public execution events and model usage beside the corresponding reply. */
+import { useTranslation } from "react-i18next";
 import { Fragment } from "react";
 import {
   IconBook,
@@ -15,10 +16,12 @@ import { sourceIndex } from "./sources";
 
 /** Use the same snapshot for a live run, a reopened thread and an interrupted turn. */
 export function RunDetails({ run }: { run: Run }) {
+  const { t: tr, i18n } = useTranslation();
+
   const { tools, usage, reasoningSummary } = run;
   const sources = sourceIndex(run.sources);
   const hasBreakdown = usage?.input != null || usage?.output != null;
-  const total = usage?.total?.toLocaleString("en-US");
+  const total = usage?.total?.toLocaleString(i18n.language);
   if (
     !tools?.length &&
     !sources.size &&
@@ -29,9 +32,9 @@ export function RunDetails({ run }: { run: Run }) {
     return null;
   const active = run.status === "running" || run.status === "cancelling";
   return (
-    <Trace aria-label="Response details" role="group">
+    <Trace aria-label={tr("Response details")} role="group">
       {reasoningSummary && (
-        <Step icon={<IconBrain />} title="Reasoning summary">
+        <Step icon={<IconBrain />} title={tr("Reasoning summary")}>
           <div className="whitespace-pre-wrap wrap-anywhere">
             {reasoningSummary}
           </div>
@@ -59,7 +62,7 @@ export function RunDetails({ run }: { run: Run }) {
       {sources.size > 0 && (
         <Step
           icon={<IconBook />}
-          title="Sources"
+          title={tr("Sources")}
           description={String(sources.size)}
         >
           <ol className="grid gap-2">
@@ -88,21 +91,25 @@ export function RunDetails({ run }: { run: Run }) {
       {(total || hasBreakdown) && (
         <Step
           icon={<IconChartBar />}
-          title={usage?.partial ? "Tokens (partial)" : "Tokens"}
+          title={usage?.partial ? tr("Tokens (partial)") : tr("Tokens")}
           description={total}
         >
           {hasBreakdown && (
             <div className="flex flex-wrap gap-x-4 tabular-nums">
               {tools?.some((tool) => tool.name === "subagent") && (
                 <span className="w-full text-muted-foreground">
-                  Subagent tokens are not included.
+                  {tr("Subagent tokens are not included.")}
                 </span>
               )}
               {usage?.input != null && (
-                <span>Input {usage.input.toLocaleString("en-US")}</span>
+                <span>
+                  {tr("Input")} {usage.input.toLocaleString(i18n.language)}
+                </span>
               )}
               {usage?.output != null && (
-                <span>Output {usage.output.toLocaleString("en-US")}</span>
+                <span>
+                  {tr("Output")} {usage.output.toLocaleString(i18n.language)}
+                </span>
               )}
             </div>
           )}

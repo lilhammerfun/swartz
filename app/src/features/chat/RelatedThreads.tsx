@@ -1,5 +1,6 @@
 "use client";
 /** Organize the current chat's follow-ups and unasked passages on the support home. */
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -34,6 +35,8 @@ function RelatedThreadButton({
   parent?: Thread;
   onOpen: (thread: Thread) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const { question, quote, activity } = branchSummary(thread);
   const title = thread.title.trim().replace(/\s+/g, " ");
   const summary = question || quote || title;
@@ -59,14 +62,14 @@ function RelatedThreadButton({
         {!summary.startsWith(title) && (
           <span className="related-detail">
             <IconTag className="size-3.5" aria-hidden="true" />
-            <span className="sr-only">Title</span>
+            <span className="sr-only">{tr("Title")}</span>
             <span className="truncate">{title}</span>
           </span>
         )}
         {parent && (
           <span className="related-detail">
             <IconCornerDownRight className="size-3.5" aria-hidden="true" />
-            <span className="sr-only">From</span>
+            <span className="sr-only">{tr("From")}</span>
             <span className="truncate">{parent.title}</span>
           </span>
         )}
@@ -74,7 +77,7 @@ function RelatedThreadButton({
       {activity && <small>{activity}</small>}
       {!question && !activity && (
         <span className="draft-action">
-          Ask <IconArrowUpRight aria-hidden="true" />
+          {tr("Ask")} <IconArrowUpRight aria-hidden="true" />
         </span>
       )}
     </Button>
@@ -102,21 +105,26 @@ export default function RelatedThreads({
   onRename: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
 }) {
+  const { t: tr } = useTranslation();
+
   const byId = new Map(related.map((thread) => [thread.id, thread]));
   const groups = [
     {
-      label: "Questions",
+      label: tr("Questions"),
       items: related.filter((thread) => thread.questionPreview),
     },
     {
-      label: "Drafts",
+      label: tr("Drafts"),
       items: related.filter((thread) => !thread.questionPreview),
     },
   ];
 
   return (
-    <section className="related-home" aria-label="Subthreads in this chat">
-      <h2>Subthreads</h2>
+    <section
+      className="related-home"
+      aria-label={tr("Subthreads in this chat")}
+    >
+      <h2>{tr("Subthreads")}</h2>
       {groups.map(({ label, items }) => (
         <SupportList key={label} title={label} items={items} showCount>
           {(thread) => (
@@ -143,14 +151,14 @@ export default function RelatedThreads({
         <Alert variant="destructive" className="error-bar">
           {relatedError}
           <Button variant="outline" onClick={refreshRelated}>
-            Retry
+            {tr("Retry")}
           </Button>
         </Alert>
       )}
       {relatedLoading && !related.length && (
         <div
           role="status"
-          aria-label="Loading subthreads"
+          aria-label={tr("Loading subthreads")}
           className="space-y-4"
         >
           {[0, 1].map((key) => (
@@ -173,16 +181,17 @@ export default function RelatedThreads({
               <IconMessageCircle size={30} aria-hidden="true" />
             )}
             <EmptyTitle className="text-base">
-              {hasChat ? "No subthreads yet" : "No chat selected"}
+              {hasChat ? tr("No subthreads yet") : tr("No chat selected")}
             </EmptyTitle>
             <EmptyDescription>
               {hasChat ? (
                 <>
-                  Select text or blocks in an answer and choose{" "}
-                  <strong>Follow up</strong> to ask about a passage.
+                  {tr("Select text or blocks in an answer and choose")}{" "}
+                  <strong>{tr("Follow up")}</strong>{" "}
+                  {tr("to ask about a passage.")}
                 </>
               ) : (
-                "Start a chat or open one to see its follow-ups here."
+                tr("Start a chat or open one to see its follow-ups here.")
               )}
             </EmptyDescription>
           </EmptyHeader>

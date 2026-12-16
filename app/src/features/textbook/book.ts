@@ -1,4 +1,6 @@
 /** Reader projections. Stable section IDs are independent of edition-local numbering. */
+import { translate } from "../../lib/i18n.ts";
+import type { ImageSources } from "../chat/MessageText";
 import type { Thread } from "../../lib/types.ts";
 import { ApiError, errorText } from "../../lib/api.ts";
 
@@ -70,6 +72,8 @@ export type BookView = {
   id: string | null;
   /** A plan can be adopted even if editing has failed. */
   hasPlan: boolean;
+  /** Only originals referenced by this edition or a pending proposal. */
+  images?: ImageSources;
   /** The selected edition, absent until written. */
   version?: number;
   /** Reader version without private editorial notes. */
@@ -105,32 +109,47 @@ export function bookError(error: unknown) {
   return (
     (
       {
-        version_conflict:
+        version_conflict: translate(
           "A newer edition is available. Review it before trying again.",
-        overlapping_revision:
+        ),
+        overlapping_revision: translate(
           "Later edits overlap this change. The current edition has been kept.",
-        review_pending:
+        ),
+        review_pending: translate(
           "Decide the proposed reorganization before undoing an edit.",
-        decision_expired:
+        ),
+        decision_expired: translate(
           "This request has already been resolved. Refresh to see the current edition.",
-        outline_would_be_truncated:
+        ),
+        outline_would_be_truncated: translate(
           "The book already has deeper sections. Choose a larger limit to keep them.",
-        invalid_outline_depth:
+        ),
+        invalid_outline_depth: translate(
           "The proposed outline exceeds the current depth or has a missing parent.",
-        invalid_passage:
+        ),
+        invalid_passage: translate(
           "Select text within a single section. Some rendered formulas and diagrams can’t be quoted.",
-        execution_interrupted:
+        ),
+        execution_interrupted: translate(
           "Editing was interrupted. You can retry this change.",
-        invalid_book_edit: "The model returned an incomplete edit.",
-        incomplete_book_edit: "The model stopped before finishing this edit.",
-        unknown_section:
+        ),
+        invalid_book_edit: translate("The model returned an incomplete edit."),
+        incomplete_book_edit: translate(
+          "The model stopped before finishing this edit.",
+        ),
+        unknown_section: translate(
           "The editor referenced a section outside this edition.",
-        missing_opening: "The editor did not return an opening section.",
-        book_changed:
+        ),
+        missing_opening: translate(
+          "The editor did not return an opening section.",
+        ),
+        book_changed: translate(
           "The edition or settings changed while the editor was working. Retry with the latest version.",
-        connection_unavailable:
+        ),
+        connection_unavailable: translate(
           "The selected model connection is unavailable. Check textbook settings.",
-        not_found: "This source or edition is no longer available.",
+        ),
+        not_found: translate("This source or edition is no longer available."),
       } as Record<string, string>
     )[code] ?? errorText(error)
   );

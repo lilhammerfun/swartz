@@ -60,6 +60,17 @@ export type ToolActivity = {
   decision?: "denied" | "approved";
   noteId?: string;
 };
+/** The reader identifies a passage. The server resolves its surroundings from the saved edition. */
+export type TextbookSelection = {
+  /** Edition shown when the selection was made, even after a background edit. */
+  version: number;
+  /** Stable section identity independent of its current title or ordinal. */
+  sectionId: string;
+  /** Selected visible words, before Markdown escaping. */
+  quote: string;
+  /** Which identical occurrence was selected, starting at zero. */
+  occurrence: number;
+};
 export type Run = {
   /** Live decisions disappear when the owning tool receives an answer or is cancelled. */
   questions?: Record<string, import("../features/learning/types.ts").Question>;
@@ -76,6 +87,8 @@ export type Run = {
   };
   context?: { used: number; limit: number };
   attachments?: string[];
+  /** A turn-specific textbook reference, independent of uploaded documents. */
+  textbook?: TextbookSelection | null;
   resultMessageId?: string;
   notebookId?: string | null;
   id: string;
@@ -118,7 +131,15 @@ export type Connection = {
   /** Masked identifier. The full credential is write-only. */
   keySuffix: string;
 };
-export type Tab = { kind: "thread" | "note"; id: string; title: string };
+/** A project has one textbook, while notes and subthreads have their own identities. */
+export type Tab = {
+  /** Select the appropriate reader, editor or conversation in the support pane. */
+  kind: "thread" | "note" | "textbook";
+  /** Note or thread UUID, or a project-scoped textbook key before the first edition exists. */
+  id: string;
+  /** Initial label before live note and thread titles are available. */
+  title: string;
+};
 
 /** Shared grouping for chats and notes; background is current shared context, never message history. */
 export type Project = {
