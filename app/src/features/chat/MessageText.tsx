@@ -186,7 +186,8 @@ export default function MessageText({
           components={components}
           plugins={plugins}
           lineNumbers={false}
-          codeBlockMaxHeight="18rem"
+          codeBlockMaxHeight={0}
+          tableMaxHeight={0}
           rehypePlugins={selectable ? selectablePlugins : undefined}
           mode={streaming ? "streaming" : "static"}
           isAnimating={streaming}

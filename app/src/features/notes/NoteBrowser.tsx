@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useId, useState } from "react";
 import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { NoteSearchInput } from "@/features/notes/NoteSearchInput";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -88,11 +88,11 @@ export default function NoteBrowser({
         <label className="sr-only" htmlFor={`${id}-search`}>
           {tr("Search notes")}
         </label>
-        <Input
+        <NoteSearchInput
           id={`${id}-search`}
           placeholder={tr("Search notes")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          query={query}
+          onSearch={setQuery}
           disabled={disabled}
         />
         <Button variant="outline" disabled={disabled} onClick={onCreate}>

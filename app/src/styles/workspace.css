@@ -276,7 +276,8 @@ small {
   min-height: 0;
   display: flex;
   position: relative;
-  overflow: hidden;
+  /* Keep scrollIntoView on a passage or message from shifting both panes and their headers. */
+  overflow: clip;
   background: var(--surface);
 }
 /* Switching areas hides their controls without discarding conversation or editor state. */

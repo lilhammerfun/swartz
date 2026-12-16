@@ -44,7 +44,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Input } from "@/components/ui/input";
+import { NoteSearchInput } from "@/features/notes/NoteSearchInput";
 import { useChatPages, useWorkspaceData } from "./useWorkspaceData";
 import AccountMenu from "./AccountMenu";
 import {
@@ -1094,16 +1094,13 @@ function WorkspaceContent({ user }: { user: Account }) {
   const noteSearch = (
     <label className="library-search">
       <IconSearch size={20} aria-hidden="true" />
-      <Input
+      <NoteSearchInput
         type="search"
         aria-label={tr("Search notes")}
         placeholder={tr("Search notes")}
-        value={search}
-        onChange={(event) => searchLibrary(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing)
-            finishNavigation();
-        }}
+        query={search}
+        onSearch={searchLibrary}
+        onSubmitSearch={finishNavigation}
       />
     </label>
   );
