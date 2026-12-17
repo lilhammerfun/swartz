@@ -109,7 +109,17 @@ function Discussions({
 
   const { data, error } = useRead<Discussion[]>(path);
   if (error) return <p role="alert">{errorText(error)}</p>;
-  if (!data) return <p>{tr("Loading discussions…")}</p>;
+  if (!data)
+    return (
+      <div
+        role="status"
+        aria-label={tr("Loading discussions…")}
+        className="grid gap-2"
+      >
+        <Skeleton className="h-5 w-5/6" />
+        <Skeleton className="h-5 w-2/3" />
+      </div>
+    );
   if (!data.length)
     return (
       <p className="text-muted-foreground">

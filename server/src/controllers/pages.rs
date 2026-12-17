@@ -1,8 +1,10 @@
-//! Browser routes for the static export. The API owns its own errors and authentication.
+//! Serve static pages and route returning visitors using the API's session extractor.
+use crate::{AppState, middleware::User, models::Error};
 use axum::{
     Router,
     extract::Request,
-    middleware::{Next, from_fn},
+    http::{HeaderValue, header},
+    middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Redirect, Response},
     routing::get_service,
 };
@@ -11,15 +13,46 @@ use std::path::Path;
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Keep missing build assets separate from the human-readable 404 returned for unknown pages.
-pub(crate) fn router(web: &str) -> Router {
-    let root = Path::new(web);
+pub(crate) fn router(state: &AppState) -> Router {
+    let root = Path::new(&state.config.web_dir);
     let pages = ServeDir::new(root).not_found_service(ServeFile::new(root.join("404.html")));
     let workspace = get_service(pages.clone()).route_layer(from_fn(redirect_workspace));
+    // Choose a prerendered form once. No provider credentials enter the static export.
+    let form = match (state.config.google.is_some(), state.config.resend.is_some()) {
+        (true, true) => "index.html",
+        (true, false) => "login-forms/github-google/index.html",
+        (false, true) => "login-forms/github-email/index.html",
+        (false, false) => "login-forms/github/index.html",
+    };
+    let entry = get_service(ServeFile::new(root.join(form)))
+        .route_layer(from_fn_with_state(state.clone(), login_entry));
     Router::new()
+        .route("/", entry.clone())
+        .route("/index.html", entry)
+        // Export paths are implementation details, not alternate sign-in URLs.
+        .route(
+            "/login-forms/{*path}",
+            axum::routing::get(|| async { Redirect::to("/") }),
+        )
         .route("/workspace", workspace.clone())
         .route("/workspace/", workspace)
         .nest_service("/_next", ServeDir::new(root.join("_next")))
         .fallback_service(pages)
+}
+
+/// A missing or expired cookie serves the public form. Never cache a session-dependent
+/// redirect. The workspace restores the original local destination after opening chat.
+async fn login_entry(session: Result<User, Error>, request: Request, next: Next) -> Response {
+    let mut response = match session {
+        Ok(_) => Redirect::to("/chat/").into_response(),
+        Err(Error::Unauthorized) => next.run(request).await,
+        Err(error) => error.into_response(),
+    };
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
 }
 
 /// Only recognized legacy views have a permanent destination. Other inputs use the normal 404.

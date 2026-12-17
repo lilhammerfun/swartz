@@ -1,6 +1,8 @@
 "use client";
 /** A private reading workspace. The current edition is refreshed independently
  * of the open page, so editing never steals the reader's place. */
+import { ConversationSkeleton } from "@/components/LoadingViews";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "react-i18next";
 import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { type ReactNode, useEffect, useState } from "react";
@@ -446,9 +448,22 @@ export default function Textbook({
             )}
           </div>
         ) : !book ? (
-          <p className="page-state" role="status">
-            {tr("Loading textbook…")}
-          </p>
+          <div
+            className="book-scroll"
+            role="status"
+            aria-label={tr("Loading textbook…")}
+          >
+            <div className="book-page skeleton-lines" aria-hidden="true">
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="mb-4 h-8 w-2/3" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-11/12" />
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="mt-5 mb-2 h-6 w-2/5" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+            </div>
+          </div>
         ) : !book.manuscript ? (
           <section className="book-empty">
             {working ? (
@@ -580,7 +595,9 @@ export default function Textbook({
           {discussion.isPending ||
           (!book && !editingError) ||
           (!anchor && (latest.isFetching || historical.isFetching)) ? (
-            <p className="page-state">{tr("Loading discussion…")}</p>
+            <div className="messages">
+              <ConversationSkeleton />
+            </div>
           ) : thread && anchor ? (
             renderDiscussion(thread, closeDiscussion, (id) =>
               navigate(anchor.sectionId, anchor.version, id),

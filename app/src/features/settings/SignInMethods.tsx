@@ -214,7 +214,6 @@ export default function SignInMethods({
                     !again && (
                       <div className="max-w-sm sm:ml-11">
                         <EmailAccess
-                          available={methods.data.email}
                           onLinked={emailLinked}
                           onSignInAgain={() => {
                             setShowEmail(false);

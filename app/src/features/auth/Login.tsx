@@ -6,46 +6,26 @@ import { useEffect, useState } from "react";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
-import { Skeleton } from "@/components/ui/skeleton";
 import { LanguagePicker } from "@/components/Language";
 import { ThemeButton, useTheme } from "@/components/ui/controls";
-import { chatsHref } from "@/features/workspace/navigation";
-import { api, apiUrl, ApiError, errorText } from "@/lib/api";
-import { signInMethods, takeWorkspaceLink } from "./session";
+import { apiUrl } from "@/lib/api";
 import EmailAccess from "./EmailAccess";
 
-/** Restore a deep link for a live session before presenting new login actions. */
-export default function Login() {
+/** Render only enabled actions. No authentication request runs until the visitor acts. */
+export default function Login({
+  google,
+  email,
+}: {
+  google: boolean;
+  email: boolean;
+}) {
   const { t: tr } = useTranslation();
-
   const [failed, setFailed] = useState(false);
-  const [sessionError, setSessionError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [methods, setMethods] =
-    useState<Awaited<ReturnType<typeof signInMethods>>>();
   const theme = useTheme();
 
   useEffect(() => {
     setFailed(new URLSearchParams(location.search).has("error"));
-    const controller = new AbortController();
-    const { signal } = controller;
-    setSessionError("");
-    api("/session", { signal })
-      .then(() => {
-        if (!signal.aborted)
-          location.replace(takeWorkspaceLink() ?? chatsHref());
-      })
-      .catch(async (error) => {
-        if (signal.aborted) return;
-        if (!(error instanceof ApiError && error.status === 401)) throw error;
-        const available = await signInMethods(signal);
-        if (!signal.aborted) setMethods(available);
-      })
-      .catch((error) => {
-        if (!signal.aborted) setSessionError(errorText(error));
-      });
-    return () => controller.abort();
-  }, [attempt]);
+  }, []);
   return (
     <main className="login">
       <div className="login-theme flex items-center gap-1">
@@ -75,61 +55,42 @@ export default function Login() {
           </a>
         </div>
         <h1>{tr("Sign in or sign up")}</h1>
-        {sessionError ? (
+        {failed && (
           <Alert variant="destructive" className="error-bar">
-            {tr("Could not load sign-in options.")} {sessionError}
-            <Button variant="ghost" onClick={() => setAttempt((n) => n + 1)}>
-              {tr("Retry")}
-            </Button>
+            {tr("Sign-in was not completed. Try again.")}
           </Alert>
-        ) : !methods ? (
-          <div
-            className="grid gap-3"
-            aria-label={tr("Checking sign-in options")}
-            aria-busy="true"
-          >
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-            <Skeleton className="my-3 h-4 w-20 justify-self-center" />
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
-        ) : (
+        )}
+        <div className="grid gap-3">
+          {google && (
+            <Button
+              asChild
+              className="login-button google-button"
+              variant="ghost"
+            >
+              <a href={apiUrl("/auth/google/start")}>
+                {/* Google's official neutral web icon includes its own padding. */}
+                <img
+                  src="/google-signin.png"
+                  className="h-full w-auto"
+                  width="40"
+                  height="40"
+                  alt=""
+                />
+                {tr("Continue with Google")}
+              </a>
+            </Button>
+          )}
+
+          <Button asChild className="login-button" variant="outline">
+            <a href={apiUrl("/auth/github/start")}>
+              <IconBrandGithub className="size-5" />
+              {tr("Continue with GitHub")}
+            </a>
+          </Button>
+        </div>
+        {email && (
           <>
-            {failed && (
-              <Alert variant="destructive" className="error-bar">
-                {tr("Sign-in was not completed. Try again.")}
-              </Alert>
-            )}
-            <div className="grid gap-3">
-              {methods.google && (
-                <Button
-                  asChild
-                  className="login-button google-button"
-                  variant="ghost"
-                >
-                  <a href={apiUrl("/auth/google/start")}>
-                    {/* Google's official neutral web icon includes its own padding. */}
-                    <img
-                      src="/google-signin.png"
-                      className="h-full w-auto"
-                      width="40"
-                      height="40"
-                      alt=""
-                    />
-                    {tr("Continue with Google")}
-                  </a>
-                </Button>
-              )}
-              {methods.github && (
-                <Button asChild className="login-button" variant="outline">
-                  <a href={apiUrl("/auth/github/start")}>
-                    <IconBrandGithub className="size-5" />
-                    {tr("Continue with GitHub")}
-                  </a>
-                </Button>
-              )}
-            </div>
+            {" "}
             <div
               className="flex items-center gap-3 text-xs text-muted-foreground"
               aria-hidden="true"
@@ -138,7 +99,7 @@ export default function Login() {
               {tr("or")}
               <span className="h-px flex-1 bg-border" />
             </div>
-            <EmailAccess available={methods.email} />
+            <EmailAccess />
           </>
         )}
         <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:whitespace-nowrap [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">

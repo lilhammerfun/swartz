@@ -133,21 +133,27 @@ export default function ModelPicker({
             variant="outline"
             size="sm"
             ref={trigger}
-            aria-label={tr("Model: {{title}}", { title })}
-            title={title}
+            aria-label={
+              connectionsLoading
+                ? tr("Loading models…")
+                : tr("Model: {{title}}", { title })
+            }
+            title={connectionsLoading ? undefined : title}
             className="model-combobox"
             disabled={disabled || connectionsLoading}
           >
             {value && !connectionsLoading && !connectionsError && (
               <ModelLogo providerId={selected?.providerId} modelId={value} />
             )}
-            <span>
-              {connectionsLoading
-                ? tr("Loading models…")
-                : connectionsError
+            {connectionsLoading ? (
+              <Skeleton className="h-3 w-20" />
+            ) : (
+              <span>
+                {connectionsError
                   ? tr("Models unavailable")
                   : value || tr("Choose model")}
-            </span>
+              </span>
+            )}
             <IconChevronDown />
           </InputGroupButton>
         </DropdownMenuTrigger>

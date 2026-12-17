@@ -6,6 +6,7 @@ import ProjectPicker from "./ProjectPicker";
 import { chatsHref } from "@/features/workspace/navigation";
 import ThreadActions from "@/features/chat/ThreadActions";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { NavigationSkeleton } from "@/components/LoadingViews";
 import { errorText } from "@/lib/api";
 import type { useChatPages } from "@/features/workspace/useWorkspaceData";
@@ -93,11 +94,13 @@ export default function ProjectNavigation({
             disabled={pages.isFetching}
             onClick={() => void pages.fetchNextPage()}
           >
-            {pages.isFetchingNextPage
-              ? tr("Loading…")
-              : pages.isFetchNextPageError
-                ? tr("Retry older chats")
-                : tr("Load older chats")}
+            {pages.isFetchingNextPage ? (
+              <Spinner />
+            ) : pages.isFetchNextPageError ? (
+              tr("Retry older chats")
+            ) : (
+              tr("Load older chats")
+            )}
           </Button>
         )
       )}

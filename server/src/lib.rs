@@ -78,7 +78,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             middleware::private_response,
         ));
-    let pages = controllers::pages::router(&state.config.web_dir);
+    let pages = controllers::pages::router(&state);
     Router::new()
         .nest("/api", api)
         .with_state(state)

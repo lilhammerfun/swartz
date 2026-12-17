@@ -374,6 +374,16 @@ mod tests {
             verify("swartz_code=proof").send().await.unwrap().status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+        // A live session bypasses the login page before the browser loads its scripts.
+        let entry = client
+            .get(&origin)
+            .header(header::COOKIE, &session)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(entry.status(), StatusCode::SEE_OTHER);
+        assert_eq!(entry.headers()[header::LOCATION], "/chat/");
+        assert_eq!(entry.headers()[header::CACHE_CONTROL], "private, no-store");
         let get_session = || {
             client
                 .get(format!("{base}/session"))

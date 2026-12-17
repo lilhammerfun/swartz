@@ -14,11 +14,9 @@ import { takeWorkspaceLink } from "./session";
 
 /** A link always starts from the settings page. The server owns the actual verification purpose. */
 export default function EmailAccess({
-  available,
   onLinked,
   onSignInAgain,
 }: {
-  available: boolean;
   onLinked?: () => void;
   onSignInAgain?: () => void;
 }) {
@@ -43,7 +41,7 @@ export default function EmailAccess({
 
   /** Keep a failed resend on the verification screen so a previous valid code still works. */
   async function send() {
-    if (!available || busy || cooldown > 0) return;
+    if (busy || cooldown > 0) return;
     setBusy(true);
     setError("");
     try {
@@ -183,7 +181,7 @@ export default function EmailAccess({
               className="h-10"
               value={address}
               placeholder="you@example.com"
-              disabled={!available || busy}
+              disabled={busy}
               onChange={(e) => {
                 setAddress(e.target.value);
                 setError("");
@@ -194,16 +192,11 @@ export default function EmailAccess({
             type="submit"
             variant="default"
             size="lg"
-            disabled={!available || busy || !address.trim()}
+            disabled={busy || !address.trim()}
           >
             {busy && <Spinner />}{" "}
             {linking ? tr("Send verification code") : tr("Continue with email")}
           </Button>
-          {!available && (
-            <p className="text-sm text-muted-foreground" role="status">
-              {tr("Email sign-in isn’t configured on this server yet.")}
-            </p>
-          )}
         </>
       )}
       {error && (
