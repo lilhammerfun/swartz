@@ -47,8 +47,8 @@ export default {
     "请求过于频繁，请至少等一分钟再试。",
   "We couldn’t send your code. Check the address and try again later.":
     "验证码发送失败，请检查邮箱地址后再试。",
-  "This sign-in method is already linked. Sign in with the original method to access that account.":
-    "此登录方式已绑定其他账号。请使用原来的登录方式访问该账号。",
+  "This sign-in method belongs to another OpenSwartz account. Choose a different one.":
+    "此登录方式已绑定其他 OpenSwartz 账号，请选择其他登录方式。",
   "Sign in again before linking a new method.":
     "请重新登录后再绑定新的登录方式。",
   "This response cannot be retried. Check its status.":
@@ -317,8 +317,10 @@ export default {
   "Saved revisions": "历史版本",
   "Show me the learning {{kind}} saved on {{time}} for approval before restoring it.":
     "请先展示 {{time}} 保存的{{kind}}，经我确认后再恢复。",
-  "Review in new chat": "在新对话中查看",
-  "Study settings": "学习设置",
+  "Review before restoring": "恢复前确认",
+  "Project settings": "项目设置",
+  General: "常规",
+  "Study time": "学习时间",
   "Estimated study time": "预计学习时长",
   Active: "进行中",
   Paused: "已暂停",
@@ -330,11 +332,11 @@ export default {
   "How time is estimated": "时长如何估算",
   "Each UTC day’s minutes are split between topics by how long each was selected. Long gaps after your last chat are excluded. This estimate doesn’t measure online time or mastery.":
     "每天按世界协调时（UTC）统计，根据各主题被选中的时长分配当天的学习分钟数。上次对话后的长时间空闲不计入估算。此数据仅供参考，无法反映在线时长或掌握程度。",
-  "Help me {{action}} my learning {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.":
-    "请帮我为「{{project}}」{{action}}我的{{kind}}。请结合项目背景和以往讨论，只询问缺失的信息，然后提供完整草稿供我确认。",
+  "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.":
+    "请帮我为「{{project}}」制定{{kind}}。请结合项目背景和以往讨论，只询问缺失的信息，然后提供完整草稿供我确认。",
   "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.":
     "请根据我当前选中的主题、已学内容和学习目标开始或继续教学。跳过已标为跳过的内容。若我还没有选定主题，请给出下一步建议，由我来选择。",
-  "Continue in new chat": "在新对话中继续",
+  "Continue learning": "继续学习",
   "Choose a model with tools to start a learning chat.":
     "请选择支持工具调用的模型，再开始学习对话。",
   "Plan history": "计划历史",
@@ -342,14 +344,18 @@ export default {
   "Back to current": "返回当前版本",
   Plan: "计划",
   Outline: "大纲",
-  "Revise in chat": "在对话中修订",
+  "Adjust plan": "调整计划",
+  "Adjust goal": "调整目标",
+  "What would you change in the plan?": "你想如何调整学习计划？",
+  "What would you change about your goal?": "你想如何调整学习目标？",
+  "Please revise my {{kind}} based on these changes and show me a draft for approval.\n\n{{changes}}":
+    "请按以下要求调整我的{{kind}}，并给出草稿供我确认。\n\n{{changes}}",
   "No plan yet": "暂无计划",
-  "Draft a plan in chat and review the topics before saving.":
-    "在对话中起草计划，确认各个主题后再保存。",
-  "Create plan in chat": "在对话中制定计划",
+  "Review the draft before saving your plan.": "学习计划经你确认后才会保存。",
+  "Create learning plan": "制定学习计划",
   "Learning goal": "学习目标",
   "What do you want to be able to do?": "你希望学会什么？",
-  "Create goal in chat": "在对话中设定目标",
+  "Set learning goal": "设定学习目标",
   "Goal and plan": "目标与计划",
   Feedback: "反馈",
   Deferred: "已暂缓",
@@ -429,7 +435,6 @@ export default {
     "笔记正在保存，请稍后再试。",
   "This note moved. Choose another note in this project.":
     "笔记已移走，请选择本项目中的其他笔记。",
-  "Edit project": "编辑项目",
   "New project": "新建项目",
   Name: "名称",
   Background: "背景",
@@ -488,13 +493,14 @@ export default {
   "Email linked.": "邮箱已绑定。",
   Email: "邮箱",
   "Sign-in methods": "登录方式",
-  "Link a new method here to keep using this account’s chats, notes and connections. Separate accounts can’t be merged.":
-    "在这里绑定新的登录方式，即可继续使用此账号的对话、笔记和连接。不同账号无法合并。",
+  "Use any linked account or email to sign in to this workspace.":
+    "使用任一已绑定的账号或邮箱，都能登录同一工作区。",
   "Sign in again with your current method, then return to Profile within 15 minutes to link another one.":
     "请使用当前方式重新登录，并在 15 分钟内返回个人资料绑定其他登录方式。",
   "Sign out": "退出登录",
   "Not configured": "未配置",
-  Linked: "已绑定",
+  "Add another email": "添加邮箱",
+  "Add another {{name}} account": "添加 {{name}} 账号",
   Off: "关闭",
   "Web search settings saved.": "已保存联网搜索设置。",
   "Remove the Tavily key?": "移除 Tavily 密钥？",
@@ -520,7 +526,6 @@ export default {
   "Saved Tavily key": "已保存的 Tavily 密钥",
   "In use": "使用中",
   Inactive: "未启用",
-  "Textbook settings": "教材设置",
   "Maximum outline depth": "目录最大层级",
   "Chapters count as level 1.": "章为第一级。",
   "Editing model": "教材编辑模型",
@@ -763,8 +768,6 @@ export default {
     "请选择 PNG、JPEG、GIF 或 WebP 图片。",
   "Unable to read this image.": "无法读取此图片。",
   "Toggle task": "切换任务状态",
-  revise: "修订",
-  create: "制定",
   project: "项目",
   chat: "对话",
   subthread: "子对话",

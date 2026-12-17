@@ -7,9 +7,9 @@ export type Account = {
   displayName: string;
   login: string;
   githubLogin: string | null;
-  email: string | null;
-  googleEmail: string | null;
-  /** Google-hosted image supplied at the most recent Google sign-in or link. */
+  /** Verified labels in linking order. The first identity is the profile login. */
+  identities: { provider: "github" | "google" | "email"; label: string }[];
+  /** First available Google photo in linking order. */
   googleAvatarUrl: string | null;
 };
 

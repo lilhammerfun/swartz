@@ -1,6 +1,6 @@
 "use client";
 
-/** Compose the shared navigation, learning workspace and personal settings. */
+/** Compose the shared navigation, learning workspace and settings pages. */
 import { useTranslation } from "react-i18next";
 import {
   QueryClient,
@@ -96,7 +96,8 @@ import {
   takeWorkspaceLink,
   type Account,
 } from "@/features/auth/session";
-import ProjectDialog from "@/features/projects/ProjectDialog";
+import ProjectSettings from "@/features/projects/ProjectSettings";
+import ProjectForm from "@/features/projects/ProjectDialog";
 import ProjectSwitcher from "@/features/projects/ProjectSwitcher";
 import ProjectNavigation from "@/features/projects/ProjectNavigation";
 import {
@@ -172,6 +173,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   const pathname = usePathname();
   const routeKey = searchParams.toString();
   const locationState = workspaceLocation(pathname, searchParams);
+  const { projectSettingsPage } = locationState;
   const view = locationState.view;
   const libraryNoteId = view === "notes" ? locationState.note : null;
   const search = view === "notes" ? locationState.query : "";
@@ -229,9 +231,14 @@ function WorkspaceContent({ user }: { user: Account }) {
     error,
     setError,
   } = useWorkspaceData();
-  const [projectEditor, setProjectEditor] = useState<{
-    project: Project | null;
-  } | null>(null);
+  const [creatingProject, setCreatingProject] = useState(false);
+  /** Reflect both newly created and edited projects in the switcher. */
+  function projectSaved(saved: Project) {
+    setProjects((items) => [
+      saved,
+      ...items.filter((item) => item.id !== saved.id),
+    ]);
+  }
   const [movingProject, setMovingProject] = useState(false);
   const [related, setRelated] = useState<Thread[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
@@ -262,7 +269,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   const currentItem = view === "notes" ? currentNote : currentRoot;
   const projectFilter =
     view === "settings"
-      ? lastProject.current
+      ? (locationState.project ?? lastProject.current)
       : currentItem
         ? (currentItem.projectId ?? "ungrouped")
         : locationState.project
@@ -478,25 +485,27 @@ function WorkspaceContent({ user }: { user: Account }) {
     view === "textbook" ? tr("Textbook") : tr("Learning plan");
   const pageTitle = locationState.invalid
     ? tr("Page not found")
-    : locationState.settingsPage
-      ? tr(locationState.settingsPage.title)
-      : projectPage
-        ? projectPageTitle
-        : view === "notes"
-          ? libraryNoteId
-            ? currentNote?.title || tr("Note")
+    : projectSettingsPage
+      ? tr(projectSettingsPage.title)
+      : locationState.settingsPage
+        ? tr(locationState.settingsPage.title)
+        : projectPage
+          ? projectPageTitle
+          : view === "notes"
+            ? libraryNoteId
+              ? currentNote?.title || tr("Note")
+              : missingProject
+                ? tr("Project unavailable")
+                : tr("Notes")
             : missingProject
               ? tr("Project unavailable")
-              : tr("Notes")
-          : missingProject
-            ? tr("Project unavailable")
-            : routeError
-              ? routeMissing
-                ? tr("Chat unavailable")
-                : tr("Unable to load chat")
-              : chatLoading
-                ? tr("Loading chat")
-                : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
+              : routeError
+                ? routeMissing
+                  ? tr("Chat unavailable")
+                  : tr("Unable to load chat")
+                : chatLoading
+                  ? tr("Loading chat")
+                  : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
   useEffect(() => {
     document.title = pageTitle || "OpenSwartz";
   }, [pageTitle, routeKey]);
@@ -773,16 +782,8 @@ function WorkspaceContent({ user }: { user: Account }) {
           items.filter((tab) => tab.id !== "textbook-" + project.id),
         );
         refreshNotes();
-        if (view === "notes" && projectId === project.id)
-          router.replace(notesHref(), { scroll: false });
-        if (projectPage && projectId === project.id)
-          router.replace(chatsHref(), { scroll: false });
-        if (lastProject.current === project.id)
-          lastProject.current = "ungrouped";
-        if (view === "chats" && projectFilter === project.id)
-          router.replace(chatsHref(locationState.thread, "ungrouped"), {
-            scroll: false,
-          });
+        lastProject.current = "ungrouped";
+        router.replace(chatsHref(), { scroll: false });
         const clear = (thread: Thread) =>
           thread.projectId === project.id
             ? { ...thread, projectId: null, bookOrigin: null }
@@ -1026,7 +1027,6 @@ function WorkspaceContent({ user }: { user: Account }) {
         project={project}
         route={route}
         onQuote={route ? undefined : quoteInChat}
-        model={newChatModel}
         reader={user}
         onAdd={(text) =>
           setExcerpt({
@@ -1107,13 +1107,12 @@ function WorkspaceContent({ user }: { user: Account }) {
   const navigation = (
     <SidebarContent className="nav-content">
       {view === "settings" ? (
-        <>
-          <h2 className="section-label">{tr("Settings")}</h2>
-          <SettingsNavigation
-            current={locationState.settingsPage}
-            onNavigate={finishNavigation}
-          />
-        </>
+        <SettingsNavigation
+          current={projectSettingsPage ?? locationState.settingsPage}
+          project={locationState.project}
+          projectTitle={selectedProject?.title}
+          onNavigate={finishNavigation}
+        />
       ) : (
         <ProjectNavigation
           projects={projects}
@@ -1164,7 +1163,13 @@ function WorkspaceContent({ user }: { user: Account }) {
                   tooltip={tr("Back to OpenSwartz")}
                 >
                   <Link
-                    href={lastWorkspace.current}
+                    href={
+                      projectSettingsPage &&
+                      projectId &&
+                      lastProject.current !== projectId
+                        ? chatsHref(null, projectId)
+                        : lastWorkspace.current
+                    }
                     aria-label={tr("Back to OpenSwartz")}
                     scroll={false}
                     onNavigate={finishNavigation}
@@ -1195,11 +1200,11 @@ function WorkspaceContent({ user }: { user: Account }) {
                   projects={projects}
                   current={selectedProject}
                   onChange={switchProject}
-                  onEdit={(project) => {
+                  onCreate={() => {
                     finishNavigation();
-                    setProjectEditor({ project });
+                    setCreatingProject(true);
                   }}
-                  onDelete={deleteProject}
+                  onNavigate={finishNavigation}
                 />
               )}
               {(isMobile || !pinned) && <DrawerAction />}
@@ -1298,15 +1303,35 @@ function WorkspaceContent({ user }: { user: Account }) {
             (locationState.invalid || missingProject || !selectedProject))) && (
           <WorkspaceToolbar />
         )}
-        {view === "settings" && (
-          <SettingsPage
-            page={locationState.settingsPage}
-            account={user}
-            logout={logout}
-            theme={theme}
-            connections={connectionSettings}
-          />
-        )}
+        {view === "settings" &&
+          (projectSettingsPage ? (
+            selectedProject ? (
+              <ProjectSettings
+                key={selectedProject.id + projectSettingsPage.id}
+                project={selectedProject}
+                page={projectSettingsPage}
+                model={newChatModel}
+                onSaved={projectSaved}
+                onDelete={deleteProject}
+              />
+            ) : projectsQuery.isPending ? (
+              <NavigationSkeleton />
+            ) : (
+              <p role="alert">
+                {projectsQuery.error
+                  ? errorText(projectsQuery.error)
+                  : tr("Project unavailable")}
+              </p>
+            )
+          ) : (
+            <SettingsPage
+              page={locationState.settingsPage}
+              account={user}
+              logout={logout}
+              theme={theme}
+              connections={connectionSettings}
+            />
+          ))}
         <div
           className="working-panes"
           hidden={view === "settings"}
@@ -1628,17 +1653,14 @@ function WorkspaceContent({ user }: { user: Account }) {
           onAdded={excerptAdded}
         />
       )}
-      {projectEditor && (
-        <ProjectDialog
-          project={projectEditor.project}
-          onClose={() => setProjectEditor(null)}
+      {creatingProject && (
+        <ProjectForm
+          project={null}
+          onClose={() => setCreatingProject(false)}
           onSaved={(saved) => {
-            setProjects((items) => [
-              saved,
-              ...items.filter((item) => item.id !== saved.id),
-            ]);
-            if (!projectEditor.project) switchProject(saved.id);
-            setProjectEditor(null);
+            projectSaved(saved);
+            switchProject(saved.id);
+            setCreatingProject(false);
           }}
         />
       )}

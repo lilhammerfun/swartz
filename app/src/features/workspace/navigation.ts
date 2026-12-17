@@ -60,6 +60,22 @@ export const settingsPages = [
 ] as const;
 export type SettingsCategory = (typeof settingsPages)[number];
 
+/** Project preferences share the settings shell without inheriting personal categories. */
+export const projectSettingsPages = [
+  { id: "general", title: "General" },
+  { id: "study", title: "Study time" },
+  { id: "textbook", title: "Textbook" },
+] as const;
+export type ProjectCategory = (typeof projectSettingsPages)[number];
+
+/** Include the project on every category so reloads cannot target the last active project. */
+export function projectSettingsHref(
+  project: string,
+  section: ProjectCategory["id"] = "general",
+) {
+  return href("settings", new URLSearchParams({ project, section }));
+}
+
 /** Settings URLs never include form values or account identifiers. */
 export function settingsHref(
   section: SettingsCategory["id"] = settingsPages[0].id,
@@ -114,21 +130,29 @@ export function workspaceLocation(
   const path = pathname.replace(/\/$/, "");
   const area = workspaceAreas.find((name) => path === "/" + name);
   const view = !area || area === "chat" ? "chats" : area;
-  const section = params.get("section") ?? settingsPages[0].id;
+  const project = params.get("project");
+  const projectScope = view === "settings" && project !== null;
+  const section =
+    params.get("section") ?? (projectScope ? "general" : settingsPages[0].id);
+  const projectSettingsPage =
+    projectScope && isUuid(project)
+      ? projectSettingsPages.find(
+          (page) => page.id === (section === "delete" ? "general" : section),
+        )
+      : undefined;
   const settingsPage =
-    view === "settings"
+    view === "settings" && !projectScope
       ? settingsPages.find((page) => page.id === section)
       : undefined;
   const note = view === "notes" ? params.get("note") : null;
   const thread = view === "chats" ? params.get("thread") : null;
-  const project = view === "settings" ? null : params.get("project");
   const bookSection = view === "textbook" ? params.get("section") : null;
   const discussion = view === "textbook" ? params.get("discussion") : null;
   const passage = view === "textbook" ? params.get("passage") : null;
   const version = view === "textbook" ? params.get("version") : null;
   const invalid =
     view === "settings"
-      ? !settingsPage
+      ? !settingsPage && !projectSettingsPage
       : !area ||
         ((view === "textbook" || view === "learning") &&
           (!project || project === "ungrouped")) ||
@@ -144,6 +168,7 @@ export function workspaceLocation(
   return {
     view,
     settingsPage,
+    projectSettingsPage,
     bookSection: invalid ? null : (bookSection?.toLowerCase() ?? null),
     discussion: invalid ? null : (discussion?.toLowerCase() ?? null),
     passage: invalid ? null : (passage?.toLowerCase() ?? null),

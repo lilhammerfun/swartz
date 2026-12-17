@@ -13,25 +13,29 @@ import {
   IconBook2,
   IconHistory,
   IconListTree,
-  IconSettings,
   IconX,
   IconLoader2,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, IconButton } from "@/components/ui/controls";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@/components/ui/popover";
+import { IconButton } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import { savedAt } from "@/components/RevisionStamp";
 import type { Account } from "@/features/auth/session";
 import type { Project, Thread, TextbookSelection } from "@/lib/types";
-import type { ModelPickerProps } from "@/features/chat/ModelPicker";
 import { LearningLink } from "@/features/learning/LearningPage";
 import {
   learningHref,
   textbookHref,
   type workspaceLocation,
 } from "@/features/workspace/navigation";
+import { useTextbook } from "./useTextbookStatus";
 import { bookError, numbered, type BookView, type Discussion } from "./book";
-import { BookSettings, History, Review } from "./BookDialogs";
+import { History, Review } from "./BookDialogs";
 import { Contents, Reading } from "./Reading";
 import "./textbook.css";
 
@@ -48,8 +52,6 @@ type Props = {
   route?: BookRoute;
   /** Stage a selection in the adjacent chat, without creating a discussion. */
   onQuote?: (selection: TextbookSelection) => void;
-  /** Account model catalog, independent from the editor's stored choice. */
-  model: ModelPickerProps;
   /** Authenticated owner of the private reading discussions. */
   reader: Account;
   /** Reuse the workspace note picker for a Markdown selection. */
@@ -64,14 +66,13 @@ type Props = {
   ) => ReactNode;
 };
 
-type Panel = "settings" | "history" | "contents" | "review";
+type Panel = "history" | "contents" | "review";
 
 /** Query an older version only on explicit navigation; the latest book owns pending work. */
 export default function Textbook({
   project,
   route: pageRoute,
   onQuote,
-  model,
   reader,
   onAdd,
   onAsk,
@@ -93,11 +94,7 @@ export default function Textbook({
   const Heading = embedded ? "h2" : "h1";
   const [panel, setPanel] = useState<Panel>();
   const [pinned, setPinned] = useState<BookView>();
-  const latest = useQuery({
-    queryKey: ["textbook", project.id],
-    queryFn: ({ signal }) => api<BookView>(path, { signal }),
-    refetchOnWindowFocus: true,
-  });
+  const latest = useTextbook(project.id);
   const current = latest.data;
   const historical = useQuery({
     queryKey: ["textbook", project.id, route.version],
@@ -228,7 +225,7 @@ export default function Textbook({
   const write = useMutation({
     mutationFn: ({ endpoint, body }: { endpoint: string; body: unknown }) =>
       api<{ id: string } | undefined>(path + endpoint, {
-        method: endpoint === "/settings" ? "PUT" : "POST",
+        method: "POST",
         body: JSON.stringify(body),
       }),
     onSuccess: async (result, { endpoint, body }) => {
@@ -258,9 +255,6 @@ export default function Textbook({
     error: write.error ? bookError(write.error) : "",
     close: () => show(),
   };
-  const contents = section && (
-    <Contents sections={sections} active={section.id} go={go} />
-  );
   return (
     <>
       <div
@@ -269,16 +263,47 @@ export default function Textbook({
       >
         <WorkspaceToolbar showSidebarToggle={!embedded}>
           {section && (
-            <Button
-              className="book-toc-toggle"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={tr("Table of contents")}
-              title={tr("Table of contents")}
-              onClick={() => show("contents")}
+            <Popover
+              open={panel === "contents"}
+              onOpenChange={(open) => setPanel(open ? "contents" : undefined)}
             >
-              <IconListTree />
-            </Button>
+              <PopoverTrigger asChild>
+                <Button
+                  variant={panel === "contents" ? "default" : "ghost"}
+                  size="icon-sm"
+                  aria-label={tr("Table of contents")}
+                  title={tr("Table of contents")}
+                >
+                  <IconListTree />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                collisionPadding={12}
+                aria-label={tr("Table of contents")}
+                className="flex max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-24px)] flex-col gap-2 p-2"
+                onOpenAutoFocus={(event) => {
+                  // Start keyboard navigation at the reader's location even in a long book.
+                  if (!(event.target instanceof HTMLElement)) return;
+                  const current = event.target.querySelector<HTMLButtonElement>(
+                    '[aria-current="location"]',
+                  );
+                  if (current) {
+                    event.preventDefault();
+                    current.focus({ preventScroll: true });
+                    // Radix measures the available height after mounting the floating panel.
+                    requestAnimationFrame(() =>
+                      current.scrollIntoView({ block: "nearest" }),
+                    );
+                  }
+                }}
+              >
+                <h2 className="px-2 pt-1 text-sm font-semibold">
+                  {tr("Contents")}
+                </h2>
+                <Contents sections={sections} active={section.id} go={go} />
+              </PopoverContent>
+            </Popover>
           )}
           <Heading title={book?.manuscript?.title}>
             {book?.manuscript?.title ?? tr("Textbook")}
@@ -314,12 +339,6 @@ export default function Textbook({
                   </IconButton>
                 )}
                 {current.hasPlan && <LearningLink projectId={project.id} />}
-                <IconButton
-                  label={tr("Textbook settings")}
-                  onClick={() => show("settings")}
-                >
-                  <IconSettings />
-                </IconButton>
               </>
             )
           )}
@@ -487,39 +506,18 @@ export default function Textbook({
             </Button>
           </section>
         ) : (
-          <div className="book-layout">
-            <aside className="book-toc">
-              <h2>{tr("Contents")}</h2>
-              {contents}
-            </aside>
-            <Reading
-              key={book.version + "-" + section.id}
-              book={book}
-              section={section}
-              sections={sections}
-              origin={selected}
-              go={go}
-              reader={reader}
-              onAdd={onAdd}
-              discuss={discuss}
-              busy={write.isPending}
-              ask={ask}
-            />
-          </div>
-        )}
-        {panel === "contents" && (
-          <Dialog title={tr("Contents")} onClose={() => show()}>
-            {contents}
-          </Dialog>
-        )}
-        {panel === "settings" && current && (
-          <BookSettings
-            {...actions}
-            model={model}
-            settings={current.settings}
-            save={(prefs) =>
-              write.mutate({ endpoint: "/settings", body: prefs })
-            }
+          <Reading
+            key={book.version + "-" + section.id}
+            book={book}
+            section={section}
+            sections={sections}
+            origin={selected}
+            go={go}
+            reader={reader}
+            onAdd={onAdd}
+            discuss={discuss}
+            busy={write.isPending}
+            ask={ask}
           />
         )}
         {panel === "history" && current && (

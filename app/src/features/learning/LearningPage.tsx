@@ -23,6 +23,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { RevisionStamp, savedAt } from "@/components/RevisionStamp";
 import { useRead } from "./useRead";
@@ -325,7 +326,7 @@ function History({
             )
           }
         >
-          {tr("Review in new chat")}
+          {tr("Review before restoring")}
         </Button>
       )}
       {entry.isLoading && <Skeleton className="h-20 w-full" />}
@@ -341,13 +342,22 @@ function History({
 }
 
 /** A pause preserves focus and only a new conversation turn resumes the estimate. */
-function StudySettings({ base, study }: { base: string; study: Study }) {
+export function StudySettings({ base }: { base: string }) {
   const { t: tr } = useTranslation();
 
   const change = useChange();
+  const query = useRead<Study>(base + "/study");
+  if (query.isPending) return <Skeleton className="h-48 w-full" />;
+  if (query.error)
+    return (
+      <div role="alert">
+        {errorText(query.error)}{" "}
+        <Button onClick={() => void query.refetch()}>{tr("Retry")}</Button>
+      </div>
+    );
+  const study = query.data;
   return (
-    <section className="grid min-w-0 gap-4 border-t pt-5">
-      <h2 className="text-lg">{tr("Study settings")}</h2>
+    <section className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-1">
         <span className="text-muted-foreground">
           {tr("Estimated study time")}
@@ -446,7 +456,70 @@ export function LearningLink({ projectId }: { projectId: string }) {
   );
 }
 
-/** Keep the plan readable alongside independent goal and time settings. Only
+/** Keep revision instructions local until the learner explicitly sends them for a draft. */
+function RevisionRequest({
+  kind,
+  start,
+  creating,
+}: {
+  kind: "plan" | "goal";
+  start?: Props["onStart"];
+  creating: boolean;
+}) {
+  const { t: tr } = useTranslation();
+  const [draft, setDraft] = useState<string>();
+  if (draft === undefined) {
+    return (
+      <Button variant="outline" disabled={!start} onClick={() => setDraft("")}>
+        {kind === "plan" ? tr("Adjust plan") : tr("Adjust goal")}
+      </Button>
+    );
+  }
+  const changes = draft.trim();
+  return (
+    <form
+      className="grid w-full min-w-0 gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!changes || !start) return;
+        start(
+          tr(
+            "Please revise my {{kind}} based on these changes and show me a draft for approval.\n\n{{changes}}",
+            { kind: tr(kind), changes },
+          ),
+          kind,
+        );
+      }}
+    >
+      <label className="grid gap-2 text-sm">
+        {kind === "plan"
+          ? tr("What would you change in the plan?")
+          : tr("What would you change about your goal?")}
+        <Textarea
+          autoFocus
+          value={draft}
+          disabled={creating}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={creating}
+          onClick={() => setDraft(undefined)}
+        >
+          {tr("Cancel")}
+        </Button>
+        <Button type="submit" disabled={!start || !changes}>
+          {tr("Send message")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Keep the plan readable alongside its goal and progress. Only
  * explicit chat actions create a conversation or send a learning request. */
 export default function LearningPage({
   project,
@@ -468,16 +541,12 @@ export default function LearningPage({
     ?.models.find((m) => m.id === model.value)?.tools;
   const start = tools && !creating ? onStart : undefined;
 
-  /** The chat tool previews both new and revised documents for approval. */
-  function discuss(kind: "plan" | "goal") {
+  /** Creation can start with the project background and ask for missing information. */
+  function create(kind: "plan" | "goal") {
     start?.(
       tr(
-        "Help me {{action}} my learning {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.",
-        {
-          action: data?.[kind] ? tr("revise") : tr("create"),
-          kind: tr(kind),
-          project: project.title,
-        },
+        "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.",
+        { kind: tr(kind), project: project.title },
       ),
       kind,
     );
@@ -485,7 +554,7 @@ export default function LearningPage({
 
   const resume = (
     <Button
-      variant={data?.plan ? "default" : "ghost"}
+      variant="default"
       disabled={!start}
       onClick={() =>
         start?.(
@@ -497,7 +566,7 @@ export default function LearningPage({
       }
     >
       <IconMessageCircle aria-hidden="true" />
-      {tr("Continue in new chat")}
+      {tr("Continue learning")}
     </Button>
   );
 
@@ -564,15 +633,12 @@ export default function LearningPage({
                             <IconHistory />
                           </IconButton>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            disabled={!start}
-                            onClick={() => discuss("plan")}
-                          >
-                            {tr("Revise in chat")}
-                          </Button>
-                          {resume}
-                        </div>
+                        {resume}
+                        <RevisionRequest
+                          kind="plan"
+                          start={start}
+                          creating={creating}
+                        />
                       </div>
                       <Tree
                         key={data.planVersion}
@@ -592,21 +658,12 @@ export default function LearningPage({
                         />
                         <EmptyTitle>{tr("No plan yet")}</EmptyTitle>
                         <EmptyDescription>
-                          {tr(
-                            "Draft a plan in chat and review the topics before saving.",
-                          )}
+                          {tr("Review the draft before saving your plan.")}
                         </EmptyDescription>
                       </EmptyHeader>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <Button
-                          variant="default"
-                          disabled={!start}
-                          onClick={() => discuss("plan")}
-                        >
-                          {tr("Create plan in chat")}
-                        </Button>
-                        {resume}
-                      </div>
+                      <Button disabled={!start} onClick={() => create("plan")}>
+                        {tr("Create learning plan")}
+                      </Button>
                     </Empty>
                   ))}
               </section>
@@ -635,11 +692,21 @@ export default function LearningPage({
                         {tr("What do you want to be able to do?")}
                       </p>
                     )}
-                    <Button disabled={!start} onClick={() => discuss("goal")}>
-                      {data.goal
-                        ? tr("Revise in chat")
-                        : tr("Create goal in chat")}
-                    </Button>
+                    {data.goal ? (
+                      <RevisionRequest
+                        kind="goal"
+                        start={start}
+                        creating={creating}
+                      />
+                    ) : (
+                      <Button
+                        variant="outline"
+                        disabled={!start}
+                        onClick={() => create("goal")}
+                      >
+                        {tr("Set learning goal")}
+                      </Button>
+                    )}
                   </section>
                 )}
                 {study.isPending && <Skeleton className="h-48 w-full" />}
@@ -651,7 +718,6 @@ export default function LearningPage({
                     </Button>
                   </div>
                 )}
-                {study.data && <StudySettings base={base} study={study.data} />}
               </aside>
             </div>
           )}

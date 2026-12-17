@@ -1,5 +1,4 @@
-/* A bounded table of contents beside one reading column. The available pane
-   width also changes when a conversation opens, independent of viewport size. */
+/* Size the reading column to its pane, including when a discussion is open. */
 .book-reader {
   container: reader / inline-size;
 }
@@ -18,22 +17,9 @@
   font-size: var(--text-body);
   font-weight: 600;
 }
-.book-layout {
-  min-height: 0;
-  flex: 1;
-  display: flex;
-}
-.book-toc {
-  width: clamp(224px, 27%, 306px);
-  border-right: 1px solid var(--frame-line);
-  padding: 24px 12px;
+.book-outline {
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.book-toc h2 {
-  margin: 0 10px 14px;
-  font-weight: 600;
-  font-size: var(--text-body);
 }
 .book-outline button {
   display: flex;
@@ -187,16 +173,6 @@
 }
 .book-alerts > [role="alert"] {
   color: var(--negative);
-}
-@container reader (min-width: 801px) {
-  .book-reader .book-toc-toggle {
-    display: none;
-  }
-}
-@container reader (max-width: 800px) {
-  .book-toc {
-    display: none;
-  }
 }
 @container reader (max-width: 550px) {
   .book-reader .workspace-toolbar {

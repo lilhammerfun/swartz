@@ -187,17 +187,12 @@ export function Contents({
 }) {
   const { t: tr } = useTranslation();
 
-  const selected = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    selected.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
   return (
     <nav className="book-outline" aria-label={tr("Table of contents")}>
       {sections.map((s) => (
         <button
           type="button"
           key={s.id}
-          ref={s.id === active ? selected : undefined}
           aria-current={s.id === active ? "location" : undefined}
           data-planned={!s.markdown || undefined}
           title={!s.markdown ? tr("Planned section") : s.title}

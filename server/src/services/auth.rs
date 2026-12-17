@@ -94,7 +94,10 @@ pub(crate) async fn start(
     if provider == Provider::Google {
         url.query_pairs_mut()
             .append_pair("scope", "openid email profile")
-            .append_pair("response_type", "code")
+            .append_pair("response_type", "code");
+    }
+    if provider == Provider::Google || link.is_some() {
+        url.query_pairs_mut()
             .append_pair("prompt", "select_account");
     }
     let nonce = token();

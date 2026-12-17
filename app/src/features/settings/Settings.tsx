@@ -1,10 +1,18 @@
 "use client";
 
-/** Personal settings share the workspace shell and derive their selection from the URL. */
+/** Account and project settings share the workspace shell and derive their selection from the URL. */
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import type { ComponentProps } from "react";
-import { IconPlug, IconSun, IconUser, IconWorld } from "@tabler/icons-react";
+import {
+  IconBook,
+  IconClock,
+  IconFolder,
+  IconPlug,
+  IconSun,
+  IconUser,
+  IconWorld,
+} from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
@@ -18,12 +26,18 @@ import type { Account } from "@/features/auth/session";
 import Connections from "./Connections";
 import WebSettings from "./WebSettings";
 import {
+  projectSettingsPages,
+  projectSettingsHref,
+  type ProjectCategory,
   settingsHref,
   settingsPages,
   type SettingsCategory,
 } from "@/features/workspace/navigation";
 
 const icons = {
+  general: IconFolder,
+  study: IconClock,
+  textbook: IconBook,
   connections: IconPlug,
   web: IconWorld,
   appearance: IconSun,
@@ -32,25 +46,41 @@ const icons = {
 
 /** Use the same category links for the desktop sidebar and mobile drawer. */
 export function SettingsNavigation({
+  project,
+  projectTitle,
   current,
   onNavigate,
 }: {
-  current?: SettingsCategory;
+  project: string | null;
+  projectTitle?: string;
+  current?: SettingsCategory | ProjectCategory;
   onNavigate: () => void;
 }) {
   const { t: tr } = useTranslation();
 
+  const pages = project
+    ? projectSettingsPages.map((page) => ({
+        ...page,
+        href: projectSettingsHref(project, page.id),
+      }))
+    : settingsPages.map((page) => ({ ...page, href: settingsHref(page.id) }));
   return (
-    <nav aria-label={tr("Settings")}>
+    <nav aria-label={tr(project ? "Project settings" : "Settings")}>
+      <h2 className="section-label">
+        <span className="truncate">
+          {project ? (projectTitle ?? tr("Project settings")) : tr("Settings")}
+        </span>
+      </h2>
       <SidebarMenu>
-        {settingsPages.map(({ id, title }) => {
+        {pages.map((page) => {
+          const { id, title } = page;
           const Icon = icons[id];
           const selected = current?.id === id;
           return (
             <SidebarMenuItem key={id}>
               <SidebarMenuButton asChild isActive={selected}>
                 <Link
-                  href={settingsHref(id)}
+                  href={page.href}
                   scroll={false}
                   aria-current={selected ? "page" : undefined}
                   onNavigate={onNavigate}

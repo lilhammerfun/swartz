@@ -98,7 +98,7 @@ export default function AccountMenu({
                   : "truncate"
               }
             >
-              {user.githubLogin ? "@" : ""}
+              {user.identities[0].provider === "github" ? "@" : ""}
               {user.login}
             </div>
           </DropdownMenuLabel>

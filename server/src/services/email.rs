@@ -380,7 +380,7 @@ mod tests {
                 .header(header::COOKIE, &session)
         };
         let account: Value = get_session().send().await.unwrap().json().await.unwrap();
-        assert_eq!(account["email"], email);
+        assert_eq!(account["identities"][0]["label"], email);
         assert!(account["githubLogin"].is_null());
         let start = client
             .get(format!("{base}/auth/google/start"))

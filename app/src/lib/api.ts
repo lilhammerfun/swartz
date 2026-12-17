@@ -114,7 +114,7 @@ export function errorText(error: unknown): string {
           "We couldn’t send your code. Check the address and try again later.",
         ),
         identity_in_use: translate(
-          "This sign-in method is already linked. Sign in with the original method to access that account.",
+          "This sign-in method belongs to another OpenSwartz account. Choose a different one.",
         ),
         sign_in_again: translate("Sign in again before linking a new method."),
         retry_not_allowed: translate(

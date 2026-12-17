@@ -1,102 +1,106 @@
-//! Stable sign-in identities and hashed application sessions. Unique columns protect
-//! concurrent first logins; an authenticated link can only fill a missing method.
+//! Verified login identities and hashed sessions share one stable workspace owner.
 use crate::models::{Error, Result, identity::Identity};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-/// Resolve exactly one namespace. A Google profile email never authorizes a code login.
-/// First-time registrations and sign-ins race safely on the provider's unique key.
+/// Register a workspace only when the verified identity wins its first login.
 pub async fn upsert(pool: &PgPool, identity: &Identity) -> Result<Uuid> {
-    let id = Uuid::new_v4();
-    Ok(match identity {
-        Identity::GitHub { id: github_id, login, name } => sqlx::query_scalar(
-            "INSERT INTO swartz.users(id,github_user_id,github_login,display_name) VALUES($1,$2,$3,$4)
-             ON CONFLICT(github_user_id) DO UPDATE SET github_login=excluded.github_login,
-             display_name=excluded.display_name RETURNING id")
-            .bind(id).bind(github_id).bind(login).bind(name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(login))
-            .fetch_one(pool).await?,
-        // Replace the URL even when it is absent so a removed photo does not linger.
-        Identity::Google { subject, email, avatar_url } => sqlx::query_scalar(
-            "INSERT INTO swartz.users(id,google_subject,google_email,display_name,google_avatar_url)
-             VALUES($1,$2,$3,$3,$4)
-             ON CONFLICT(google_subject) DO UPDATE SET google_email=excluded.google_email,
-             google_avatar_url=excluded.google_avatar_url,
-             display_name=CASE WHEN users.display_name=users.google_email THEN excluded.google_email
-                               ELSE users.display_name END RETURNING id")
-            .bind(id).bind(subject).bind(email).bind(avatar_url).fetch_one(pool).await?,
-        Identity::Email(email) => sqlx::query_scalar(
-            "INSERT INTO swartz.users(id,email,display_name) VALUES($1,$2,$2)
-             ON CONFLICT(email) DO UPDATE SET email=excluded.email RETURNING id")
-            .bind(id).bind(email).fetch_one(pool).await?,
-    })
+    let mut tx = pool.begin().await?;
+    let user = save_identity(&mut tx, identity, None).await?;
+    tx.commit().await?;
+    Ok(user)
 }
 
-/// Require a recent sign-in before adding another credential to a long-lived browser session.
-pub(crate) async fn authorize_link(pool: &PgPool, hash: &[u8]) -> Result<()> {
-    let recent: bool = sqlx::query_scalar(
-        "SELECT created_at > now() - interval '15 minutes'
-        FROM swartz.auth_sessions WHERE token_hash=$1 AND expires_at>now()",
+/// Serialize concurrent sign-ins and links on the provider's immutable key. The deferred
+/// foreign key lets the winning registration create its user without orphaning losers.
+async fn save_identity(
+    db: &mut PgConnection,
+    identity: &Identity,
+    owner: Option<Uuid>,
+) -> Result<Uuid> {
+    let (provider, subject, label, avatar, display) = match identity {
+        Identity::GitHub { id, login, name } => (
+            "github",
+            id.to_string(),
+            login,
+            None,
+            name.as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(login),
+        ),
+        Identity::Google {
+            subject,
+            email,
+            avatar_url,
+        } => (
+            "google",
+            subject.clone(),
+            email,
+            avatar_url.as_deref(),
+            email.as_str(),
+        ),
+        Identity::Email(email) => ("email", email.clone(), email, None, email.as_str()),
+    };
+    let candidate = owner.unwrap_or_else(Uuid::new_v4);
+    let (user, id): (Uuid,i64) = sqlx::query_as(
+        "INSERT INTO swartz.sign_in_identities AS i (user_id,provider,subject,label,avatar_url)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT(provider,subject) DO UPDATE SET label=excluded.label,avatar_url=excluded.avatar_url
+         WHERE $6::uuid IS NULL OR i.user_id=$6 RETURNING user_id,id")
+        .bind(candidate).bind(provider).bind(subject).bind(label).bind(avatar).bind(owner)
+        .fetch_optional(&mut *db).await?.ok_or(Error::Conflict("identity_in_use"))?;
+    if owner.is_none() && candidate == user {
+        sqlx::query("INSERT INTO swartz.users(id,display_name) VALUES($1,$2)")
+            .bind(user)
+            .bind(display)
+            .execute(db)
+            .await?;
+    } else if owner.is_none() && provider != "email" {
+        // A secondary sign-in must not rename the workspace profile.
+        sqlx::query(
+            "UPDATE swartz.users SET display_name=$2 WHERE id=$1 AND $3=(
+            SELECT min(id) FROM swartz.sign_in_identities WHERE user_id=$1)",
+        )
+        .bind(user)
+        .bind(display)
+        .bind(id)
+        .execute(db)
+        .await?;
+    }
+    Ok(user)
+}
+
+/// Only the initiating recent session may add another verified identity.
+async fn link_owner(db: &mut PgConnection, hash: &[u8]) -> Result<Uuid> {
+    let (user, recent): (Uuid, bool) = sqlx::query_as(
+        "SELECT user_id,created_at > now() - interval '15 minutes'
+         FROM swartz.auth_sessions WHERE token_hash=$1 AND expires_at>now() FOR UPDATE",
     )
     .bind(hash)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?
     .ok_or(Error::Unauthorized)?;
     if !recent {
         return Err(Error::Invalid("sign_in_again"));
     }
+    Ok(user)
+}
+
+/// Check freshness before sending a code or redirecting to an issuer.
+pub(crate) async fn authorize_link(pool: &PgPool, hash: &[u8]) -> Result<()> {
+    let mut db = pool.acquire().await?;
+    link_owner(&mut db, hash).await?;
     Ok(())
 }
 
-/// Recheck and lock the initiating session at completion. Revocation cannot race an
-/// identity transfer, and an existing method cannot be silently replaced or moved.
+/// Recheck and lock the initiating session so revocation cannot race completion.
 pub(crate) async fn link(pool: &PgPool, hash: &[u8], identity: &Identity) -> Result<()> {
     let mut tx = pool.begin().await?;
-    let user: Uuid = sqlx::query_scalar(
-        "SELECT user_id FROM swartz.auth_sessions
-        WHERE token_hash=$1 AND expires_at>now() FOR UPDATE",
-    )
-    .bind(hash)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(Error::Unauthorized)?;
-    let query = match identity {
-        Identity::GitHub { id, login, .. } => sqlx::query(
-            "UPDATE swartz.users SET github_user_id=$2,github_login=$3
-             WHERE id=$1 AND (github_user_id IS NULL OR github_user_id=$2)",
-        )
-        .bind(user)
-        .bind(id)
-        .bind(login),
-        Identity::Google {
-            subject,
-            email,
-            avatar_url,
-        } => sqlx::query(
-            "UPDATE swartz.users SET google_subject=$2,google_email=$3,google_avatar_url=$4
-             WHERE id=$1 AND (google_subject IS NULL OR google_subject=$2)",
-        )
-        .bind(user)
-        .bind(subject)
-        .bind(email)
-        .bind(avatar_url),
-        Identity::Email(email) => sqlx::query(
-            "UPDATE swartz.users SET email=$2 WHERE id=$1 AND (email IS NULL OR email=$2)",
-        )
-        .bind(user)
-        .bind(email),
-    };
-    match query.execute(&mut *tx).await {
-        Ok(done) if done.rows_affected() == 1 => {
-            tx.commit().await?;
-            Ok(())
-        }
-        Ok(_) => Err(Error::Conflict("identity_in_use")),
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            Err(Error::Conflict("identity_in_use"))
-        }
-        Err(error) => Err(error.into()),
-    }
+    let user = link_owner(&mut tx, hash).await?;
+    save_identity(&mut tx, identity, Some(user)).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Store only the token digest; a session expires after thirty days.
@@ -126,11 +130,12 @@ pub async fn revoke(pool: &PgPool, hash: &[u8]) -> Result<()> {
 /// Only the owner receives linked addresses and the photo URL, never the token or Google subject.
 pub async fn user(pool: &PgPool, user: Uuid) -> Result<Value> {
     Ok(sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',id,
-        'login',coalesce(github_login,email,google_email), 'githubLogin',github_login,
-        'email',email,'googleEmail',google_email,'googleAvatarUrl',google_avatar_url,
-        'displayName',display_name)
-        FROM swartz.users WHERE id=$1",
+        "SELECT jsonb_build_object('id',u.id,'displayName',u.display_name,
+        'login',(array_agg(i.label ORDER BY i.id))[1],
+        'githubLogin',(array_agg(i.label ORDER BY i.id) FILTER (WHERE i.provider='github'))[1],
+        'googleAvatarUrl',(array_agg(i.avatar_url ORDER BY i.id) FILTER (WHERE i.avatar_url IS NOT NULL))[1],
+        'identities',jsonb_agg(jsonb_build_object('provider',i.provider,'label',i.label) ORDER BY i.id))
+        FROM swartz.users u JOIN swartz.sign_in_identities i ON u.id=i.user_id WHERE u.id=$1 GROUP BY u.id",
     )
     .bind(user)
     .fetch_one(pool)
@@ -191,7 +196,13 @@ mod tests {
             .await
             .is_err()
         );
-        assert!(user(&pool, original).await.unwrap()["email"].is_null());
+        assert_eq!(
+            user(&pool, original).await.unwrap()["identities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         assert!(matches!(
             auth::complete(
                 &state,
@@ -211,7 +222,30 @@ mod tests {
         assert_eq!(upsert(&pool, &google("linked")).await.unwrap(), original);
         assert_eq!(upsert(&pool, &other()).await.unwrap(), original);
         assert_eq!(upsert(&pool, &github).await.unwrap(), original);
-        assert!(link(&pool, &session, &google("replacement")).await.is_err());
+        let second = google("second-subject");
+        link(&pool, &session, &second).await.unwrap();
+        link(&pool, &session, &second).await.unwrap();
+        for identity in [google("linked"), second] {
+            let Completion::SignedIn(token) =
+                auth::complete(&state, identity, None, None).await.unwrap()
+            else {
+                panic!("Expected a fresh session");
+            };
+            assert_eq!(
+                resolve(&pool, &auth::digest(&token)).await.unwrap(),
+                original
+            );
+        }
+        let another = Identity::Email("another@example.org".into());
+        link(&pool, &session, &another).await.unwrap();
+        assert_eq!(upsert(&pool, &another).await.unwrap(), original);
+        let extra = Identity::GitHub {
+            id: 2,
+            login: "extra".into(),
+            name: None,
+        };
+        link(&pool, &session, &extra).await.unwrap();
+        assert_eq!(upsert(&pool, &extra).await.unwrap(), original);
         revoke(&pool, &session).await.unwrap();
         assert!(matches!(
             link(&pool, &session, &other()).await,
@@ -219,13 +253,33 @@ mod tests {
         ));
         let profile = user(&pool, original).await.unwrap();
         assert_eq!(profile["githubLogin"], "original");
-        assert_eq!(profile["email"], "owner@example.org");
-        assert_eq!(profile["googleEmail"], "same@example.org");
+        assert_eq!(profile["identities"][1]["label"], "owner@example.org");
+        assert_eq!(profile["identities"][2]["label"], "same@example.org");
+        assert_eq!(profile["identities"].as_array().unwrap().len(), 6);
+        assert_eq!(profile["displayName"], "original");
         assert_eq!(
             profile["googleAvatarUrl"],
             "https://lh3.googleusercontent.com/a/photo"
         );
         assert!(!profile.to_string().contains("linked"));
+    }
+
+    /// Concurrent first sign-ins must leave one owner and no unused user row.
+    #[sqlx::test]
+    #[ignore = "requires PostgreSQL with permission to create test databases"]
+    async fn concurrent_registration(pool: PgPool) {
+        let identity = Identity::GitHub {
+            id: 1234,
+            login: "reader".into(),
+            name: None,
+        };
+        let (a, b) = tokio::join!(upsert(&pool, &identity), upsert(&pool, &identity));
+        assert_eq!(a.unwrap(), b.unwrap());
+        let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM swartz.users")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(owners, 1);
     }
 
     /// Signing in again updates the photo on the same account, including removal by Google.

@@ -59,3 +59,13 @@ export function useTextbookStatus(project?: string) {
   if (editing(data.jobs))
     return data.version ? tr("Editing…") : tr("Drafting…");
 }
+
+/** Share current preferences with the reader even when it displays a past edition. */
+export function useTextbook(project: string) {
+  return useQuery({
+    queryKey: ["textbook", project],
+    queryFn: ({ signal }) =>
+      api<BookView>("/projects/" + project + "/textbook", { signal }),
+    refetchOnWindowFocus: true,
+  });
+}

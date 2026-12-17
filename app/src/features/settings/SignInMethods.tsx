@@ -75,13 +75,11 @@ export default function SignInMethods({
     {
       id: "github",
       name: "GitHub",
-      label: account.githubLogin && "@" + account.githubLogin,
       icon: <IconBrandGithub className="size-5" />,
     },
     {
       id: "google",
       name: "Google",
-      label: account.googleEmail,
       icon: (
         <img
           src="/google-signin.png"
@@ -95,7 +93,6 @@ export default function SignInMethods({
     {
       id: "email",
       name: tr("Email"),
-      label: account.email,
       icon: <IconMail className="size-5" />,
     },
   ] as const;
@@ -108,7 +105,7 @@ export default function SignInMethods({
           <div className="font-semibold">{account.displayName}</div>
           {account.displayName !== account.login && (
             <div className="muted">
-              {account.githubLogin ? "@" : ""}
+              {account.identities[0].provider === "github" ? "@" : ""}
               {account.login}
             </div>
           )}
@@ -117,9 +114,7 @@ export default function SignInMethods({
       <section aria-labelledby="sign-in-methods" className="grid gap-2">
         <h2 id="sign-in-methods">{tr("Sign-in methods")}</h2>
         <p className="muted">
-          {tr(
-            "Link a new method here to keep using this account’s chats, notes and connections. Separate accounts can’t be merged.",
-          )}
+          {tr("Use any linked account or email to sign in to this workspace.")}
         </p>
         {notice && (
           <div
@@ -160,29 +155,33 @@ export default function SignInMethods({
           </Alert>
         ) : (
           <ul className="mt-2 divide-y border-y">
-            {rows.map(({ id, name, label, icon }) => {
-              if (id !== "email" && !methods.data[id] && !label) return null;
+            {rows.map(({ id, name, icon }) => {
+              const linked = account.identities.filter(
+                (item) => item.provider === id,
+              );
+              if (id !== "email" && !methods.data[id] && !linked.length)
+                return null;
               return (
                 <li key={id} className="grid gap-3 py-4">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span
                       aria-hidden="true"
                       className="flex size-8 shrink-0 items-center justify-center"
                     >
                       {icon}
                     </span>
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-28 flex-1">
                       <div className="font-medium">{name}</div>
-                      {label && <div className="muted">{label}</div>}
+                      {linked.map(({ label }, index) => (
+                        <div key={index} className="muted wrap-anywhere">
+                          {id === "github" ? "@" : ""}
+                          {label}
+                        </div>
+                      ))}
                     </div>
                     {!methods.data[id] ? (
                       <span className="text-xs text-muted-foreground">
                         {tr("Not configured")}
-                      </span>
-                    ) : label ? (
-                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <IconCheck className="size-4" />
-                        {tr("Linked")}
                       </span>
                     ) : (
                       <Button
@@ -201,13 +200,16 @@ export default function SignInMethods({
                         {busy === id && <Spinner />}
                         {id === "email" && showEmail
                           ? tr("Cancel")
-                          : tr("Link {{name}}", { name })}
+                          : linked.length
+                            ? id === "email"
+                              ? tr("Add another email")
+                              : tr("Add another {{name}} account", { name })
+                            : tr("Link {{name}}", { name })}
                       </Button>
                     )}
                   </div>
                   {id === "email" &&
                     methods.data.email &&
-                    !label &&
                     showEmail &&
                     !again && (
                       <div className="max-w-sm sm:ml-11">

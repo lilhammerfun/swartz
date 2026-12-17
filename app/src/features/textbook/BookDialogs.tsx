@@ -34,8 +34,11 @@ export function BookSettings({
   save,
   busy,
   error,
-  close,
-}: Actions & {
+  updated,
+  onEdit,
+}: Omit<Actions, "close"> & {
+  updated: boolean;
+  onEdit: () => void;
   model: ModelPickerProps;
   settings: Preferences;
   save: (settings: Preferences) => void;
@@ -53,89 +56,89 @@ export function BookSettings({
     (!choice.modelId ||
       !model.groups.some((g) => g.connection.id === choice.connectionId));
   return (
-    <Dialog title={tr("Textbook settings")} onClose={close} busy={busy}>
-      <form
-        className="grid min-w-0 gap-5 text-sm"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (missing || busy) return;
-          save({
-            outlineDepth: Number(depth),
-            authorConnection: dedicated ? choice.connectionId : null,
-            authorModel: dedicated ? choice.modelId : null,
-          });
-        }}
-      >
-        <label className="flex items-center justify-between gap-4">
-          <span>
-            {tr("Maximum outline depth")}
-            <small className="mt-1 block text-muted-foreground">
-              {tr("Chapters count as level 1.")}
-            </small>
-          </span>
-          <Input
-            aria-label={tr("Maximum outline depth")}
-            className="w-20"
-            type="number"
-            min={1}
-            step={1}
-            required
-            value={depth}
-            onChange={(e) => setDepth(e.target.value)}
+    <form
+      onChange={onEdit}
+      className="grid min-w-0 gap-5 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (missing || busy) return;
+        save({
+          outlineDepth: Number(depth),
+          authorConnection: dedicated ? choice.connectionId : null,
+          authorModel: dedicated ? choice.modelId : null,
+        });
+      }}
+    >
+      <label className="flex items-center justify-between gap-4">
+        <span>
+          {tr("Maximum outline depth")}
+          <small className="mt-1 block text-muted-foreground">
+            {tr("Chapters count as level 1.")}
+          </small>
+        </span>
+        <Input
+          aria-label={tr("Maximum outline depth")}
+          className="w-20"
+          type="number"
+          min={1}
+          step={1}
+          required
+          value={depth}
+          onChange={(e) => setDepth(e.target.value)}
+        />
+      </label>
+      <fieldset className="grid min-w-0 gap-3 border-t pt-3">
+        <legend className="pr-3 font-medium">{tr("Editing model")}</legend>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="editor"
+            checked={!dedicated}
+            onChange={() => setDedicated(false)}
           />
+          {tr("Use each chat’s model")}
         </label>
-        <fieldset className="grid min-w-0 gap-3 border-t pt-3">
-          <legend className="pr-3 font-medium">{tr("Editing model")}</legend>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="editor"
-              checked={!dedicated}
-              onChange={() => setDedicated(false)}
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="editor"
+            checked={dedicated}
+            onChange={() => setDedicated(true)}
+          />
+          {tr("Use a separate model")}
+        </label>
+        {dedicated && (
+          <div className="min-w-0">
+            <ModelPicker
+              {...model}
+              value={choice.modelId}
+              connectionId={choice.connectionId}
+              onSelect={(choice) => {
+                onEdit();
+                setChoice(choice);
+              }}
             />
-            {tr("Use each chat’s model")}
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="editor"
-              checked={dedicated}
-              onChange={() => setDedicated(true)}
-            />
-            {tr("Use a separate model")}
-          </label>
-          {dedicated && (
-            <div className="min-w-0">
-              <ModelPicker
-                {...model}
-                value={choice.modelId}
-                connectionId={choice.connectionId}
-                onSelect={setChoice}
-              />
-              {missing && (
-                <p className="mt-2 text-muted-foreground">
-                  {tr("Select an available connection and model.")}
-                </p>
-              )}
-            </div>
-          )}
-          <p className="text-muted-foreground">
-            {tr(
-              "The editor uses this project’s learning material and conversations to revise your private textbook. Your provider may charge for these background requests.",
+            {missing && (
+              <p className="mt-2 text-muted-foreground">
+                {tr("Select an available connection and model.")}
+              </p>
             )}
-          </p>
-        </fieldset>
-        {error && <p role="alert">{error}</p>}
-        <div className="dialog-actions">
-          <Button type="button" onClick={close} disabled={busy}>
-            {tr("Cancel")}
-          </Button>
-          <Button type="submit" variant="default" disabled={busy || missing}>
-            {tr("Save settings")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+          </div>
+        )}
+        <p className="text-muted-foreground">
+          {tr(
+            "The editor uses this project’s learning material and conversations to revise your private textbook. Your provider may charge for these background requests.",
+          )}
+        </p>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      <div className="dialog-actions">
+        {updated && <span role="status">{tr("Updated")}</span>}
+        <Button type="submit" variant="default" disabled={busy || missing}>
+          {tr("Save settings")}
+        </Button>
+      </div>
+    </form>
   );
 }
 

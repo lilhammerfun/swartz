@@ -7,6 +7,8 @@ import {
   notesHref,
   textbookHref,
   settingsHref,
+  projectSettingsHref,
+  projectSettingsPages,
   threadSubtree,
   workspaceLocation,
   workspaceReturnHref,
@@ -178,5 +180,33 @@ test("login returns only to a workspace path with its query and fragment intact"
     "/chat/../notes/",
   ]) {
     assert.equal(workspaceReturnHref(target), null);
+  }
+});
+
+test("project preferences stay separate from account settings", () => {
+  const previous = workspaceLocation(
+    "/settings/",
+    new URLSearchParams({ project: projectId, section: "delete" }),
+  );
+  assert.equal(previous.projectSettingsPage?.id, "general");
+  for (const page of projectSettingsPages) {
+    const path = projectSettingsHref(projectId, page.id);
+    assert.equal(workspaceReturnHref(path), path);
+    const url = new URL(path, "https://localhost");
+    const route = workspaceLocation(url.pathname, url.searchParams);
+    assert.equal(route.project, projectId);
+    assert.equal(route.projectSettingsPage, page);
+    assert.equal(route.settingsPage, undefined);
+  }
+  for (const query of [
+    "project=ungrouped",
+    "project=bad",
+    "section=study",
+    "project=" + projectId + "&section=profile",
+  ]) {
+    assert.equal(
+      workspaceLocation("/settings/", new URLSearchParams(query)).invalid,
+      true,
+    );
   }
 });

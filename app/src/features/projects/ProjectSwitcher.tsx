@@ -1,13 +1,10 @@
 "use client";
 
 /** Select the shared workspace scope and manage projects from the sidebar header. */
+import Link from "next/link";
+import { projectSettingsHref } from "../workspace/navigation";
 import { useTranslation } from "react-i18next";
-import {
-  IconPencil,
-  IconPlus,
-  IconSelector,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconSettings, IconPlus, IconSelector } from "@tabler/icons-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,14 +22,14 @@ export default function ProjectSwitcher({
   projects,
   current,
   onChange,
-  onEdit,
-  onDelete,
+  onCreate,
+  onNavigate,
 }: {
   projects: Project[];
   current?: Project;
   onChange: (id: string | null) => void;
-  onEdit: (project: Project | null) => void;
-  onDelete: (project: Project) => void;
+  onCreate: () => void;
+  onNavigate: () => void;
 }) {
   const { t: tr } = useTranslation();
 
@@ -62,24 +59,21 @@ export default function ProjectSwitcher({
         />
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => onEdit(null)}>
+          <DropdownMenuItem onSelect={onCreate}>
             <IconPlus />
             {tr("New project")}
           </DropdownMenuItem>
           {current && (
-            <>
-              <DropdownMenuItem onSelect={() => onEdit(current)}>
-                <IconPencil />
-                {tr("Edit project")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => onDelete(current)}
+            <DropdownMenuItem asChild>
+              <Link
+                href={projectSettingsHref(current.id)}
+                scroll={false}
+                onNavigate={onNavigate}
               >
-                <IconTrash />
-                {tr("Delete project")}
-              </DropdownMenuItem>
-            </>
+                <IconSettings />
+                {tr("Project settings")}
+              </Link>
+            </DropdownMenuItem>
           )}
         </DropdownMenuGroup>
       </DropdownMenuContent>
