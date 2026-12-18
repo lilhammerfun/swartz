@@ -4,17 +4,33 @@
 
 # OpenSwartz
 
-[English](README.md) · 简体中文
+[English](README.md) | 简体中文
 
-OpenSwartz 是一个帮助人们理解和分享知识的公益项目。你可以在 AI 对话中选中一段回答，沿着它继续追问，再把有用的内容整理成项目笔记。
+OpenSwartz 是一个帮助人们理解和整理知识的公益 AI 学习工作区。按主题以项目组织你的分支对话、Markdown 笔记、学习计划和持续演进的个人教材。
 
-[访问官网](https://openswartz.dev/) · [打开应用](https://app.openswartz.dev/)
+[访问官网](https://openswartz.dev/) | [打开应用](https://app.openswartz.dev/)
 
-OpenSwartz 仍在开发中，尚未发布稳定版。
+> [!NOTE]
+> OpenSwartz 仍在积极开发中，尚未发布稳定版。
 
-## 本地运行
+## 核心能力
 
-准备好 Node.js 24、[项目指定的 pnpm 版本](app/package.json)、[Rust 工具链](rust-toolchain.toml) 和 PostgreSQL。创建一个本地数据库，确保连接账号有建表权限。
+- **项目制工作空间**：每个学习主题独立归属一个项目，统一管理项目背景、对话、笔记、学习时间偏好与教材设置。
+- **分支追问对话**：在 AI 回答中选中任意片段，直接派生独立子对话深入追问，不打断主对话脉络。
+- **富文本块 Markdown 笔记**：从对话或教材直接摘录内容（支持可选的 AI 位置推荐），支持 Excalidraw 绘图、Mermaid 图表、KaTeX 数学公式及 `.md`/`.docx` 导出。
+- **学习目标、计划与时长估算**：按版本起草并确认学习目标与学习计划，追踪各主题学习进度，并按项目估算学习时长。
+- **持续演进的个人教材**：基于学习计划与项目讨论自动编写和修订个人教材，支持章节内锚定讨论、版本历史、结构调整审阅与撤销。
+- **自带密钥（BYOK）与工具生态**：接入个人模型服务商 API 密钥或兼容 HTTPS 网关（服务端加密存储），支持笔记检索、联网搜索（DeepSeek 或 Tavily）、子智能体以及可选的隔离容器 Bash 终端。
+
+## 快速开始
+
+### 前置环境
+
+- Node.js `>= 22.20` 与[项目指定的 pnpm 版本](app/package.json)
+- [Rust 工具链](rust-toolchain.toml)（`1.98.0`）
+- PostgreSQL（连接账号需具备创建 schema 和建表权限）
+
+### 1. 克隆仓库并构建前端
 
 ```sh
 git clone https://github.com/lilhammerfun/swartz.git
@@ -23,7 +39,9 @@ pnpm --dir app install --frozen-lockfile
 pnpm --dir app build
 ```
 
-在仓库根目录创建以下两个文件，替换尖括号占位符。为本地开发注册 GitHub OAuth App，将回调地址设为下方的 `GITHUB_REDIRECT_URI` 值。
+### 2. 配置本地环境变量文件
+
+在仓库根目录创建以下两个文件并替换尖括号占位符。为本地开发注册 GitHub OAuth App，并将回调地址设为 `GITHUB_REDIRECT_URI` 的值。
 
 **`.env.github.local`**
 
@@ -41,19 +59,57 @@ GITHUB_REDIRECT_URI=http://127.0.0.1:17422/api/v1/auth/github/callback
 MODEL_CREDENTIALS_ENCRYPTION_KEY=<base64-key>
 ```
 
-首次配置时，运行以下命令生成 32 字节随机密钥，将输出填入 `MODEL_CREDENTIALS_ENCRYPTION_KEY`。请妥善保存密钥，后续仍需用它解密已保存的模型凭据。
+首次配置时运行以下命令生成 32 字节随机密钥并填入 `MODEL_CREDENTIALS_ENCRYPTION_KEY`。请妥善保存该密钥，重启后仍需用它解密已保存的模型凭据：
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
-在仓库根目录启动服务。Rust 服务会执行数据库迁移，并同时提供 API 和构建好的前端页面。
+### 3. 启动服务
+
+在仓库根目录启动 Rust 服务。启动时会自动执行 PostgreSQL 数据库迁移，并在同一来源下同时提供 API 与构建好的前端静态页面。
 
 ```sh
 cargo run --locked --manifest-path server/Cargo.toml
 ```
 
-打开 [本地应用](http://127.0.0.1:17422/) 并使用 GitHub 登录。修改前端后，重新运行 `pnpm --dir app build` 并刷新页面。
+打开 [http://127.0.0.1:17422/](http://127.0.0.1:17422/) 并使用 GitHub 登录。修改前端代码后，重新运行 `pnpm --dir app build` 并刷新页面即可。
+
+## 配置说明
+
+服务按顺序读取 `.env.github.local`、`.env.server.local` 与进程环境变量（已有环境变量优先）。
+
+| 环境变量 | 必填 | 默认值 | 用途 |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | 是 | — | PostgreSQL 连接地址 |
+| `PUBLIC_ORIGIN` | 是 | — | 公开访问源，用于 Origin 校验、Cookie 与 OAuth 回调 |
+| `MODEL_CREDENTIALS_ENCRYPTION_KEY` | 是 | — | Base64 编码的 32 字节密钥，用于加密已保存的 API 密钥 |
+| `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GITHUB_REDIRECT_URI` | 是 | — | GitHub OAuth 登录凭据与回调地址 |
+| `LISTEN_ADDR` | 否 | `127.0.0.1:17422` | 服务监听地址 |
+| `WEB_DIR` | 否 | `app/out` | 由 API 服务托管的前端静态产物目录 |
+| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | 否 | — | 启用 Google OAuth 登录（回调地址为 `${PUBLIC_ORIGIN}/api/v1/auth/google/callback`） |
+| `RESEND_API_KEY`、`RESEND_FROM` | 否 | — | 通过 Resend 启用邮箱验证码登录 |
+| `SWARTZ_TERMINAL_IMAGE` | 否 | — | 包含 Bash 与 GNU `timeout` 的本地 Docker 镜像，用于启用隔离终端工具 |
+
+## 仓库结构与开发命令
+
+| 目录 | 职责 |
+| --- | --- |
+| `app/` | Next.js + React + TypeScript 前端应用，构建为静态产物 |
+| `server/` | Rust + Axum API 服务、Rig 智能体运行时与 PostgreSQL 迁移（`server/migrations/`） |
+| `site/` | 公开官网静态资源，随前端构建一并输出 |
+| `deploy/` | Systemd 服务单元与部署配置 |
+| `third-party/` | 第三方组件许可证与署名说明 |
+
+常用开发与检查命令（详见 [`justfile`](justfile)）：
+
+```sh
+just build   # 构建前端静态产物（pnpm --dir app build）
+just serve   # 启动 Rust 服务
+just dev     # 重新构建前端并启动服务
+just test    # 运行 Rust 与前端单元测试（无需数据库）
+just check   # 运行 cargo fmt、clippy、TypeScript 类型检查与 Prettier 格式检查
+```
 
 ## 许可证
 

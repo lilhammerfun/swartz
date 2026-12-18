@@ -4,17 +4,33 @@
 
 # OpenSwartz
 
-English · [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
 
-OpenSwartz is a public-benefit project for understanding and sharing knowledge. Select a passage in an AI conversation, explore a follow-up question in its own thread, and save useful excerpts to your project notes.
+OpenSwartz is a public-benefit AI learning workspace for understanding and organizing knowledge. Organize each topic as a project with branching conversations, Markdown notes, study plans, and an evolving private textbook.
 
-[Visit the website](https://openswartz.dev/en/) · [Open the app](https://app.openswartz.dev/)
+[Website](https://openswartz.dev/en/) | [Open the app](https://app.openswartz.dev/)
 
-OpenSwartz is under active development. There is no stable release yet.
+> [!NOTE]
+> OpenSwartz is under active development. There is no stable release yet.
 
-## Run locally
+## What You Can Do
 
-Install Node.js 24, the [pinned pnpm version](app/package.json), the [Rust toolchain](rust-toolchain.toml), and PostgreSQL. Create a local database and give the application user permission to create tables.
+- **Project-scoped workspaces**: Keep each subject in its own project with shared background instructions, chats, notes, study preferences, and textbook settings.
+- **Branching conversations**: Select passages from an AI answer to explore follow-up questions in dedicated subthreads without losing the main thread.
+- **Markdown notes with rich blocks**: Capture excerpts directly from chats or textbooks with optional AI placement suggestions, and edit with Excalidraw drawings, Mermaid diagrams, KaTeX math, and `.md`/`.docx` export.
+- **Study goals, plans, and time estimates**: Draft and approve versioned learning goals and plans, track topic progress, and estimate study time per project.
+- **Evolving private textbooks**: Generate and revise a private textbook from your learning plan and project discussions, complete with section-anchored discussions, edition history, structural review, and undo.
+- **Bring Your Own Key (BYOK) & tools**: Connect your own model provider keys or compatible HTTPS gateways (encrypted on the server), with notebook search, web search (DeepSeek or Tavily), subagents, and an optional sandboxed Bash terminal.
+
+## Quick Start
+
+### Prerequisites
+
+- Node.js `>= 22.20` and the [pinned pnpm version](app/package.json)
+- [Rust toolchain](rust-toolchain.toml) (`1.98.0`)
+- PostgreSQL with permission to create schemas and tables
+
+### 1. Clone and build the frontend
 
 ```sh
 git clone https://github.com/lilhammerfun/swartz.git
@@ -23,7 +39,9 @@ pnpm --dir app install --frozen-lockfile
 pnpm --dir app build
 ```
 
-Create both files in the repository root and replace the angle-bracket placeholders. Register a GitHub OAuth app for local development with the callback URL shown in `GITHUB_REDIRECT_URI`.
+### 2. Configure local environment files
+
+Create both files in the repository root and replace the placeholders. Register a GitHub OAuth app for local development using the callback URL in `GITHUB_REDIRECT_URI`.
 
 **`.env.github.local`**
 
@@ -41,19 +59,57 @@ GITHUB_REDIRECT_URI=http://127.0.0.1:17422/api/v1/auth/github/callback
 MODEL_CREDENTIALS_ENCRYPTION_KEY=<base64-key>
 ```
 
-Run this command once and set `MODEL_CREDENTIALS_ENCRYPTION_KEY` to its output. Keep the same 32-byte key to decrypt saved model credentials across restarts.
+Generate a persistent 32-byte key for `MODEL_CREDENTIALS_ENCRYPTION_KEY` once and keep it stable so saved model credentials remain readable across restarts:
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
-Start the server from the repository root. It applies database migrations and serves the API and the built frontend together.
+### 3. Run the server
+
+Start the Rust service from the repository root. On startup, it automatically applies PostgreSQL migrations and serves both the API and the built frontend on the same origin.
 
 ```sh
 cargo run --locked --manifest-path server/Cargo.toml
 ```
 
-Open the [local app](http://127.0.0.1:17422/) and sign in with GitHub. After frontend changes, rerun `pnpm --dir app build` and refresh the page.
+Open [http://127.0.0.1:17422/](http://127.0.0.1:17422/) and sign in with GitHub. After editing frontend files, rerun `pnpm --dir app build` and refresh the page.
+
+## Configuration
+
+The server reads `.env.github.local`, `.env.server.local`, and process environment variables (existing environment variables take precedence).
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection URL |
+| `PUBLIC_ORIGIN` | Yes | — | Public origin for Origin checks, cookies, and OAuth callbacks |
+| `MODEL_CREDENTIALS_ENCRYPTION_KEY` | Yes | — | Base64-encoded 32-byte key used to encrypt saved API keys |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI` | Yes | — | GitHub OAuth sign-in credentials and callback URL |
+| `LISTEN_ADDR` | No | `127.0.0.1:17422` | Server bind address |
+| `WEB_DIR` | No | `app/out` | Static frontend directory served by the API server |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | — | Enables Google OAuth sign-in (`${PUBLIC_ORIGIN}/api/v1/auth/google/callback`) |
+| `RESEND_API_KEY`, `RESEND_FROM` | No | — | Enables email verification code sign-in via Resend |
+| `SWARTZ_TERMINAL_IMAGE` | No | — | Local Docker image with Bash and GNU `timeout` to enable the sandboxed terminal tool |
+
+## Repository Layout & Development
+
+| Directory | Responsibility |
+| --- | --- |
+| `app/` | Next.js + React + TypeScript frontend exported as static assets |
+| `server/` | Rust + Axum API server, Rig agent runtime, PostgreSQL migrations (`server/migrations/`) |
+| `site/` | Public landing page assets bundled into the frontend build |
+| `deploy/` | Systemd unit and deployment configuration |
+| `third-party/` | Third-party licenses and attribution notices |
+
+Common commands (also available via [`justfile`](justfile)):
+
+```sh
+just build   # Build the static frontend (pnpm --dir app build)
+just serve   # Start the Rust server
+just dev     # Rebuild frontend and start the server
+just test    # Run Rust and frontend unit tests (no database required)
+just check   # Run cargo fmt, clippy, TypeScript typecheck, and Prettier checks
+```
 
 ## License
 
