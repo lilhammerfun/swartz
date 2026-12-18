@@ -27,10 +27,27 @@ pub struct ToolActivity {
     pub status: String,
 }
 
+/// One learner intervention inside an attempt. Several may precede the same tool.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Steer {
+    /// Number of tool rows already visible when the learner intervened.
+    pub before_tool: usize,
+    /// Interrupted answer fragment that precedes this message, possibly empty.
+    pub partial: String,
+    /// Learner's actual message, also recorded as a native user prompt.
+    pub text: String,
+}
+
 /// Only fields safe for the authenticated reader appear on the live and saved views.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Activity {
+    /// A paused attempt holds the thread slot but dispatches no work.
+    pub paused: bool,
+    /// Learner messages ordered by acceptance within the current attempt.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<Steer>,
     /// Project notebook resolved for note tools at execution, when recorded.
     pub notebook_id: Option<uuid::Uuid>,
     /// Executed calls, in order of dispatch.

@@ -334,13 +334,12 @@ small {
   flex: none;
 }
 .messages-content {
-  --answer-gutter: var(--control-height);
+  /* Reserve both insets around the size-4 checkbox without shrinking it. */
+  --answer-gutter-padding: 2px;
+  --answer-gutter: calc(4 * var(--spacing) + 2 * var(--answer-gutter-padding));
   --reading-inset: max(24px, calc((100% - var(--reading-width)) / 2));
   padding: 28px var(--reading-inset);
-  padding-inline-start: max(
-    calc(var(--answer-gutter) + var(--spacing)),
-    var(--reading-inset)
-  );
+  padding-inline-start: max(var(--answer-gutter), var(--reading-inset));
 }
 .prose {
   font-family: var(--font-reading);
@@ -742,12 +741,9 @@ small {
   flex-direction: column;
   min-height: 0;
 }
-/* The scroller clips each message. Include the whole gutter and both highlight
-   edges inside its bounds, keeping the original reading column for the text. */
+/* Include the gutter in the scroller's clipping bounds without padding the text. */
 .messages-content > [data-slot="message-scroller-item"]:has(.answer-body) {
-  margin-inline: calc(-1 * (var(--answer-gutter) + var(--spacing)))
-    calc(-1 * var(--spacing));
-  padding-inline: var(--spacing);
+  margin-inline-start: calc(-1 * var(--answer-gutter));
 }
 .message.assistant:has(.answer-body) > [data-slot="message-content"],
 .answer-block {
@@ -762,13 +758,12 @@ small {
 .message.assistant > [data-slot="message-content"] > .prose:has(.answer-body) {
   grid-column: 1 / -1;
 }
-/* Extend the highlight into the reading inset so selection never reflows the text. */
+/* The gutter and text share one edge in both selected and unselected blocks. */
 .answer-block > .answer-block-content {
   grid-row: 1;
   grid-column: 2;
   min-width: 0;
-  margin-inline: calc(-1 * var(--spacing));
-  padding-inline: var(--spacing);
+  padding-inline: 0;
 }
 .answer-block-content > :first-child {
   margin-block: 0;
@@ -782,18 +777,15 @@ small {
 }
 .answer-block > .answer-gutter {
   grid-area: 1 / 1;
-  margin-inline-start: calc(-1 * var(--spacing));
   /* The whole gutter stays clickable. Only the first line positions the icon. */
   align-self: stretch;
   align-items: flex-start;
   width: 100%;
   height: auto;
   min-height: 0;
-  /* Inset the highlight without shrinking the hit target or moving the text. */
-  border-inline: var(--spacing) solid transparent;
-  background-clip: padding-box;
   font: inherit;
-  padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2)) 0 0;
+  padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2))
+    var(--answer-gutter-padding) 0;
   color: var(--muted);
   opacity: 0;
   transition-property: opacity, color;

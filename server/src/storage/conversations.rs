@@ -133,7 +133,9 @@ const THREAD_IDENTITY: &str = "jsonb_build_object(
         'bookOrigin', CASE WHEN b.id IS NOT NULL THEN jsonb_build_object('bookId',b.id,
             'sectionId',bq.section_id,'version',bq.version,'occurrence',bq.occurrence) END,
         'createdAt', t.created_at, 'updatedAt', t.updated_at,
-        'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus', active.status
+        'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus',
+        CASE WHEN active.status='running' AND active.activity->>'paused'='true'
+             THEN 'paused' ELSE active.status END
     )";
 
 /// A book discussion belongs to the quoted edition even when its chat title changes.
@@ -336,7 +338,8 @@ pub(crate) async fn history(
     Ok(messages)
 }
 
-/// Set or clear one owner's vote. Only a successful run's final answer is rateable.
+/// Set or clear the owner's vote on one saved assistant message. A successful
+/// run can contain separate answers before and after a learner's reply.
 pub async fn answer_feedback(
     pool: &PgPool,
     user: Uuid,
@@ -349,7 +352,7 @@ pub async fn answer_feedback(
          FROM swartz.threads AS t, swartz.runs AS r
          WHERE t.owner_id = $1 AND t.id = $2 AND t.deleted_at IS NULL
            AND m.thread_id = t.id AND m.id = $3 AND m.kind = 'assistant'
-           AND r.thread_id = t.id AND r.result_message_id = m.id AND r.status = 'succeeded'",
+           AND r.thread_id = t.id AND r.id = m.run_id AND r.status = 'succeeded'",
     )
     .bind(user)
     .bind(thread)
@@ -458,7 +461,7 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
          JOIN swartz.threads t ON t.id=m.thread_id
          LEFT JOIN swartz.runs r ON r.id=m.run_id
          WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
-            AND (m.kind='user' OR m.id=r.result_message_id) ORDER BY m.seq",
+            AND ((m.kind='user' AND NOT (m.native_message ? 'steer')) OR m.id=r.result_message_id) ORDER BY m.seq",
     )
     .bind(id)
     .bind(user)
@@ -485,6 +488,8 @@ const RUN_VIEW: &str = "
         'connectionId', r.request_snapshot->>'connectionId', 'modelId', r.request_snapshot->>'modelId',
         'retryOf', r.retry_of, 'status', r.status, 'partialOutput', r.partial_output,
         'questions', r.questions,
+        'leadInFeedback', coalesce(jsonb_object_agg(m.id, m.helpful)
+            FILTER (WHERE m.helpful IS NOT NULL), '{}'::jsonb),
         'revision', r.revision, 'resultMessageId', r.result_message_id, 'errorCode', r.error_code,
         'canRetry', r.status = 'failed' AND r.answer_generated IS FALSE AND NOT EXISTS (
             SELECT 1 FROM swartz.runs x
@@ -496,7 +501,8 @@ const RUN_VIEW: &str = "
     ), coalesce(jsonb_agg(jsonb_build_array(m.id, m.native_message) ORDER BY m.seq)
         FILTER (WHERE m.protocol_version=1), '[]'::jsonb),
         coalesce(array_agg(m.id ORDER BY m.seq)
-        FILTER (WHERE m.protocol_version=2 AND m.native_message->>'displayText' ~ '[^[:space:]]'), '{}')
+        FILTER (WHERE m.protocol_version=2 AND NOT (m.native_message ? 'steer')
+            AND m.native_message->>'displayText' ~ '[^[:space:]]'), '{}')
     FROM swartz.runs r
     LEFT JOIN swartz.messages m ON m.thread_id=r.thread_id AND m.run_id=r.id
         AND m.kind='assistant' AND m.id<>r.result_message_id
@@ -589,6 +595,7 @@ async fn index_message(
     seq: i64,
     message: &Message,
     run: Option<Uuid>,
+    steer: bool,
 ) -> Result<Uuid> {
     let kind = match (run, message) {
         (None, _) => "user",
@@ -596,6 +603,11 @@ async fn index_message(
         _ => "tool",
     };
     let id = Uuid::new_v4();
+    let mut projection = json!({"displayText":public_text(message)});
+    if steer {
+        // These passages are already placed inside the run by its activity.
+        projection["steer"] = json!(true);
+    }
     sqlx::query(
         "INSERT INTO swartz.messages(id,thread_id,seq,kind,native_message,protocol_version,run_id)
         VALUES($1,$2,$3,$4,$5,2,$6)",
@@ -604,7 +616,7 @@ async fn index_message(
     .bind(thread)
     .bind(seq)
     .bind(kind)
-    .bind(json!({"displayText":public_text(message)}))
+    .bind(projection)
     .bind(run)
     .execute(db)
     .await?;
@@ -625,7 +637,7 @@ pub(crate) async fn question(
         None,
     )
     .await?;
-    index_message(db, thread.id, thread.next_seq, prompt, None).await
+    index_message(db, thread.id, thread.next_seq, prompt, None, false).await
 }
 
 /// Keep the SDK log and its relational projections at the same sequence in
@@ -637,11 +649,23 @@ pub(crate) async fn append_turn(
     messages: &[Arc<Message>],
     aside: Option<rig::conversation::Aside>,
 ) -> Result<Option<Uuid>> {
+    let steer = aside.as_ref().is_some_and(|a| a.kind == "swartz.steer");
     super::sessions::append(db, thread.id, thread.next_seq, messages, aside).await?;
     let mut next = thread.next_seq;
     let mut answer = None;
-    for message in messages {
-        let id = index_message(db, thread.id, next, message, Some(run)).await?;
+    for (i, message) in messages.iter().enumerate() {
+        // Rig may also close a tool batch with a user-role result. Only the
+        // final prompt in a steer is a new learner message.
+        let prompt = steer && i + 1 == messages.len();
+        let id = index_message(
+            db,
+            thread.id,
+            next,
+            message,
+            (!prompt).then_some(run),
+            steer,
+        )
+        .await?;
         if matches!(message.as_ref(), Message::Assistant(_)) {
             answer = Some(id);
         }

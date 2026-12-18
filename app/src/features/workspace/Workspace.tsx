@@ -604,8 +604,12 @@ function WorkspaceContent({ user }: { user: Account }) {
       )
         return [];
       return subscribeToRun(thread.id, thread.activeRunId, {
-        snapshot: (_, terminal) => {
-          if (terminal) refreshRelated();
+        snapshot: (run, terminal) => {
+          if (
+            terminal ||
+            !!run.paused !== (thread.activeRunStatus === "paused")
+          )
+            refreshRelated();
         },
         deleted: refreshRelated,
       });

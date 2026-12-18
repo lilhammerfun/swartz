@@ -23,7 +23,7 @@ export function AnswerActions({
 }: {
   threadId: string;
   message: Pick<Message, "id" | "text"> & Partial<Pick<Message, "helpful">>;
-  /** Only the run's final message supports a vote. */
+  /** Only saved answers with a message ID support a vote. */
   onFeedback?: (helpful: boolean | null) => void;
   children?: ReactNode;
 }) {

@@ -195,13 +195,16 @@ pub(crate) fn agent(
 
 /// Stream one provider attempt. Rig folds deltas into its response, accounts
 /// for usage, validates advertised calls and preserves cut-off call positions.
-/// Only public text is forwarded before the caller commits the accepted turn.
+/// A paused stream has no portable provider cursor. Supply the interrupted
+/// prefix only on the wire, then fold it into the accepted assistant turn.
+/// The continuation instruction must never become a learner message.
 pub(crate) async fn model_turn(
     agent: &rig::Agent,
     run: &mut rig::AgentRun,
     prompt: &Message,
     history: &[std::sync::Arc<Message>],
     turn: usize,
+    prefix: &str,
     mut text: impl FnMut(&str),
 ) -> std::result::Result<(), (&'static str, bool)> {
     async {
@@ -209,10 +212,19 @@ pub(crate) async fn model_turn(
             .handlers()
             .bind(agent.model_key())
             .map_err(PromptError::Report)?;
+        let mut resumed;
+        let (prompt, history) = if prefix.is_empty() {
+            (prompt.clone(), history)
+        } else {
+            resumed = history.to_vec();
+            resumed.push(std::sync::Arc::new(prompt.clone()));
+            resumed.push(std::sync::Arc::new(Message::assistant(prefix)));
+            (Message::user("Continue the interrupted response from the very next character. Preserve its language and Markdown. Do not repeat the prefix or announce the continuation."), resumed.as_slice())
+        };
         let prepared = prepare_request(
             &agent.run_spec(),
             &model.capabilities(),
-            prompt.clone(),
+            prompt,
             history,
             agent.tool_definitions(None).await?,
             run.output_tool_name(),
@@ -232,7 +244,13 @@ pub(crate) async fn model_turn(
             }
         }
         let response = stream.finish().await?;
-        let turn = assembler.finish(&response);
+        let mut turn = assembler.finish(&response);
+        if !prefix.is_empty() {
+            turn.choice.insert(0, rig::message::AssistantContent::text(prefix));
+            for position in &mut turn.cut_off {
+                *position += 1;
+            }
+        }
         run.record_streamed_completion_call(
             response.usage,
             response.identity(),

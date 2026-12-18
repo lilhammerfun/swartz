@@ -13,16 +13,35 @@ use futures::FutureExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Disposable signals. Replies, approvals and tool progress never live in a channel.
+/// Apply one instruction to the current attempt. A steer also resumes a paused run.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub(crate) enum Action {
+    Pause,
+    Resume,
+    Steer { text: String },
+}
+
+/// One in-flight HTTP request. Dropping the acknowledgement signals a lost race.
+pub(crate) struct Control {
+    /// Validated instruction from the thread owner.
+    pub action: Action,
+    /// Sent only when the resumed or paused checkpoint is durable.
+    pub committed: oneshot::Sender<()>,
+}
+
+/// Disposable signals. PostgreSQL owns accepted inputs, approvals and tool progress.
 pub struct LiveRun {
     /// Immutable identities checked at admission or reloaded at startup.
     pub(crate) key: RunKey,
     /// A reply has committed. The driver must read it from PostgreSQL.
     pub(crate) resume: Notify,
+    /// Held through acknowledgement so concurrent instructions never queue.
+    control: Mutex<mpsc::Sender<Control>>,
     /// The user requested another attempt at just the pending database operation.
     retry: Notify,
     /// Cancellation after a committed stop or thread deletion.
@@ -32,6 +51,18 @@ pub struct LiveRun {
 }
 
 impl LiveRun {
+    /// Hand off a single instruction to the driver. A closed driver, another
+    /// instruction or an outstanding approval leaves the client's draft intact.
+    pub(crate) async fn control(&self, action: Action) -> Result<()> {
+        let conflict = || Error::Conflict("run_control_unavailable");
+        let sender = self.control.try_lock().map_err(|_| conflict())?;
+        let (committed, waiting) = oneshot::channel();
+        sender
+            .try_send(Control { action, committed })
+            .map_err(|_| conflict())?;
+        waiting.await.map_err(|_| conflict())
+    }
+
     /// Coalesce transient text and tool progress. Only the stored preview
     /// published after commit may expose an actionable question.
     pub(crate) fn publish(&self, output: &Outcome) {
@@ -130,8 +161,10 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
         return;
     }
     let (updates, _) = watch::channel(json!({"id":key.id,"threadId":key.thread,"revision":0}));
+    let (control, controls) = mpsc::channel(1);
     let live = Arc::new(LiveRun {
         key,
+        control: Mutex::new(control),
         resume: Notify::new(),
         retry: Notify::new(),
         cancel: CancellationToken::new(),
@@ -141,7 +174,7 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
     drop(entries);
     tokio::spawn(async move {
         let mut output = Outcome::default();
-        let execution = std::panic::AssertUnwindSafe(execute(&state, &live, &mut output))
+        let execution = std::panic::AssertUnwindSafe(execute(&state, &live, &mut output, controls))
             .catch_unwind()
             .await;
         match execution {
@@ -152,6 +185,7 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
             }
             Err(_) => output.error = Some("interrupted".into()),
         }
+        output.activity.paused = false;
         for tool in &mut output.activity.tools {
             if tool.status == "running" {
                 tool.status = "interrupted".into();
@@ -176,7 +210,12 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
 
 /// Each wakeup reloads the authoritative checkpoint. No model, transaction,
 /// credential or tool future is retained while an owner considers a draft.
-async fn execute(state: &AppState, live: &LiveRun, output: &mut Outcome) -> Result<()> {
+async fn execute(
+    state: &AppState,
+    live: &LiveRun,
+    output: &mut Outcome,
+    mut controls: mpsc::Receiver<Control>,
+) -> Result<()> {
     let key = live.key;
     loop {
         let saved = live
@@ -213,6 +252,8 @@ async fn execute(state: &AppState, live: &LiveRun, output: &mut Outcome) -> Resu
                 tokio::select! {
                     _ = live.resume.notified() => {},
                     _ = live.cancel.cancelled() => {},
+                    // A question may have committed while a control was in transit.
+                    _ = controls.recv() => {},
                 }
             }
             continue;
@@ -224,7 +265,7 @@ async fn execute(state: &AppState, live: &LiveRun, output: &mut Outcome) -> Resu
                 output.error = Some("cancelled".into());
                 return Ok(());
             }
-            result = conversations::generate(state, live, &input, checkpoint, output) => result?,
+            result = conversations::generate(state, live, &input, checkpoint, output, &mut controls) => result?,
         };
         if matches!(progress, Progress::Finished) {
             return Ok(());

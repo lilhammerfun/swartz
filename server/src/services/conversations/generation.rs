@@ -11,19 +11,23 @@ use crate::{
     },
     models::{
         Error, Result,
+        activity::Steer,
         conversation::{Checkpoint, Outcome, RunInput, RunKey},
         learning::LearningRequest,
     },
     services::{connections, reading::ReadSections},
     storage::{self, conversations as store},
-    workers::conversations::LiveRun,
+    workers::conversations::{Action, Control, LiveRun},
 };
 use rig::{
+    conversation::{Aside, Author},
+    message::Message,
     run::{AgentRunStep, PendingToolCall},
     tool::{Tool, ToolContext},
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 /// Resolve project context once per attempt. A restart preserves the exact
@@ -245,6 +249,68 @@ async fn persist(
     Ok(())
 }
 
+/// Apply an intervention at a committed boundary or after dropping the active
+/// provider stream. The driver reloads after commit so a paused run holds no
+/// provider resources. An unfinished tool batch is closed by Rig only on steer.
+async fn intervene(
+    state: &AppState,
+    live: &LiveRun,
+    input: &RunInput,
+    mut checkpoint: Checkpoint,
+    output: &mut Outcome,
+    control: Control,
+) -> Result<Progress> {
+    let key = live.key;
+    let mut messages = Vec::new();
+    match control.action {
+        Action::Pause => output.activity.paused = true,
+        Action::Resume => output.activity.paused = false,
+        Action::Steer { text } => {
+            let supported =
+                llm::supports_tools(&input.provider_id, &input.model_id, input.options.effort)?;
+            let agent = &checkpoint.agent;
+            let saved = agent.input_chat_history().len() + agent.messages().len();
+            let mut history: Vec<_> = agent.full_history().into_iter().map(Arc::new).collect();
+            let partial = std::mem::take(&mut output.text);
+            if !partial.trim().is_empty() {
+                history.push(Arc::new(Message::assistant(partial.clone())));
+            }
+            messages.extend_from_slice(&history[saved..]);
+            let prompt = Message::user(text.clone());
+            messages.push(Arc::new(prompt.clone()));
+            // A new learner turn gets its own Rig budget. Project scope, prior
+            // decisions and staged learning links stay with this same attempt.
+            checkpoint.agent = Checkpoint::new(prompt, history, supported).agent;
+            output.activity.steers.push(Steer {
+                before_tool: output.activity.tools.len(),
+                partial,
+                text,
+            });
+            output.activity.paused = false;
+            output.activity.usage = Some(json!({"partial":true}));
+            output.generated = Some(true);
+        }
+    }
+    output.revision += 1;
+    live.storage(|| async {
+        let mut tx = state.pool.begin().await?;
+        let row = store::thread(&mut tx, key.user, key.thread, true, false).await?;
+        if store::checkpoint(&mut tx, key.id, &checkpoint, output, false, &json!({})).await?
+            && !messages.is_empty()
+        {
+            let aside = Aside::new("swartz.steer", Author::user(), json!({"runId":key.id}));
+            store::append_turn(&mut tx, &row, key.id, &messages, Some(aside)).await?;
+            storage::study::talk(&mut tx, key.thread).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    })
+    .await?;
+    live.publish(output);
+    let _ = control.committed.send(());
+    Ok(Progress::Waiting)
+}
+
 /// Advance the native machine until it needs a person or a terminal commit.
 /// Each dispatch follows a successful commit. The database connection is
 /// released before the network call, container, or learner can take time.
@@ -254,10 +320,23 @@ pub(crate) async fn generate(
     input: &RunInput,
     mut checkpoint: Checkpoint,
     output: &mut Outcome,
+    controls: &mut mpsc::Receiver<Control>,
 ) -> Result<Progress> {
     let key = live.key;
     let mut resources = None;
     loop {
+        // Let Rig materialize an accepted response first. An executing tool
+        // always finishes and checkpoints its result before we observe input.
+        let instruction = if output.activity.paused {
+            controls.recv().await
+        } else if !controls.is_empty() && checkpoint.agent.accepted_turn_choice().is_none() {
+            controls.try_recv().ok()
+        } else {
+            None
+        };
+        if let Some(control) = instruction {
+            return intervene(state, live, input, checkpoint, output, control).await;
+        }
         let previous = checkpoint.agent.messages().len();
         let step = checkpoint
             .agent
@@ -305,12 +384,14 @@ pub(crate) async fn generate(
                 persist(state, live, &checkpoint, output, previous, true, json!({})).await?;
                 let start = checkpoint.agent.messages().len();
                 let mut last = Instant::now();
-                llm::model_turn(
+                let prefix = output.text.clone();
+                let inference = llm::model_turn(
                     agent,
                     &mut checkpoint.agent,
                     &prompt,
                     &history,
                     turn,
+                    &prefix,
                     |text| {
                         let first = output.text.is_empty();
                         output.text.push_str(text);
@@ -321,14 +402,25 @@ pub(crate) async fn generate(
                             last = Instant::now();
                         }
                     },
-                )
-                .await
-                .map_err(|(code, rejected)| {
-                    if output.generated.is_none() && rejected {
-                        output.generated = Some(false);
+                );
+                let instruction = tokio::select! {
+                    biased;
+                    control = controls.recv() => control,
+                    completion = inference => {
+                        completion.map_err(|(code, rejected)| {
+                            if output.generated.is_none() && rejected {
+                                output.generated = Some(false);
+                            }
+                            Error::Invalid(code)
+                        })?;
+                        None
                     }
-                    Error::Invalid(code)
-                })?;
+                };
+                if let Some(control) = instruction {
+                    // Dropping the stream can lose the provider's usage footer.
+                    output.activity.usage = Some(json!({"partial":true}));
+                    return intervene(state, live, input, checkpoint, output, control).await;
+                }
                 output.generated = Some(true);
                 // Rig has folded the full response. This restart point can
                 // produce Done or issue the tool batch without another charge.
@@ -374,6 +466,9 @@ pub(crate) async fn generate(
                         }
                         if !external {
                             output.activity.start(call.tool_call());
+                            // The live tool is newer than the saved pre-dispatch
+                            // state. A reconnect must see the same active call.
+                            output.revision += 1;
                         }
                         live.publish(output);
                         let mut context = ToolContext::new();

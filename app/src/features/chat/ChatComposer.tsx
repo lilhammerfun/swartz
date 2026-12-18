@@ -16,6 +16,8 @@ import {
   IconChevronDown,
   IconPaperclip,
   IconPlayerStop,
+  IconPlayerPause,
+  IconPlayerPlay,
 } from "@tabler/icons-react";
 import {
   InputGroup,
@@ -48,6 +50,9 @@ export default function ChatComposer({
   onDraftChange,
   onSend,
   onStop,
+  paused,
+  waitingForReply,
+  onTogglePause,
   busy,
   loading,
   runStatus,
@@ -65,6 +70,12 @@ export default function ChatComposer({
   onDraftChange: (draft: PromptDraft) => void;
   onSend: () => void;
   onStop?: () => void;
+  /** A paused run accepts either a continuation or new guidance. */
+  paused?: boolean;
+  /** The composer submits feedback while a decision is on screen. */
+  waitingForReply?: boolean;
+  /** Only an active attempt has a resumable checkpoint. */
+  onTogglePause?: () => void;
   busy: boolean;
   loading: boolean;
   runStatus?: string;
@@ -96,7 +107,7 @@ export default function ChatComposer({
   // The current draft may already have a frozen request for retry. Do not
   // change its payload or race a pending local file read.
   useImperativeHandle(quoteRef, () => (selection) => {
-    if (locked) return false;
+    if (locked || active) return false;
     onDraftChange({ ...draft, textbook: selection });
     // On small screens the primary composer is revealed by this same click.
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
@@ -131,9 +142,20 @@ export default function ChatComposer({
     !busy &&
     !loading &&
     !reading &&
-    !active &&
     !!value.trim() &&
-    (recovering || (!!modelSelection.connectionId && !!modelSelection.value));
+    (active
+      ? runStatus === "running" &&
+        !recovering &&
+        !files.length &&
+        !draft.textbook
+      : recovering ||
+        (!!modelSelection.connectionId && !!modelSelection.value));
+  const sendLabel = active
+    ? waitingForReply
+      ? tr("Send answer")
+      : tr("Guide the response")
+    : tr("Send message");
+  const pauseLabel = paused ? tr("Resume generating") : tr("Pause generating");
   const stopping = runStatus === "cancelling" || runStatus === "saving";
   return (
     <form
@@ -200,7 +222,11 @@ export default function ChatComposer({
           ref={input}
           aria-label={tr("Ask a question")}
           placeholder={
-            isBranch ? tr("Ask about this passage") : tr("Ask a question")
+            active
+              ? sendLabel
+              : isBranch
+                ? tr("Ask about this passage")
+                : tr("Ask a question")
           }
           className="min-h-20 max-h-52 p-3"
           value={value}
@@ -228,7 +254,7 @@ export default function ChatComposer({
             size="icon-sm"
             aria-label={tr("Attach files")}
             title={tr("Attach UTF-8 text files (up to 8 files, 256 KB total)")}
-            disabled={locked}
+            disabled={locked || active}
             onClick={() => fileInput.current?.click()}
           >
             <IconPaperclip />
@@ -236,7 +262,7 @@ export default function ChatComposer({
           {context && <ContextUsage {...context} />}
           <ModelPicker
             {...modelSelection}
-            disabled={locked}
+            disabled={locked || active}
             onSelect={(choice) => {
               const next = modelEfforts(
                 modelSelection.groups,
@@ -261,7 +287,7 @@ export default function ChatComposer({
                 aria-label={tr("Effort: {{effort}}", {
                   effort: effortTitle(effort),
                 })}
-                disabled={locked}
+                disabled={locked || active}
               >
                 <IconAdjustmentsHorizontal className="effort-icon" />
                 <span>{effortTitle(effort)}</span>
@@ -292,8 +318,22 @@ export default function ChatComposer({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {active ? (
+          {active && !stopping && !waitingForReply && (
             <InputGroupButton
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              onClick={onTogglePause}
+              disabled={busy}
+              aria-label={pauseLabel}
+              title={pauseLabel}
+            >
+              {paused ? <IconPlayerPlay /> : <IconPlayerPause />}
+            </InputGroupButton>
+          )}
+          {active && (
+            <InputGroupButton
+              type="button"
               variant="outline"
               size="sm"
               className="composer-action"
@@ -314,20 +354,21 @@ export default function ChatComposer({
                     : tr("Stop")}
               </span>
             </InputGroupButton>
-          ) : (
+          )}
+          {(!active || (!stopping && !!value.trim())) && (
             <InputGroupButton
               type="submit"
               variant="default"
               size={recovering ? "sm" : "icon-sm"}
               className="composer-action"
-              title={recovering ? tr("Check message status") : undefined}
+              title={recovering ? tr("Check message status") : sendLabel}
               disabled={!canSend}
               aria-label={
                 busy
                   ? tr("Sending")
                   : recovering
                     ? tr("Check message status")
-                    : tr("Send message")
+                    : sendLabel
               }
             >
               {busy ? (

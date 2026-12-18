@@ -107,6 +107,26 @@ export function updateRun(
   });
 }
 
+/** During an outstanding question only explicit decision buttons authorize a
+ * change. Free text from the composer follows the ordinary feedback path. */
+export function controlRun(
+  run: Run,
+  action: "pause" | "resume" | "steer",
+  text?: string,
+) {
+  const path = `/threads/${run.threadId}/runs/${run.id}`;
+  const question = Object.keys(run.questions ?? {})[0];
+  if (action === "steer" && question)
+    return api<void>(`${path}/questions/${question}`, {
+      method: "POST",
+      body: JSON.stringify({ decision: "answer", feedback: text }),
+    });
+  return api<Run>(`${path}/control`, {
+    method: "POST",
+    body: JSON.stringify({ action, text }),
+  });
+}
+
 /** Keep separate passages distinct until the server verifies their order in the answer. */
 export function branchFromMessage(
   thread: string,

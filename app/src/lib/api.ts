@@ -66,6 +66,9 @@ export function errorText(error: unknown): string {
     (
       {
         empty_text: translate("Enter a name or question."),
+        run_control_unavailable: translate(
+          "The response has changed. Check its current status.",
+        ),
         question_closed: translate(
           "This question is no longer open. Check the latest response.",
         ),

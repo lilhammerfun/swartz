@@ -291,6 +291,10 @@ pub(super) fn router() -> axum::Router<AppState> {
             axum::routing::get(runs::get_run),
         )
         .route(
+            "/threads/{thread}/runs/{id}/control",
+            axum::routing::post(runs::control),
+        )
+        .route(
             "/threads/{thread}/runs/{id}/stop",
             axum::routing::post(runs::stop),
         )

@@ -9,11 +9,10 @@ import { NoteProposals } from "./NoteProposals";
 import { Trace } from "@/components/ui/trace";
 import { Tool } from "./ExecutionElements";
 import { RunDetails } from "./RunDetails";
-import MessageText from "./MessageText";
-import { chatRows, type AnswerSource } from "./chat-rows";
+import { chatRows, type AnswerSource, type AssistantRow } from "./chat-rows";
 import { AskUser, UserReply } from "@/features/learning/AskUser";
 import { useQueryClient } from "@tanstack/react-query";
-import { Attachments, Suggestions, TextbookQuote } from "./ChatElements";
+import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
 import { AnswerActions } from "./AnswerActions";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -55,6 +54,7 @@ import {
   type Timeline,
   loadTimeline,
   sendQuestion,
+  controlRun,
   updateRun,
   branchFromMessage,
   subscribeToRun,
@@ -278,14 +278,22 @@ function ThreadContent({
       onFocused();
       return;
     }
-    if (!focus || loading || !rows.some((row) => row.id === focus.message))
-      return;
+    if (!focus || loading) return;
+    const target = rows.find(
+      (row) =>
+        row.id === focus.message ||
+        ("parts" in row &&
+          row.parts.some(
+            (part) => part.kind === "text" && part.message.id === focus.message,
+          )),
+    );
+    if (!target) return;
     const row = document.getElementById(`branch-${focus.branch}`);
     if (row && viewport.current?.contains(row)) {
       row.scrollIntoView({ block: "center", behavior: "instant" });
       row.focus({ preventScroll: true });
     } else {
-      scrollToMessage(focus.message, { align: "center", behavior: "instant" });
+      scrollToMessage(target.id, { align: "center", behavior: "instant" });
     }
     onFocused();
   }, [focus, loading, rows, scrollToMessage, onFocused]);
@@ -372,9 +380,39 @@ function ThreadContent({
     updateDraft({ ...draft, text });
     input.current?.focus();
   }
+  /** Intervene in this run only. The SSE subscription keeps its position and
+   * a rejected or late submission leaves the learner's text available. */
+  async function control(action: "pause" | "resume" | "steer") {
+    if (busy || run?.status !== "running") return;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await controlRun(
+        run,
+        action,
+        action === "steer" ? draft.text : undefined,
+      );
+      if (action === "steer" && drafts.get(thread.id) === draft)
+        updateDraft({ text: "" });
+      if (!mounted.current) return;
+      if (thread.sourceThreadId && value && !!value.paused !== !!run.paused)
+        onChanged(thread);
+      if (value)
+        setRun((current) =>
+          current?.id === value.id && current.revision < value.revision
+            ? value
+            : current,
+        );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   /** Explicit run actions target an existing execution; closing the tab never calls this function. */
   async function act(id: string, action: "stop" | "retries" | "save") {
-    if (busy) return;
+    // Saving an intervention can itself require the user's Retry save action.
+    if (busy && action !== "save") return;
     setBusy(true);
     if (action === "retries" && !retryKeys.current.has(id))
       retryKeys.current.set(id, crypto.randomUUID());
@@ -436,8 +474,35 @@ function ThreadContent({
       setBranching(null);
     }
   }
+  /** Reflect a confirmed vote only on its saved message, including earlier turns of the same run. */
+  function recordFeedback(row: AssistantRow, helpful: boolean | null) {
+    const { id } = row;
+    setTimeline((current) =>
+      row.kind === "asked"
+        ? {
+            ...current,
+            runs: current.runs.map((item) =>
+              item.id === row.run.id
+                ? {
+                    ...item,
+                    leadInFeedback: { ...item.leadInFeedback, [id]: helpful },
+                  }
+                : item,
+            ),
+          }
+        : {
+            ...current,
+            items: current.items.map((item) =>
+              item.id === id ? { ...item, helpful } : item,
+            ),
+          },
+    );
+  }
   /** Only a whole answer offers to include its question. Never expand a selected passage. */
-  function excerpt(message: AnswerSource, passage?: string) {
+  function excerpt(
+    message: Pick<AnswerSource, "text" | "runId">,
+    passage?: string,
+  ) {
     onExcerpt({
       projectId: thread.projectId,
       connectionId,
@@ -491,8 +556,7 @@ function ThreadContent({
             {loading && <ConversationSkeleton />}
             {rows.map((row) => {
               const user = row.kind === "question" || row.kind === "reply";
-              const assistant =
-                row.kind === "answer" || row.kind === "passage" ? row : null;
+              const assistant = user ? null : row;
               return (
                 <MessageScrollerItem
                   key={row.id}
@@ -514,9 +578,7 @@ function ThreadContent({
                         ? tr("Your reply")
                         : user
                           ? tr("Question")
-                          : row.kind === "tools"
-                            ? tr("Response details")
-                            : tr("Answer")
+                          : tr("Answer")
                     }
                     id={`message-${row.id}`}
                   >
@@ -546,94 +608,109 @@ function ThreadContent({
                         </>
                       )}
                       {row.kind === "reply" && <UserReply reply={row.reply} />}
-                      {row.kind === "prompt" && (
-                        <MessageText sources={row.run.sources}>
-                          {row.text}
-                        </MessageText>
-                      )}
-                      {row.kind === "tools" && (
-                        <Trace>
-                          {row.tools.map((tool) => (
-                            <Tool
-                              key={tool.id}
-                              call={tool}
-                              active={
-                                row.run.status === "running" ||
-                                row.run.status === "cancelling"
-                              }
-                            />
-                          ))}
-                        </Trace>
-                      )}
-                      {(row.kind === "answer" ||
-                        row.kind === "live" ||
-                        row.kind === "stopped") &&
-                        row.run && <RunDetails run={row.run} />}
                       {assistant && (
                         <>
-                          <AnswerContent
-                            run={assistant.run}
-                            text={assistant.message.text}
-                            branches={timeline.branches
-                              .filter(
-                                (branch) =>
-                                  branch.sourceMessageId === assistant.id,
-                              )
-                              .map(
-                                (branch) => threadCache[branch.id] ?? branch,
-                              )}
-                            onBranch={onBranch}
-                            selection={
-                              selection?.message.id === assistant.id
-                                ? selection.value
-                                : undefined
-                            }
-                            onPassage={(value) =>
-                              setSelection(
-                                value
-                                  ? { message: assistant.message, value }
-                                  : null,
-                              )
-                            }
-                          />
-                          {row.kind === "answer" && row.run && (
+                          {assistant.parts.map((part) => {
+                            if (part.kind === "details")
+                              return (
+                                assistant.run && (
+                                  <RunDetails
+                                    key="details"
+                                    run={assistant.run}
+                                  />
+                                )
+                              );
+                            if (part.kind === "tools")
+                              return (
+                                <Trace key={part.tools[0].id}>
+                                  {part.tools.map((tool) => (
+                                    <Tool
+                                      key={tool.id}
+                                      call={tool}
+                                      active={
+                                        assistant.run?.status === "running" ||
+                                        assistant.run?.status === "cancelling"
+                                      }
+                                    />
+                                  ))}
+                                </Trace>
+                              );
+                            const { message } = part;
+                            return (
+                              <AnswerContent
+                                key={message.id}
+                                run={assistant.run}
+                                text={message.text}
+                                branches={timeline.branches
+                                  .filter(
+                                    (branch) =>
+                                      branch.sourceMessageId === message.id,
+                                  )
+                                  .map(
+                                    (branch) =>
+                                      threadCache[branch.id] ?? branch,
+                                  )}
+                                onBranch={onBranch}
+                                selection={
+                                  selection?.message.id === message.id
+                                    ? selection.value
+                                    : undefined
+                                }
+                                onPassage={(value) =>
+                                  setSelection(
+                                    value ? { message, value } : null,
+                                  )
+                                }
+                              />
+                            );
+                          })}
+                          {assistant.kind === "live" && (
+                            <AnswerContent run={assistant.run} streaming />
+                          )}
+                          {assistant.run && assistant.prompt && (
+                            <AskUser
+                              key={assistant.prompt.pending?.id ?? assistant.id}
+                              prompt={assistant.prompt}
+                              run={assistant.run}
+                              previewRef={previewRef}
+                            />
+                          )}
+                          {assistant.kind === "answer" && assistant.run && (
                             <NoteProposals
-                              run={row.run}
+                              run={assistant.run}
                               onAdd={(markdown) =>
                                 excerpt(assistant.message, markdown)
                               }
                             />
                           )}
-                          <AnswerActions
-                            threadId={thread.id}
-                            message={assistant.message}
-                            onFeedback={
-                              row.kind === "answer"
-                                ? (helpful) =>
-                                    setTimeline((current) => ({
-                                      ...current,
-                                      items: current.items.map((item) =>
-                                        item.id === assistant.id
-                                          ? { ...item, helpful }
-                                          : item,
-                                      ),
-                                    }))
-                                : undefined
-                            }
-                          >
-                            <IconButton
-                              label={tr("Add full answer to note")}
-                              disabled={!assistant.message.text.trim()}
-                              onClick={() => excerpt(assistant.message)}
+                          {(assistant.kind === "answer" ||
+                            assistant.prompt ||
+                            ((assistant.kind === "stopped" ||
+                              assistant.kind === "asked") &&
+                              assistant.message.text)) && (
+                            <AnswerActions
+                              threadId={thread.id}
+                              message={assistant.message}
+                              onFeedback={
+                                assistant.message.helpful !== undefined
+                                  ? (helpful) =>
+                                      recordFeedback(assistant, helpful)
+                                  : undefined
+                              }
                             >
-                              <IconBrandWikipedia />
-                            </IconButton>
-                          </AnswerActions>
+                              <IconButton
+                                label={tr("Add full answer to note")}
+                                disabled={!assistant.message.text.trim()}
+                                onClick={() => excerpt(assistant.message)}
+                              >
+                                <IconBrandWikipedia />
+                              </IconButton>
+                            </AnswerActions>
+                          )}
                         </>
                       )}
                       {row.kind === "stopped" && (
                         <div className="run-feedback">
-                          <AnswerContent run={row.run} />
                           <small>
                             {row.run.status === "cancelled"
                               ? tr("Stopped")
@@ -656,55 +733,22 @@ function ThreadContent({
                           )}
                         </div>
                       )}
-                      {row.kind === "live" && (
-                        <>
-                          <AnswerContent run={row.run} streaming />
-                          {row.run.status === "running" &&
-                            Object.entries(row.run.questions ?? {}).map(
-                              ([id, item]) => (
-                                <AskUser
-                                  key={id}
-                                  id={id}
-                                  item={item}
-                                  run={row.run}
-                                  previewRef={previewRef}
-                                />
-                              ),
-                            )}
-                          {row.run.saveFailed && (
-                            <div className="error-bar">
-                              {tr("Response not saved")}
-                              <Button
-                                variant="ghost"
-                                onClick={() => void act(row.run.id, "save")}
-                              >
-                                {tr("Retry save")}
-                              </Button>
-                            </div>
-                          )}
-                        </>
+                      {row.kind === "live" && row.run.saveFailed && (
+                        <div className="error-bar">
+                          {tr("Response not saved")}
+                          <Button
+                            variant="ghost"
+                            onClick={() => void act(row.run.id, "save")}
+                          >
+                            {tr("Retry save")}
+                          </Button>
+                        </div>
                       )}
                     </MessageContent>
                   </ChatMessage>
                 </MessageScrollerItem>
               );
             })}
-            {!active &&
-              !loading &&
-              !busy &&
-              !draft.text &&
-              !draft.attachments?.length &&
-              !draft.textbook &&
-              latest?.status === "succeeded" && (
-                <Suggestions
-                  items={[
-                    tr("Explain with an example"),
-                    tr("Quiz me on this"),
-                    tr("Summarize the key points"),
-                  ]}
-                  onPick={fill}
-                />
-              )}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton
@@ -756,7 +800,10 @@ function ThreadContent({
             ? latest.context
             : undefined
         }
-        onSend={() => void send()}
+        onSend={() => (active ? void control("steer") : void send())}
+        paused={run?.paused}
+        waitingForReply={!!Object.keys(run?.questions ?? {}).length}
+        onTogglePause={() => void control(run?.paused ? "resume" : "pause")}
         onStop={() => {
           if (run) void act(run.id, "stop");
         }}

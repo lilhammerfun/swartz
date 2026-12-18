@@ -26,7 +26,9 @@ export function branchSummary(thread: Thread) {
   const activity = thread.activeRunId
     ? thread.activeRunStatus === "cancelling"
       ? translate("Stopping")
-      : translate("Generating")
+      : thread.activeRunStatus === "paused"
+        ? translate("Paused")
+        : translate("Generating")
     : null;
   return {
     quote,

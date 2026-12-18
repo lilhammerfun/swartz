@@ -135,7 +135,10 @@ impl Activity {
         }
         if !counts.is_empty() {
             // Rig's Agent::into_tool returns the child's text, without its token accounting.
-            if !usage.tokens_complete() || self.tools.iter().any(|t| t.name == "subagent") {
+            if !usage.tokens_complete()
+                || self.usage.as_ref().is_some_and(|v| v["partial"] == true)
+                || self.tools.iter().any(|t| t.name == "subagent")
+            {
                 counts.insert("partial".into(), json!(true));
             }
             self.usage = Some(Value::Object(counts));
@@ -253,9 +256,17 @@ mod tests {
         else {
             panic!()
         };
-        crate::clients::llm::model_turn(&agent, &mut saved.agent, &prompt, &history, turn, |_| {})
-            .await
-            .unwrap();
+        crate::clients::llm::model_turn(
+            &agent,
+            &mut saved.agent,
+            &prompt,
+            &history,
+            turn,
+            "",
+            |_| {},
+        )
+        .await
+        .unwrap();
         // Finalizing from the accepted response must preserve citations and
         // public summaries without a second request or private fields in UI.
         let mut restored = Checkpoint::decode(&saved.encode().unwrap()).unwrap();

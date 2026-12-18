@@ -138,38 +138,6 @@ export function ContextUsage({ used, limit }: { used: number; limit: number }) {
   );
 }
 
-/** Offer short prompts without submitting on the user's behalf. */
-export function Suggestions({
-  items,
-  onPick,
-}: {
-  items: string[];
-  onPick: (prompt: string) => void;
-}) {
-  const { t: tr } = useTranslation();
-
-  return (
-    <div
-      className="flex flex-wrap gap-2"
-      role="group"
-      aria-label={tr("Suggested questions")}
-    >
-      {items.map((item) => (
-        <Button
-          key={item}
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-auto max-w-full py-1.5 text-left whitespace-normal"
-          onClick={() => onPick(item)}
-        >
-          {item}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
 /** Keep the underlying reference keyboard-accessible even when the preview is closed. */
 export function InlineCitation({
   title,

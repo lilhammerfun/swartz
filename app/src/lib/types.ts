@@ -35,7 +35,7 @@ export type Thread = {
   /** A currently executing request on this thread, independent of its parent. */
   activeRunId?: string | null;
   /** Persistent state for the active run shown on source links and in related lists. */
-  activeRunStatus?: "running" | "cancelling" | null;
+  activeRunStatus?: "running" | "paused" | "cancelling" | null;
 };
 export type Message = {
   id: string;
@@ -72,6 +72,10 @@ export type TextbookSelection = {
   occurrence: number;
 };
 export type Run = {
+  /** Paused runs retain the active slot and can be continued after a reload. */
+  paused?: boolean;
+  /** Each learner intervention follows this many tools and any interrupted text. */
+  steers?: { beforeTool: number; partial: string; text: string }[];
   /** Live decisions disappear when the owning tool receives an answer or is cancelled. */
   questions?: Record<string, import("../features/learning/types.ts").Question>;
   tools?: ToolActivity[];
@@ -79,6 +83,8 @@ export type Run = {
   leadIns?: Record<string, string>;
   /** Persisted message IDs for starting a follow-up on a completed intermediate turn. */
   leadInMessageIds?: Record<string, string>;
+  /** Votes on earlier answers in this run, keyed by persisted message ID. */
+  leadInFeedback?: Record<string, boolean | null>;
   sources?: Source[];
   reasoningSummary?: string;
   usage?: {

@@ -183,7 +183,7 @@ fn answer(text: &str) -> MockHttpResponse {
 /// The sandbox starts only when the model actually requests Bash.
 async fn test_server(
     pool: &PgPool,
-    model: &SequencedHttpClient,
+    model: &(impl rig::http_client::HttpClientExt + Clone + 'static),
     terminal_image: Option<&str>,
 ) -> (tokio::task::JoinHandle<()>, Account, Account) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

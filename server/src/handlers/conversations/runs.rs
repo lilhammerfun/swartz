@@ -5,6 +5,7 @@ use crate::{
     models::{Error, Result, conversation::RunKey},
     services::conversations as service,
     storage::conversations as store,
+    workers::conversations::Action,
 };
 use axum::{
     Json,
@@ -128,6 +129,35 @@ pub(super) async fn get_run(
 ) -> Result<Json<Value>> {
     Ok(Json(run_view(&s, u, thread, id).await?))
 }
+/// Only the owner of this exact active attempt can control it. Ask User replies
+/// use the question endpoint so plain text cannot bypass the decision protocol.
+pub(super) async fn control(
+    State(s): State<AppState>,
+    User(u): User,
+    Path((thread, id)): Path<(Uuid, Uuid)>,
+    Json(action): Json<Action>,
+) -> Result<Json<Value>> {
+    let view = run_view(&s, u, thread, id).await?;
+    let paused = view["paused"] == true;
+    if view["status"] != "running"
+        || view["questions"].as_object().is_some_and(|q| !q.is_empty())
+        || matches!(action, Action::Resume) && !paused
+        || matches!(action, Action::Pause) && paused
+    {
+        return Err(Error::Conflict("run_control_unavailable"));
+    }
+    if let Action::Steer { text } = &action {
+        crate::models::nonempty(text)?;
+    }
+    s.runs
+        .get(id)
+        .await
+        .ok_or(Error::Conflict("run_control_unavailable"))?
+        .control(action)
+        .await?;
+    Ok(Json(run_view(&s, u, thread, id).await?))
+}
+
 /// Request cancellation and return the current state.
 pub(super) async fn stop(
     State(s): State<AppState>,

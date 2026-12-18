@@ -10,6 +10,7 @@ import { AnswerSelection, type Passage } from "./AnswerBody";
 function pendingLabel(run: Run, text: string) {
   if (run.status === "cancelling") return translate("Stopping…");
   if (run.status === "saving" && !run.saveFailed) return translate("Saving…");
+  if (run.status === "running" && run.paused) return translate("Paused");
   if (
     run.status === "running" &&
     !Object.keys(run.questions ?? {}).length &&
@@ -70,7 +71,9 @@ export function AnswerContent({
           role="status"
           className="flex items-center gap-2 text-sm text-muted-foreground"
         >
-          <Spinner aria-hidden="true" />
+          {!(run?.status === "running" && run.paused) && (
+            <Spinner aria-hidden="true" />
+          )}
           {status}
         </div>
       )}

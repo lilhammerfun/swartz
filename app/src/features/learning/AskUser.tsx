@@ -1,5 +1,5 @@
 "use client";
-/** Show the pending question and the acknowledged learner reply in the conversation. */
+/** Present live and answered questions in the same card and keep replies in their own bubbles. */
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -16,6 +16,7 @@ import { Item, ItemActions, ItemFooter } from "@/components/ui/item";
 import { Textarea } from "@/components/ui/textarea";
 import { api, errorText } from "@/lib/api";
 import type { Run } from "@/lib/types";
+import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
 import { useRead } from "./useRead";
@@ -87,8 +88,8 @@ function DraftDocument({
   kind: "goal" | "plan";
   /** Historical source version, when restoring a saved document. */
   restore: number | null;
-  /** The draft belongs to this project even if the workspace changes. */
-  projectId: string;
+  /** Only the live preview carries a project for resolving a restoration date. */
+  projectId?: string;
   /** Total topics at every depth of the proposed plan. */
   count?: number;
   /** The unmodified document preview, mounted only when opened. */
@@ -99,7 +100,7 @@ function DraftDocument({
   const Icon = kind === "goal" ? IconTarget : IconRoute;
   const history = useRead<{ items: Revision[] }>(
     `/projects/${projectId}/${kind}/revisions`,
-    restore != null,
+    restore != null && !!projectId,
   );
   const source = history.data?.items.find((entry) => entry.version === restore);
   return (
@@ -151,7 +152,7 @@ function DraftDocument({
 
 /** Reveal a complete section at a time. Preserve the order, numbers and prior
  * identities of all descendants without adding a nested scrolling surface. */
-function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
+function PlanPreview({ plan, item }: { plan: Plan; item?: Question }) {
   const { t: tr } = useTranslation();
 
   return (
@@ -170,11 +171,11 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
           );
           // A new plan can contain title-only topics with nothing else to review.
           const hasRootDetails =
-            root.markdown.trim() || item.draft?.planVersion;
+            root.markdown.trim() || item?.draft?.planVersion;
           if (section.length === 1 && !hasRootDetails) {
             return (
               <h4
-                key={root.id}
+                key={root.id ?? root.number}
                 className="flex items-baseline gap-1.5 py-2.5 pr-2.5 pl-8 font-medium"
               >
                 {heading}
@@ -182,7 +183,7 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
             );
           }
           return (
-            <Collapsible key={root.id}>
+            <Collapsible key={root.id ?? root.number}>
               <CollapsibleTrigger asChild>
                 <Button
                   variant="ghost"
@@ -198,10 +199,11 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
               <CollapsibleContent className="grid min-w-0 grid-cols-1 gap-4 py-3 pr-2 pl-3">
                 {section.map((node) => {
                   if (node === root && !hasRootDetails) return null;
-                  const previous = item.previousTitles[node.id];
+                  // An archived proposal can predate the assigned topic IDs.
+                  const previous = item?.previousTitles[node.id];
                   return (
                     <div
-                      key={node.id}
+                      key={node.id ?? node.number}
                       className="grid min-w-0 gap-1 border-l pl-3"
                       style={{
                         marginInlineStart: `min(${node.depth}rem, 20%)`,
@@ -216,14 +218,14 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
                         <MessageText>{node.markdown}</MessageText>
                       )}
                       {(previous ||
-                        item.restorePlan ||
-                        item.draft?.planVersion) && (
+                        item?.restorePlan ||
+                        item?.draft?.planVersion) && (
                         <small className="text-muted-foreground">
                           {previous
                             ? tr("Keeps progress from “{{title}}”", {
                                 title: previous,
                               })
-                            : item.restorePlan
+                            : item?.restorePlan
                               ? tr("Restored item")
                               : tr("New item")}
                         </small>
@@ -240,17 +242,16 @@ function PlanPreview({ plan, item }: { plan: Plan; item: Question }) {
   );
 }
 
-/** Separate review from feedback. Only an explicit approval can save the entire batch. */
+/** Reuse the original card in history. Only a server-issued pending request
+ * enables reply controls or supplies a destination for a decision. */
 export function AskUser({
   previewRef,
   run,
-  id,
-  item,
+  prompt,
 }: {
   previewRef: Ref<HTMLDivElement>;
   run: Run;
-  id: string;
-  item: Question;
+  prompt: Prompt;
 }) {
   const { t: tr } = useTranslation();
 
@@ -259,19 +260,25 @@ export function AskUser({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hint = useId();
-  const { draft } = item;
+  const { pending, question, options } = prompt;
+  const item = pending?.item;
+  const draft = item ? item.draft : prompt.draft;
   /** The server commits the reply and any approved changes before acknowledging it. */
   async function respond(
     decision: "answer" | "approve" | "decline" | "defer",
     text = feedback,
   ) {
+    if (!pending) return;
     setBusy(true);
     setError("");
     try {
-      await api(`/threads/${run.threadId}/runs/${run.id}/questions/${id}`, {
-        method: "POST",
-        body: JSON.stringify({ decision, feedback: text }),
-      });
+      await api(
+        `/threads/${run.threadId}/runs/${run.id}/questions/${pending.id}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ decision, feedback: text }),
+        },
+      );
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -280,10 +287,10 @@ export function AskUser({
 
   return (
     <section
-      className="my-3 grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere"
-      aria-label={tr("Your input requested")}
+      className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere"
+      aria-label={pending ? tr("Your input requested") : tr("Ask user")}
     >
-      <MessageText>{item.question}</MessageText>
+      {question && <MessageText sources={run.sources}>{question}</MessageText>}
       <Item
         variant="outline"
         className="@container grid min-w-0 grid-cols-1 gap-0 p-0"
@@ -292,8 +299,8 @@ export function AskUser({
           <DraftDocument
             previewRef={previewRef}
             kind="goal"
-            restore={item.restoreGoal}
-            projectId={item.projectId}
+            restore={item?.restoreGoal ?? null}
+            projectId={item?.projectId}
           >
             <MessageText>{draft.goal}</MessageText>
           </DraftDocument>
@@ -302,149 +309,166 @@ export function AskUser({
           <DraftDocument
             previewRef={previewRef}
             kind="plan"
-            restore={item.restorePlan}
-            projectId={item.projectId}
+            restore={item?.restorePlan ?? null}
+            projectId={item?.projectId}
             count={draft.plan.nodes.length}
           >
             <PlanPreview plan={draft.plan} item={item} />
           </DraftDocument>
         )}
-        <div className="grid min-w-0 grid-cols-1 gap-3 p-4">
-          <p
-            id={hint}
-            className="text-sm leading-relaxed text-muted-foreground"
-          >
-            {!draft
-              ? tr("Your answer won’t change the goal or plan.")
-              : draft.plan && !draft.planVersion
-                ? tr(
-                    "On approval, your selected model will create and update your private textbook. Provider charges may apply.",
-                  )
-                : draft.plan
-                  ? tr(
-                      "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.",
-                    )
-                  : draft.planVersion
-                    ? tr("Your current plan will stay in place.")
-                    : tr("Only approval saves the goal.")}
+        {/* Archived restoration calls contain a version reference only. */}
+        {prompt.draft?.restoreGoal != null && (
+          <p className="px-4 py-3">
+            {tr("Restore {{kind}}", { kind: tr("goal") })} · v
+            {prompt.draft.restoreGoal}
           </p>
-          {!draft && item.options.length > 0 && (
-            <div className="grid min-w-0 grid-cols-1 gap-2">
-              {item.options.map((text, index) => (
-                <Button
-                  key={index}
-                  aria-describedby={hint}
-                  disabled={busy}
-                  className="h-auto min-h-10 min-w-0 justify-start text-left whitespace-normal"
-                  onClick={() =>
-                    void respond(
-                      "answer",
-                      [text, feedback.trim()].filter(Boolean).join("\n"),
+        )}
+        {prompt.draft?.restorePlan != null && (
+          <p className="px-4 py-3">
+            {tr("Restore {{kind}}", { kind: tr("plan") })} · v
+            {prompt.draft.restorePlan}
+          </p>
+        )}
+        {(pending || !draft) && (
+          <div className="grid min-w-0 grid-cols-1 gap-3 p-4">
+            <p
+              id={hint}
+              className="text-sm leading-relaxed text-muted-foreground"
+            >
+              {!item?.draft
+                ? tr("Your answer won’t change the goal or plan.")
+                : item.draft.plan && !item.draft.planVersion
+                  ? tr(
+                      "On approval, your selected model will create and update your private textbook. Provider charges may apply.",
                     )
-                  }
-                >
-                  <span className="min-w-0 wrap-anywhere">{text}</span>
-                </Button>
-              ))}
-            </div>
-          )}
-          {(!draft || editing) && (
-            <Textarea
-              autoFocus={editing}
-              aria-label={tr("Your feedback")}
-              aria-describedby={hint}
-              rows={2}
-              placeholder={
-                draft
-                  ? tr("Suggest changes without approving…")
-                  : tr("Write your answer…")
-              }
-              value={feedback}
-              disabled={busy}
-              onChange={(e) => setFeedback(e.target.value)}
-            />
-          )}
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
+                  : item.draft.plan
+                    ? tr(
+                        "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.",
+                      )
+                    : item.draft.planVersion
+                      ? tr("Your current plan will stay in place.")
+                      : tr("Only approval saves the goal.")}
             </p>
-          )}
-          <ItemFooter className="flex-wrap gap-3">
-            {draft && !editing ? (
-              <>
-                <ItemActions>
+            {!draft && options.length > 0 && (
+              <div className="grid min-w-0 grid-cols-1 gap-2">
+                {options.map((text, index) => (
                   <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void respond("defer")}
-                  >
-                    {tr("Not now")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void respond("decline")}
-                  >
-                    {tr("Decline")}
-                  </Button>
-                </ItemActions>
-                <ItemActions className="w-full flex-col items-stretch @[360px]:w-auto @[360px]:flex-row @[360px]:ml-auto">
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      setError("");
-                      setEditing(true);
-                    }}
-                  >
-                    {tr("Suggest changes")}
-                  </Button>
-                  <Button
-                    variant="default"
+                    key={index}
                     aria-describedby={hint}
-                    className="h-auto min-h-8 whitespace-normal"
-                    disabled={busy}
-                    onClick={() => void respond("approve")}
+                    disabled={!pending || busy}
+                    className="h-auto min-h-10 min-w-0 justify-start text-left whitespace-normal"
+                    onClick={() =>
+                      void respond(
+                        "answer",
+                        [text, feedback.trim()].filter(Boolean).join("\n"),
+                      )
+                    }
                   >
-                    {draft.goal != null && draft.plan
-                      ? tr("Approve goal and plan")
-                      : tr("Approve and save")}
+                    <span className="min-w-0 wrap-anywhere">{text}</span>
                   </Button>
-                </ItemActions>
-              </>
-            ) : (
-              <>
-                {draft ? (
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      setFeedback("");
-                      setError("");
-                      setEditing(false);
-                    }}
-                  >
-                    {tr("Cancel")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void respond("defer")}
-                  >
-                    {tr("Not now")}
-                  </Button>
-                )}
-                <Button
-                  variant="default"
-                  disabled={busy || !feedback.trim()}
-                  onClick={() => void respond("answer")}
-                >
-                  {draft ? tr("Send feedback") : tr("Send answer")}
-                </Button>
-              </>
+                ))}
+              </div>
             )}
-          </ItemFooter>
-        </div>
+            {pending && (!draft || editing) && (
+              <Textarea
+                autoFocus={editing}
+                aria-label={tr("Your feedback")}
+                aria-describedby={hint}
+                rows={2}
+                placeholder={
+                  draft
+                    ? tr("Suggest changes without approving…")
+                    : tr("Write your answer…")
+                }
+                value={feedback}
+                disabled={busy}
+                onChange={(e) => setFeedback(e.target.value)}
+              />
+            )}
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            {pending && (
+              <ItemFooter className="flex-wrap gap-3">
+                {draft && !editing ? (
+                  <>
+                    <ItemActions>
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void respond("defer")}
+                      >
+                        {tr("Not now")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void respond("decline")}
+                      >
+                        {tr("Decline")}
+                      </Button>
+                    </ItemActions>
+                    <ItemActions className="w-full flex-col items-stretch @[360px]:w-auto @[360px]:flex-row @[360px]:ml-auto">
+                      <Button
+                        disabled={busy}
+                        onClick={() => {
+                          setError("");
+                          setEditing(true);
+                        }}
+                      >
+                        {tr("Suggest changes")}
+                      </Button>
+                      <Button
+                        variant="default"
+                        aria-describedby={hint}
+                        className="h-auto min-h-8 whitespace-normal"
+                        disabled={busy}
+                        onClick={() => void respond("approve")}
+                      >
+                        {draft.goal != null && draft.plan
+                          ? tr("Approve goal and plan")
+                          : tr("Approve and save")}
+                      </Button>
+                    </ItemActions>
+                  </>
+                ) : (
+                  <>
+                    {draft ? (
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          setFeedback("");
+                          setError("");
+                          setEditing(false);
+                        }}
+                      >
+                        {tr("Cancel")}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void respond("defer")}
+                      >
+                        {tr("Not now")}
+                      </Button>
+                    )}
+                    <Button
+                      variant="default"
+                      disabled={busy || !feedback.trim()}
+                      onClick={() => void respond("answer")}
+                    >
+                      {draft ? tr("Send feedback") : tr("Send answer")}
+                    </Button>
+                  </>
+                )}
+              </ItemFooter>
+            )}
+          </div>
+        )}
       </Item>
     </section>
   );

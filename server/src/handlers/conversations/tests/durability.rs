@@ -2,6 +2,260 @@
 //! PostgreSQL transactions and Rig's scripted provider transport.
 use super::*;
 
+/// Emit a single provider chunk and wait indefinitely for the driver to drop it.
+fn open_stream() -> rig::test_utils::PacedStreamingClient {
+    rig::test_utils::PacedStreamingClient {
+        chunks: vec![concat!(
+            r#"data: {"id":"a","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"A circle"},"finish_reason":null}]}"#,
+            "\n\n"
+        )],
+        gap: Duration::from_millis(10),
+    }
+}
+
+/// Observe an actual streamed prefix without racing provider completion.
+async fn wait_for_text(user: &Account, run: &str, expected: &str) {
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            let view = user.get(run).await;
+            assert_eq!(view["status"], "running", "{view}");
+            if view["partialOutput"][0] == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+/// Interrupt a live stream, reopen the thread on a new worker and complete
+/// the same answer. The continuation instruction stays out of future turns.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn pause_and_resume_stream(pool: PgPool) {
+    let model = open_stream();
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "Describe a circle").await;
+    let control = format!("{run}/control");
+    wait_for_text(&user, &run, "A circle").await;
+    other
+        .request(
+            Method::POST,
+            &control,
+            json!({"action":"pause"}),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"resume"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let paused = user
+        .request(
+            Method::POST,
+            &control,
+            json!({"action":"pause"}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["partialOutput"][0], "A circle");
+    server.abort();
+    let model = SequencedHttpClient::new([answer(" has a radius."), answer("Next.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    assert_eq!(user.get(&run).await["paused"], true);
+    assert!(model.requests().is_empty());
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"resume"}),
+        StatusCode::OK,
+    )
+    .await;
+    user.completed(&run).await;
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["items"][1]["text"], "A circle has a radius.");
+    assert_eq!(timeline["runs"].as_array().unwrap().len(), 1);
+    user.ask(&thread, &connection, "And a square?").await;
+    let sent = model.requests();
+    let history: Value = serde_json::from_slice(&sent[1].body).unwrap();
+    assert!(
+        history["messages"]
+            .to_string()
+            .contains("A circle has a radius.")
+    );
+    assert!(
+        !history["messages"]
+            .to_string()
+            .contains("Continue the interrupted")
+    );
+    server.abort();
+    pool.close().await;
+}
+
+/// Sending text interrupts the current generation immediately. The new user
+/// message is part of the native history, without a second admission or queue.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn steer_running_and_paused_stream(pool: PgPool) {
+    let model = open_stream();
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "Explain shapes").await;
+    let control = format!("{run}/control");
+    wait_for_text(&user, &run, "A circle").await;
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"steer","text":"  "}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let guided = user
+        .request(
+            Method::POST,
+            &control,
+            json!({"action":"steer","text":"Use a circle"}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        guided["steers"],
+        json!([{"beforeTool":0,"partial":"A circle","text":"Use a circle"}])
+    );
+    wait_for_text(&user, &run, "A circle").await;
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"pause"}),
+        StatusCode::OK,
+    )
+    .await;
+    server.abort();
+    let model = SequencedHttpClient::new([answer("Here is the diagram.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"steer","text":"Draw it"}),
+        StatusCode::OK,
+    )
+    .await;
+    let done = user.completed(&run).await;
+    assert_eq!(done["steers"][1]["text"], "Draw it");
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["items"].as_array().unwrap().len(), 2);
+    assert_eq!(timeline["runs"].as_array().unwrap().len(), 1);
+    let sent = model.requests();
+    assert_eq!(sent.len(), 1);
+    let request: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    let turns: Vec<_> = request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] != "system")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        turns,
+        [
+            "Explain shapes",
+            "A circle",
+            "Use a circle",
+            "A circle",
+            "Draw it"
+        ]
+    );
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"steer","text":"Too late"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    server.abort();
+    pool.close().await;
+}
+
+/// Hold the first lookup open while the owner pauses. Resume must execute just
+/// the remaining slot. Steering instead closes that slot with Rig's own result.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn pause_between_tools(pool: PgPool) {
+    let batch = notebook_turn(
+        json!({"role":"assistant","content":"Checking notes.","tool_calls":[
+            {"index":0,"id":"first","type":"function","function":{"name":"note_search","arguments":json!({"query":"radius"}).to_string()}},
+            {"index":1,"id":"second","type":"function","function":{"name":"note_search","arguments":json!({"query":"diameter"}).to_string()}}
+        ]}),
+        "tool_calls",
+        100,
+    );
+    let model =
+        SequencedHttpClient::new([batch.clone(), answer("Done."), batch, answer("Changed.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    for steer in [false, true] {
+        let (connection, _, thread) = course(&user).await;
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE swartz.notes IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let run = start_turn(&user, &thread, &connection, "Check my notes").await;
+        let path = format!("{run}/control");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while user.get(&run).await["tools"][0]["status"] != "running" {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let pause = user.request(
+            Method::POST,
+            &path,
+            json!({"action":"pause"}),
+            StatusCode::OK,
+        );
+        let (paused, ()) = tokio::join!(pause, async {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            lock.commit().await.unwrap();
+        });
+        assert_eq!(paused["paused"], true);
+        assert_eq!(paused["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(paused["tools"][0]["status"], "completed");
+        let action = if steer {
+            json!({"action":"steer","text":"Skip the rest"})
+        } else {
+            json!({"action":"resume"})
+        };
+        user.request(Method::POST, &path, action, StatusCode::OK)
+            .await;
+        let done = user.completed(&run).await;
+        assert_eq!(
+            done["tools"].as_array().unwrap().len(),
+            if steer { 1 } else { 2 }
+        );
+        let requests = model.requests();
+        let request: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+        let results: Vec<_> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["tool_call_id"].as_str())
+            .collect();
+        assert_eq!(results, ["first", "second"]);
+        if steer {
+            assert_eq!(done["steers"][0]["beforeTool"], 1);
+        }
+    }
+    assert_eq!(model.requests().len(), 4);
+    server.abort();
+}
+
 /// Create a project where the model can ask about a concrete learning goal.
 async fn course(user: &Account) -> (String, String, String) {
     let connection = user
@@ -56,6 +310,13 @@ async fn approval_is_atomic(pool: PgPool) {
     let (connection, project, thread) = course(&user).await;
     let run = start_turn(&user, &thread, &connection, "Plan a course").await;
     let pending = pending_question(&user, &run).await;
+    user.request(
+        Method::POST,
+        &format!("{run}/control"),
+        json!({"action":"steer","text":"approve"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
     let before = stored(&pool, &thread).await;
     assert!(!String::from_utf8_lossy(&before.0).contains("fixture-private-key"));
     let approve = json!({"decision":"approve"});
@@ -190,6 +451,26 @@ async fn resume_partial_batch(pool: PgPool) {
     assert!(source.is_string());
     let timeline = user.get(&format!("/threads/{thread}/messages")).await;
     assert_eq!(&timeline["runs"][0]["leadInMessageIds"]["0"], source);
+    // Rating the answer before a question must leave the subsequent answer untouched.
+    let feedback = format!(
+        "/threads/{thread}/messages/{}/feedback",
+        source.as_str().unwrap()
+    );
+    user.request(
+        Method::PUT,
+        &feedback,
+        json!({"helpful":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let rated = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(
+        rated["runs"][0]["leadInFeedback"][source.as_str().unwrap()],
+        true
+    );
+    assert!(rated["items"][1]["helpful"].is_null());
+    user.delete(&feedback).await;
+    assert_eq!(user.get(&run).await["leadInFeedback"], json!({}));
     assert_eq!(saved["tools"].as_array().unwrap().len(), 4);
     assert!(
         saved["tools"]
