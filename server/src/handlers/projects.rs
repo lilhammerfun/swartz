@@ -55,17 +55,13 @@ async fn update(
     ))
 }
 
-/// Delete the grouping and release both notes and chats in one transaction.
+/// Soft-delete the project along with its notes, chats, subthreads and active runs.
 async fn delete(
     State(s): State<AppState>,
     User(u): User,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    let mut tx = s.pool.begin().await?;
-    store::lock_for_delete(&mut tx, u, id).await?;
-    store::detach_content(&mut tx, u, id).await?;
-    store::soft_delete(&mut tx, u, id).await?;
-    tx.commit().await?;
+    crate::services::projects::delete(&s, u, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

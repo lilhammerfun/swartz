@@ -44,7 +44,7 @@ import {
 
 /** Projects share their model selection and conversation lifecycle with the workspace. */
 type Props = {
-  /** Current workspace project, never the ungrouped notebook. */
+  /** Current workspace project. */
   project: Project;
   /** Use the same account and model as the project's new-chat composer. */
   model: ModelPickerProps;

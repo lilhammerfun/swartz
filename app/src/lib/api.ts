@@ -84,6 +84,7 @@ export function errorText(error: unknown): string {
         request_failed: translate(
           "Request failed. Check its status before retrying.",
         ),
+        project_required: translate("Choose a project first."),
         project_requires_root: translate(
           "Move the main chat to change its subthreads’ project.",
         ),

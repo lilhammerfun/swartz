@@ -31,7 +31,7 @@ export default function ProjectNavigation({
   onNavigate: () => void;
   onRenameChat: (thread: Thread) => void;
   onDeleteChat: (thread: Thread) => void;
-  onMoveChat: (thread: Thread, projectId: string | null) => void;
+  onMoveChat: (thread: Thread, projectId: string) => void;
   movingProject: boolean;
 }) {
   const { t: tr } = useTranslation();
@@ -50,7 +50,7 @@ export default function ProjectNavigation({
           >
             <Button variant="ghost" className="nav-label" asChild>
               <Link
-                href={chatsHref(thread.id, thread.projectId ?? "ungrouped")}
+                href={chatsHref(thread.id, thread.projectId)}
                 scroll={false}
                 onNavigate={onNavigate}
                 aria-current={activeThread === thread.id ? "page" : undefined}

@@ -36,13 +36,11 @@ export type SendRequest = InitialMessage & { requestKey: string };
 
 /** Fetch one sidebar page. The server applies project membership before pagination. */
 export function listChatPage(
-  projectId: string | null,
+  projectId: string,
   cursor: string | null,
   signal?: AbortSignal,
 ) {
-  const params = new URLSearchParams();
-  if (projectId) params.set("projectId", projectId);
-  else params.set("root", "true");
+  const params = new URLSearchParams({ projectId });
   if (cursor) params.set("cursor", cursor);
   return api<{ items: Thread[]; nextCursor: string | null }>(
     `/threads?${params}`,

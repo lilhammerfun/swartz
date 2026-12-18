@@ -30,7 +30,7 @@ export const workspaceAreas = [
   "settings",
 ] as const;
 
-/** Build a canonical link, omitting the default project and empty query strings. */
+/** Build a canonical link, omitting empty query strings. */
 function href(area: (typeof workspaceAreas)[number], params: URLSearchParams) {
   return `/${area}/${params.size ? `?${params}` : ""}`;
 }
@@ -42,7 +42,7 @@ export function notesHref(
   note?: string | null,
 ) {
   const params = new URLSearchParams();
-  if (project && project !== "ungrouped") params.set("project", project);
+  if (project) params.set("project", project);
   if (note) params.set("note", note);
   if (query) params.set("q", query);
   return href("notes", params);
@@ -89,7 +89,7 @@ export function settingsHref(
 export function chatsHref(thread?: string | null, project?: string | null) {
   const params = new URLSearchParams();
   if (thread) params.set("thread", thread);
-  if (project && project !== "ungrouped") params.set("project", project);
+  if (project) params.set("project", project);
   return href("chat", params);
 }
 
@@ -154,8 +154,7 @@ export function workspaceLocation(
     view === "settings"
       ? !settingsPage && !projectSettingsPage
       : !area ||
-        ((view === "textbook" || view === "learning") &&
-          (!project || project === "ungrouped")) ||
+        ((view === "textbook" || view === "learning") && !project) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||
         (passage !== null && !isUuid(passage)) ||
@@ -164,7 +163,7 @@ export function workspaceLocation(
             !Number.isSafeInteger(Number(version)))) ||
         (note !== null && !isUuid(note)) ||
         (thread !== null && !isUuid(thread)) ||
-        (project !== null && project !== "ungrouped" && !isUuid(project));
+        (project !== null && !isUuid(project));
   return {
     view,
     settingsPage,

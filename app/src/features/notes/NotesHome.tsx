@@ -45,7 +45,7 @@ function usageDate(value: string) {
 type NoteCardGridProps = {
   items: NoteSummary[];
   projects: Project[];
-  onMove: (note: NoteSummary, destination: string | null) => void;
+  onMove: (note: NoteSummary, destination: string) => void;
   onDelete: (note: NoteSummary) => void;
   onVisit: (note: NoteSummary) => void;
 };

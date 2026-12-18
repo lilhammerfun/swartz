@@ -167,12 +167,10 @@ fn thread_query(user: Uuid, identity: &'static str) -> QueryBuilder<'static, Pos
 
 /// The sidebar, related list and source answer use different thread relationships.
 pub enum ThreadList {
-    /// Main conversations across all projects when no filter is supplied.
+    /// Main conversations across all live projects when no filter is supplied.
     Roots,
     /// Main conversations belonging to this project.
     Project(Uuid),
-    /// Main conversations without a project (Default).
-    Ungrouped,
     /// Dedicated root discussions in a book still attached to their project.
     Textbook(Uuid),
     /// All descendants of the supplied root, independent of depth.
@@ -199,14 +197,12 @@ pub async fn list(
         },
     );
     match scope {
-        ThreadList::Roots | ThreadList::Project(_) | ThreadList::Ungrouped => {
-            // Apply the boundary before pagination. A discussion whose project was
-            // removed remains accessible as an ordinary chat without a live book.
+        ThreadList::Roots | ThreadList::Project(_) => {
+            // Apply the boundary before pagination. A discussion moved to another
+            // project remains accessible there as an ordinary chat without a live book.
             query.push(" AND t.id=t.root_thread_id AND b.id IS NULL");
             if let ThreadList::Project(id) = scope {
                 query.push(" AND t.project_id=").push_bind(id);
-            } else if matches!(scope, ThreadList::Ungrouped) {
-                query.push(" AND t.project_id IS NULL");
             }
         }
         ThreadList::Textbook(book) => {
@@ -256,11 +252,14 @@ pub async fn view(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
         .into_public()
 }
 /// Insert a root or child thread with its complete fixed prefix in one row.
+/// Root threads must supply their live destination project; subthreads pass `None`
+/// and inherit membership through `root_thread_id`.
 pub async fn insert(
     db: &mut PgConnection,
     user: Uuid,
     id: Uuid,
     title: &str,
+    project: Option<Uuid>,
     source: Option<(&Thread, Uuid, &str, Option<i32>)>,
     history: Value,
 ) -> Result<()> {
@@ -268,8 +267,8 @@ pub async fn insert(
         Some((t, m, text, block)) => (t.root_thread_id, Some(t.id), Some(m), Some(text), block),
         None => (id, None, None, None, None),
     };
-    sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,root_thread_id,source_thread_id,source_message_id,selected_text,inherited_messages,source_block_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-        .bind(id).bind(user).bind(title).bind(root).bind(source_id).bind(message).bind(text).bind(history).bind(block).execute(db).await?;
+    sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,project_id,root_thread_id,source_thread_id,source_message_id,selected_text,inherited_messages,source_block_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(id).bind(user).bind(title).bind(project).bind(root).bind(source_id).bind(message).bind(text).bind(history).bind(block).execute(db).await?;
     Ok(())
 }
 /// Rename a live thread without changing its source or context.
@@ -872,7 +871,7 @@ pub async fn set_project(
     db: &mut PgConnection,
     user: Uuid,
     root: Uuid,
-    project: Option<Uuid>,
+    project: Uuid,
 ) -> Result<()> {
     sqlx::query("UPDATE swartz.threads SET project_id=$3 WHERE owner_id=$1 AND id=$2 AND id=root_thread_id AND deleted_at IS NULL")
         .bind(user).bind(root).bind(project).execute(db).await?;

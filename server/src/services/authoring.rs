@@ -163,7 +163,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let learning = learning::current(&state.pool, user, project).await?;
     let plan = learning.plan.ok_or(Error::NotFound)?;
     let (actual, background) = projects::chat_context(&state.pool, user, source.thread).await?;
-    if actual != Some(project) {
+    if actual != project {
         return Err(Error::NotFound);
     }
     let origin = if let Some(passage) = &source.textbook {

@@ -12,7 +12,7 @@ import {
 } from "./api.ts";
 import { ApiError, errorText } from "../../lib/api.ts";
 
-test("sidebar reads one project page at a time, including Default", async (t) => {
+test("sidebar reads one project page at a time", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (path: string) => {
     paths.push(path);
@@ -24,10 +24,8 @@ test("sidebar reads one project page at a time, including Default", async (t) =>
   const page = await listChatPage("p1", null);
   assert.deepEqual(paths, ["/api/v1/threads?projectId=p1"]);
   await listChatPage("p1", page.nextCursor);
-  await listChatPage(null, null);
   assert.deepEqual(paths.slice(1), [
     "/api/v1/threads?projectId=p1&cursor=next",
-    "/api/v1/threads?root=true",
   ]);
 });
 

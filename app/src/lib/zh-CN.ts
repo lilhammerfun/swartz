@@ -27,6 +27,7 @@ export default {
     "模型不可用，请检查服务商和模型 ID。",
   "Request failed. Check its status before retrying.":
     "请求失败，请先确认处理状态再重试。",
+  "Choose a project first.": "请先选择一个项目。",
   "Move the main chat to change its subthreads’ project.":
     "请移动主对话，子对话会一同移到新项目。",
   "Only a completed answer can start a subthread. Refresh the chat and try again.":
@@ -445,6 +446,10 @@ export default {
   Default: "默认",
   "Move to project…": "移动到项目…",
   "Move to": "移动到",
+  "Select project": "选择项目",
+  "Create your first project": "创建你的第一个项目",
+  "Projects keep your chats, notes, learning plan and private textbook organized by topic.":
+    "项目按主题组织你的对话、笔记、学习计划和个人教材。",
   "Switch project: {{title}}": "切换项目，当前为{{title}}",
   "Delete project": "删除项目",
   "This key will no longer be available for new messages. Existing chats and notes will be kept.":
@@ -651,8 +656,8 @@ export default {
   "New chat": "新建对话",
   "Unable to update recent notes: {{error}}": "无法更新最近的笔记，{{error}}",
   "Delete “{{title}}”?": "删除“{{title}}”？",
-  "Your chats, subthreads and notes will move to Default. You’ll lose access to this project’s learning history and private textbook.":
-    "你的对话、子对话和笔记将移至默认分组。你将无法再访问本项目的学习记录和个人教材。",
+  "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.":
+    "此操作会删除本项目及其全部对话、子对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
   "This chat and all its subthreads will be removed from the list. Any active responses will stop. Notes will be kept.":
     "此对话及其所有子对话将从列表移除，正在生成的回答会停止。笔记会保留。",
   "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.":

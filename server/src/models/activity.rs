@@ -31,7 +31,7 @@ pub struct ToolActivity {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Activity {
-    /// Notebook resolved for note tools at execution, or the ungrouped notebook when absent.
+    /// Project notebook resolved for note tools at execution, when recorded.
     pub notebook_id: Option<uuid::Uuid>,
     /// Executed calls, in order of dispatch.
     pub tools: Vec<ToolActivity>,

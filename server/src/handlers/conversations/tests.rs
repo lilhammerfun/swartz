@@ -148,20 +148,14 @@ impl Account {
     }
 }
 
-/// Block a generation-only read without blocking the foreign key on new study events.
-async fn pause_execution(
-    pool: &PgPool,
-    grouped: bool,
-) -> sqlx::Transaction<'static, sqlx::Postgres> {
+/// Block a generation-only read after `learning::current` releases its project lock,
+/// so both thread deletion and project deletion can proceed while a run is active.
+async fn pause_execution(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut paused = pool.begin().await.unwrap();
-    sqlx::query(if grouped {
-        "LOCK TABLE swartz.goal_revisions IN ACCESS EXCLUSIVE MODE"
-    } else {
-        "LOCK TABLE swartz.projects IN ACCESS EXCLUSIVE MODE"
-    })
-    .execute(&mut *paused)
-    .await
-    .unwrap();
+    sqlx::query("LOCK TABLE swartz.textbook_revisions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *paused)
+        .await
+        .unwrap();
     paused
 }
 
@@ -301,7 +295,10 @@ async fn gateway_connection(pool: PgPool) {
     .await;
     user.request(Method::POST, &test, request.clone(), StatusCode::NO_CONTENT)
         .await;
-    let thread = user.create("/threads", json!({})).await;
+    let project = user
+        .create("/projects", json!({"title":"Study","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
     let run = user
         .request(
@@ -363,7 +360,10 @@ async fn automatic_chat_tools(pool: PgPool) {
             json!({"providerId":"deepseek","apiKey":"direct-fixture"}),
         )
         .await;
-    let thread = user.create("/threads", json!({})).await;
+    let project = user
+        .create("/projects", json!({"title":"Study","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
     let first = json!({"requestKey":Uuid::new_v4(), "connectionId":id,
         "modelId":rig::providers::deepseek::DEEPSEEK_V4_PRO, "text":"Hi"});
@@ -404,14 +404,23 @@ async fn automatic_chat_tools(pool: PgPool) {
     let body = |i: usize| serde_json::from_slice::<Value>(&requests[i].body).unwrap();
     assert_eq!(
         tool_names(&body(0)),
-        ["bash", "note_read", "note_search", "subagent"]
+        [
+            "ask_user",
+            "bash",
+            "note_read",
+            "note_search",
+            "record_learning",
+            "subagent"
+        ]
     );
     assert_eq!(
         tool_names(&body(1)),
         [
+            "ask_user",
             "bash",
             "note_read",
             "note_search",
+            "record_learning",
             "subagent",
             "web_fetch",
             "web_search"
@@ -420,7 +429,13 @@ async fn automatic_chat_tools(pool: PgPool) {
     assert_eq!(body(1)["reasoning_effort"], "high");
     assert_eq!(
         tool_names(&body(2)),
-        ["note_read", "note_search", "subagent"]
+        [
+            "ask_user",
+            "note_read",
+            "note_search",
+            "record_learning",
+            "subagent"
+        ]
     );
     server.abort();
 }
@@ -466,7 +481,10 @@ async fn personal_web_settings(pool: PgPool) {
         .find(|m| m["tools"] == true)
         .unwrap()["id"]
         .clone();
-    let thread = user.create("/threads", json!({})).await;
+    let project = user
+        .create("/projects", json!({"title":"Study","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
     let mut input = json!({"requestKey":Uuid::new_v4(),"connectionId":groq,"modelId":model_id,
         "text":"Research this topic","options":{"web":true}});
@@ -720,9 +738,32 @@ async fn project_chat_pages(pool: PgPool) {
     let project = user
         .create("/projects", json!({"title":"Geometry","background":""}))
         .await;
+    let second_project = user
+        .create("/projects", json!({"title":"Physics","background":""}))
+        .await;
     let first = user.create("/threads", json!({"projectId":project})).await;
     let second = user.create("/threads", json!({"projectId":project})).await;
-    let ungrouped = user.create("/threads", json!({})).await;
+    let separate = user
+        .create("/threads", json!({"projectId":second_project}))
+        .await;
+    let missing_project = user
+        .request(
+            Method::POST,
+            "/threads",
+            json!({}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(missing_project["error"]["code"], "project_required");
+    let invalid_move = user
+        .request(
+            Method::PUT,
+            &format!("/threads/{first}/project"),
+            json!({"projectId":null}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(invalid_move["error"]["code"], "project_required");
     let path = format!("/threads?projectId={project}&limit=1");
     let page = user.get(&path).await;
     assert_eq!(page["items"][0]["id"], second);
@@ -731,9 +772,11 @@ async fn project_chat_pages(pool: PgPool) {
     assert_eq!(older["items"][0]["id"], first);
     assert!(older["nextCursor"].is_null());
     assert_eq!(other.get(&path).await["items"], json!([]));
-    let default = user.get("/threads?root=true").await;
-    assert_eq!(default["items"].as_array().unwrap().len(), 1);
-    assert_eq!(default["items"][0]["id"], ungrouped);
+    let other_page = user
+        .get(&format!("/threads?projectId={second_project}"))
+        .await;
+    assert_eq!(other_page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(other_page["items"][0]["id"], separate);
     assert_eq!(
         user.get("/threads").await["items"]
             .as_array()
@@ -741,13 +784,6 @@ async fn project_chat_pages(pool: PgPool) {
             .len(),
         3
     );
-    user.request(
-        Method::GET,
-        &format!("{path}&root=true"),
-        Value::Null,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
     server.abort();
 }
 
@@ -777,6 +813,21 @@ async fn excerpt_placement(pool: PgPool) {
             json!({"title":"Geometry","background":"Private background"}),
         )
         .await;
+    let other_project = user
+        .create("/projects", json!({"title":"Other","background":""}))
+        .await;
+    let foreign_project = other
+        .create("/projects", json!({"title":"Private","background":""}))
+        .await;
+    let missing_note_project = user
+        .request(
+            Method::POST,
+            "/notes",
+            json!({"title":"Missing project"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(missing_note_project["error"]["code"], "project_required");
     let note = user
         .create(
             "/notes",
@@ -786,11 +837,14 @@ async fn excerpt_placement(pool: PgPool) {
     let unrelated = user
         .create(
             "/notes",
-            json!({"title":"Outside", "markdown":"Hidden body"}),
+            json!({"title":"Outside", "projectId":other_project, "markdown":"Hidden body"}),
         )
         .await;
     let foreign = other
-        .create("/notes", json!({"title":"Private note"}))
+        .create(
+            "/notes",
+            json!({"title":"Private note", "projectId":foreign_project}),
+        )
         .await;
     let mut input = json!({"connectionId":connection, "modelId":llm::models("groq")[0]["id"],
         "projectId":project,"step":"note","excerpt":"Diameter is twice the radius.",
@@ -819,6 +873,16 @@ async fn excerpt_placement(pool: PgPool) {
     assert_eq!(location["index"], 2);
     input["projectId"] = Value::Null;
     input["drafts"] = json!({});
+    let missing_suggest_project = user
+        .request(
+            Method::POST,
+            path,
+            input.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(missing_suggest_project["error"]["code"], "project_required");
+    input["projectId"] = json!(other_project);
     assert_eq!(
         user.request(Method::POST, path, input, StatusCode::OK)
             .await,
@@ -839,11 +903,11 @@ async fn excerpt_placement(pool: PgPool) {
     let first = String::from_utf8_lossy(&requests[0].body);
     assert!(first.contains("Unsaved title") && first.contains("Radius"));
     assert!(!first.contains("Hidden") && !first.contains("Private") && !first.contains(&note));
-    let default = String::from_utf8_lossy(&requests[2].body);
+    let second_project_prompt = String::from_utf8_lossy(&requests[2].body);
     assert!(
-        default.contains("Hidden body")
-            && !default.contains("Circles")
-            && !default.contains("Private note")
+        second_project_prompt.contains("Hidden body")
+            && !second_project_prompt.contains("Circles")
+            && !second_project_prompt.contains("Private note")
     );
     server.abort();
 }
@@ -974,7 +1038,7 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(empty["runs"], json!([]));
     assert_eq!(model.requests().len(), 2);
     let related = format!("/threads/{root}/related-threads");
-    let paused = pause_execution(&pool, true).await;
+    let paused = pause_execution(&pool).await;
     let runs = format!("{child_path}/runs");
     let body = json!({
         "text":"What is the ratio?", "requestKey":Uuid::new_v4(),
@@ -1161,18 +1225,27 @@ async fn subthread_lifecycle(pool: PgPool) {
     let moved_note = user
         .create("/notes", json!({"projectId":destination, "title":"Radius"}))
         .await;
-    assert_eq!(user.get("/notes?q=Radius").await["items"], json!([]));
+    let missing_search_project = user
+        .request(
+            Method::GET,
+            "/notes?q=Radius",
+            Value::Null,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(missing_search_project["error"]["code"], "project_required");
     assert_eq!(
         user.get(&format!("/notes?projectId={destination}&q=Radius"))
             .await["items"][0]["id"],
         moved_note
     );
-    user.delete(&format!("/projects/{destination}")).await;
-    assert_eq!(
-        user.get("/notes?q=Radius").await["items"][0]["id"],
-        moved_note
-    );
-    assert!(user.get(&nested_path).await["projectId"].is_null());
+    user.request(
+        Method::PATCH,
+        &format!("/projects/{destination}"),
+        json!({"title":"Math","background":""}),
+        StatusCode::OK,
+    )
+    .await;
     user.ask(&nested, &connection, "Give an example.").await;
 
     // Inspect what Rig actually sent, including the frozen source cutoff and the new project.
@@ -1218,7 +1291,7 @@ async fn subthread_lifecycle(pool: PgPool) {
 
     // Removing a branch during a nested turn closes that stream and makes the
     // subtree unavailable. Repeating removal cannot affect a sibling.
-    let paused = pause_execution(&pool, false).await;
+    let paused = pause_execution(&pool).await;
     let active_nested = user
         .submit(&nested, &connection, "Remove during generation")
         .await;
@@ -1233,8 +1306,26 @@ async fn subthread_lifecycle(pool: PgPool) {
     let remaining = user.get(&related).await;
     assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
     assert_eq!(remaining["items"][0]["id"], sibling);
-    user.delete(&format!("/threads/{root}")).await;
+
+    // Deleting a project stops active runs and soft-deletes all of its chats,
+    // subthreads and notes while keeping other projects intact.
+    let paused_project = pause_execution(&pool).await;
+    let active_sibling = user
+        .submit(&sibling, &connection, "Delete project during generation")
+        .await;
+    let project_events = user.events(&active_sibling).await;
+    user.delete(&format!("/projects/{destination}")).await;
+    let deleted_project_stream = project_events.text().await.unwrap();
+    assert!(
+        deleted_project_stream.contains("event: thread.deleted"),
+        "{deleted_project_stream}"
+    );
+    paused_project.rollback().await.unwrap();
+    user.delete(&format!("/projects/{destination}")).await;
+    user.assert_missing(&format!("/threads/{root}")).await;
     user.assert_missing(&format!("/threads/{sibling}")).await;
+    user.assert_missing(&active_sibling).await;
+    user.assert_missing(&format!("/notes/{moved_note}")).await;
     assert_eq!(
         user.get(&format!("/notes/{note}")).await["markdown"],
         "Independent note"
@@ -1279,7 +1370,10 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
             json!({"providerId":"deepseek","apiKey":"fixture-only"}),
         )
         .await;
-    let thread = user.create("/threads", json!({})).await;
+    let project = user
+        .create("/projects", json!({"title":"Study","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
     let mut request = json!({
         "requestKey": Uuid::new_v4(), "text":"Check my answer using a second opinion.",
@@ -1315,8 +1409,10 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     assert_eq!(
         tool_names(&body(0)),
         [
+            "ask_user",
             "note_read",
             "note_search",
+            "record_learning",
             "subagent",
             "web_fetch",
             "web_search"

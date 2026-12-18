@@ -31,6 +31,12 @@ import {
 } from "@/components/LoadingViews";
 
 import { Button, ButtonGroup } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import RenameChatDialog from "@/features/chat/RenameChatDialog";
 
 import { Alert } from "@/components/ui/alert";
@@ -58,6 +64,7 @@ import {
 } from "./navigation";
 import {
   IconBrandCodesandbox,
+  IconFolder,
   IconPlus,
   IconSearch,
   IconArrowLeft,
@@ -264,26 +271,19 @@ function WorkspaceContent({ user }: { user: Account }) {
       threadCache[locationState.thread]?.rootThreadId === root.id)
       ? root
       : null;
-  const lastProject = useRef("ungrouped");
+  const [routeError, setRouteError] = useState("");
+  const lastProject = useRef<string | null>(null);
   // Deep links follow the actual note or conversation, including after a move.
   const currentItem = view === "notes" ? currentNote : currentRoot;
-  const projectFilter =
+  const requestedProject =
     view === "settings"
-      ? (locationState.project ?? lastProject.current)
+      ? locationState.project
       : currentItem
-        ? (currentItem.projectId ?? "ungrouped")
-        : locationState.project
-          ? locationState.project
-          : "ungrouped";
-  const selectedProject = projects.find(
-    (project) => project.id === projectFilter,
-  );
-  const textbookStatus = useTextbookStatus(selectedProject?.id);
-  const [routeError, setRouteError] = useState("");
-  // Never fall back to Default while the requested project's metadata is loading.
-  const projectId = projectFilter === "ungrouped" ? null : projectFilter;
-  const missingProject =
-    !!projectId && !!projectsQuery.data && !selectedProject;
+        ? currentItem.projectId
+        : locationState.project;
+  const fallbackProject =
+    projects.find((project) => project.id === lastProject.current) ??
+    projects[0];
   const pendingScope =
     (view === "notes" &&
       !!libraryNoteId &&
@@ -294,23 +294,38 @@ function WorkspaceContent({ user }: { user: Account }) {
       !currentRoot &&
       !routeError &&
       !locationState.project);
+  const selectedProject = requestedProject
+    ? projects.find((project) => project.id === requestedProject)
+    : pendingScope
+      ? undefined
+      : fallbackProject;
+  const textbookStatus = useTextbookStatus(selectedProject?.id);
+  // Never fall back to another project while the requested project's metadata is loading.
+  const projectId = requestedProject ?? selectedProject?.id ?? null;
+  const missingProject =
+    !!requestedProject && !!projectsQuery.data && !selectedProject;
+  const noProjects = !!projectsQuery.data && projects.length === 0;
+  const projectsLoading = !requestedProject && projectsQuery.isPending;
   const chats = useChatPages(
     projectId,
     view !== "settings" &&
       !locationState.invalid &&
       !pendingScope &&
-      !missingProject,
+      !missingProject &&
+      !!selectedProject,
   );
   const threads = chats.data?.pages.flatMap((page) => page.items) ?? [];
-  const newChatModel = modelSelection("new:" + projectFilter);
-  const newPrompt = prompts[projectFilter] ?? { text: "" };
+  const scopeKey = projectId ?? "none";
+  const newChatModel = modelSelection("new:" + scopeKey);
+  const newPrompt = prompts[scopeKey] ?? { text: "" };
   /** Keep unfinished prompts separate when the project switcher changes scope. */
   function setNewPrompt(prompt: PromptDraft) {
-    setPrompts((current) => ({ ...current, [projectFilter]: prompt }));
+    setPrompts((current) => ({ ...current, [scopeKey]: prompt }));
   }
   useEffect(() => {
-    if (view !== "settings") lastProject.current = projectId ?? "ungrouped";
-  }, [view, projectId]);
+    if (view !== "settings" && selectedProject)
+      lastProject.current = selectedProject.id;
+  }, [view, selectedProject?.id]);
   const [routeMissing, setRouteMissing] = useState(false);
   const [routeAttempt, setRouteAttempt] = useState(0);
   const [resolvedThread, setResolvedThread] = useState<string | null>(null);
@@ -339,7 +354,8 @@ function WorkspaceContent({ user }: { user: Account }) {
   const [supportOpen, setSupportVisible] = useState(false);
   // The library URL owns its selected editor. Chat keeps its independent pane toggle.
   const supportVisible =
-    view === "notes" ? !!libraryNoteId : view === "chats" && supportOpen;
+    !!selectedProject &&
+    (view === "notes" ? !!libraryNoteId : view === "chats" && supportOpen);
   /** Address the selected subthread without adding a history entry per tab switch.
    * A note beside a chat, or the support home, leaves the root as the chat address. */
   function addressTab(id?: string) {
@@ -349,7 +365,7 @@ function WorkspaceContent({ user }: { user: Account }) {
         ? id
         : currentRoot.id;
     if (locationState.thread !== target)
-      router.replace(chatsHref(target, projectFilter), { scroll: false });
+      router.replace(chatsHref(target, projectId), { scroll: false });
   }
   /** Hide the pane without closing its tabs, returning the URL to the parent view. */
   function collapseSupport() {
@@ -443,29 +459,57 @@ function WorkspaceContent({ user }: { user: Account }) {
       });
     return () => controller.abort();
   }, [view, locationState.thread, routeAttempt]);
-  /** Keep deep links aligned with the chat after a project change. */
+  const restoringLink = useRef(false);
+  /** Restore the original deep link after OAuth returns to the static workspace entry. */
   useEffect(() => {
-    if (view !== "chats" || locationState.invalid) return;
-    const threadId = locationState.thread;
-    if (threadId && (resolvedThread !== threadId || routeError || !currentRoot))
-      return;
-    const project = threadId
-      ? (currentRoot!.projectId ?? "ungrouped")
-      : projectFilter;
-    if (locationState.project !== (project === "ungrouped" ? null : project)) {
-      router.replace(chatsHref(threadId, project) + location.hash, {
-        scroll: false,
-      });
+    const target = takeWorkspaceLink();
+    if (view === "chats" && !routeKey && target && target !== chatsHref()) {
+      restoringLink.current = true;
+      router.replace(target, { scroll: false });
+    }
+  }, []);
+  /** Keep chat and note URLs aligned with the resolved project after loads or moves. */
+  useEffect(() => {
+    if (restoringLink.current) {
+      if (routeKey || view !== "chats") restoringLink.current = false;
+      else return;
+    }
+    if (locationState.invalid || pendingScope || !selectedProject) return;
+    if (view === "chats") {
+      const threadId = locationState.thread;
+      if (
+        threadId &&
+        (resolvedThread !== threadId || routeError || !currentRoot)
+      )
+        return;
+      const project = threadId ? currentRoot!.projectId : selectedProject.id;
+      if (locationState.project !== project) {
+        router.replace(chatsHref(threadId, project) + location.hash, {
+          scroll: false,
+        });
+      }
+    } else if (
+      view === "notes" &&
+      locationState.project !== selectedProject.id
+    ) {
+      router.replace(
+        notesHref(selectedProject.id, search, libraryNoteId) + location.hash,
+        { scroll: false },
+      );
     }
   }, [
     view,
+    routeKey,
     locationState.invalid,
     locationState.thread,
     locationState.project,
+    pendingScope,
     resolvedThread,
     routeError,
     currentRoot,
-    projectFilter,
+    selectedProject?.id,
+    search,
+    libraryNoteId,
     router,
   ]);
   const chatLoading =
@@ -496,7 +540,9 @@ function WorkspaceContent({ user }: { user: Account }) {
               ? currentNote?.title || tr("Note")
               : missingProject
                 ? tr("Project unavailable")
-                : tr("Notes")
+                : noProjects
+                  ? tr("Create your first project")
+                  : tr("Notes")
             : missingProject
               ? tr("Project unavailable")
               : routeError
@@ -505,16 +551,12 @@ function WorkspaceContent({ user }: { user: Account }) {
                   : tr("Unable to load chat")
                 : chatLoading
                   ? tr("Loading chat")
-                  : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
+                  : noProjects
+                    ? tr("Create your first project")
+                    : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
   useEffect(() => {
     document.title = pageTitle || "OpenSwartz";
   }, [pageTitle, routeKey]);
-  /** Restore the original deep link after OAuth returns to the static workspace entry. */
-  useEffect(() => {
-    const target = takeWorkspaceLink();
-    if (view === "chats" && !routeKey && target && target !== chatsHref())
-      router.replace(target, { scroll: false });
-  }, []);
   /** Ignore superseded root requests and distinguish failed reads from an empty related list. */
   const refreshRelated = useCallback(() => {
     relatedRequest.current?.abort();
@@ -586,7 +628,7 @@ function WorkspaceContent({ user }: { user: Account }) {
     openTab({ kind: "thread", id: t.id, title: t.title });
     setFocus({ thread: t.id, target });
     if (locationState.thread !== t.id)
-      router.replace(chatsHref(t.id, projectFilter), { scroll: false });
+      router.replace(chatsHref(t.id, projectId), { scroll: false });
     if (!related.some((item) => item.id === t.id)) refreshRelated();
   }
   /** Open a note in the conversation's support tabs without changing the knowledge area selection. */
@@ -602,8 +644,8 @@ function WorkspaceContent({ user }: { user: Account }) {
     recordNoteUse(note.id);
   }
   /** Switch the active collection without sending a chat or opening an editor. */
-  function switchProject(id: string | null) {
-    if (projectPage && id) {
+  function switchProject(id: string) {
+    if (projectPage) {
       router.push(view === "textbook" ? textbookHref(id) : learningHref(id), {
         scroll: false,
       });
@@ -612,7 +654,7 @@ function WorkspaceContent({ user }: { user: Account }) {
       router.push(notesHref(id), { scroll: false });
       finishNavigation();
     } else {
-      router.push(chatsHref(null, id ?? "ungrouped"), { scroll: false });
+      router.push(chatsHref(null, id), { scroll: false });
       showChat();
     }
   }
@@ -685,7 +727,7 @@ function WorkspaceContent({ user }: { user: Account }) {
       setRoot(null);
       setSupportVisible(false);
       if (view === "chats")
-        router.replace(chatsHref(null, projectFilter), { scroll: false });
+        router.replace(chatsHref(null, projectId), { scroll: false });
     } else if (root && scope.has(locationState.thread ?? "")) {
       addressTab(next?.id);
     }
@@ -697,7 +739,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   }
   /** Create a conversation and hand an explicitly submitted prompt to its existing send lifecycle. */
   async function createThread(message: InitialMessage, preserveDraft = false) {
-    if (creatingThread) return;
+    if (creatingThread || !projectId) return;
     setCreatingThread(true);
     setError("");
     try {
@@ -716,7 +758,7 @@ function WorkspaceContent({ user }: { user: Account }) {
       setDrawerOpen(false);
       refreshThreads();
       setResolvedThread(t.id);
-      router.push(chatsHref(t.id, t.projectId ?? "ungrouped"), {
+      router.push(chatsHref(t.id, t.projectId), {
         scroll: false,
       });
     } catch (e) {
@@ -726,7 +768,7 @@ function WorkspaceContent({ user }: { user: Account }) {
     }
   }
   /** Replace derived membership in mounted views without resetting their messages or running responses. */
-  function applyMembership(rootId: string, projectId: string | null) {
+  function applyMembership(rootId: string, projectId: string) {
     const update = (thread: Thread) =>
       thread.rootThreadId === rootId
         ? { ...thread, projectId, bookOrigin: null }
@@ -740,7 +782,7 @@ function WorkspaceContent({ user }: { user: Account }) {
     );
   }
   /** Move the chosen root from its action menu; only follow the move when that chat is open. */
-  async function moveProject(thread: Thread, projectId: string | null) {
+  async function moveProject(thread: Thread, projectId: string) {
     if (movingProject) return;
     const id = thread.id;
     setMovingProject(true);
@@ -752,12 +794,9 @@ function WorkspaceContent({ user }: { user: Account }) {
       });
       applyMembership(id, updated.projectId);
       if (view === "chats" && currentRoot?.id === id) {
-        router.replace(
-          chatsHref(locationState.thread, updated.projectId ?? "ungrouped"),
-          {
-            scroll: false,
-          },
-        );
+        router.replace(chatsHref(locationState.thread, updated.projectId), {
+          scroll: false,
+        });
       }
       refreshThreads();
     } catch (error) {
@@ -766,41 +805,64 @@ function WorkspaceContent({ user }: { user: Account }) {
       setMovingProject(false);
     }
   }
-  /** Preserve all chats and their running responses when removing a grouping. */
+  /** Remove a project along with all of its chats, subthreads, notes and active runs. */
   function deleteProject(project: Project) {
     confirmation.confirm({
       title: tr("Delete “{{title}}”?", { title: project.title }),
       description: tr(
-        "Your chats, subthreads and notes will move to Default. You’ll lose access to this project’s learning history and private textbook.",
+        "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.",
       ),
       label: tr("Delete project"),
       action: async () => {
         await api(`/projects/${project.id}`, { method: "DELETE" });
-        setProjects((items) => items.filter((item) => item.id !== project.id));
-        notes.detachProject(project.id);
-        setTabs((items) =>
-          items.filter((tab) => tab.id !== "textbook-" + project.id),
+        const remaining = projects.filter((item) => item.id !== project.id);
+        const next = remaining[0]?.id ?? null;
+        const deletedNotes = new Set(
+          noteList
+            .filter((note) => note.projectId === project.id)
+            .map((note) => note.id),
         );
-        refreshNotes();
-        lastProject.current = "ungrouped";
-        router.replace(chatsHref(), { scroll: false });
-        const clear = (thread: Thread) =>
-          thread.projectId === project.id
-            ? { ...thread, projectId: null, bookOrigin: null }
-            : thread;
-        setRelated((items) => items.map(clear));
-        setRoot((thread) => (thread ? clear(thread) : null));
+        setProjects((items) => items.filter((item) => item.id !== project.id));
+        notes.removeProject(project.id);
+        setTabs((items) =>
+          items.filter((tab) => {
+            if (tab.kind === "textbook")
+              return tab.id !== "textbook-" + project.id;
+            if (tab.kind === "thread")
+              return threadCache[tab.id]?.projectId !== project.id;
+            return !deletedNotes.has(tab.id);
+          }),
+        );
+        setPrompts((current) => {
+          const copy = { ...current };
+          delete copy[project.id];
+          return copy;
+        });
+        setRelated((items) =>
+          items.filter((thread) => thread.projectId !== project.id),
+        );
+        setRoot((thread) => (thread?.projectId === project.id ? null : thread));
         setThreadCache((cache) =>
           Object.fromEntries(
-            Object.entries(cache).map(([id, thread]) => [id, clear(thread)]),
+            Object.entries(cache).filter(
+              ([, thread]) => thread.projectId !== project.id,
+            ),
           ),
         );
+        if (learningSource.current?.project === project.id)
+          learningSource.current = null;
+        lastProject.current = next;
+        lastWorkspace.current = chatsHref(null, next);
+        setSupportVisible(false);
+        refreshNotes();
         refreshThreads();
+        router.replace(chatsHref(null, next), { scroll: false });
       },
     });
   }
   /** Create in the initiating area; a chat-side note stays in the support pane. */
   async function createNote() {
+    if (!projectId) return;
     try {
       const n = await api<Note>("/notes", {
         method: "POST",
@@ -848,7 +910,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   }
   /** Move from the library using the latest draft. Keep the original collection
    * and search in view without redirecting a user who navigated away mid-save. */
-  async function moveNote(note: NoteSummary, destination: string | null) {
+  async function moveNote(note: NoteSummary, destination: string) {
     setError("");
     try {
       if (!notes.get(note.id)) notes.seed(await api<Note>(`/notes/${note.id}`));
@@ -1080,6 +1142,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   };
   const isNewChat =
     view === "chats" &&
+    !!selectedProject &&
     !locationState.thread &&
     !missingProject &&
     !locationState.invalid;
@@ -1089,7 +1152,7 @@ function WorkspaceContent({ user }: { user: Account }) {
   function openDiscussion(thread: string, message?: string) {
     if (message) setFocus({ thread, target: { message, branch: "" } });
     setSupportVisible(false);
-    router.push(chatsHref(thread, projectFilter), { scroll: false });
+    router.push(chatsHref(thread, projectId), { scroll: false });
   }
   const noteSearch = (
     <label className="library-search">
@@ -1114,25 +1177,56 @@ function WorkspaceContent({ user }: { user: Account }) {
           onNavigate={finishNavigation}
         />
       ) : (
-        <ProjectNavigation
-          projects={projects}
-          pages={chats}
-          threads={threads}
-          activeThread={
-            view === "chats" && !chatLoading && !routeError
-              ? (currentRoot?.id ?? null)
-              : null
-          }
-          onRenameChat={setRenamingThread}
-          onDeleteChat={(thread) => void deleteThread(thread)}
-          onMoveChat={(thread, projectId) =>
-            void moveProject(thread, projectId)
-          }
-          movingProject={movingProject}
-          onNavigate={showChat}
-        />
+        selectedProject && (
+          <ProjectNavigation
+            projects={projects}
+            pages={chats}
+            threads={threads}
+            activeThread={
+              view === "chats" && !chatLoading && !routeError
+                ? (currentRoot?.id ?? null)
+                : null
+            }
+            onRenameChat={setRenamingThread}
+            onDeleteChat={(thread) => void deleteThread(thread)}
+            onMoveChat={(thread, projectId) =>
+              void moveProject(thread, projectId)
+            }
+            movingProject={movingProject}
+            onNavigate={showChat}
+          />
+        )
       )}
     </SidebarContent>
+  );
+  const projectEmptyState = (
+    <Empty className="min-h-0 flex-1">
+      <IconFolder
+        size={32}
+        className="text-muted-foreground"
+        aria-hidden="true"
+      />
+      <EmptyHeader>
+        <EmptyTitle>{tr("Create your first project")}</EmptyTitle>
+        <EmptyDescription>
+          {tr(
+            "Projects keep your chats, notes, learning plan and private textbook organized by topic.",
+          )}
+        </EmptyDescription>
+      </EmptyHeader>
+      <Button onClick={() => setCreatingProject(true)}>
+        <IconPlus data-icon="inline-start" />
+        {tr("New project")}
+      </Button>
+    </Empty>
+  );
+  const projectsErrorState = (
+    <section className="page-state" role="alert">
+      <p>{errorText(projectsQuery.error)}</p>
+      <Button onClick={() => void projectsQuery.refetch()}>
+        {tr("Retry projects")}
+      </Button>
+    </section>
   );
   const sidebarFooter = (
     <AccountMenu
@@ -1209,7 +1303,7 @@ function WorkspaceContent({ user }: { user: Account }) {
               )}
               {(isMobile || !pinned) && <DrawerAction />}
             </SidebarMenuItem>
-            {view !== "settings" && (
+            {view !== "settings" && selectedProject && (
               <>
                 <SidebarMenuItem>{noteSearch}</SidebarMenuItem>
                 <SidebarMenuItem>
@@ -1219,7 +1313,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                     tooltip={tr("New chat")}
                   >
                     <Link
-                      href={chatsHref(null, projectId ?? "ungrouped")}
+                      href={chatsHref(null, selectedProject.id)}
                       aria-label={tr("New chat")}
                       aria-current={isNewChat ? "page" : undefined}
                       scroll={false}
@@ -1230,40 +1324,38 @@ function WorkspaceContent({ user }: { user: Account }) {
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-                {selectedProject && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={view === "textbook"}
-                      tooltip={
-                        textbookStatus
-                          ? tr("Textbook ({{status}})", {
-                              status: textbookStatus,
-                            })
-                          : tr("Textbook")
-                      }
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={view === "textbook"}
+                    tooltip={
+                      textbookStatus
+                        ? tr("Textbook ({{status}})", {
+                            status: textbookStatus,
+                          })
+                        : tr("Textbook")
+                    }
+                  >
+                    <Link
+                      href={textbookHref(selectedProject.id)}
+                      aria-label={tr("Textbook")}
+                      aria-current={view === "textbook" ? "page" : undefined}
+                      scroll={false}
+                      onNavigate={finishNavigation}
                     >
-                      <Link
-                        href={textbookHref(selectedProject.id)}
-                        aria-label={tr("Textbook")}
-                        aria-current={view === "textbook" ? "page" : undefined}
-                        scroll={false}
-                        onNavigate={finishNavigation}
-                      >
-                        <IconBook2 />
-                        <span>{tr("Textbook")}</span>
-                        {textbookStatus && (
-                          <small
-                            role="status"
-                            className="ml-auto text-xs font-medium text-primary"
-                          >
-                            {textbookStatus}
-                          </small>
-                        )}
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
+                      <IconBook2 />
+                      <span>{tr("Textbook")}</span>
+                      {textbookStatus && (
+                        <small
+                          role="status"
+                          className="ml-auto text-xs font-medium text-primary"
+                        >
+                          {textbookStatus}
+                        </small>
+                      )}
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     asChild
@@ -1271,7 +1363,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                     tooltip={tr("Notes")}
                   >
                     <Link
-                      href={notesHref(projectId)}
+                      href={notesHref(selectedProject.id)}
                       aria-label={tr("Notes")}
                       aria-current={notesActive ? "page" : undefined}
                       scroll={false}
@@ -1355,7 +1447,11 @@ function WorkspaceContent({ user }: { user: Account }) {
                   })}
                 </p>
                 <Button asChild>
-                  <Link href={chatsHref()}>{tr("Back to chats")}</Link>
+                  <Link href={chatsHref(null, fallbackProject?.id)}>
+                    {fallbackProject
+                      ? tr("Back to chats")
+                      : tr("Back to OpenSwartz")}
+                  </Link>
                 </Button>
               </section>
             ) : !selectedProject ? (
@@ -1403,19 +1499,23 @@ function WorkspaceContent({ user }: { user: Account }) {
             <div className="primary-pane">
               <WorkspaceToolbar>
                 <div className="ml-auto flex items-center gap-2">
-                  {!locationState.invalid && !missingProject && (
-                    <>
-                      <h1 className="sr-only">{tr("Notes")}</h1>
-                      <Button
-                        variant="default"
-                        onClick={() => void createNote()}
-                      >
-                        <IconPlus data-icon="inline-start" />
-                        {tr("New note")}
-                      </Button>
-                    </>
-                  )}
-                  {(supportVisible || projectTabs.length > 0) && supportToggle}
+                  {!locationState.invalid &&
+                    !missingProject &&
+                    selectedProject && (
+                      <>
+                        <h1 className="sr-only">{tr("Notes")}</h1>
+                        <Button
+                          variant="default"
+                          onClick={() => void createNote()}
+                        >
+                          <IconPlus data-icon="inline-start" />
+                          {tr("New note")}
+                        </Button>
+                      </>
+                    )}
+                  {selectedProject &&
+                    (supportVisible || projectTabs.length > 0) &&
+                    supportToggle}
                 </div>
               </WorkspaceToolbar>
               {locationState.invalid || missingProject ? (
@@ -1433,11 +1533,24 @@ function WorkspaceContent({ user }: { user: Account }) {
                         )}
                   </p>
                   <Button asChild>
-                    <Link href={notesHref()} scroll={false}>
-                      {tr("Notes")}
+                    <Link
+                      href={
+                        fallbackProject
+                          ? notesHref(fallbackProject.id)
+                          : chatsHref()
+                      }
+                      scroll={false}
+                    >
+                      {fallbackProject ? tr("Notes") : tr("Back to OpenSwartz")}
                     </Link>
                   </Button>
                 </section>
+              ) : projectsLoading || pendingScope ? (
+                <NavigationSkeleton />
+              ) : projectsQuery.error && !selectedProject ? (
+                projectsErrorState
+              ) : !selectedProject ? (
+                projectEmptyState
               ) : (
                 <NotesHome
                   items={projectNotes}
@@ -1446,7 +1559,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                   onClearSearch={() => searchLibrary("")}
                   onDelete={deleteNote}
                   results={searchResults.filter(
-                    (note) => note.projectId === projectId,
+                    (note) => note.projectId === selectedProject.id,
                   )}
                   query={search}
                   searching={
@@ -1464,14 +1577,14 @@ function WorkspaceContent({ user }: { user: Account }) {
                   onRetry={search.trim() ? retrySearch : refreshNotes}
                   onVisit={openLibraryNote}
                   scrollPositions={listScroll.current}
-                  scrollKey={notesHref(projectId, search)}
+                  scrollKey={notesHref(selectedProject.id, search)}
                 />
               )}
             </div>
           )}
           <div className="primary-pane" hidden={view !== "chats"}>
             <WorkspaceToolbar>
-              {!chatProblem && (
+              {!chatProblem && selectedProject && (
                 <h1
                   className={isNewChat ? "sr-only" : "chat-heading"}
                   title={pageTitle}
@@ -1479,12 +1592,12 @@ function WorkspaceContent({ user }: { user: Account }) {
                   {pageTitle}
                 </h1>
               )}
-              {view === "chats" && (
+              {view === "chats" && selectedProject && (
                 <ButtonGroup
                   className="ml-auto gap-0"
                   aria-label={tr("Chat tools")}
                 >
-                  {!chatProblem && !chatLoading && selectedProject && (
+                  {!chatProblem && !chatLoading && (
                     <LearningLink projectId={selectedProject.id} />
                   )}
                   {!chatProblem && !chatLoading && (
@@ -1513,8 +1626,13 @@ function WorkspaceContent({ user }: { user: Account }) {
                       : routeError}
                 </p>
                 <Button asChild>
-                  <Link href={chatsHref(null, "ungrouped")} scroll={false}>
-                    {tr("New chat")}
+                  <Link
+                    href={chatsHref(null, fallbackProject?.id)}
+                    scroll={false}
+                  >
+                    {fallbackProject
+                      ? tr("New chat")
+                      : tr("Back to OpenSwartz")}
                   </Link>
                 </Button>
                 {routeError && !routeMissing && (
@@ -1523,8 +1641,12 @@ function WorkspaceContent({ user }: { user: Account }) {
                   </Button>
                 )}
               </section>
-            ) : chatLoading ? (
+            ) : chatLoading || projectsLoading || pendingScope ? (
               <NavigationSkeleton />
+            ) : projectsQuery.error && !selectedProject ? (
+              projectsErrorState
+            ) : !selectedProject ? (
+              projectEmptyState
             ) : root &&
               !(view === "textbook" && locationState.discussion === root.id) ? (
               <ThreadPane
@@ -1539,7 +1661,7 @@ function WorkspaceContent({ user }: { user: Account }) {
             ) : (
               <section className="new-conversation" aria-label={tr("New chat")}>
                 <ChatComposer
-                  key={projectFilter}
+                  key={selectedProject.id}
                   quoteRef={mainComposer}
                   draft={newPrompt}
                   onDraftChange={setNewPrompt}
@@ -1595,15 +1717,15 @@ function WorkspaceContent({ user }: { user: Account }) {
               )
             }
           >
-            {view === "chats" && (
+            {view === "chats" && selectedProject && (
               <>
                 {!pendingScope &&
                   !missingProject &&
                   !routeError &&
                   !locationState.invalid && (
                     <SupportNotes
-                      key={projectFilter}
-                      projectId={projectId}
+                      key={selectedProject.id}
+                      projectId={selectedProject.id}
                       {...supportNotes}
                       onCreate={createNote}
                     />
@@ -1659,6 +1781,7 @@ function WorkspaceContent({ user }: { user: Account }) {
           onClose={() => setCreatingProject(false)}
           onSaved={(saved) => {
             projectSaved(saved);
+            lastProject.current = saved.id;
             switchProject(saved.id);
             setCreatingProject(false);
           }}

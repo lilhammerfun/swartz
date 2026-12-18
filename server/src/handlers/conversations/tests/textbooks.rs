@@ -368,16 +368,20 @@ async fn textbook_lifecycle(pool: PgPool) {
     .await;
     edit(&pool, json!({"action":"unchanged"})).await;
     assert_eq!(user.get(&book).await["version"], 5);
+    let other_project = user
+        .create("/projects", json!({"title":"Archive","background":""}))
+        .await;
     user.request(
         Method::PUT,
         &format!("{chat}/project"),
-        json!({"projectId":null}),
+        json!({"projectId":other_project}),
         StatusCode::OK,
     )
     .await;
     assert!(user.get(&chat).await["bookOrigin"].is_null());
     assert_eq!(
-        user.get("/threads?root=true").await["items"][0]["id"],
+        user.get(&format!("/threads?projectId={other_project}"))
+            .await["items"][0]["id"],
         discussion
     );
     assert!(

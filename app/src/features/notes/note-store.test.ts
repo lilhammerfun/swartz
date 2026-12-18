@@ -8,7 +8,7 @@ const initial: Note = {
   id: "note",
   title: "Notes",
   markdown: "old",
-  projectId: null,
+  projectId: "first",
   version: 1,
 };
 test("a move saves the draft once and applies the confirmed project to later typing", async () => {
@@ -20,11 +20,11 @@ test("a move saves the draft once and applies the confirmed project to later typ
   store.seed(initial);
   store.edit(initial.id, { markdown: "draft" });
   const moving = store.flush(initial.id, "next");
-  assert.equal(store.get(initial.id)?.note.projectId, null);
+  assert.equal(store.get(initial.id)?.note.projectId, "first");
   store.edit(initial.id, { markdown: "typed while moving" });
   await moving;
   await store.flush(initial.id);
-  await store.flush(initial.id, null);
+  await store.flush(initial.id, "third");
   assert.deepEqual(writes, [
     { ...initial, projectId: "next", markdown: "draft" },
     {
@@ -33,9 +33,14 @@ test("a move saves the draft once and applies the confirmed project to later typ
       markdown: "typed while moving",
       version: 2,
     },
-    { ...initial, projectId: null, markdown: "typed while moving", version: 3 },
+    {
+      ...initial,
+      projectId: "third",
+      markdown: "typed while moving",
+      version: 3,
+    },
   ]);
-  assert.equal(store.get(initial.id)?.note.projectId, null);
+  assert.equal(store.get(initial.id)?.note.projectId, "third");
   assert.equal(store.hasUnsaved(), false);
   store.clear();
 });
@@ -50,7 +55,7 @@ test("a failed move keeps the draft in its original project and never replays on
   store.seed(initial);
   store.edit(initial.id, { markdown: "keep" });
   await assert.rejects(store.flush(initial.id, "gone"), /not_found/);
-  assert.equal(store.get(initial.id)?.note.projectId, null);
+  assert.equal(store.get(initial.id)?.note.projectId, "first");
   assert.equal(store.hasUnsaved(), true);
   await store.flush(initial.id);
   assert.deepEqual(writes[1], { ...initial, markdown: "keep" });
@@ -69,19 +74,21 @@ test("a stale move cannot overwrite a newer note or hide a version conflict", as
   store.clear();
 });
 
-test("deleting a project keeps pending writing and releases only its notes", async () => {
+test("deleting a project discards pending drafts for its notes without touching other projects", async () => {
   const saved: Note[] = [];
   const store = new NoteStore(async (note) => {
     saved.push(note);
     return { ...note, version: note.version + 1 };
-  }, 60_000);
+  }, 5);
   store.seed({ ...initial, projectId: "first" });
   store.seed({ ...initial, id: "other", projectId: "second" });
   store.edit("note", { markdown: "in progress" });
-  store.detachProject("first");
-  await store.flush("note");
-  assert.deepEqual(saved, [{ ...initial, markdown: "in progress" }]);
+  store.removeProject("first");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(store.get("note"), undefined);
+  assert.deepEqual(saved, []);
   assert.equal(store.get("other")?.note.projectId, "second");
+  assert.equal(store.hasUnsaved(), false);
   store.clear();
 });
 test("typing during save preserves new text and uses the returned version", async () => {

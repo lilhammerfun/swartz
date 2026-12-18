@@ -8,7 +8,7 @@ export type Thread = {
   /** Root grouping for all related branches, equal to id for a main conversation. */
   rootThreadId: string;
   /** Current root project; subthreads expose their root’s membership. */
-  projectId: string | null;
+  projectId: string;
   /** Immediate parent, which may itself be a subthread. Null for a root. */
   sourceThreadId: string | null;
   /** The parent's final answer at which history was frozen, absent for a root. */
@@ -110,8 +110,8 @@ export type Note = {
   title: string;
   markdown: string;
   lastUsedAt?: string | null;
-  /** The project is the notebook. Null denotes notes outside a project. */
-  projectId: string | null;
+  /** Project owning this note. */
+  projectId: string;
   version: number;
 };
 /** List entries contain a bounded source preview, never a complete editable document. */

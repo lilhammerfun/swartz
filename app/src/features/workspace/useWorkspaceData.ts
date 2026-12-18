@@ -20,10 +20,10 @@ const noNotes: NoteSummary[] = [];
 export function useChatPages(projectId: string | null, enabled: boolean) {
   return useInfiniteQuery({
     queryKey: ["chats", projectId],
-    enabled,
+    enabled: enabled && !!projectId,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
-      listChatPage(projectId, pageParam, signal),
+      listChatPage(projectId!, pageParam, signal),
     getNextPageParam: (page) => page.nextCursor,
     // Switching projects starts from the newest page, including after a move.
     gcTime: 0,

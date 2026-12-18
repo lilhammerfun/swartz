@@ -4,7 +4,12 @@
 import Link from "next/link";
 import { projectSettingsHref } from "../workspace/navigation";
 import { useTranslation } from "react-i18next";
-import { IconSettings, IconPlus, IconSelector } from "@tabler/icons-react";
+import {
+  IconFolder,
+  IconPlus,
+  IconSelector,
+  IconSettings,
+} from "@tabler/icons-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,13 +32,24 @@ export default function ProjectSwitcher({
 }: {
   projects: Project[];
   current?: Project;
-  onChange: (id: string | null) => void;
+  onChange: (id: string) => void;
   onCreate: () => void;
   onNavigate: () => void;
 }) {
   const { t: tr } = useTranslation();
 
-  const title = current?.title ?? tr("Default");
+  if (!projects.length) {
+    return (
+      <SidebarMenuButton
+        className="navigation-header min-w-0"
+        onClick={onCreate}
+      >
+        <IconPlus />
+        <span className="flex-1 truncate">{tr("New project")}</span>
+      </SidebarMenuButton>
+    );
+  }
+  const title = current?.title ?? tr("Select project");
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -42,7 +58,7 @@ export default function ProjectSwitcher({
           aria-label={tr("Switch project: {{title}}", { title })}
           title={title}
         >
-          <ProjectAvatar project={current} />
+          {current ? <ProjectAvatar project={current} /> : <IconFolder />}
           <span className="flex-1 truncate">{title}</span>
           <IconSelector />
         </SidebarMenuButton>

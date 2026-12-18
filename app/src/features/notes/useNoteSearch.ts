@@ -4,11 +4,9 @@ import { useState, useEffect } from "react";
 import { api, errorText } from "@/lib/api";
 import type { NoteSummary } from "@/lib/types";
 
-/** A missing project means ungrouped notes, never a search across the account. */
-function noteSearchPath(projectId: string | null, query: string) {
-  const params = new URLSearchParams({ q: query });
-  if (projectId) params.set("projectId", projectId);
-  else params.set("root", "true");
+/** Scope every note search to one live project. */
+function noteSearchPath(projectId: string, query: string) {
+  const params = new URLSearchParams({ projectId, q: query });
   return `/notes?${params}`;
 }
 
@@ -26,7 +24,8 @@ export function useNoteSearch(
     items: NoteSummary[];
     error: string;
   } | null>(null);
-  const path = query.trim() ? noteSearchPath(projectId, query) : "";
+  const path =
+    projectId && query.trim() ? noteSearchPath(projectId, query) : "";
   useEffect(() => {
     setResult(null);
     if (!path) return;

@@ -109,7 +109,8 @@ test("deleting a branch follows its source chain even when descendants appear fi
 });
 
 test("each private area has a direct URL and ignores identifiers from other areas", () => {
-  assert.equal(chatsHref(null, "ungrouped"), "/chat/");
+  assert.equal(chatsHref(), "/chat/");
+  assert.equal(chatsHref(null, projectId), "/chat/?project=" + projectId);
   assert.equal(notesHref(), "/notes/");
   assert.equal(settingsHref(), "/settings/");
   const notes = new URL(
@@ -141,6 +142,7 @@ test("mistyped locations never send an invalid identifier to a resource endpoint
     ["/unknown/", ""],
     ["/chat/", "thread=typo"],
     ["/chat/", "project=wrong"],
+    ["/chat/", "project=ungrouped"],
     ["/notes/", "note=..%2Fsettings&q=hidden"],
     ["/notes/", "project=wrong&note=" + noteId],
   ]) {
@@ -155,11 +157,12 @@ test("mistyped locations never send an invalid identifier to a resource endpoint
     "/chat/",
     new URLSearchParams({
       thread: threadId.toUpperCase(),
-      project: "ungrouped",
+      project: projectId.toUpperCase(),
     }),
   );
   assert.equal(valid.invalid, false);
   assert.equal(valid.thread, threadId);
+  assert.equal(valid.project, projectId);
 });
 
 test("login returns only to a workspace path with its query and fragment intact", () => {

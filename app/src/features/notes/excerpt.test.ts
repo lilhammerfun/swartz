@@ -9,13 +9,13 @@ import { confirmPlacement, previewPlacement } from "./placement.ts";
 const saved: Note = {
   id: "first",
   title: "Database",
-  projectId: null,
+  projectId: "study",
   markdown: "## MVCC\n\nSnapshots 📖\n\n## Locks\n\nDetails",
   version: 1,
 };
 const source = {
   text: "Exact text",
-  projectId: null,
+  projectId: "study",
   connectionId: "connection",
   modelId: "model",
 };
@@ -140,12 +140,12 @@ test("suggest and preview use the unsaved draft; a changed note or project requi
   assert.equal(notes.get(saved.id)!.revision, 1);
   notes.edit(saved.id, { markdown: "New local text" });
   await assert.rejects(
-    confirmPlacement(preview, null, source.text, ""),
+    confirmPlacement(preview, "study", source.text, ""),
     /changed/,
   );
   current = { ...saved, projectId: "another" };
   await assert.rejects(
-    confirmPlacement(preview, null, source.text, ""),
+    confirmPlacement(preview, "study", source.text, ""),
     /moved/,
   );
   assert.equal(notes.get(saved.id)!.note.markdown, "New local text");
@@ -163,7 +163,7 @@ test("new note preview is local and confirmation creates exactly one populated n
       assert.deepEqual(input, {
         title: "Example",
         markdown: source.text,
-        projectId: null,
+        projectId: "study",
       });
       return Response.json({ ...saved, ...input });
     },
@@ -178,7 +178,7 @@ test("new note preview is local and confirmation creates exactly one populated n
   assert.equal(create.mock.callCount(), 0);
   const { range } = await confirmPlacement(
     preview,
-    null,
+    "study",
     source.text,
     "Example",
   );

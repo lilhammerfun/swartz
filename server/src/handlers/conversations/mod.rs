@@ -25,13 +25,13 @@ struct Title {
     /// Required by the rename operation; omission returns title_required.
     pub title: Option<String>,
 }
-/// New chats may start in a personal project; subthreads derive membership from their root.
+/// New chats start in an explicit owned project; subthreads derive membership from their root.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Create {
     /// Omission uses the default title until the first question.
     pub title: Option<String>,
-    /// Owned live project or None for an ungrouped chat.
+    /// Required owned live project; omission returns project_required.
     pub project_id: Option<Uuid>,
 }
 
@@ -39,7 +39,7 @@ struct Create {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Membership {
-    /// Destination project; explicit null moves the chat to Default.
+    /// Required owned destination project; omission returns project_required.
     pub project_id: Option<Uuid>,
 }
 
@@ -50,7 +50,8 @@ async fn move_project(
     Path(id): Path<Uuid>,
     Json(i): Json<Membership>,
 ) -> Result<Json<Value>> {
-    service::move_project(&s, u, id, i.project_id).await?;
+    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
+    service::move_project(&s, u, id, project).await?;
     Ok(Json(store::view(&s.pool, u, id).await?))
 }
 
@@ -77,9 +78,6 @@ struct ListQuery {
     limit: Option<u32>,
     /// Restrict the root listing to one project before applying the page limit.
     project_id: Option<Uuid>,
-    /// Select Default only, using the same filter as the notes collection.
-    #[serde(default)]
-    root: bool,
     /// Only the direct branches endpoint filters by an individual source answer.
     source_message_id: Option<Uuid>,
 }
@@ -120,23 +118,20 @@ async fn list(
     User(u): User,
     Query(page): Query<ListQuery>,
 ) -> Result<Json<Value>> {
-    if page.root && page.project_id.is_some() {
-        return Err(Error::Invalid("invalid_filter"));
-    }
     let scope = match page.project_id {
         Some(id) => ThreadList::Project(id),
-        None if page.root => ThreadList::Ungrouped,
         None => ThreadList::Roots,
     };
     page.load(&s, u, scope).await
 }
-/// Create a thread without executing an empty prompt.
+/// Create a thread inside a project without executing an empty prompt.
 async fn create(
     State(s): State<AppState>,
     User(u): User,
     Json(i): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let id = service::create(&s, u, i.title.as_deref(), i.project_id).await?;
+    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
+    let id = service::create(&s, u, i.title.as_deref(), project).await?;
     Ok((
         StatusCode::CREATED,
         Json(store::view(&s.pool, u, id).await?),

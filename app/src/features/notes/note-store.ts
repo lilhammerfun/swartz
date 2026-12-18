@@ -131,22 +131,27 @@ export class NoteStore {
     this.drafts.delete(id);
     this.emit();
   }
-  /** Release cached project membership after deletion without discarding unsaved text. */
-  detachProject(projectId: string) {
-    for (const [id, draft] of this.drafts) {
+  /** Drop cached drafts and pending autosaves for notes removed with their project. */
+  removeProject(projectId: string) {
+    let changed = false;
+    for (const [id, draft] of [...this.drafts]) {
       if (draft.note.projectId !== projectId) continue;
-      this.put(id, { ...draft, note: { ...draft.note, projectId: null } });
+      clearTimeout(this.timers.get(id));
+      this.timers.delete(id);
+      this.drafts.delete(id);
+      changed = true;
     }
+    if (changed) this.emit();
   }
   /** Adopt explicit server content only after the user chooses to discard the local draft. */
   reload(note: Note) {
     clearTimeout(this.timers.get(note.id));
     this.put(note.id, { note, revision: 0, savedRevision: 0, status: "saved" });
   }
-  /** Persist the current draft. An explicit move (null means Default) is visible only
-   * after acknowledgement. A failed move is reported to the menu and is never replayed
+  /** Persist the current draft. An explicit move is visible only after
+   * acknowledgement. A failed move is reported to the menu and is never replayed
    * by a later autosave. Edits made during the request use the returned version. */
-  async flush(id: string, destination?: string | null): Promise<void> {
+  async flush(id: string, destination?: string): Promise<void> {
     const d = this.drafts.get(id);
     const moving = destination !== undefined;
     if (!d || this.saving.has(id) || d.status === "conflict") {

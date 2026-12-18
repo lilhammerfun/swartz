@@ -17,18 +17,14 @@ import {
 import type { Project } from "@/lib/types";
 
 /** Generate one initial locally for the header, switcher and move menus. */
-export function ProjectAvatar({ project }: { project?: Project }) {
-  const { t: tr } = useTranslation();
-
-  const title = project?.title;
+export function ProjectAvatar({ project }: { project: Project }) {
+  const title = project.title;
   const src = useMemo(
     () =>
       createAvatar(initials, {
-        seed: title ?? tr("Default"),
+        seed: title,
         chars: 1,
-        backgroundColor: title
-          ? ["d58b33", "4779ba", "258470", "97549b", "ba5963"]
-          : ["71717a"],
+        backgroundColor: ["d58b33", "4779ba", "258470", "97549b", "ba5963"],
         fontWeight: 600,
       }).toDataUri(),
     [title],
@@ -40,7 +36,7 @@ export function ProjectAvatar({ project }: { project?: Project }) {
   );
 }
 
-/** Use the same ungrouped value for switching projects and moving items. */
+/** Share the live project radio list between project switching and moving items. */
 export function ProjectOptions({
   projects,
   projectId,
@@ -48,22 +44,15 @@ export function ProjectOptions({
 }: {
   projects: Project[];
   projectId: string | null;
-  onChange: (id: string | null) => void;
+  onChange: (id: string) => void;
 }) {
-  const { t: tr } = useTranslation();
-
   return (
     <DropdownMenuRadioGroup
-      value={projectId ?? "ungrouped"}
+      value={projectId ?? ""}
       onValueChange={(id) => {
-        if (id !== (projectId ?? "ungrouped"))
-          onChange(id === "ungrouped" ? null : id);
+        if (id && id !== projectId) onChange(id);
       }}
     >
-      <DropdownMenuRadioItem value="ungrouped" showIndicator={false}>
-        <ProjectAvatar />
-        {tr("Default")}
-      </DropdownMenuRadioItem>
       {projects.map((project) => (
         <DropdownMenuRadioItem
           key={project.id}
@@ -88,13 +77,13 @@ export default function ProjectPicker({
   onChange,
 }: {
   projects: Project[];
-  projectId: string | null;
+  projectId: string;
   busy?: boolean;
-  onChange: (id: string | null) => void;
+  onChange: (id: string) => void;
 }) {
   const { t: tr } = useTranslation();
 
-  if (!projects.length) return null;
+  if (projects.length < 2) return null;
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger disabled={busy}>

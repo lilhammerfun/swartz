@@ -6,8 +6,8 @@ import type { ModelChoice } from "../chat/model-options.ts";
 
 /** The excerpt is independent of the thread or textbook once saved. */
 export type Excerpt = ModelChoice & {
-  /** Frozen project scope of the source, including Default. */
-  projectId: string | null;
+  /** Frozen project scope of the source. */
+  projectId: string;
   /** Original Markdown for the full answer, a text range or the selected blocks. */
   text: string;
   /** Only complete answers can include their own question. */

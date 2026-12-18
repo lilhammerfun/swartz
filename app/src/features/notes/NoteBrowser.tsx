@@ -59,7 +59,7 @@ export default function NoteBrowser({
   onCreate,
 }: {
   items: NoteSummary[];
-  projectId: string | null;
+  projectId: string;
   defaultMode?: "recent" | "all";
   disabled?: boolean;
   onChoose: (note: NoteSummary) => void;

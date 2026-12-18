@@ -309,8 +309,16 @@ pub(crate) async fn discuss(
         .ok_or(Error::NotFound)?;
     let (section, _) = input.resolve(&m)?;
     let thread = Uuid::new_v4();
-    conversations::insert(&mut tx, user, thread, &section.title, None, json!([])).await?;
-    conversations::set_project(&mut tx, user, thread, Some(project)).await?;
+    conversations::insert(
+        &mut tx,
+        user,
+        thread,
+        &section.title,
+        Some(project),
+        None,
+        json!([]),
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO swartz.textbook_quotes(thread_id,book_id,version,section_id,quote,occurrence,heading)
         VALUES ($1,$2,$3,$4,$5,$6,$7)",

@@ -219,12 +219,10 @@ function ThreadContent({
         stream.current = null;
         if (lastTerminal.current !== value.id) {
           lastTerminal.current = value.id;
-          if (thread.projectId) {
-            void client.invalidateQueries({ queryKey: ["learning"] });
-            void client.invalidateQueries({
-              queryKey: ["textbook", thread.projectId],
-            });
-          }
+          void client.invalidateQueries({ queryKey: ["learning"] });
+          void client.invalidateQueries({
+            queryKey: ["textbook", thread.projectId],
+          });
           void load();
           onChanged(thread);
         }

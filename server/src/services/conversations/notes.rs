@@ -15,13 +15,13 @@ pub(crate) struct NoteSearch {
     pool: PgPool,
     /// Authenticated owner of this conversation.
     user: Uuid,
-    /// Current project or only ungrouped notes when absent.
-    project: Option<Uuid>,
+    /// Project owning this conversation's notebook.
+    project: Uuid,
 }
 
 impl NoteSearch {
     /// Bind the run's authorized scope outside the model's arguments.
-    pub(crate) fn new(pool: PgPool, user: Uuid, project: Option<Uuid>) -> Self {
+    pub(crate) fn new(pool: PgPool, user: Uuid, project: Uuid) -> Self {
         Self {
             pool,
             user,
@@ -89,8 +89,8 @@ pub(crate) struct NoteRead {
     pool: PgPool,
     /// Authenticated owner of this conversation.
     user: Uuid,
-    /// Current project or only ungrouped notes when absent.
-    project: Option<Uuid>,
+    /// Project owning this conversation's notebook.
+    project: Uuid,
 }
 
 impl NoteRead {
@@ -98,7 +98,7 @@ impl NoteRead {
     const PAGE_SIZE: i32 = 12_000;
 
     /// Bind the same notebook scope as search, including for model-supplied IDs.
-    pub(crate) fn new(pool: PgPool, user: Uuid, project: Option<Uuid>) -> Self {
+    pub(crate) fn new(pool: PgPool, user: Uuid, project: Uuid) -> Self {
         Self {
             pool,
             user,
@@ -195,26 +195,34 @@ mod tests {
     async fn notebook_boundaries(pool: PgPool) {
         let user = account(&pool, 1).await;
         let other = account(&pool, 2).await;
+        let first_project = storage::projects::create(&pool, user, "First", "")
+            .await
+            .unwrap()
+            .id;
         let project = storage::projects::create(&pool, user, "Study", "")
+            .await
+            .unwrap()
+            .id;
+        let other_project = storage::projects::create(&pool, other, "Other", "")
             .await
             .unwrap()
             .id;
         let mut db = pool.acquire().await.unwrap();
         let body = "書".repeat(NoteRead::PAGE_SIZE as usize) + "終";
-        let note = notes::create_note(&mut db, user, "100%_done", &body, None)
+        let note = notes::create_note(&mut db, user, "100%_done", &body, first_project)
             .await
             .unwrap();
         let id: Uuid = serde_json::from_value(note["id"].clone()).unwrap();
-        notes::create_note(&mut db, user, "100%_done", "", Some(project))
+        notes::create_note(&mut db, user, "100%_done", "", project)
             .await
             .unwrap();
-        notes::create_note(&mut db, other, "100%_done", "", None)
+        notes::create_note(&mut db, other, "100%_done", "", other_project)
             .await
             .unwrap();
-        notes::create_note(&mut db, user, "100xxdone", "", None)
+        notes::create_note(&mut db, user, "100xxdone", "", first_project)
             .await
             .unwrap();
-        let search = NoteSearch::new(pool.clone(), user, None);
+        let search = NoteSearch::new(pool.clone(), user, first_project);
         let mut ctx = ToolContext::new();
         let query = || SearchArgs {
             query: "%_DONE".into(),
@@ -223,7 +231,7 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0]["id"], note["id"]);
         let args = |offset| ReadArgs { id, offset };
-        let read = NoteRead::new(pool.clone(), user, None);
+        let read = NoteRead::new(pool.clone(), user, first_project);
         let first = read.call(&mut ctx, args(0)).await.unwrap();
         assert_eq!(first["nextOffset"], NoteRead::PAGE_SIZE);
         let last = read
@@ -234,8 +242,8 @@ mod tests {
         assert!(last["nextOffset"].is_null());
         assert_eq!(notes::note(&mut db, user, id).await.unwrap(), note);
         for denied in [
-            NoteRead::new(pool.clone(), other, None),
-            NoteRead::new(pool.clone(), user, Some(project)),
+            NoteRead::new(pool.clone(), other, other_project),
+            NoteRead::new(pool.clone(), user, project),
         ] {
             assert!(denied.call(&mut ctx, args(0)).await.is_err());
         }

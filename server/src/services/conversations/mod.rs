@@ -18,25 +18,20 @@ use rig::message::Message;
 use serde_json::json;
 use uuid::Uuid;
 
-/// Create a standalone conversation with no Tutor or notebook prerequisites.
+/// Create a root conversation inside an owned live project.
 pub async fn create(
     state: &AppState,
     user: Uuid,
     title: Option<&str>,
-    project: Option<Uuid>,
+    project: Uuid,
 ) -> Result<Uuid> {
     let custom_title = title.is_some();
     let title = title.unwrap_or("New chat");
     nonempty(title)?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
-    if let Some(project) = project {
-        projects::destination(&mut tx, user, project).await?;
-    }
-    store::insert(&mut tx, user, id, title, None, json!([])).await?;
-    if project.is_some() {
-        store::set_project(&mut tx, user, id, project).await?;
-    }
+    projects::destination(&mut tx, user, project).await?;
+    store::insert(&mut tx, user, id, title, Some(project), None, json!([])).await?;
     if custom_title {
         store::custom_title(&mut tx, id).await?;
     }
@@ -44,16 +39,9 @@ pub async fn create(
     Ok(id)
 }
 /// Reassign only roots, locking the destination before the chat to serialize with project deletion.
-pub async fn move_project(
-    state: &AppState,
-    user: Uuid,
-    thread: Uuid,
-    project: Option<Uuid>,
-) -> Result<()> {
+pub async fn move_project(state: &AppState, user: Uuid, thread: Uuid, project: Uuid) -> Result<()> {
     let mut tx = state.pool.begin().await?;
-    if let Some(project) = project {
-        projects::destination(&mut tx, user, project).await?;
-    }
+    projects::destination(&mut tx, user, project).await?;
     let row = store::thread(&mut tx, user, thread, true, false).await?;
     crate::models::conversation::require_root_membership(row.id, row.root_thread_id)?;
     store::set_project(&mut tx, user, thread, project).await?;
@@ -97,6 +85,7 @@ pub async fn branch(
         user,
         id,
         &title,
+        None,
         Some((&source_row, message, &text, source_block_start)),
         json!(history),
     )

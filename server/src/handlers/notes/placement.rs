@@ -19,7 +19,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Placement {
-    /// The current project's notebook, or Default when absent.
+    /// Required owned project whose notebook is searched; omission returns project_required.
     project_id: Option<Uuid>,
     /// Account-owned model connection chosen in this chat.
     connection_id: Uuid,
@@ -92,11 +92,12 @@ pub(super) async fn suggest(
 ) -> Result<Json<Value>> {
     nonempty(&input.excerpt)?;
     nonempty(&input.model_id)?;
+    let project_id = input.project_id.ok_or(Error::Invalid("project_required"))?;
     let connection = connections::load(&state, user, input.connection_id).await?;
     let (task, choices, ids) = match input.target {
         Target::Note { mut drafts } => {
             let candidates =
-                storage::notes::placement_candidates(&state.pool, user, input.project_id).await?;
+                storage::notes::placement_candidates(&state.pool, user, project_id).await?;
             let (ids, choices): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
                 .map(|(id, title, body)| {
@@ -119,7 +120,7 @@ pub(super) async fn suggest(
         Target::Position { note_id, blocks } => {
             let note =
                 storage::notes::note(&mut *state.pool.acquire().await?, user, note_id).await?;
-            if note["projectId"] != json!(input.project_id) {
+            if note["projectId"] != json!(project_id) {
                 return Err(Error::NotFound);
             }
             (

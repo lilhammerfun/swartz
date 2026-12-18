@@ -19,11 +19,7 @@ export type Placement = {
 };
 
 /** Read without opening a tab or changing recency. Prefer an unsaved draft to the server body. */
-async function readTarget(
-  id: string,
-  projectId: string | null,
-  signal?: AbortSignal,
-) {
+async function readTarget(id: string, projectId: string, signal?: AbortSignal) {
   const saved = await api<Note>("/notes/" + id, { signal });
   const draft = notes.get(id);
   if (
@@ -42,7 +38,7 @@ async function readTarget(
 }
 
 /** Supply only unsaved changes to the project outlines the server can already read. */
-function changedOutlines(items: NoteSummary[], projectId: string | null) {
+function changedOutlines(items: NoteSummary[], projectId: string) {
   const drafts: Record<
     string,
     { title: string; preview: string; headings: string[] }
@@ -118,7 +114,7 @@ export async function previewPlacement(
  * their shared autosave pipeline. A new note is created with its content atomically. */
 export async function confirmPlacement(
   placement: Placement,
-  projectId: string | null,
+  projectId: string,
   text: string,
   title: string,
 ) {

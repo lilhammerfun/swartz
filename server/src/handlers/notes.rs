@@ -23,7 +23,7 @@ struct NoteInput {
     #[serde(default)]
     /// Complete Markdown body saved as one document, not individual blocks.
     pub markdown: String,
-    /// Optional project belonging to this account. None leaves the note ungrouped.
+    /// Required owned project; omission returns project_required.
     pub project_id: Option<Uuid>,
     /// Version read by the editor; required for updates and ignored on creation.
     pub expected_version: Option<i64>,
@@ -32,27 +32,23 @@ struct NoteInput {
 #[serde(rename_all = "camelCase")]
 /// Filter summaries without returning every document body.
 struct Filter {
-    /// Restrict results to this owned project. None leaves project filtering to `root`.
+    /// Restrict results to this owned project. Required when searching by `q`.
     pub project_id: Option<Uuid>,
-    #[serde(default)]
-    /// Select notes without a project when true; cannot be combined with projectId.
-    pub root: bool,
     #[serde(default)]
     /// Literal substring search in titles and bodies; an empty string disables search.
     pub q: String,
 }
-/// Unfiltered summaries populate workspace navigation. A search without an
-/// explicit project always belongs to Default, including non-UI callers.
+/// Unfiltered summaries populate workspace navigation. Searches require an explicit project
+/// so queries never silently span unrelated projects.
 async fn list(
     State(s): State<AppState>,
     User(u): User,
     Query(f): Query<Filter>,
 ) -> Result<Json<Value>> {
-    if f.root && f.project_id.is_some() {
-        return Err(Error::Invalid("invalid_filter"));
+    if f.project_id.is_none() && !f.q.is_empty() {
+        return Err(Error::Invalid("project_required"));
     }
-    let ungrouped = f.root || (f.project_id.is_none() && !f.q.is_empty());
-    let items = storage::notes::list(&s.pool, u, f.project_id, ungrouped, &f.q).await?;
+    let items = storage::notes::list(&s.pool, u, f.project_id, &f.q).await?;
     Ok(Json(json!({"items":items,"nextCursor":null})))
 }
 /// Load a live note's full Markdown for editing.
@@ -74,12 +70,13 @@ async fn open(
     Ok(Json(storage::notes::open(&s.pool, u, id).await?))
 }
 
-/// Create an independent note without requiring a conversation or source reference.
+/// Create an independent note inside an owned project without requiring a conversation.
 async fn create(
     State(s): State<AppState>,
     User(u): User,
     Json(i): Json<NoteInput>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
     Ok((
         StatusCode::CREATED,
         Json(
@@ -89,7 +86,7 @@ async fn create(
                 None,
                 i.title.as_deref().unwrap_or("Untitled note"),
                 &i.markdown,
-                i.project_id,
+                project,
             )
             .await?,
         ),
@@ -102,6 +99,7 @@ async fn save(
     Path(id): Path<Uuid>,
     Json(i): Json<NoteInput>,
 ) -> Result<Json<Value>> {
+    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
     Ok(Json(
         write_note(
             &s.pool,
@@ -113,7 +111,7 @@ async fn save(
             )),
             i.title.as_deref().ok_or(Error::Invalid("title_required"))?,
             &i.markdown,
-            i.project_id,
+            project,
         )
         .await?,
     ))
@@ -125,13 +123,11 @@ async fn write_note(
     target: Option<(Uuid, i64)>,
     title: &str,
     markdown: &str,
-    project: Option<Uuid>,
+    project: Uuid,
 ) -> Result<Value> {
     nonempty(title)?;
     let mut tx = pool.begin().await?;
-    if let Some(project) = project {
-        storage::projects::destination(&mut tx, user, project).await?;
-    }
+    storage::projects::destination(&mut tx, user, project).await?;
     let value = if let Some((id, version)) = target {
         storage::notes::save_note(&mut tx, user, id, title, markdown, project, version).await?
     } else {

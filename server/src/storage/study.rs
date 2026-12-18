@@ -147,7 +147,7 @@ pub(crate) async fn talk(db: &mut sqlx::PgConnection, thread: Uuid) -> Result<()
     sqlx::query(
         "INSERT INTO swartz.study_events(project_id,kind)
          SELECT root.project_id,'talk' FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id
-         WHERE t.id=$1 AND root.project_id IS NOT NULL AND t.deleted_at IS NULL AND root.deleted_at IS NULL",
+         WHERE t.id=$1 AND t.deleted_at IS NULL AND root.deleted_at IS NULL",
     )
     .bind(thread)
     .execute(db)

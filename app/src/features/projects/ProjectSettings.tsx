@@ -101,7 +101,7 @@ export default function ProjectSettings({
               <h2 id="delete-project">{tr("Delete project")}</h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 {tr(
-                  "Your chats, subthreads and notes will move to Default. You’ll lose access to this project’s learning history and private textbook.",
+                  "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.",
                 )}
               </p>
             </div>

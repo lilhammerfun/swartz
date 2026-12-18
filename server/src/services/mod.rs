@@ -5,5 +5,6 @@ pub(crate) mod authoring;
 pub mod connections;
 pub mod conversations;
 pub mod email;
+pub mod projects;
 pub(crate) mod reading;
 pub(crate) mod web;

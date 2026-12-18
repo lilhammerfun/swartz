@@ -24,7 +24,7 @@ export default function SupportNotes({
   onOpen,
   onCreate,
 }: {
-  projectId: string | null;
+  projectId: string;
   items: NoteSummary[];
   loading: boolean;
   error: string;
