@@ -110,11 +110,18 @@ function textPassage(
     !selection ||
     selection.rangeCount !== 1 ||
     selection.isCollapsed ||
-    !body.contains(selection.anchorNode) ||
-    !body.contains(selection.focusNode)
+    !body.contains(selection.anchorNode)
   )
     return null;
   const range = selection.getRangeAt(0);
+  // Chrome can put the endpoint at offset zero of the next control when
+  // dragging through bottom padding. Ignore only whitespace beyond the body.
+  if (!body.contains(selection.focusNode)) {
+    const outside = range.cloneRange();
+    if (body.contains(range.startContainer)) outside.setStartAfter(body);
+    else outside.setEndBefore(body);
+    if (outside.toString().trim()) return null;
+  }
   const quotes: string[] = [];
   let sourceBlockStart: number | undefined;
   let canFollowUp = false;
@@ -165,6 +172,8 @@ export function AnswerBody({
   const context = useContext(AnswerSelection);
   const nodes = node?.children ?? [];
   const body = useRef<HTMLDivElement>(null);
+  const drag = useRef<AbortController | null>(null);
+  useEffect(() => () => drag.current?.abort(), []);
   const onText = context && "onText" in context ? context.onText : undefined;
   const markdown = context?.source;
   // A reader has one section, including keyboard and touch selections. Chat
@@ -228,12 +237,32 @@ export function AnswerBody({
     <div
       className="answer-body space-y-4"
       data-selecting={checked ? "" : undefined}
-      onPointerUp={(event) => {
+      onPointerDown={(event) => {
         if (
+          !event.isPrimary ||
+          event.button !== 0 ||
           (event.target as Element).closest(".answer-gutter, .branch-preview")
         )
           return;
-        onChange(textPassage(event.currentTarget, nodes, source));
+        // Releasing over the margin can leave both selection endpoints in
+        // this answer. Observe just this gesture without capturing the pointer,
+        // which would interfere with the browser's native text selection.
+        const root = event.currentTarget;
+        const pointer = event.pointerId;
+        drag.current?.abort();
+        const controller = new AbortController();
+        drag.current = controller;
+        const options = { capture: true, signal: controller.signal };
+        /** Only the originating pointer can finish the current selection. */
+        function finish(e: PointerEvent) {
+          if (e.pointerId !== pointer) return;
+          controller.abort();
+          if (e.type === "pointerup" && root.isConnected)
+            onChange(textPassage(root, nodes, source));
+        }
+        document.addEventListener("pointerup", finish, options);
+        document.addEventListener("pointercancel", finish, options);
+        window.addEventListener("blur", () => controller.abort(), options);
       }}
       onKeyUp={(event) => {
         if (event.key === "Shift" && !checked)

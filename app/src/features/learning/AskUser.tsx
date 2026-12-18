@@ -1,6 +1,9 @@
 "use client";
-/** Show one pending Rig question and review the server's complete, immutable proposal inline. */
+/** Show the pending question and the acknowledged learner reply in the conversation. */
 import { useTranslation } from "react-i18next";
+import Link from "next/link";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { textbookHref } from "@/features/workspace/navigation";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import { IconChevronRight, IconRoute, IconTarget } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +19,58 @@ import type { Run } from "@/lib/types";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
 import { useRead } from "./useRead";
-import { planSections, type Plan, type Question, type Revision } from "./types";
+import {
+  learningOutcome,
+  planSections,
+  type LearningReply,
+  type Plan,
+  type Question,
+  type Revision,
+} from "./types";
+
+/** Keep the user's words separate from the server's actual save result.
+ * Completed decisions have no interactive approval controls. */
+export function UserReply({ reply }: { reply: LearningReply }) {
+  const { t: tr } = useTranslation();
+  const outcome = reply.decision === "approve" ? learningOutcome(reply) : null;
+  const text = {
+    answer: reply.feedback,
+    approve: tr("Approve and save"),
+    decline: tr("Decline"),
+    defer: tr("Not now"),
+  }[reply.decision];
+  return (
+    <>
+      <Bubble variant="tinted">
+        <BubbleContent>
+          <div className="prose whitespace-pre-wrap">{text}</div>
+        </BubbleContent>
+      </Bubble>
+      {outcome && (
+        <div className="self-end text-xs text-muted-foreground">
+          {outcome.title} · {outcome.description}
+        </div>
+      )}
+      {reply.studyTimeUpdated === false && (
+        <p role="status" className="self-end text-xs text-muted-foreground">
+          {tr(
+            "Your reply was received. Estimated study time could not be updated.",
+          )}
+        </p>
+      )}
+      {reply.status === "saved" &&
+        reply.saved?.planVersion === 1 &&
+        reply.saved.projectId && (
+          <Link
+            className="self-end text-sm text-primary underline underline-offset-4"
+            href={textbookHref(reply.saved.projectId)}
+          >
+            {tr("Open private textbook")}
+          </Link>
+        )}
+    </>
+  );
+}
 
 /** Label restored content by its saved time without blocking review on the history request. */
 function DraftDocument({

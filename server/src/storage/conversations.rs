@@ -279,9 +279,31 @@ pub async fn rename(pool: &PgPool, user: Uuid, id: Uuid, title: &str) -> Result<
     }
     Ok(())
 }
-/// Locate a completed final answer; partial output cannot be a branch point.
-pub async fn source_seq(db: &mut PgConnection, thread: Uuid, message: Uuid) -> Result<i64> {
-    sqlx::query_scalar("SELECT m.seq FROM swartz.messages m JOIN swartz.runs r ON r.result_message_id=m.id AND r.thread_id=m.thread_id WHERE m.thread_id=$1 AND m.id=$2 AND r.status='succeeded'").bind(thread).bind(message).fetch_optional(db).await?.ok_or(Error::Conflict("source_not_completed"))
+/// Freeze the discussion through the selected assistant text of a successful run.
+/// An intermediate message also issued tools. End the branch with its public
+/// prose so the child inherits neither unanswered calls nor the later replies.
+pub async fn branch_history(
+    db: &mut PgConnection,
+    thread: &Thread,
+    message: Uuid,
+) -> Result<Vec<Arc<Message>>> {
+    let (seq, intermediate): (i64, Option<Value>) = sqlx::query_as(
+        "SELECT m.seq, CASE WHEN m.id<>r.result_message_id THEN m.native_message END
+         FROM swartz.messages m JOIN swartz.runs r ON r.id=m.run_id AND r.thread_id=m.thread_id
+         WHERE m.thread_id=$1 AND m.id=$2 AND m.kind='assistant' AND r.status='succeeded'",
+    )
+    .bind(thread.id)
+    .bind(message)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(Error::Conflict("source_not_completed"))?;
+    if let Some(native) = intermediate {
+        let mut prefix = history(db, thread, seq - 1).await?;
+        prefix.push(Arc::new(Message::assistant(display_text(native, None)?)));
+        Ok(prefix)
+    } else {
+        history(db, thread, seq).await
+    }
 }
 /// Read the original user message and its exact prefix for an explicit retry.
 pub(crate) async fn retry_input(
@@ -471,28 +493,43 @@ const RUN_VIEW: &str = "
                 (x.user_message_id = r.user_message_id AND x.status = 'succeeded')
             )
         )
-    ), coalesce(jsonb_agg(m.native_message ORDER BY m.seq)
-        FILTER (WHERE m.id IS NOT NULL), '[]'::jsonb)
+    ), coalesce(jsonb_agg(jsonb_build_array(m.id, m.native_message) ORDER BY m.seq)
+        FILTER (WHERE m.protocol_version=1), '[]'::jsonb),
+        coalesce(array_agg(m.id ORDER BY m.seq)
+        FILTER (WHERE m.protocol_version=2 AND m.native_message->>'displayText' ~ '[^[:space:]]'), '{}')
     FROM swartz.runs r
     LEFT JOIN swartz.messages m ON m.thread_id=r.thread_id AND m.run_id=r.id
-        AND m.protocol_version=1 AND m.kind='assistant' AND m.id<>r.result_message_id
+        AND m.kind='assistant' AND m.id<>r.result_message_id
     WHERE r.thread_id = $1 AND ($2::uuid IS NULL OR r.id = $2)
     GROUP BY r.id
     ORDER BY r.started_at, r.id";
 
 /// Read intermediate turns alongside each run without sending protocol blocks to the browser.
-type RunView = (Value, sqlx::types::Json<Vec<rig::message::Message>>);
+type RunView = (Value, sqlx::types::Json<Vec<(Uuid, Message)>>, Vec<Uuid>);
 
 /// A single model turn can dispatch several tools. Show only its public text
 /// before the first of those tools, using the same positions as the live stream.
-fn public_run((mut view, sqlx::types::Json(turns)): RunView) -> Value {
+fn public_run((mut view, sqlx::types::Json(turns), ids): RunView) -> Value {
+    // New runs persist one lead-in per nonempty intermediate assistant turn.
+    // Tool positions can skip numbers (batches) and JSON object order is not chronological.
+    if let Some(texts) = view["leadIns"].as_object() {
+        let mut positions: Vec<_> = texts
+            .keys()
+            .filter_map(|key| key.parse::<usize>().ok())
+            .collect();
+        positions.sort_unstable();
+        for (position, id) in positions.into_iter().zip(ids) {
+            view["leadInMessageIds"][position.to_string()] = json!(id);
+        }
+    }
     let mut position = 0;
-    for message in turns {
-        if let rig::message::Message::Assistant(turn) = message {
+    for (id, message) in turns {
+        if let Message::Assistant(turn) = message {
             let calls = turn.tool_calls().count();
             let text = turn.text();
             if calls > 0 && !text.trim().is_empty() {
                 view["leadIns"][position.to_string()] = Value::String(text);
+                view["leadInMessageIds"][position.to_string()] = json!(id);
             }
             position += calls;
         }

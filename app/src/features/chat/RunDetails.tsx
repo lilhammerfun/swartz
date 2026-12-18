@@ -1,7 +1,6 @@
 "use client";
 /** Show public execution events and model usage beside the corresponding reply. */
 import { useTranslation } from "react-i18next";
-import { Fragment } from "react";
 import {
   IconBook,
   IconBrain,
@@ -10,8 +9,7 @@ import {
 } from "@tabler/icons-react";
 import { Trace } from "@/components/ui/trace";
 import type { Run } from "@/lib/types";
-import { Step, Tool } from "./ExecutionElements";
-import MessageText from "./MessageText";
+import { Step } from "./ExecutionElements";
 import { sourceIndex } from "./sources";
 
 /** Use the same snapshot for a live run, a reopened thread and an interrupted turn. */
@@ -22,15 +20,8 @@ export function RunDetails({ run }: { run: Run }) {
   const sources = sourceIndex(run.sources);
   const hasBreakdown = usage?.input != null || usage?.output != null;
   const total = usage?.total?.toLocaleString(i18n.language);
-  if (
-    !tools?.length &&
-    !sources.size &&
-    !total &&
-    !hasBreakdown &&
-    !reasoningSummary
-  )
+  if (!sources.size && !total && !hasBreakdown && !reasoningSummary)
     return null;
-  const active = run.status === "running" || run.status === "cancelling";
   return (
     <Trace aria-label={tr("Response details")} role="group">
       {reasoningSummary && (
@@ -40,25 +31,6 @@ export function RunDetails({ run }: { run: Run }) {
           </div>
         </Step>
       )}
-      {tools?.map((tool) => {
-        const leadIn = run.leadIns?.[tool.id];
-        return (
-          <Fragment key={tool.id}>
-            {leadIn && (
-              <MessageText sources={run.sources}>{leadIn}</MessageText>
-            )}
-            <Tool
-              call={tool}
-              active={active}
-              awaitingReply={
-                tool.name === "ask_user" &&
-                run.status === "running" &&
-                Object.keys(run.questions ?? {}).length > 0
-              }
-            />
-          </Fragment>
-        );
-      })}
       {sources.size > 0 && (
         <Step
           icon={<IconBook />}

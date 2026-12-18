@@ -6,7 +6,12 @@ import { IconButton } from "@/components/ui/controls";
 import ChatComposer, { type QuoteTarget } from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
 import { NoteProposals } from "./NoteProposals";
-import { AskUser } from "@/features/learning/AskUser";
+import { Trace } from "@/components/ui/trace";
+import { Tool } from "./ExecutionElements";
+import { RunDetails } from "./RunDetails";
+import MessageText from "./MessageText";
+import { chatRows, type AnswerSource } from "./chat-rows";
+import { AskUser, UserReply } from "@/features/learning/AskUser";
 import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, Suggestions, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
@@ -30,7 +35,14 @@ import {
 } from "@/components/ui/message-scroller";
 import { Alert } from "@/components/ui/alert";
 import { ConversationSkeleton } from "@/components/LoadingViews";
-import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   IconArrowUpRight,
   IconEdit,
@@ -48,7 +60,7 @@ import {
   subscribeToRun,
 } from "./api";
 import { ApiError, errorText } from "@/lib/api";
-import type { Thread, Message, Run } from "@/lib/types";
+import type { Thread, Run } from "@/lib/types";
 import { answerQuestion, type Excerpt } from "@/features/notes/excerpt";
 // Keep the submitted request with its draft across tab closure. A lost
 // acknowledgement must not turn a status check into a second model call.
@@ -97,6 +109,9 @@ type ThreadPaneProps = {
 };
 /** Give each thread an independent official scroll controller, including support-pane tabs. */
 export default function ThreadPane(props: ThreadPaneProps) {
+  // Capture this once per mounted thread. Changing the default after the first
+  // scroll makes the scroller jump to the top on the next workspace render.
+  const [hasSavedPosition] = useState(() => scrolls.has(props.thread.id));
   const [openDrafts, setOpenDrafts] = useState(0);
   // Following a growing response would scroll past a chapter as the reader opens it.
   // Count mounted previews so closing a question or cancelling a run also releases it.
@@ -109,7 +124,7 @@ export default function ThreadPane(props: ThreadPaneProps) {
     <MessageScrollerProvider
       key={props.thread.id}
       autoScroll={openDrafts === 0}
-      defaultScrollPosition={scrolls.has(props.thread.id) ? "start" : "end"}
+      defaultScrollPosition={hasSavedPosition ? "start" : "end"}
     >
       <ThreadContent {...props} previewRef={previewRef} />
     </MessageScrollerProvider>
@@ -148,8 +163,6 @@ function ThreadContent({
   );
   const latest = timeline.runs.at(-1);
   const modelSelection = selectionFor(thread.id, latest);
-  const runs = new Map(timeline.runs.map((r) => [r.id, r]));
-  const questions = new Map(timeline.runs.map((r) => [r.userMessageId, r]));
   const { connectionId, value: modelId } = modelSelection;
   const initialMessageStarted = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -158,7 +171,7 @@ function ThreadContent({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [selection, setSelection] = useState<{
-    message: Message;
+    message: AnswerSource;
     value: Passage;
   } | null>(null);
   const reading = useRef<AbortController | null>(null);
@@ -172,6 +185,8 @@ function ThreadContent({
   const client = useQueryClient();
   const active =
     !!run && ["running", "cancelling", "saving"].includes(run.status);
+  // Keep acknowledged replies visible until the saved timeline replaces the last snapshot.
+  const rows = useMemo(() => chatRows(timeline, run), [timeline, run]);
   /** Refresh existing messages; reading never creates a model request. */
   async function load() {
     reading.current?.abort();
@@ -263,11 +278,7 @@ function ThreadContent({
       onFocused();
       return;
     }
-    if (
-      !focus ||
-      loading ||
-      !timeline.items.some((item) => item.id === focus.message)
-    )
+    if (!focus || loading || !rows.some((row) => row.id === focus.message))
       return;
     const row = document.getElementById(`branch-${focus.branch}`);
     if (row && viewport.current?.contains(row)) {
@@ -277,7 +288,7 @@ function ThreadContent({
       scrollToMessage(focus.message, { align: "center", behavior: "instant" });
     }
     onFocused();
-  }, [focus, loading, timeline.items, scrollToMessage, onFocused]);
+  }, [focus, loading, rows, scrollToMessage, onFocused]);
   // Initial reads and source-link refreshes share one request. A deletion
   // should never trigger two reads when this tab is next opened.
   useEffect(() => {
@@ -426,7 +437,7 @@ function ThreadContent({
     }
   }
   /** Only a whole answer offers to include its question. Never expand a selected passage. */
-  function excerpt(message: Message, passage?: string) {
+  function excerpt(message: AnswerSource, passage?: string) {
     onExcerpt({
       projectId: thread.projectId,
       connectionId,
@@ -478,134 +489,201 @@ function ThreadContent({
             aria-label={tr("Chat messages")}
           >
             {loading && <ConversationSkeleton />}
-            {timeline.items.map((message) => {
-              const completed = message.runId
-                ? runs.get(message.runId)
-                : undefined;
-              const question = questions.get(message.id);
-              const attached = question?.attachments;
+            {rows.map((row) => {
+              const user = row.kind === "question" || row.kind === "reply";
+              const assistant =
+                row.kind === "answer" || row.kind === "passage" ? row : null;
               return (
                 <MessageScrollerItem
-                  key={message.id}
-                  messageId={message.id}
-                  scrollAnchor={message.kind === "user"}
+                  key={row.id}
+                  messageId={row.id}
+                  scrollAnchor={row.kind === "question"}
                 >
                   <ChatMessage
-                    className={`message ${message.kind}`}
-                    align={message.kind === "user" ? "end" : "start"}
+                    className={
+                      user
+                        ? "message user"
+                        : row.kind === "live"
+                          ? "message assistant streaming"
+                          : "message assistant"
+                    }
+                    align={user ? "end" : "start"}
                     role="group"
                     aria-label={
-                      message.kind === "user" ? tr("Question") : tr("Answer")
+                      row.kind === "reply"
+                        ? tr("Your reply")
+                        : user
+                          ? tr("Question")
+                          : row.kind === "tools"
+                            ? tr("Response details")
+                            : tr("Answer")
                     }
-                    id={`message-${message.id}`}
+                    id={`message-${row.id}`}
                   >
                     <MessageContent>
-                      {question?.textbook && (
-                        <TextbookQuote quote={question.textbook.quote} />
-                      )}
-                      {attached?.length ? (
-                        <Attachments names={attached} />
-                      ) : null}
-                      {message.kind === "user" ? (
-                        <Bubble variant="tinted">
-                          <BubbleContent>
-                            <div className="prose whitespace-pre-wrap">
-                              {message.text}
-                            </div>
-                          </BubbleContent>
-                        </Bubble>
-                      ) : (
-                        <AnswerContent
-                          run={completed}
-                          text={message.text}
-                          branches={timeline.branches
-                            .filter(
-                              (branch) => branch.sourceMessageId === message.id,
-                            )
-                            .map((branch) => threadCache[branch.id] ?? branch)}
-                          onBranch={onBranch}
-                          selection={
-                            selection?.message.id === message.id
-                              ? selection.value
-                              : undefined
-                          }
-                          onPassage={(value) =>
-                            setSelection(value ? { message, value } : null)
-                          }
-                        />
-                      )}
-                      {message.kind === "user" && (
-                        <IconButton
-                          label={tr("Use question again")}
-                          disabled={!!draft.text || busy || !!draft.request}
-                          onClick={() => fill(message.text)}
-                        >
-                          <IconEdit />
-                        </IconButton>
-                      )}
-                      {completed && (
-                        <NoteProposals
-                          run={completed}
-                          onAdd={(markdown) => excerpt(message, markdown)}
-                        />
-                      )}
-                      {message.kind === "assistant" && (
-                        <AnswerActions
-                          threadId={thread.id}
-                          message={message}
-                          onFeedback={(helpful) =>
-                            setTimeline((current) => ({
-                              ...current,
-                              items: current.items.map((item) =>
-                                item.id === message.id
-                                  ? { ...item, helpful }
-                                  : item,
-                              ),
-                            }))
-                          }
-                        >
+                      {row.kind === "question" && (
+                        <>
+                          {row.run?.textbook && (
+                            <TextbookQuote quote={row.run.textbook.quote} />
+                          )}
+                          {!!row.run?.attachments?.length && (
+                            <Attachments names={row.run.attachments} />
+                          )}
+                          <Bubble variant="tinted">
+                            <BubbleContent>
+                              <div className="prose whitespace-pre-wrap">
+                                {row.message.text}
+                              </div>
+                            </BubbleContent>
+                          </Bubble>
                           <IconButton
-                            label={tr("Add full answer to note")}
-                            disabled={!message.text.trim()}
-                            onClick={() => excerpt(message)}
+                            label={tr("Use question again")}
+                            disabled={!!draft.text || busy || !!draft.request}
+                            onClick={() => fill(row.message.text)}
                           >
-                            <IconBrandWikipedia />
+                            <IconEdit />
                           </IconButton>
-                        </AnswerActions>
+                        </>
                       )}
-                      {timeline.runs
-                        .filter(
-                          (r) =>
-                            r.userMessageId === message.id &&
-                            !["running", "cancelling", "succeeded"].includes(
-                              r.status,
-                            ),
-                        )
-                        .map((r) => (
-                          <div className="run-feedback" key={r.id}>
-                            <AnswerContent run={r} />
-                            <small>
-                              {r.status === "cancelled"
-                                ? tr("Stopped")
-                                : r.status === "interrupted"
-                                  ? tr("Run interrupted")
-                                  : errorText(
-                                      new ApiError(
-                                        r.errorCode ?? "provider_error",
-                                        500,
+                      {row.kind === "reply" && <UserReply reply={row.reply} />}
+                      {row.kind === "prompt" && (
+                        <MessageText sources={row.run.sources}>
+                          {row.text}
+                        </MessageText>
+                      )}
+                      {row.kind === "tools" && (
+                        <Trace>
+                          {row.tools.map((tool) => (
+                            <Tool
+                              key={tool.id}
+                              call={tool}
+                              active={
+                                row.run.status === "running" ||
+                                row.run.status === "cancelling"
+                              }
+                            />
+                          ))}
+                        </Trace>
+                      )}
+                      {(row.kind === "answer" ||
+                        row.kind === "live" ||
+                        row.kind === "stopped") &&
+                        row.run && <RunDetails run={row.run} />}
+                      {assistant && (
+                        <>
+                          <AnswerContent
+                            run={assistant.run}
+                            text={assistant.message.text}
+                            branches={timeline.branches
+                              .filter(
+                                (branch) =>
+                                  branch.sourceMessageId === assistant.id,
+                              )
+                              .map(
+                                (branch) => threadCache[branch.id] ?? branch,
+                              )}
+                            onBranch={onBranch}
+                            selection={
+                              selection?.message.id === assistant.id
+                                ? selection.value
+                                : undefined
+                            }
+                            onPassage={(value) =>
+                              setSelection(
+                                value
+                                  ? { message: assistant.message, value }
+                                  : null,
+                              )
+                            }
+                          />
+                          {row.kind === "answer" && row.run && (
+                            <NoteProposals
+                              run={row.run}
+                              onAdd={(markdown) =>
+                                excerpt(assistant.message, markdown)
+                              }
+                            />
+                          )}
+                          <AnswerActions
+                            threadId={thread.id}
+                            message={assistant.message}
+                            onFeedback={
+                              row.kind === "answer"
+                                ? (helpful) =>
+                                    setTimeline((current) => ({
+                                      ...current,
+                                      items: current.items.map((item) =>
+                                        item.id === assistant.id
+                                          ? { ...item, helpful }
+                                          : item,
                                       ),
-                                    )}
-                            </small>
-                            {r.canRetry && (
+                                    }))
+                                : undefined
+                            }
+                          >
+                            <IconButton
+                              label={tr("Add full answer to note")}
+                              disabled={!assistant.message.text.trim()}
+                              onClick={() => excerpt(assistant.message)}
+                            >
+                              <IconBrandWikipedia />
+                            </IconButton>
+                          </AnswerActions>
+                        </>
+                      )}
+                      {row.kind === "stopped" && (
+                        <div className="run-feedback">
+                          <AnswerContent run={row.run} />
+                          <small>
+                            {row.run.status === "cancelled"
+                              ? tr("Stopped")
+                              : row.run.status === "interrupted"
+                                ? tr("Run interrupted")
+                                : errorText(
+                                    new ApiError(
+                                      row.run.errorCode ?? "provider_error",
+                                      500,
+                                    ),
+                                  )}
+                          </small>
+                          {row.run.canRetry && (
+                            <Button
+                              variant="ghost"
+                              onClick={() => void act(row.run.id, "retries")}
+                            >
+                              {tr("Retry")}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      {row.kind === "live" && (
+                        <>
+                          <AnswerContent run={row.run} streaming />
+                          {row.run.status === "running" &&
+                            Object.entries(row.run.questions ?? {}).map(
+                              ([id, item]) => (
+                                <AskUser
+                                  key={id}
+                                  id={id}
+                                  item={item}
+                                  run={row.run}
+                                  previewRef={previewRef}
+                                />
+                              ),
+                            )}
+                          {row.run.saveFailed && (
+                            <div className="error-bar">
+                              {tr("Response not saved")}
                               <Button
                                 variant="ghost"
-                                onClick={() => void act(r.id, "retries")}
+                                onClick={() => void act(row.run.id, "save")}
                               >
-                                {tr("Retry")}
+                                {tr("Retry save")}
                               </Button>
-                            )}
-                          </div>
-                        ))}
+                            </div>
+                          )}
+                        </>
+                      )}
                     </MessageContent>
                   </ChatMessage>
                 </MessageScrollerItem>
@@ -627,40 +705,6 @@ function ThreadContent({
                   onPick={fill}
                 />
               )}
-            {active && (
-              <MessageScrollerItem messageId={run.id}>
-                <ChatMessage
-                  className="message assistant streaming"
-                  role="group"
-                  aria-label={tr("Answer")}
-                >
-                  <MessageContent>
-                    <AnswerContent run={run} streaming />
-                    {run.status === "running" &&
-                      Object.entries(run.questions ?? {}).map(([id, item]) => (
-                        <AskUser
-                          key={id}
-                          id={id}
-                          item={item}
-                          run={run}
-                          previewRef={previewRef}
-                        />
-                      ))}
-                    {run.saveFailed && (
-                      <div className="error-bar">
-                        {tr("Response not saved")}
-                        <Button
-                          variant="ghost"
-                          onClick={() => void act(run.id, "save")}
-                        >
-                          {tr("Retry save")}
-                        </Button>
-                      </div>
-                    )}
-                  </MessageContent>
-                </ChatMessage>
-              </MessageScrollerItem>
-            )}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton

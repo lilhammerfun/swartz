@@ -2,10 +2,7 @@
 /** AI Elements disclosures for public activity, tool results and code diagnostics. */
 import { useTranslation } from "react-i18next";
 import type { ComponentProps, ReactNode } from "react";
-import Link from "next/link";
-import { textbookHref } from "@/features/workspace/navigation";
 import type { ToolActivity } from "@/lib/types";
-import { learningOutcome, type LearningReply } from "@/features/learning/types";
 import {
   IconBook2,
   IconRobot,
@@ -97,12 +94,9 @@ export function Step({
 export function Tool({
   call,
   active,
-  awaitingReply,
 }: {
   call: ToolActivity;
   active: boolean;
-  /** A live question is ready for input while the tool remains in progress. */
-  awaitingReply: boolean;
 }) {
   const { t: tr } = useTranslation();
 
@@ -110,7 +104,6 @@ export function Tool({
   const status =
     !active && call.status === "running" ? "interrupted" : call.status;
   const failed = status === "failed";
-  const waiting = awaitingReply && status === "running";
   const tone = failed ? "error" : status === "running" ? "running" : undefined;
   const label = tr(status[0].toUpperCase() + status.slice(1));
   if (name === "read_sections") {
@@ -137,37 +130,6 @@ export function Tool({
               : tr("Waiting for answer")
         }
       />
-    );
-  }
-  if (name === "ask_user" && status === "completed" && output) {
-    const reply = JSON.parse(output) as LearningReply;
-    const question = (JSON.parse(input) as { question: string }).question;
-    return (
-      <Step icon={<IconTool />} {...learningOutcome(reply)}>
-        <p className="whitespace-pre-wrap wrap-anywhere">{question}</p>
-        {reply.feedback && (
-          <p className="mt-2 whitespace-pre-wrap wrap-anywhere">
-            {reply.feedback}
-          </p>
-        )}
-        {reply.studyTimeUpdated === false && (
-          <p role="status">
-            {tr(
-              "Your reply was received. Estimated study time could not be updated.",
-            )}
-          </p>
-        )}
-        {reply.status === "saved" &&
-          reply.saved?.planVersion === 1 &&
-          reply.saved.projectId && (
-            <Link
-              className="mt-2 inline-block text-primary underline underline-offset-4"
-              href={textbookHref(reply.saved.projectId)}
-            >
-              {tr("Open private textbook")}
-            </Link>
-          )}
-      </Step>
     );
   }
   if (name === "subagent") {
@@ -250,14 +212,12 @@ export function Tool({
       title={
         name === "record_learning"
           ? tr("Learning progress")
-          : waiting
-            ? tr("Waiting for your reply")
-            : name === "ask_user"
-              ? tr("Ask user")
-              : tr(name)
+          : name === "ask_user"
+            ? tr("Ask user")
+            : tr(name)
       }
-      description={waiting ? undefined : description}
-      status={waiting ? undefined : tone}
+      description={description}
+      status={tone}
     >
       <div className="grid min-w-0 gap-2">
         <CodeSnippet title={tr("Input")} text={input} wrap />

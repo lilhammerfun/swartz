@@ -254,6 +254,7 @@ export default {
   "Chat scroll area": "对话滚动区域",
   "Chat messages": "对话消息",
   Question: "问题",
+  "Your reply": "你的回复",
   Answer: "回答",
   "Use question again": "再次使用问题",
   "Add full answer to note": "将完整回答添加到笔记",

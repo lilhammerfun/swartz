@@ -22,8 +22,9 @@ export function AnswerActions({
   children,
 }: {
   threadId: string;
-  message: Message;
-  onFeedback: (helpful: boolean | null) => void;
+  message: Pick<Message, "id" | "text"> & Partial<Pick<Message, "helpful">>;
+  /** Only the run's final message supports a vote. */
+  onFeedback?: (helpful: boolean | null) => void;
   children?: ReactNode;
 }) {
   const { t: tr } = useTranslation();
@@ -32,7 +33,7 @@ export function AnswerActions({
   const [failed, setFailed] = useState(false);
   /** A second click clears the current choice. Changing sides replaces it in one request. */
   async function vote(choice: boolean) {
-    if (saving) return;
+    if (saving || !onFeedback) return;
     const next = message.helpful === choice ? null : choice;
     setSaving(true);
     setFailed(false);
@@ -53,18 +54,19 @@ export function AnswerActions({
     >
       <CopyMarkdown text={message.text} />
       {children}
-      {[true, false].map((choice) => (
-        <IconButton
-          key={String(choice)}
-          label={choice ? tr("Helpful") : tr("Not helpful")}
-          aria-pressed={message.helpful === choice}
-          className="aria-pressed:bg-accent aria-pressed:text-primary"
-          disabled={saving}
-          onClick={() => void vote(choice)}
-        >
-          {choice ? <IconThumbUp /> : <IconThumbDown />}
-        </IconButton>
-      ))}
+      {onFeedback &&
+        [true, false].map((choice) => (
+          <IconButton
+            key={String(choice)}
+            label={choice ? tr("Helpful") : tr("Not helpful")}
+            aria-pressed={message.helpful === choice}
+            className="aria-pressed:bg-accent aria-pressed:text-primary"
+            disabled={saving}
+            onClick={() => void vote(choice)}
+          >
+            {choice ? <IconThumbUp /> : <IconThumbDown />}
+          </IconButton>
+        ))}
       {failed && (
         <span role="alert" className="text-xs text-destructive">
           {tr("Could not save feedback. Try again.")}

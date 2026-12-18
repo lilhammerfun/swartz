@@ -60,8 +60,7 @@ pub async fn branch(
     let mut tx = state.pool.begin().await?;
     store::lock_root(&mut tx, user, source).await?;
     let source_row = store::thread(&mut tx, user, source, true, false).await?;
-    let seq = store::source_seq(&mut tx, source, message).await?;
-    let history = store::history(&mut tx, &source_row, seq).await?;
+    let history = store::branch_history(&mut tx, &source_row, message).await?;
     // The committed source is the last message in this exact history prefix.
     let last = history
         .last()

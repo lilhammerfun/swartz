@@ -141,6 +141,7 @@ async fn resume_partial_batch(pool: PgPool) {
             200,
         ),
         answer("Next answer."),
+        answer("Branch answer."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let (connection, project, thread) = course(&user).await;
@@ -185,6 +186,10 @@ async fn resume_partial_batch(pool: PgPool) {
     let saved = user.completed(&run).await;
     assert_eq!(saved["usage"], json!({"input":300,"output":20,"total":320}));
     assert_eq!(saved["leadIns"], json!({"0":"First, a question."}));
+    let source = &saved["leadInMessageIds"]["0"];
+    assert!(source.is_string());
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(&timeline["runs"][0]["leadInMessageIds"]["0"], source);
     assert_eq!(saved["tools"].as_array().unwrap().len(), 4);
     assert!(
         saved["tools"]
@@ -223,6 +228,36 @@ async fn resume_partial_batch(pool: PgPool) {
                 .contains(&second.0.split('/').next_back().unwrap().to_owned())
         );
     }
+    // A follow-up before the first choice must not inherit the remainder of
+    // this batch, its tool calls, the learner's decisions or the final answer.
+    let branches = format!("/threads/{thread}/branches");
+    user.request(
+        Method::POST,
+        &branches,
+        json!({"sourceMessageId":source,"selectedText":"Understood"}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let child = user
+        .create(
+            &branches,
+            json!({
+                "sourceMessageId":source, "selectedText":"a question","sourceBlockStart":0
+            }),
+        )
+        .await;
+    let follow = start_turn(&user, &child, &connection, "Explain that phrase").await;
+    user.completed(&follow).await;
+    let request: Value = serde_json::from_slice(&model.requests()[3].body).unwrap();
+    let history = request["messages"].as_array().unwrap();
+    let replies: Vec<_> = history
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["content"], "First, a question.");
+    assert!(replies[0].get("tool_calls").is_none());
+    assert!(!history.iter().any(|m| m["role"] == "tool"));
     server.abort();
 }
 

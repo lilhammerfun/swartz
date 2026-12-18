@@ -77,6 +77,8 @@ export type Run = {
   tools?: ToolActivity[];
   /** Visible assistant text keyed by the first tool of each batch. */
   leadIns?: Record<string, string>;
+  /** Persisted message IDs for starting a follow-up on a completed intermediate turn. */
+  leadInMessageIds?: Record<string, string>;
   sources?: Source[];
   reasoningSummary?: string;
   usage?: {

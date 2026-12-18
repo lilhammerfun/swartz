@@ -36,7 +36,8 @@ function MessageScroller({
   );
 }
 
-/** Render MessageScrollerViewport using the official composition and project tokens. */
+/** Keep a thin scrollbar during automatic scrolling too. Hiding it changes the
+ * viewport width on Windows and can repeatedly trigger the scroller's resize handler. */
 function MessageScrollerViewport({
   className,
   ...props
@@ -45,7 +46,7 @@ function MessageScrollerViewport({
     <MessageScrollerPrimitive.Viewport
       data-slot="message-scroller-viewport"
       className={cn(
-        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-none data-pending-scroll:invisible",
+        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-pending-scroll:invisible",
         className,
       )}
       {...props}

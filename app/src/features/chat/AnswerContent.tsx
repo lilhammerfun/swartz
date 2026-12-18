@@ -4,7 +4,6 @@ import { translate } from "../../lib/i18n.ts";
 import { Spinner } from "@/components/ui/spinner";
 import type { Run, Thread } from "@/lib/types";
 import MessageText from "./MessageText";
-import { RunDetails } from "./RunDetails";
 import { AnswerSelection, type Passage } from "./AnswerBody";
 
 /** Use a temporary waiting cue only while the next model turn has no visible content. */
@@ -22,7 +21,7 @@ function pendingLabel(run: Run, text: string) {
   return null;
 }
 
-/** Only the answer body is a source for excerpts and subthreads. */
+/** Attach excerpt actions to each finished passage, leaving partial Markdown in streaming mode. */
 export function AnswerContent({
   run,
   text = run?.partialOutput?.join("") ?? "",
@@ -43,7 +42,6 @@ export function AnswerContent({
   const status = streaming && run ? pendingLabel(run, text) : null;
   return (
     <>
-      {run && <RunDetails run={run} />}
       {text && (
         <AnswerSelection.Provider
           value={

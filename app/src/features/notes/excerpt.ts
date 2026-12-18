@@ -15,7 +15,11 @@ export type Excerpt = ModelChoice & {
 };
 
 /** Follow the run's question rather than the previous message, including on a retry or branch. */
-export function answerQuestion(answer: Message, runs: Run[], items: Message[]) {
+export function answerQuestion(
+  answer: Pick<Message, "runId">,
+  runs: Run[],
+  items: Message[],
+) {
   const questionId = runs.find((run) => run.id === answer.runId)?.userMessageId;
   return items.find((item) => item.id === questionId && item.kind === "user")
     ?.text;

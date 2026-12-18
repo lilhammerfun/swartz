@@ -257,7 +257,8 @@ pub(crate) async fn links(
     projects::destination(&mut tx, user, project).await?;
     let rows=sqlx::query_scalar("SELECT jsonb_build_object('threadId',t.id,'messageId',r.result_message_id,'title',t.title,
         'branches',coalesce((SELECT jsonb_agg(jsonb_build_object('id',b.id,'title',b.title) ORDER BY b.created_at)
-          FROM swartz.threads b WHERE b.source_thread_id=t.id AND b.source_message_id=r.result_message_id AND b.deleted_at IS NULL),'[]'))
+          FROM swartz.threads b JOIN swartz.messages m ON m.id=b.source_message_id
+          WHERE b.source_thread_id=t.id AND m.run_id=r.id AND b.deleted_at IS NULL),'[]'))
         FROM swartz.learning_links l JOIN swartz.runs r ON r.id=l.run_id JOIN swartz.threads t ON t.id=r.thread_id
         JOIN swartz.threads root ON root.id=t.root_thread_id
         WHERE l.project_id=$1 AND l.node_id=$2 AND t.owner_id=$3 AND root.project_id=$1
