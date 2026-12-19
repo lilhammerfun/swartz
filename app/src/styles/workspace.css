@@ -335,7 +335,7 @@ small {
 }
 .messages-content {
   /* Reserve both insets around the size-4 checkbox without shrinking it. */
-  --answer-gutter-padding: 2px;
+  --answer-gutter-padding: 4px;
   --answer-gutter: calc(4 * var(--spacing) + 2 * var(--answer-gutter-padding));
   --reading-inset: max(24px, calc((100% - var(--reading-width)) / 2));
   padding: 28px var(--reading-inset);
