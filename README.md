@@ -6,12 +6,26 @@
 
 English | [简体中文](README.zh-CN.md)
 
-OpenSwartz is a public-benefit AI learning workspace for understanding and organizing knowledge. Organize each topic as a project with branching conversations, Markdown notes, study plans, and an evolving private textbook.
+**Equality in learning begins with access. Understanding makes it real.**
+
+OpenSwartz is an AI learning platform built for the public good. Our mission is to give everyone the opportunity to access, understand, use, and share the knowledge humanity has built together.
 
 [Website](https://openswartz.dev/en/) | [Open the app](https://app.openswartz.dev/)
 
 > [!NOTE]
 > OpenSwartz is under active development. There is no stable release yet.
+
+## Why OpenSwartz?
+
+Imagine you have a crew of technicians and a list of repairs. Each technician can fix certain machines and take one job at a time. How many jobs can you cover at once?
+
+If you know the term *bipartite matching*, you already have a place to look. If this is your first encounter with the problem, what would you even search for?
+
+In OpenSwartz, you can start with the work orders. Draw a line from each technician to every job they can do. Ask why reassigning a job can free someone up for another repair. Follow those questions into graph theory. Along the way, you can build a study plan with AI and organize your questions, examples, and notes into a private textbook you can revisit.
+
+Later, when you need to match students with mentors, you might recognize the same problem. How many students can each mentor take? You already know that detail changes the solution.
+
+We hope that one day you’ll share your drawing and your explanation with someone else who doesn’t yet know what to search for.
 
 ## What You Can Do
 

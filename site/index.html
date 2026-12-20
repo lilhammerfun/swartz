@@ -5,20 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="OpenSwartz 是一个关于理解与分享知识的公益项目。"
+      content="OpenSwartz 是一个致力于知识平权的公益 AI 学习平台。让每一个人都有机会获取、理解、运用和分享人类共同积累的知识。"
     />
     <meta name="theme-color" content="#ffffff" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="OpenSwartz" />
     <meta
       property="og:description"
-      content="OpenSwartz 是一个关于理解与分享知识的公益项目。"
+      content="知识的平等，始于获取，成于理解。让每一个人都有机会获取、理解、运用和分享人类共同积累的知识。"
     />
     <title>OpenSwartz</title>
     <link rel="canonical" href="https://openswartz.dev/" />
     <link rel="icon" type="image/x-icon" href="favicon.ico?v=a36d71bba1dd" />
-    <link rel="stylesheet" href="assets/style.css?v=cbc0664e6501" />
-    <link rel="stylesheet" href="assets/language-switcher.css" />
+    <link rel="stylesheet" href="assets/style.css?v=d05da130b174" />
+    <link rel="stylesheet" href="assets/language-switcher.css?v=30dd2ea96255" />
     <script src="assets/language-switcher.js" defer></script>
   </head>
   <body>
@@ -27,9 +27,17 @@
       <a class="wordmark" href="./" aria-label="OpenSwartz 首页">openswartz.</a>
       <nav aria-label="主导航">
         <details class="language-switcher">
-          <summary aria-label="切换语言：简体中文">
-            <span class="language-name">简体中文</span>
-            <span class="language-short">中文</span>
+          <summary
+            class="nav-icon"
+            aria-label="切换语言：简体中文"
+            title="切换语言"
+          >
+            <img
+              src="assets/language.svg?v=4fe834512759"
+              width="26"
+              height="26"
+              alt=""
+            />
           </summary>
           <ul>
             <li><span lang="zh-CN" aria-current="true">简体中文</span></li>
@@ -37,7 +45,7 @@
           </ul>
         </details>
         <a
-          class="source-link"
+          class="nav-icon"
           href="https://github.com/lilhammerfun/swartz"
           aria-label="OpenSwartz 的 GitHub 仓库"
           title="GitHub"
@@ -123,7 +131,7 @@
           aria-labelledby="vision-title"
         >
           <div class="section-label">
-            <h2 id="vision-title">这个项目想做什么</h2>
+            <h2 id="vision-title">知识的平等，始于获取，成于理解。</h2>
           </div>
           <div class="prose">
             <p>Swartz 在同一份宣言中写道：</p>
@@ -132,29 +140,107 @@
                 “你们获得了一种特权。你们得以在知识的盛宴中享用，而世界上的其他人却被拒之门外。但你们不必——事实上，从道德上说，你们不能——把这种特权留给自己。你们有责任与全世界分享它。”
               </p>
             </blockquote>
-            <p>他谈的是付费墙，但问题比付费墙更大。</p>
+            <p>读到这里，我常常想，假如明天所有的付费墙都消失了呢？</p>
             <p>
-              还有另一种锁。一部售价200美元的教材，把本该用300页循序讲清的内容压成30页，省去了初学者需要的背景、例子和推导。专家写给其他专家看，却称之为“教育”。围绕一个学科的语言，比学科本身还难懂。你可以把一篇论文免费放到网上，同时仍然让大多数人无法理解。这不是分享。这是一扇没有把手的锁门。
+              我终于可以打开那篇一直想读的论文了。可读到第二页，作者写了一句“显然可以得到”，就从一个公式跳到了另一个公式。我可能在这两个公式之间就得花上整整一个下午。
             </p>
             <p>
-              我想建立一个开放的网络，让任何人都能发布自己知道的东西，并以别人真正能够跟得上的方式组织起来。如果你理解了某件事，就可以把它解释清楚，放到这里。如果另一个人解释得更好，他的解释就应该被更多人看见。知识如何相连——什么在前，什么在后，什么依赖什么——和知识本身同样重要。这正是互联网所缺少的。
+              如果身边有位好老师，他也许一眼就能看出我卡在哪里。他会翻到另一本书，画一张图，或者从一个更简单的问题讲起。等我再回到这一页，那几步终于连上了。
             </p>
             <p>
-              Swartz
-              是对的。这件事还很早期，但我宁愿尝试，也不愿什么都不做。如果你也有同样的想法，欢迎一起来做。
+              我希望，无论一个人出生在哪里，受过怎样的教育，都有机会得到这样的帮助。
             </p>
-
+          </div>
+        </section>
+        <section
+          class="essay-section"
+          id="learning"
+          aria-labelledby="learning-title"
+        >
+          <div class="section-label">
+            <h2 id="learning-title">
+              当 AI 能回答这么多问题，我们究竟学会了什么？
+            </h2>
+          </div>
+          <div class="prose">
+            <p>
+              今天，我可以把那两个公式交给
+              AI，请它把中间每一步都写出来。可还有一种困难，我甚至不知道该问什么。
+            </p>
+            <p>
+              假设你在一家维修站工作。小林会修水泵和电机，小周只会修水泵。早上来了一台水泵，你派小林去修。紧接着又来了一台电机。小周明明有空，第二位顾客却只能等。
+            </p>
+            <p>
+              你很快就能看出，把水泵交给小周，两台机器就能同时修。可要是有几百名维修员、上千张工单呢？
+            </p>
+            <p>
+              学过图论的人可能马上想到了“二分图匹配”。他也许早就忘了算法的细节，但他知道该翻哪一章，去哪里找现成的解法。
+            </p>
+            <p>而一个从未听说过二分图的人，怎么会想到去问它呢？</p>
+            <p>
+              我想让 OpenSwartz
+              陪你从那两台机器开始。先把人和机器分列两边，画出谁能修什么，再顺着线看看，一次调换为什么能让多一个人接到活。等你认识了这张图，也许哪天为学生安排导师时，你会在完全不同的地方认出它。
+            </p>
+            <p>
+              这就是知识体系的力量。面对一个陌生的问题，你知道它和哪些学过的东西有关，也知道下一步可以去哪里找。
+            </p>
+          </div>
+        </section>
+        <section
+          class="essay-section"
+          id="sharing"
+          aria-labelledby="sharing-title"
+        >
+          <div class="section-label">
+            <h2 id="sharing-title">我们想建立一个怎样的世界？</h2>
+          </div>
+          <div class="prose">
+            <p>
+              <strong
+                >OpenSwartz
+                的使命是让每一个人都有机会获取、理解、运用和分享人类共同积累的知识。</strong
+              >
+            </p>
+            <p>
+              我希望有一天，另一个人也读到了那句“显然可以得到”。这一次，他能在旁边找到你画的那张图，还有你为自己写下的、一步都没跳过的解释。
+            </p>
+            <p>
+              这就是我想建立的开放知识网络。每个人都可以把自己懂的事情讲清楚，标出要先懂什么、接下来可以读什么。别人可以补充例子、指出错误，也可以换一种更容易跟上的讲法。
+            </p>
+            <p>
+              你的对话、笔记和个人教材属于你的私人学习空间。是否把其中的内容整理出来，署名分享给别人，由你决定。
+            </p>
             <p>
               这是一个公益项目。公开的知识应该让所有人免费阅读和获取。认可应该来自把事情讲清楚、分享有用的成果，以及帮助纠正错误。金钱不应该决定谁的解释被看见，也不应该决定谁的评价更有分量。
+            </p>
+            <p>
+              也许，你还记得自己当初卡在哪一步。那正是下一个人最需要你讲清楚的地方。
+            </p>
+            <p>
+              如果你也想做这件事，欢迎<a
+                href="https://github.com/lilhammerfun/swartz"
+                >一起来做</a
+              >。
             </p>
           </div>
         </section>
       </div>
     </main>
     <footer class="site-links shell">
-      <a href="https://openswartz.dev/about/">关于项目</a>
-      <a href="https://openswartz.dev/privacy/">隐私政策</a>
-      <a href="https://openswartz.dev/terms/">服务条款</a>
+      <a
+        href="https://openswartz.dev/privacy/"
+        target="_blank"
+        rel="noopener"
+        aria-label="隐私政策（在新标签页打开）"
+        >隐私政策</a
+      >
+      <a
+        href="https://openswartz.dev/terms/"
+        target="_blank"
+        rel="noopener"
+        aria-label="服务条款（在新标签页打开）"
+        >服务条款</a
+      >
     </footer>
   </body>
 </html>

@@ -27,8 +27,10 @@ export default function Terms() {
           You retain your rights in content you provide. You allow Swartz to
           store, process and send it to the providers needed to deliver the
           features you use. Share only content you have permission to use. The{" "}
-          <a href="/privacy/">Privacy Policy</a> explains how Swartz handles
-          data.
+          <a href="/privacy/" target="_blank" rel="noopener">
+            Privacy Policy
+          </a>{" "}
+          explains how Swartz handles data.
         </p>
       </section>
       <section>

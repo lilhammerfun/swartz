@@ -33,27 +33,21 @@ export default function Login({
         <ThemeButton {...theme} />
       </div>
       <div className="login-card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <a
-            href="https://openswartz.dev/"
-            className="flex items-center gap-2.5 text-lg font-semibold"
-          >
-            <img
-              src="/logo.png"
-              className="size-9 rounded-sm"
-              width="36"
-              height="36"
-              alt=""
-            />
-            OpenSwartz
-          </a>
-          <a
-            href="/about/"
-            className="text-sm font-medium text-[var(--accent-ink)] underline-offset-4 hover:underline"
-          >
-            {tr("About")}
-          </a>
-        </div>
+        <a
+          href="https://openswartz.dev/"
+          target="_blank"
+          rel="noopener"
+          className="flex w-fit items-center gap-2.5 text-lg font-semibold"
+        >
+          <img
+            src="/logo.png"
+            className="size-9 rounded-sm"
+            width="36"
+            height="36"
+            alt=""
+          />
+          OpenSwartz
+        </a>
         <h1>{tr("Sign in or sign up")}</h1>
         {failed && (
           <Alert variant="destructive" className="error-bar">
@@ -106,8 +100,8 @@ export default function Login({
           <Trans
             i18nKey="By continuing, you agree to the <terms>Terms of Service</terms>. See our <privacy>Privacy Policy</privacy>."
             components={{
-              terms: <a href="/terms/" />,
-              privacy: <a href="/privacy/" />,
+              terms: <a href="/terms/" target="_blank" rel="noopener" />,
+              privacy: <a href="/privacy/" target="_blank" rel="noopener" />,
             }}
           />
         </footer>

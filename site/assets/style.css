@@ -87,7 +87,6 @@ a:focus-visible {
 }
 .masthead nav {
   display: flex;
-  gap: 25px;
   align-items: center;
   font-size: 12px;
   color: #666;
@@ -96,11 +95,9 @@ a:focus-visible {
 .site-links a {
   text-decoration: none;
 }
-.language-short {
-  display: none;
-}
 .launch {
   display: inline-flex;
+  margin-inline-start: 25px;
   align-items: center;
   justify-content: center;
   min-height: 36px;
@@ -134,16 +131,17 @@ a:focus-visible {
 .site-links a:hover {
   text-decoration: underline;
 }
-.source-link {
+.nav-icon {
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
 }
-.source-link img {
+.nav-icon img {
   height: auto;
 }
-.source-link:is(:hover, :focus-visible) {
+.nav-icon:is(:hover, :focus-visible),
+.language-switcher[open] summary {
   background: #f5f5f5;
   outline-color: var(--action);
 }
@@ -265,10 +263,10 @@ h1 {
     font-size: clamp(18px, 5.6vw, 25px);
   }
   .masthead nav {
-    gap: clamp(10px, 3vw, 20px);
     font-size: 11px;
   }
   .launch {
+    margin-inline-start: clamp(10px, 3vw, 20px);
     padding-inline: clamp(10px, 3vw, 16px);
     font-size: 12px;
   }
@@ -311,13 +309,15 @@ h1 {
   }
 }
 @media (max-width: 400px) {
-  .language-name {
-    display: none;
-  }
-  .language-short {
-    display: inline;
-  }
   .site-links {
     gap: 12px 18px;
+  }
+}
+@media (max-width: 360px) {
+  .masthead {
+    column-gap: 6px;
+  }
+  .launch {
+    margin-inline-start: 8px;
   }
 }

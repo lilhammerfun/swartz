@@ -1,51 +1,57 @@
 /** The public OAuth homepage must describe Swartz without loading a private session. */
-import { IconArrowRight } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
 import { SupportEmail } from "../PolicyPage";
 
 export const metadata = {
   title: "Swartz",
   description:
-    "Swartz is a web app for learning with AI. Ask questions, explore a passage in a separate conversation, and keep your findings in project notes.",
+    "OpenSwartz is an AI learning platform built for the public good. Start with a question and discover how the ideas behind it fit together.",
 };
 
-/** Let visitors read about the product and its permissions before opening the app. */
+/** Explain the product and sign-in permissions to visitors arriving directly from OAuth. */
 export default function About() {
   return (
     <main className="mx-auto w-full max-w-[896px] px-6 py-8 sm:px-10 sm:py-14">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
-          <img
-            src="/logo.png"
-            className="size-9 rounded-sm"
-            width="36"
-            height="36"
-            alt=""
-          />
-          Swartz
-        </h1>
-        <Button asChild variant="default" className="h-9">
-          <a href="/">
-            Open Swartz <IconArrowRight aria-hidden="true" />
-          </a>
-        </Button>
-      </header>
+      <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
+        <img
+          src="/logo.png"
+          className="size-9 rounded-sm"
+          width="36"
+          height="36"
+          alt=""
+        />
+        Swartz
+      </h1>
       <p className="max-w-[38ch] py-8 text-2xl leading-snug font-medium tracking-tight text-pretty sm:py-12 sm:text-3xl">
         <span className="block text-[var(--accent-ink)]">
-          Swartz is a web app for learning with AI.
+          Equality in learning begins with access. Understanding makes it real.
         </span>{" "}
-        Ask questions, explore a passage in a separate conversation, and keep
-        your findings in project notes.
+        Our mission is to give everyone the opportunity to access, understand,
+        use, and share the knowledge humanity has built together.
       </p>
       <article className="divide-y border-y text-[16px] leading-[1.65] [&_h2]:text-xl [&_h2]:leading-snug [&_h2]:font-semibold [&_h2]:text-balance [&_section]:grid [&_section]:gap-3 [&_section]:py-6 sm:[&_section]:grid-cols-[1fr_2fr] sm:[&_section]:gap-8 sm:[&_section]:py-8">
         <section>
-          <h2>From a question to a note</h2>
+          <h2>From one question to a pattern</h2>
+          <div className="space-y-3">
+            <p>
+              Why do the first five odd numbers add up to 25? Start with one
+              dot. Add three dots to make a square, then five more to make a
+              larger square. How many dots will you need for the next layer?
+            </p>
+            <p>
+              Connect your own AI provider and try this in Swartz. Select a step
+              in the explanation to ask for a drawing in a separate
+              conversation. Save your own explanation in a note, then try
+              predicting the sum of the first hundred odd numbers.
+            </p>
+          </div>
+        </section>
+        <section>
+          <h2>Learning in public and in private</h2>
           <p>
-            Connect your own AI provider and ask a question. For example, ask
-            why the first five odd numbers add up to 25. Select a sentence in
-            the answer to ask for a diagram or another explanation without
-            losing your place. Save the explanation in a note and return to it
-            later.
+            OpenSwartz is an AI learning platform built for the public good. We
+            want anyone to be able to read shared explanations for free and help
+            improve them. Your conversations, notes, and personal textbooks stay
+            private. You decide what to share.
           </p>
         </section>
         <section>
@@ -69,8 +75,9 @@ export default function About() {
         </section>
       </article>
       <footer className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-6 text-sm font-medium text-[var(--accent-ink)] [&_a]:underline-offset-4 [&_a:hover]:underline">
-        <a href="/privacy/">Privacy Policy</a>
-        <a href="/terms/">Terms of Service</a>
+        <a href="/privacy/" target="_blank" rel="noopener">
+          Privacy Policy
+        </a>
         <SupportEmail />
       </footer>
     </main>

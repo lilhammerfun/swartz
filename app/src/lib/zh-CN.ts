@@ -112,7 +112,6 @@ export default {
   "Email address": "邮箱地址",
   "Send verification code": "发送验证码",
   "Continue with email": "使用邮箱继续",
-  About: "关于",
   "Sign in or sign up": "登录或注册",
   Retry: "重试",
   "Sign-in was not completed. Try again.": "登录未完成，请重试。",
