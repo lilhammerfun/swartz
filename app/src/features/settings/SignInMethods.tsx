@@ -13,6 +13,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { AccountAvatar } from "@/features/workspace/AccountMenu";
 import { type Account, signInMethods } from "@/features/auth/session";
 import EmailAccess from "@/features/auth/EmailAccess";
+import { settingsHref } from "@/features/workspace/navigation";
+import AccountMergeDialog from "./AccountMergeDialog";
 import { api, ApiError, errorText } from "@/lib/api";
 
 /** Only an authenticated POST can start an OAuth link. The server chooses the callback. */
@@ -31,6 +33,7 @@ export default function SignInMethods({
     queryFn: ({ signal }) => signInMethods(signal),
   });
   const result = useSearchParams().get("link");
+  const [review, setReview] = useState(result === "merge");
   const [showEmail, setShowEmail] = useState(false);
   const [busy, setBusy] = useState("");
   const [again, setAgain] = useState(false);
@@ -38,11 +41,9 @@ export default function SignInMethods({
     result === "success" ? tr("Sign-in method linked.") : "",
   );
   const [error, setError] = useState(
-    result === "in_use"
-      ? errorText(new ApiError("identity_in_use", 409))
-      : result === "failed"
-        ? tr("Linking was cancelled or expired. Try again.")
-        : "",
+    result === "failed"
+      ? tr("Linking was cancelled or expired. Try again.")
+      : "",
   );
 
   /** Preserve the active account and send the user to the provider only after session validation. */
@@ -64,12 +65,39 @@ export default function SignInMethods({
     }
   }
 
-  /** The code verified the existing session. Re-read linked labels without navigating away. */
-  function emailLinked() {
+  /** Email and provider callbacks use the same session-bound review. */
+  function emailVerified(outcome: "linked" | "merge") {
     setBusy("");
     setShowEmail(false);
+    if (outcome === "merge") {
+      setReview(true);
+      return;
+    }
     setNotice(tr("Email linked."));
     void client.invalidateQueries({ queryKey: ["session"] });
+  }
+
+  /** Remove the callback marker and refresh account-owned lists without losing open drafts. */
+  function finishReview(merged: boolean, warning?: string) {
+    setReview(false);
+    if (result) window.history.replaceState(null, "", settingsHref());
+    if (warning) setError(warning);
+    if (merged)
+      setNotice(
+        tr(
+          "Accounts merged. You can now sign in with any of the methods below.",
+        ),
+      );
+    if (merged || warning) {
+      for (const key of [
+        "session",
+        "projects",
+        "notes",
+        "model-connections",
+        "web-settings",
+      ])
+        void client.invalidateQueries({ queryKey: [key] });
+    }
   }
   const rows = [
     {
@@ -112,9 +140,13 @@ export default function SignInMethods({
         </div>
       </div>
       <section aria-labelledby="sign-in-methods" className="grid gap-2">
-        <h2 id="sign-in-methods">{tr("Sign-in methods")}</h2>
+        <h2 id="sign-in-methods" tabIndex={-1}>
+          {tr("Sign-in methods")}
+        </h2>
         <p className="muted">
-          {tr("Use any linked account or email to sign in to this workspace.")}
+          {tr(
+            "Link another sign-in method to access this workspace. If you’ve used it before, you can merge your learning history here.",
+          )}
         </p>
         {notice && (
           <div
@@ -204,7 +236,9 @@ export default function SignInMethods({
                             ? id === "email"
                               ? tr("Add another email")
                               : tr("Add another {{name}} account", { name })
-                            : tr("Link {{name}}", { name })}
+                            : id === "email"
+                              ? tr("Link email")
+                              : tr("Link {{name}}", { name })}
                       </Button>
                     )}
                   </div>
@@ -214,7 +248,7 @@ export default function SignInMethods({
                     !again && (
                       <div className="max-w-sm sm:ml-11">
                         <EmailAccess
-                          onLinked={emailLinked}
+                          onVerified={emailVerified}
                           onSignInAgain={() => {
                             setShowEmail(false);
                             setAgain(true);
@@ -228,6 +262,7 @@ export default function SignInMethods({
           </ul>
         )}
       </section>
+      {review && <AccountMergeDialog onFinish={finishReview} />}
     </div>
   );
 }

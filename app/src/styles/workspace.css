@@ -1107,6 +1107,11 @@ small {
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }
+.dialog-content.merge-dialog {
+  max-width: min(544px, calc(100vw - 32px));
+  padding: clamp(16px, 4vw, 24px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
 .dialog-header {
   display: flex;
   align-items: center;

@@ -126,8 +126,14 @@ export function errorText(error: unknown): string {
         email_delivery_failed: translate(
           "We couldn’t send your code. Check the address and try again later.",
         ),
-        identity_in_use: translate(
-          "This sign-in method belongs to another OpenSwartz account. Choose a different one.",
+        merge_expired: translate(
+          "This merge request has expired or was already handled. Link the account again to start over.",
+        ),
+        merge_changed: translate(
+          "The accounts changed after verification. Link again to review the latest details.",
+        ),
+        merge_busy: translate(
+          "The other account has unfinished chats or textbook tasks. Finish or stop them before merging.",
         ),
         sign_in_again: translate("Sign in again before linking a new method."),
         retry_not_allowed: translate(

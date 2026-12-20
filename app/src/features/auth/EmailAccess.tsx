@@ -14,10 +14,10 @@ import { takeWorkspaceLink } from "./session";
 
 /** A link always starts from the settings page. The server owns the actual verification purpose. */
 export default function EmailAccess({
-  onLinked,
+  onVerified,
   onSignInAgain,
 }: {
-  onLinked?: () => void;
+  onVerified?: (result: "linked" | "merge") => void;
   onSignInAgain?: () => void;
 }) {
   const { t: tr } = useTranslation();
@@ -29,7 +29,7 @@ export default function EmailAccess({
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const linking = !!onLinked;
+  const linking = !!onVerified;
   useEffect(() => {
     if (cooldown <= 0) return;
     const timeout = window.setTimeout(
@@ -65,7 +65,7 @@ export default function EmailAccess({
     }
   }
 
-  /** Only verification issues a session. An email link refreshes the existing profile in place. */
+  /** A settings verification stays in the current account even if it requires a merge review. */
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!requested) return send();
@@ -73,15 +73,27 @@ export default function EmailAccess({
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ linked: boolean }>("/auth/email/verify", {
-        method: "POST",
-        body: JSON.stringify({ email: address.trim(), code, linking }),
-      });
+      const result = await api<{ linked: boolean; merge?: boolean }>(
+        "/auth/email/verify",
+        {
+          method: "POST",
+          body: JSON.stringify({ email: address.trim(), code, linking }),
+        },
+      );
       setCode("");
-      if (result.linked && onLinked) onLinked();
-      else window.location.replace(takeWorkspaceLink() ?? chatsHref());
+      if (onVerified) {
+        if (result.merge) onVerified("merge");
+        else if (result.linked) onVerified("linked");
+        else setError(tr("Linking was cancelled or expired. Try again."));
+      } else window.location.replace(takeWorkspaceLink() ?? chatsHref());
     } catch (failure) {
-      setError(errorText(failure));
+      if (
+        failure instanceof ApiError &&
+        failure.code === "sign_in_again" &&
+        onSignInAgain
+      )
+        onSignInAgain();
+      else setError(errorText(failure));
     } finally {
       setBusy(false);
     }

@@ -122,8 +122,12 @@ export default {
     "请求过于频繁，请至少等一分钟再试。",
   "We couldn’t send your code. Check the address and try again later.":
     "验证码发送失败，请检查邮箱地址后再试。",
-  "This sign-in method belongs to another OpenSwartz account. Choose a different one.":
-    "此登录方式已绑定其他 OpenSwartz 账号，请选择其他登录方式。",
+  "This merge request has expired or was already handled. Link the account again to start over.":
+    "合并请求已过期或已处理。需要合并时，请重新绑定。",
+  "The accounts changed after verification. Link again to review the latest details.":
+    "验证后账号信息有变化，请重新绑定并核对最新信息。",
+  "The other account has unfinished chats or textbook tasks. Finish or stop them before merging.":
+    "另一个账号还有未完成的对话或教材任务，请处理完再合并。",
   "Sign in again before linking a new method.":
     "请重新登录后再绑定新的登录方式。",
   "This response cannot be retried. Check its status.":
@@ -548,8 +552,32 @@ export default {
   "Email linked.": "邮箱已绑定。",
   Email: "邮箱",
   "Sign-in methods": "登录方式",
-  "Use any linked account or email to sign in to this workspace.":
-    "使用任一已绑定的账号或邮箱，都能登录同一工作区。",
+  "Link another sign-in method to access this workspace. If you’ve used it before, you can merge your learning history here.":
+    "绑定其他登录方式后，你可以用它们进入同一个工作区。如果已有另一个账号，也可以在这里合并学习记录。",
+  "Link email": "绑定邮箱",
+  "Review both accounts before merging.": "合并前，请核对两个账号的信息。",
+  "Accounts merged. You can now sign in with any of the methods below.":
+    "账号已合并。现在可以用下方任一已绑定的方式登录。",
+  "Merge accounts?": "合并账号？",
+  "Merge accounts": "合并账号",
+  "This sign-in method belongs to another OpenSwartz account. After merging, every login below can access both accounts’ learning history and model connections.":
+    "这个登录方式已绑定另一个 OpenSwartz 账号。合并后，用下方任一方式登录，都能查看双方的学习记录并使用双方的模型连接。",
+  "Current account": "当前账号",
+  "Other account": "另一个账号",
+  Projects: "项目",
+  Textbooks: "教材",
+  Content: "内容",
+  "Your current profile and preferences will stay in place. All other sessions will be signed out.":
+    "将沿用当前账号的个人资料和偏好设置。其他设备和浏览器需要重新登录。",
+  "Both accounts have a Tavily key. Only the current account’s key will be kept.":
+    "两个账号都保存了 Tavily 密钥，将只保留当前账号的密钥。",
+  "The other account’s Tavily key will be saved but will stay inactive.":
+    "另一个账号的 Tavily 密钥会一并保存，暂不启用。",
+  "This merge can’t be undone.": "合并后无法撤销。",
+  "Couldn’t confirm cancellation. The request expires five minutes after verification.":
+    "暂时无法确认取消结果。合并请求会在验证后 5 分钟自动过期。",
+  "Couldn’t confirm the merge. Refresh your profile to check your sign-in methods.":
+    "暂时无法确认合并结果。请刷新个人资料，核对已绑定的登录方式。",
   "Sign in again with your current method, then return to Profile within 15 minutes to link another one.":
     "请使用当前方式重新登录，并在 15 分钟内返回个人资料绑定其他登录方式。",
   "Sign out": "退出登录",
