@@ -665,6 +665,8 @@ export default {
   "Open note": "打开笔记",
   "Recent notes": "最近的笔记",
   "Support pane": "辅助面板",
+  "Drag to resize the support pane. Double-click to reset.":
+    "拖动调整辅助面板宽度，双击恢复默认宽度。",
   "Support pane tabs": "辅助面板标签页",
   "Stack two tabs": "上下排列两个标签页",
   "Unable to load workspace.": "无法加载工作区。",

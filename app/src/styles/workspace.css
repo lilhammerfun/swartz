@@ -272,6 +272,7 @@ small {
   white-space: nowrap;
 }
 .working-panes {
+  --pane-min-width: 340px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -628,14 +629,40 @@ small {
 }
 /* Support tabs represent opened notes and branches; hiding the pane does not close them. */
 .support-pane {
+  position: relative;
   gap: 0;
-  width: 46%;
-  min-width: 340px;
+  width: var(--support-width, 46%);
+  min-width: var(--pane-min-width);
   max-width: 760px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--divider);
   background: var(--surface);
+}
+/* Keep the one-pixel boundary while giving the pointer a wider target on both sides. */
+.support-divider {
+  position: absolute;
+  inset: 0 auto 0 -1px;
+  z-index: 2;
+  background: var(--divider);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.support-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+.support-divider:is(:hover, :active, :focus-visible) {
+  background: var(--action);
+  box-shadow: 0 0 0 1px var(--action);
+  outline: none;
+}
+@media (width > 960px) {
+  .working-panes > .primary-pane {
+    min-width: var(--pane-min-width);
+  }
 }
 .support-pane[hidden] {
   display: none;
@@ -1034,9 +1061,11 @@ small {
   border-color: #747775;
 }
 @media (max-width: 1100px) {
+  .working-panes {
+    --pane-min-width: 300px;
+  }
   .support-pane {
-    min-width: 300px;
-    width: 48%;
+    width: var(--support-width, 48%);
   }
   .messages-content {
     --reading-inset: 24px;
@@ -1051,6 +1080,9 @@ small {
   }
 }
 @media (max-width: 960px) {
+  .support-divider {
+    display: none;
+  }
   /* The support home has no tabs and uses the ordinary workspace toolbar. */
   .working-panes:has(> .support-pane:not([hidden])) {
     flex-direction: column;

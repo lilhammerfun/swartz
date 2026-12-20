@@ -1,7 +1,7 @@
 /** Browser-only table operations. Preview drag changes directly on the existing
  * table and export visible cell text without note markup or editor controls. */
 import { tableDataToCSV } from "streamdown";
-import { dragWidth } from "./resize";
+import { dragWidth } from "../../../lib/drag-width.ts";
 import type { PointerEvent } from "react";
 
 /** Keep the rendered text for rich cells. Replace images with their captions

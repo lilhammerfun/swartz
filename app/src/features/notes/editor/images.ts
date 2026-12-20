@@ -8,7 +8,7 @@ import type { Note } from "../../../lib/types.ts";
 import { notePayload } from "../note-store.ts";
 import { imageAttributes } from "../image-captions.ts";
 import { blockFrame, edit } from "./commands.ts";
-import { dragWidth } from "./resize.ts";
+import { dragWidth } from "../../../lib/drag-width.ts";
 
 /** Portable image data. The PNG title identifies scenes that can be reopened for drawing. */
 export type NoteImage = {

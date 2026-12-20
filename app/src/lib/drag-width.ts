@@ -1,5 +1,5 @@
-/** Preview an image or column drag in the DOM. Only releasing the pointer
- * commits the final size to the note's undo history. */
+/** Share pointer capture and cancellation across pane, image and table width gestures.
+ * Callers own the live preview and decide how to store a completed drag. */
 
 /** Keep dragging beyond the handle and restore the original layout on cancellation. */
 export function dragWidth(
@@ -20,7 +20,7 @@ export function dragWidth(
   function move(next: PointerEvent) {
     if (next.pointerId === pointerId) preview(next.clientX - clientX);
   }
-  /** Cancelled gestures, including lost capture, must not create undo entries. */
+  /** Cancelled gestures, including lost capture, discard the preview. */
   function finish(next: PointerEvent) {
     if (next.pointerId !== pointerId) return;
     handle.removeEventListener("pointermove", move);
