@@ -422,13 +422,13 @@ impl Tool for RecordLearning {
 
     /// A link alone is appropriate for a related follow-up.
     fn description(&self) -> String {
-        "Link this answer to relevant current plan nodes. Include progress only for actual teaching in this answer: explaining or explained. Omit progress for a related question. Never infer mastery. Changes commit with the final answer.".into()
+        "Link this answer to relevant current plan nodes. Include progress only for actual teaching in this answer: explaining or explained. Omit progress for a related question. Never infer mastery. For the main topic, include one short, self-contained nextQuestion in the learner's language to practice or extend this lesson. Changes commit with the final answer.".into()
     }
 
     /// Node IDs are scoped to this project's approved tree.
     fn parameters(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{
-            "type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"progress":{"type":"string","enum":["explaining","explained"]}}
+            "type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"progress":{"type":"string","enum":["explaining","explained"]},"nextQuestion":{"type":"string","description":"One concrete follow-up question the learner can ask in a new chat."}}
         }}}})
     }
 

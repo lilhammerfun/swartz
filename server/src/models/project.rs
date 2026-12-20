@@ -9,8 +9,10 @@ use uuid::Uuid;
 pub struct Project {
     /// Stable project identity; renaming does not change chat membership.
     pub id: Uuid,
-    /// User-defined nonempty project name; names need not be unique.
+    /// Editable nonempty project name; names need not be unique.
     pub title: String,
+    /// True only while a starter project is waiting for its first naming request.
+    pub auto_name: bool,
     /// Shared model instructions; an empty string means no additional background.
     pub background: String,
     /// Show the first reply beneath a question in a chat or textbook discussion.

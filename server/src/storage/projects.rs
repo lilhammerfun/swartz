@@ -4,16 +4,41 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 /// List the account's live projects; deleted projects never appear in selectors.
-pub async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Project>> {
-    let rows = sqlx::query_as::<_, Project>("SELECT id,title,background,show_answer_preview,answer_preview_lines FROM swartz.projects WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id")
+pub async fn list<'a>(pool: impl sqlx::PgExecutor<'a>, user: Uuid) -> Result<Vec<Project>> {
+    let rows = sqlx::query_as::<_, Project>("SELECT id,title,auto_name,background,show_answer_preview,answer_preview_lines FROM swartz.projects WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id")
         .bind(user).fetch_all(pool).await?;
     Ok(rows)
 }
 
 /// Create a project with its initial optional background.
-pub async fn create(pool: &PgPool, user: Uuid, title: &str, background: &str) -> Result<Project> {
-    let row = sqlx::query_as::<_, Project>("INSERT INTO swartz.projects(id,owner_id,title,background) VALUES($1,$2,$3,$4) RETURNING id,title,background,show_answer_preview,answer_preview_lines")
-        .bind(Uuid::new_v4()).bind(user).bind(title).bind(background).fetch_one(pool).await?;
+pub async fn create<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
+    user: Uuid,
+    title: &str,
+    background: &str,
+) -> Result<Project> {
+    insert(pool, user, title, background, false).await
+}
+
+/// Serialize empty-workspace initialization before re-reading the account's live projects.
+pub(crate) async fn lock_owner(db: &mut PgConnection, user: Uuid) -> Result<()> {
+    sqlx::query("SELECT id FROM swartz.users WHERE id=$1 FOR UPDATE")
+        .bind(user)
+        .fetch_one(db)
+        .await?;
+    Ok(())
+}
+
+/// Only workspace initialization passes auto_name. Ordinary projects keep their chosen titles.
+pub(crate) async fn insert<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
+    user: Uuid,
+    title: &str,
+    background: &str,
+    auto_name: bool,
+) -> Result<Project> {
+    let row = sqlx::query_as::<_, Project>("INSERT INTO swartz.projects(id,owner_id,title,background,auto_name) VALUES($1,$2,$3,$4,$5) RETURNING id,title,auto_name,background,show_answer_preview,answer_preview_lines")
+        .bind(Uuid::new_v4()).bind(user).bind(title).bind(background).bind(auto_name).fetch_one(pool).await?;
     Ok(row)
 }
 
@@ -28,11 +53,11 @@ pub async fn update(
     answer_preview_lines: Option<i32>,
 ) -> Result<Project> {
     let row = sqlx::query_as::<_, Project>(
-        "UPDATE swartz.projects SET title=$3, background=$4, updated_at=now(),
+        "UPDATE swartz.projects SET title=$3, background=$4, updated_at=now(), auto_name=false,
          show_answer_preview=COALESCE($5, show_answer_preview),
          answer_preview_lines=COALESCE($6, answer_preview_lines)
          WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL
-         RETURNING id,title,background,show_answer_preview,answer_preview_lines",
+         RETURNING id,title,auto_name,background,show_answer_preview,answer_preview_lines",
     )
     .bind(user)
     .bind(id)
@@ -148,6 +173,47 @@ pub async fn chat_context(
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)
+}
+
+/// Claim naming once, before calling the provider. Concurrent tabs and retries cannot
+/// spend additional model requests. Leave updated_at untouched to detect manual edits.
+pub(crate) async fn naming_input(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+    run: Uuid,
+) -> Result<Option<(String, Uuid, String)>> {
+    let row:Option<(serde_json::Value,Uuid,String)>=sqlx::query_as(
+        "UPDATE swartz.projects p SET auto_name=false
+         FROM swartz.threads t JOIN swartz.runs r ON r.thread_id=t.id
+         JOIN swartz.messages q ON q.id=r.user_message_id
+         WHERE p.owner_id=$1 AND p.id=$2 AND t.project_id=p.id AND r.id=$3 AND q.seq=1
+           AND p.auto_name AND p.deleted_at IS NULL AND t.deleted_at IS NULL
+         RETURNING q.native_message,(r.request_snapshot->>'connectionId')::uuid,r.request_snapshot->>'modelId'")
+        .bind(user).bind(project).bind(run).fetch_optional(pool).await?;
+    row.map(|(text, connection, model)| {
+        Ok((
+            super::conversations::display_text(text, None)?,
+            connection,
+            model,
+        ))
+    })
+    .transpose()
+}
+
+/// A late model response cannot overwrite a manual edit or revive a deleted project.
+pub(crate) async fn name_if_unchanged(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+    run: Uuid,
+    title: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE swartz.projects SET title=$4,updated_at=now() WHERE owner_id=$1 AND id=$2
+      AND deleted_at IS NULL AND created_at=updated_at AND EXISTS
+      (SELECT 1 FROM swartz.threads t JOIN swartz.runs r ON r.thread_id=t.id WHERE t.project_id=$2 AND t.deleted_at IS NULL AND r.id=$3)")
+        .bind(user).bind(project).bind(run).bind(title).execute(pool).await?;
+    Ok(())
 }
 
 #[cfg(test)]

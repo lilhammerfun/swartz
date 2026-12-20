@@ -403,7 +403,11 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                         .and_then(|i| plan.as_ref()?.nodes.get(i))?
                         .id
                 })
-                .map(|id| Coverage { id, progress: None })
+                .map(|id| Coverage {
+                    id,
+                    progress: None,
+                    next_question: None,
+                })
                 .collect::<Vec<_>>();
             let change = Manuscript::edit(
                 previous,

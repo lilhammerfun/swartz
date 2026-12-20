@@ -22,21 +22,30 @@ pub(super) async fn latest(
 /// Load a consistent pair of current revisions with facts for active nodes only.
 pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Learning> {
     let mut tx = pool.begin().await?;
+    let learning = snapshot(&mut tx, user, project, true).await?;
+    tx.commit().await?;
+    Ok(learning)
+}
+
+/// The home projection needs the same approved facts, without loading full assistant messages.
+async fn snapshot(
+    db: &mut PgConnection,
+    user: Uuid,
+    project: Uuid,
+    include_discussion: bool,
+) -> Result<Learning> {
     let focus:Option<Uuid>=sqlx::query_scalar("SELECT focus_id FROM swartz.projects WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE")
-        .bind(user).bind(project).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
-    let goal = goals::latest(&mut tx, project).await?;
-    let (plan_version, plan) = latest(&mut tx, project)
-        .await?
-        .map(|(v, p)| (v, p.0))
-        .unzip();
+        .bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
+    let goal = goals::latest(db, project).await?;
+    let (plan_version, plan) = latest(db, project).await?.map(|(v, p)| (v, p.0)).unzip();
     let ids: Vec<_> = plan
         .iter()
         .flat_map(|p| p.nodes.iter().filter_map(|n| n.id))
         .collect();
     let states=sqlx::query_scalar("SELECT coalesce(jsonb_object_agg(id,jsonb_build_object('progress',progress,'skipped',skipped)),'{}')
         FROM swartz.learning_nodes WHERE project_id=$1 AND id=ANY($2)")
-        .bind(project).bind(ids).fetch_one(&mut *tx).await?;
-    let last_discussion = if let Some(node) = focus {
+        .bind(project).bind(ids).fetch_one(&mut *db).await?;
+    let last_discussion = if let Some(node) = focus.filter(|_| include_discussion) {
         use crate::models::conversation::preview_text;
         let row:Option<(Value,Vec<Value>)>=sqlx::query_as(
             "SELECT q.native_message,ARRAY(SELECT m.native_message FROM swartz.messages m
@@ -47,7 +56,7 @@ pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<
              JOIN swartz.messages q ON q.id=r.user_message_id
              WHERE l.project_id=$1 AND l.node_id=$2 AND root.project_id=$1 AND t.owner_id=$3
              AND t.deleted_at IS NULL AND root.deleted_at IS NULL ORDER BY r.finished_at DESC LIMIT 1")
-            .bind(project).bind(node).bind(user).fetch_optional(&mut *tx).await?;
+            .bind(project).bind(node).bind(user).fetch_optional(&mut *db).await?;
         if let Some((question, answer)) = row {
             Some(
                 json!({"question":preview_text(&super::conversations::display_text(question,None)?,120),
@@ -59,8 +68,7 @@ pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<
     } else {
         None
     };
-    let edition = super::textbooks::edition(&mut tx, project).await?;
-    tx.commit().await?;
+    let edition = super::textbooks::edition(db, project).await?;
     Ok(Learning {
         edition,
         goal,
@@ -190,8 +198,8 @@ pub(crate) async fn record(
     items: &[Coverage],
 ) -> Result<()> {
     for item in items {
-        sqlx::query("INSERT INTO swartz.learning_links(project_id,node_id,run_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
-            .bind(project).bind(item.id).bind(run).execute(&mut *db).await?;
+        sqlx::query("INSERT INTO swartz.learning_links(project_id,node_id,run_id,next_question) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+            .bind(project).bind(item.id).bind(run).bind(item.next_question.as_deref().map(str::trim).filter(|q| !q.is_empty())).execute(&mut *db).await?;
         if let Some(progress) = &item.progress {
             let status = match progress {
                 Progress::Explaining => "explaining",
@@ -202,4 +210,60 @@ pub(crate) async fn record(
         }
     }
     Ok(())
+}
+
+/// A single successful exchange, independent of chat titles, subsequent renames and failed runs.
+#[derive(sqlx::FromRow)]
+pub(crate) struct LastTurn {
+    /// Live thread containing the question, including branches.
+    pub thread: Uuid,
+    /// UTC completion time used for the return interval.
+    pub finished_at: DateTime<Utc>,
+    /// Public message projection, decoded with the chat reader.
+    pub question: Value,
+    /// Quoted source to strip from the first turn.
+    pub quote: Option<String>,
+    /// Topic IDs linked by the teaching tool, in this project only.
+    pub topics: Vec<Uuid>,
+    /// A proposed exercise is obsolete after a change to either learning document.
+    pub suggestion: Option<String>,
+}
+
+/// Take one indexed candidate per thread before fetching message content. A project move
+/// changes membership immediately. Keep deleted threads and other owners out of the result.
+pub(crate) async fn resume(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+) -> Result<(Learning, Option<LastTurn>)> {
+    let mut tx = pool.begin().await?;
+    let learning = snapshot(&mut tx, user, project, false).await?;
+    let turn = sqlx::query_as(
+        "WITH latest AS (
+            SELECT t.id AS thread, t.selected_text, r.*
+            FROM swartz.threads root JOIN swartz.threads t ON t.root_thread_id=root.id
+            CROSS JOIN LATERAL (
+                SELECT id, user_message_id, started_at, finished_at FROM swartz.runs
+                WHERE thread_id=t.id AND status='succeeded'
+                ORDER BY finished_at DESC, id DESC LIMIT 1
+            ) r
+            WHERE root.owner_id=$1 AND root.project_id=$2
+              AND root.deleted_at IS NULL AND t.deleted_at IS NULL
+            ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
+         )
+         SELECT r.thread, r.finished_at, q.native_message AS question,
+                CASE WHEN q.seq=1 THEN coalesce(r.selected_text,b.quote) END AS quote,
+                ARRAY(SELECT node_id FROM swartz.learning_links WHERE project_id=$2 AND run_id=r.id) AS topics,
+                (SELECT next_question FROM swartz.learning_links
+                 WHERE project_id=$2 AND run_id=r.id AND next_question IS NOT NULL
+                   AND ($3::jsonb -> node_id::text ->> 'skipped')='false'
+                   AND NOT EXISTS (SELECT 1 FROM swartz.plan_revisions WHERE project_id=$2 AND created_at>r.started_at)
+                   AND NOT EXISTS (SELECT 1 FROM swartz.goal_revisions WHERE project_id=$2 AND created_at>r.started_at)
+                 ORDER BY node_id LIMIT 1) AS suggestion
+         FROM latest r JOIN swartz.messages q ON q.id=r.user_message_id
+         LEFT JOIN swartz.textbook_quotes b ON b.thread_id=r.thread",
+    )
+    .bind(user).bind(project).bind(&learning.states).fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((learning, turn))
 }

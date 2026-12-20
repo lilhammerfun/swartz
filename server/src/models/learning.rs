@@ -168,6 +168,13 @@ pub(crate) struct Coverage {
     pub id: Uuid,
     /// Omit for a related question without further explanation.
     pub progress: Option<Progress>,
+    /// Optional learner-facing prompt for a later visit. Older checkpoints omit it.
+    #[serde(
+        default,
+        rename = "nextQuestion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub next_question: Option<String>,
 }
 
 /// Explanation is an agent action and never measures student mastery.

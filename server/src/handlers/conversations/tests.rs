@@ -742,6 +742,156 @@ async fn notebook_tools_are_read_only(pool: PgPool) {
     server.abort();
 }
 
+/// The newest successful turn wins even within a single chat. Home never calls the model.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn home_resume(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("First answer."), answer("Last answer.")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    assert_eq!(user.get("/projects").await["items"], json!([]));
+    let ensure = || {
+        user.request(
+            Method::PUT,
+            "/projects/default",
+            json!({"title":"My learning project"}),
+            StatusCode::OK,
+        )
+    };
+    let (first, second) = tokio::join!(ensure(), ensure());
+    assert_eq!(first, second);
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"][0]["title"], "My learning project");
+    assert_eq!(first["items"][0]["autoName"], true);
+    assert_eq!(user.get("/projects").await, first);
+    assert_eq!(other.get("/projects").await["items"], json!([]));
+    assert_eq!(user.get("/threads").await["items"], json!([]));
+    assert!(model.requests().is_empty());
+    let project = first["items"][0]["id"].as_str().unwrap();
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let path = format!("/projects/{project}/resume");
+    other.assert_missing(&path).await;
+    let empty = user.get(&path).await;
+    assert_eq!(empty["hasPlan"], false);
+    assert!(empty["last"].is_null());
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    for question in ["Diameter?", "Radius?"] {
+        user.ask(&thread, &connection, question).await;
+        let home = user.get(&path).await;
+        assert_eq!(home["last"]["question"], question);
+        assert_eq!(home["last"]["thread"], thread);
+    }
+    assert_eq!(model.requests().len(), 2);
+    user.delete(&format!("/threads/{thread}")).await;
+    assert_eq!(user.get(&path).await, empty);
+    server.abort();
+}
+
+/// Creating a project manually or editing a placeholder prevents automatic naming.
+/// Deleting the last project must not restore any of its content on the next visit.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn home_existing_project(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("A reply.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let title = json!({"title":"My learning project"});
+    let project = user.create("/projects", title.clone()).await;
+    let ensure = || {
+        user.request(
+            Method::PUT,
+            "/projects/default",
+            title.clone(),
+            StatusCode::OK,
+        )
+    };
+    let existing = ensure().await;
+    assert_eq!(existing["items"][0]["id"], project);
+    assert_eq!(existing["items"][0]["autoName"], false);
+    user.delete(&format!("/projects/{project}")).await;
+    let next = ensure().await;
+    let current = next["items"][0]["id"].as_str().unwrap();
+    assert_ne!(current, project);
+    let saved = user
+        .request(
+            Method::PATCH,
+            &format!("/projects/{current}"),
+            json!({"title":"My topic"}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(saved["autoName"], false);
+    assert_eq!(ensure().await["items"], json!([saved]));
+    assert!(model.requests().is_empty());
+    server.abort();
+}
+
+/// A separate naming request uses the first accepted turn and never overrides a manual rename.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn home_naming(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Use GROUP BY."),MockHttpResponse::success(
+        json!({"id":"fixture","object":"chat.completion","created":1,"model":"fixture",
+        "choices":[{"index":0,"message":{"role":"assistant","content":"SQL aggregation"},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}).to_string())]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let text = "How can I count orders by product?";
+    let start = user
+        .request(
+            Method::PUT,
+            "/projects/default",
+            json!({"title":"My learning project"}),
+            StatusCode::OK,
+        )
+        .await;
+    let project = start["items"][0]["id"].as_str().unwrap();
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"fixture-only"}),
+        )
+        .await;
+    let path = user.submit(&thread, &connection, text).await;
+    user.completed(&path).await;
+    let run = path.rsplit('/').next().unwrap();
+    let naming = format!("/projects/{project}/name-from/{run}");
+    for account in [&other, &user, &user] {
+        account
+            .request(Method::POST, &naming, Value::Null, StatusCode::NO_CONTENT)
+            .await;
+    }
+    assert_eq!(
+        user.get("/projects").await["items"][0]["title"],
+        "SQL aggregation"
+    );
+    user.request(
+        Method::PATCH,
+        &format!("/projects/{project}"),
+        json!({"title":"My own name"}),
+        StatusCode::OK,
+    )
+    .await;
+    storage::projects::name_if_unchanged(
+        &pool,
+        user.id,
+        project.parse().unwrap(),
+        run.parse().unwrap(),
+        "Too late",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        user.get("/projects").await["items"][0]["title"],
+        "My own name"
+    );
+    assert_eq!(model.requests().len(), 2);
+    server.abort();
+}
+
 /// Verify the calendar against real prompts and notes, including both sides of its UTC cutoff.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
@@ -1933,7 +2083,7 @@ async fn learning_collaboration(pool: PgPool) {
         notebook_turn(
             json!({"role":"assistant","content":"Compare the original circle with its sectors.",
                 "tool_calls":[{"id":"lesson","type":"function","index":0,
-                 "function":{"name":"record_learning","arguments":json!({"items":[{"id":node,"progress":"explained"}]}).to_string()}}]}),
+                 "function":{"name":"record_learning","arguments":json!({"items":[{"id":node,"progress":"explained","nextQuestion":"Can I derive the area from sectors?"}]}).to_string()}}]}),
             "tool_calls",
             100,
         ),
@@ -1981,6 +2131,36 @@ async fn learning_collaboration(pool: PgPool) {
     );
     let state = user.context(&pool, &project).await;
     assert_eq!(state["states"][node]["progress"], "explained");
+    let resume_path = format!("{root}/resume");
+    let home = user.get(&resume_path).await;
+    assert_eq!(home["goal"], "Area");
+    assert_eq!(home["explained"], 1);
+    assert_eq!(home["total"], 2);
+    assert_eq!(home["next"], "Circle");
+    assert_eq!(home["last"]["thread"], second);
+    assert_eq!(
+        home["last"]["suggestion"],
+        "Can I derive the area from sectors?"
+    );
+    assert_eq!(home, user.get(&resume_path).await);
+    // Skipping the recorded node must also retire its practice question.
+    for skipped in [true, false] {
+        sqlx::query("UPDATE swartz.learning_nodes SET skipped=$2 WHERE id=$1")
+            .bind(node.parse::<Uuid>().unwrap())
+            .bind(skipped)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let updated = user.get(&resume_path).await;
+        if skipped {
+            assert_eq!(updated["total"], 1);
+            assert_eq!(updated["explained"], 0);
+            assert!(updated["last"]["suggestion"].is_null());
+        } else {
+            assert_eq!(updated, home);
+        }
+    }
+    assert_eq!(model.requests().len(), 2);
     assert!(
         state["lastDiscussion"]["answer"]
             .as_str()
