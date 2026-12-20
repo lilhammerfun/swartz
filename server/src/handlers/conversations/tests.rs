@@ -1036,6 +1036,15 @@ async fn subthread_lifecycle(pool: PgPool) {
             .await;
         assert_eq!(rejected["error"]["code"], "invalid_passage");
     }
+    // Even a real phrase cannot be attributed to a different part of the source.
+    user.request(
+        Method::POST,
+        &branch_path,
+        json!({"sourceMessageId": first["resultMessageId"], "selectedText":"a radius",
+               "sourceRanges":[{"start":11,"end":18}]}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
     let child = user.create(&branch_path, source).await;
     let sibling = user
         .create(
@@ -1043,14 +1052,17 @@ async fn subthread_lifecycle(pool: PgPool) {
             json!({
                 "sourceMessageId": first["resultMessageId"],
                 "selectedPassages":["a radius", "a diameter"],
-                "sourceBlockStart":0
+                "sourceRanges":[{"start":10,"end":17},{"start":20,"end":29}]
             }),
         )
         .await;
     assert_ne!(child, sibling);
     let quoted = user.get(&format!("/threads/{sibling}")).await;
     assert_eq!(quoted["selectedText"], "a radius\n\na diameter");
-    assert_eq!(quoted["sourceBlockStart"], 0);
+    assert_eq!(
+        quoted["sourceRanges"],
+        json!([{"start":10,"end":17},{"start":20,"end":29}])
+    );
     assert!(quoted["questionPreview"].is_null());
     let child_path = format!("/threads/{child}");
     other.assert_missing(&child_path).await;
@@ -1154,7 +1166,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         first_turn["answerPreview"],
         "The diameter is twice the radius."
     );
-    assert!(first_turn["sourceBlockStart"].is_null());
+    assert_eq!(first_turn["sourceRanges"], json!([{"start":10,"end":17}]));
     let stopped_turn = root_view["branches"]
         .as_array()
         .unwrap()

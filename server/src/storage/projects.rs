@@ -151,7 +151,7 @@ mod tests {
     use sqlx::migrate::Migrator;
     use std::borrow::Cow;
 
-    /// Run migrations 1..18, seed pre-migration accounts, apply 0019 via sqlx::migrate!,
+    /// Run migrations 1..18, seed pre-migration accounts, apply the remaining migrations,
     /// and verify both migrated data and the enforced non-null constraints.
     #[sqlx::test(migrations = false)]
     #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
@@ -208,10 +208,11 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO swartz.messages(id,thread_id,seq,kind,native_message)
-             VALUES ($1,$2,1,'user','{}'::jsonb)",
+             VALUES ($1,$2,1,'user',$3)",
         )
         .bind(source_msg)
         .bind(ungrouped_root)
+        .bind(serde_json::json!(rig::message::Message::user("quote")))
         .execute(&pool)
         .await
         .unwrap();
@@ -278,8 +279,8 @@ mod tests {
         .await
         .unwrap();
 
-        // Apply migration 0019 through the normal migrator.
-        all.run(&pool).await.unwrap();
+        // Use the startup search path so both runs share the public migration ledger.
+        crate::storage::migrate(&pool).await.unwrap();
 
         // live_user gets one General project alongside Existing.
         let live_projects = list(&pool, live_user).await.unwrap();

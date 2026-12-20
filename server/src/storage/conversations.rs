@@ -1,7 +1,10 @@
 //! Thread, message and run persistence; all live reads enforce the owning thread's visibility.
 use crate::models::{
     Error, Result,
-    conversation::{Checkpoint, Outcome, RunKey, passage_prefix, preview_text, visible_markdown},
+    conversation::{
+        Checkpoint, Outcome, RunKey, SourceRange, infer_ranges, passage_prefix, preview_text,
+        visible_markdown,
+    },
 };
 use chrono::{DateTime, Utc};
 use rig::message::{Message, UserContent};
@@ -144,7 +147,7 @@ pub(crate) async fn open_branch(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(
 const THREAD_IDENTITY: &str = "jsonb_build_object(
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
-        'sourceBlockStart', t.source_block_start, 'lastOpenedAt',t.last_opened_at,
+        'sourceRanges', t.source_ranges, 'lastOpenedAt',t.last_opened_at,
         'selectedText', coalesce(t.selected_text,bq.quote),
         'annotation', CASE WHEN t.source_thread_id IS NOT NULL THEN jsonb_build_object('kind','answer')
             WHEN b.id IS NOT NULL THEN jsonb_build_object('kind',CASE WHEN bq.section_id IS NULL THEN 'contents' ELSE 'section' END,'bookId',b.id,
@@ -270,6 +273,30 @@ pub async fn view(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
         .ok_or(Error::NotFound)?
         .into_public()
 }
+/// Backfill old answers through the same Markdown renderer as live requests.
+/// A completed row never needs to be parsed again, even when its quote is ambiguous.
+pub(super) async fn backfill_ranges(db: &mut PgConnection) -> Result<()> {
+    let rows = sqlx::query_as::<_, (Uuid, String, Value)>(
+        "SELECT t.id, t.selected_text, m.native_message FROM swartz.threads t
+         JOIN swartz.messages m ON m.thread_id=t.source_thread_id AND m.id=t.source_message_id
+         WHERE t.source_ranges IS NULL AND t.selected_text IS NOT NULL",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, quote, native) in rows {
+        let answer = display_text(native, None)?;
+        let ranges = infer_ranges(&answer, &quote);
+        sqlx::query(
+            "UPDATE swartz.threads SET source_ranges=$2 WHERE id=$1 AND source_ranges IS NULL",
+        )
+        .bind(id)
+        .bind(sqlx::types::Json(ranges))
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Insert a root or child thread with its complete fixed prefix in one row.
 /// Root threads must supply their live destination project; subthreads pass `None`
 /// and inherit membership through `root_thread_id`.
@@ -279,15 +306,21 @@ pub async fn insert(
     id: Uuid,
     title: &str,
     project: Option<Uuid>,
-    source: Option<(&Thread, Uuid, &str, Option<i32>)>,
+    source: Option<(&Thread, Uuid, &str, &[SourceRange])>,
     history: Value,
 ) -> Result<()> {
-    let (root, source_id, message, text, block) = match source {
-        Some((t, m, text, block)) => (t.root_thread_id, Some(t.id), Some(m), Some(text), block),
+    let (root, source_id, message, text, ranges) = match source {
+        Some((t, m, text, ranges)) => (
+            t.root_thread_id,
+            Some(t.id),
+            Some(m),
+            Some(text),
+            Some(sqlx::types::Json(ranges)),
+        ),
         None => (id, None, None, None, None),
     };
-    sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,project_id,root_thread_id,source_thread_id,source_message_id,selected_text,inherited_messages,source_block_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
-        .bind(id).bind(user).bind(title).bind(project).bind(root).bind(source_id).bind(message).bind(text).bind(history).bind(block).execute(db).await?;
+    sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,project_id,root_thread_id,source_thread_id,source_message_id,selected_text,inherited_messages,source_ranges) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(id).bind(user).bind(title).bind(project).bind(root).bind(source_id).bind(message).bind(text).bind(history).bind(ranges).execute(db).await?;
     Ok(())
 }
 /// Rename a live thread without changing its source or context.

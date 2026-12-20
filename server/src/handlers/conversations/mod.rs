@@ -65,8 +65,8 @@ struct Branch {
     selected_text: Option<String>,
     /// Visible passages in answer order, without the unselected blocks between them.
     selected_passages: Option<Vec<String>>,
-    /// UTF-16 offset of the last selected block in the immutable source Markdown.
-    source_block_start: Option<i32>,
+    /// One position per passage in the immutable visible answer.
+    source_ranges: Option<Vec<crate::models::conversation::SourceRange>>,
 }
 /// Thread lists use the same stable ordering, including ties between updates.
 #[derive(Deserialize)]
@@ -228,7 +228,7 @@ async fn branch(
         id,
         i.source_message_id,
         &passages,
-        i.source_block_start,
+        i.source_ranges.as_deref(),
     )
     .await?;
     Ok((

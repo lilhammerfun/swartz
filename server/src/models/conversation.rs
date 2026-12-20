@@ -145,6 +145,87 @@ pub fn preview_text(text: &str, limit: usize) -> String {
     preview
 }
 
+/// A selected span in the immutable visible answer, excluding layout whitespace.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SourceRange {
+    /// Inclusive UTF-16 offset, matching browser text selections.
+    pub start: usize,
+    /// Exclusive UTF-16 offset, independent of line wrapping and Markdown syntax.
+    pub end: usize,
+}
+
+/// Use the same units as the reader. Exclude the BOM as JavaScript whitespace.
+fn compact(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{feff}')
+        .collect()
+}
+
+/// Resolve old excerpts only when the earliest and latest ordered matches agree.
+/// Missing or ambiguous positions leave a readable excerpt without a guessed highlight.
+pub fn infer_ranges(answer: &str, quote: &str) -> Vec<SourceRange> {
+    let text = compact(&visible_markdown(answer));
+    let parts: Vec<_> = quote
+        .split("\n\n")
+        .map(compact)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut matches = Vec::new();
+    let mut cursor = 0;
+    for part in &parts {
+        let Some(offset) = text[cursor..].find(part) else {
+            return vec![];
+        };
+        let start = cursor + offset;
+        cursor = start + part.len();
+        matches.push((start, cursor));
+    }
+    cursor = text.len();
+    for (&(start, _), part) in matches.iter().zip(&parts).rev() {
+        if text[..cursor].rfind(part) != Some(start) {
+            return vec![];
+        }
+        cursor = start;
+    }
+    let mut units = 0;
+    cursor = 0;
+    matches
+        .into_iter()
+        .map(|(from, to)| {
+            let start = units + text[cursor..from].encode_utf16().count();
+            units = start + text[from..to].encode_utf16().count();
+            cursor = to;
+            SourceRange { start, end: units }
+        })
+        .collect()
+}
+
+/// Verify each supplied position against the same source that will be inherited.
+/// A contiguous drag may span several blocks; separate block selections retain their gaps.
+pub fn validate_ranges(
+    answer: &str,
+    passages: &[String],
+    ranges: &[SourceRange],
+) -> super::Result<()> {
+    let invalid = || super::Error::Invalid("invalid_passage");
+    let source: Vec<u16> = compact(&visible_markdown(answer)).encode_utf16().collect();
+    let mut previous = 0;
+    if ranges.is_empty() || ranges.len() != passages.len() {
+        return Err(invalid());
+    }
+    for (passage, span) in passages.iter().zip(ranges) {
+        if span.start < previous || span.end <= span.start {
+            return Err(invalid());
+        }
+        let units = source.get(span.start..span.end).ok_or_else(invalid)?;
+        if !units.iter().copied().eq(compact(passage).encode_utf16()) {
+            return Err(invalid());
+        }
+        previous = span.end;
+    }
+    Ok(())
+}
+
 /// Check visible passages in reading order, allowing skipped blocks but no overlap.
 /// Normalize only for comparison. Browsers add whitespace between table cells and
 /// the original quotation is needed for the thread and its first model request.
@@ -298,6 +379,31 @@ mod tests {
         let text = super::visible_markdown("**几何** 📐\n\n[直觉](https://example.org)");
         assert_eq!(super::preview_text(&text, 4), "几何 📐…");
         assert_eq!(super::preview_text(&text, 10), "几何 📐 直觉");
+    }
+
+    /// Repeated words in the same block retain the user's actual selection after Unicode text.
+    #[test]
+    fn quoted_ranges_distinguish_occurrences() {
+        use super::{SourceRange, infer_ranges, validate_ranges};
+        let answer = "📐 **同一句**，同一句。";
+        let first = SourceRange { start: 2, end: 5 };
+        let second = SourceRange { start: 6, end: 9 };
+        let passage = "同一句".to_owned();
+        let check = |ranges: &[SourceRange]| {
+            validate_ranges(answer, std::slice::from_ref(&passage), ranges)
+        };
+        assert!(check(&[second]).is_ok());
+        assert!(check(&[first]).is_ok());
+        assert!(check(&[SourceRange { start: 1, end: 4 }]).is_err());
+        assert!(check(&[SourceRange { start: 6, end: 11 }]).is_err());
+        assert!(check(&[]).is_err());
+        assert!(validate_ranges(answer, &[passage.clone(), passage], &[second, first]).is_err());
+        assert!(infer_ranges(answer, "同一句").is_empty());
+        assert_eq!(infer_ranges(answer, "同一句\n\n同一句"), [first, second]);
+        assert_eq!(
+            infer_ranges(answer, "同一句。"),
+            [SourceRange { start: 6, end: 10 }]
+        );
     }
 
     /// Single words and cross-format passages work, including tab-separated table selections.

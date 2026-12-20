@@ -7,7 +7,7 @@ use crate::{
     AppState,
     models::{
         Error, Result,
-        conversation::{Outcome, require_passages},
+        conversation::{Outcome, SourceRange, infer_ranges, require_passages, validate_ranges},
         nonempty,
     },
     storage::{conversations as store, projects},
@@ -55,7 +55,7 @@ pub async fn branch(
     source: Uuid,
     message: Uuid,
     passages: &[String],
-    source_block_start: Option<i32>,
+    source_ranges: Option<&[SourceRange]>,
 ) -> Result<Uuid> {
     let mut tx = state.pool.begin().await?;
     store::lock_root(&mut tx, user, source).await?;
@@ -70,13 +70,18 @@ pub async fn branch(
     };
     let source_text = answer.text();
     require_passages(&source_text, passages)?;
-    // The optional display anchor never supplies the quotation or determines inherited history.
-    if source_block_start
-        .is_some_and(|offset| offset < 0 || offset as usize >= source_text.encode_utf16().count())
-    {
-        return Err(Error::Invalid("invalid_passage"));
-    }
     let text = passages.join("\n\n");
+    let inferred;
+    let ranges = if let Some(ranges) = source_ranges {
+        validate_ranges(&source_text, passages, ranges)?;
+        ranges
+    } else {
+        inferred = infer_ranges(&source_text, &text);
+        if inferred.is_empty() {
+            return Err(Error::Invalid("invalid_passage"));
+        }
+        &inferred
+    };
     let id = Uuid::new_v4();
     let title: String = text.trim().chars().take(40).collect();
     store::insert(
@@ -85,7 +90,7 @@ pub async fn branch(
         id,
         &title,
         None,
-        Some((&source_row, message, &text, source_block_start)),
+        Some((&source_row, message, &text, ranges)),
         json!(history),
     )
     .await?;

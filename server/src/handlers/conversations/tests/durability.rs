@@ -274,6 +274,54 @@ async fn course(user: &Account) -> (String, String, String) {
     (connection, project, thread)
 }
 
+/// Reload repeated phrases through the real timeline and migrate positionless history
+/// without moving an ambiguous quotation to its first occurrence.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn repeated_answer_ranges(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("📐 **同一句**，同一句。")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let run = start_turn(&user, &thread, &connection, "repeat").await;
+    let first = user.completed(&run).await;
+    let path = format!("/threads/{thread}/branches");
+    let mut ids = Vec::new();
+    for (start, end, text) in [(2, 5, "同一句"), (6, 9, "同一句"), (6, 10, "同一句。")] {
+        let ranges = json!([{"start":start,"end":end}]);
+        let id = user.create(&path, json!({
+            "sourceMessageId":first["resultMessageId"],"selectedText":text,"sourceRanges":ranges
+        })).await;
+        let reloaded = user.get(&format!("/threads/{thread}/messages")).await;
+        let branch = reloaded["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == id)
+            .unwrap();
+        assert_eq!(branch["sourceRanges"], ranges);
+        ids.push(id);
+    }
+    sqlx::query(
+        "UPDATE swartz.threads SET source_ranges=NULL WHERE source_thread_id=$1 AND id<>$2",
+    )
+    .bind(thread.parse::<Uuid>().unwrap())
+    .bind(ids[1].parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    storage::migrate(&pool).await.unwrap();
+    let expected = [
+        json!([]),
+        json!([{"start":6,"end":9}]),
+        json!([{"start":6,"end":10}]),
+    ];
+    for (id, ranges) in ids.iter().zip(expected) {
+        let branch = user.get(&format!("/threads/{id}")).await;
+        assert_eq!(branch["sourceRanges"], ranges);
+    }
+    server.abort();
+}
+
 /// Return the exact SDK snapshot and native transcript so a failed transaction
 /// cannot accidentally pass by leaving only its public preview unchanged.
 async fn stored(pool: &PgPool, thread: &str) -> (Vec<u8>, Vec<u8>, i64) {
@@ -523,7 +571,7 @@ async fn resume_partial_batch(pool: PgPool) {
         .create(
             &branches,
             json!({
-                "sourceMessageId":source, "selectedText":"a question","sourceBlockStart":0
+                "sourceMessageId":source, "selectedText":"a question","sourceRanges":[{"start":6,"end":15}]
             }),
         )
         .await;

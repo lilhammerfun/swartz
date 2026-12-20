@@ -20,6 +20,7 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
         .execute(&mut *connection)
         .await?;
     sqlx::migrate!().run(&mut *connection).await?;
+    conversations::backfill_ranges(&mut connection).await?;
     Ok(())
 }
 
