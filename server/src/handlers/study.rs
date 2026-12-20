@@ -1,4 +1,4 @@
-//! Project study-time preferences and estimates.
+//! Project activity on the home page and study-time preferences and estimates in settings.
 use crate::{AppState, middleware::User, models::Result, storage::study};
 use axum::{
     Json,
@@ -7,6 +7,15 @@ use axum::{
     routing::get,
 };
 use uuid::Uuid;
+
+/// Return the project's daily counts without starting a study interval.
+async fn activity(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<study::Activity>> {
+    Ok(Json(study::activity(&s.pool, user, id).await?))
+}
 
 /// Browsing never starts a study interval.
 async fn estimate(
@@ -38,9 +47,10 @@ async fn pause(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Register time controls independently from textbook and conversation routes.
+/// Register activity and time controls independently from textbook and conversation routes.
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/projects/{id}/study", get(estimate).put(settings))
+        .route("/projects/{id}/study/activity", get(activity))
         .route("/projects/{id}/study/pause", axum::routing::post(pause))
 }

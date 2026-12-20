@@ -742,6 +742,70 @@ async fn notebook_tools_are_read_only(pool: PgPool) {
     server.abort();
 }
 
+/// Verify the calendar against real prompts and notes, including both sides of its UTC cutoff.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn project_study_activity(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("A chord through the center.")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let project = user
+        .create("/projects", json!({"title":"Geometry","background":""}))
+        .await;
+    let second = user
+        .create("/projects", json!({"title":"Physics","background":""}))
+        .await;
+    let path = format!("/projects/{project}/study/activity");
+    other.assert_missing(&path).await;
+    let empty = user.get(&path).await;
+    assert_eq!(empty["days"], json!([]));
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    user.ask(&thread, &connection, "Diameter?").await;
+    for id in [&project, &second] {
+        user.create("/notes", json!({"projectId":id,"markdown":"A note"}))
+            .await;
+    }
+    let today = empty["end"]
+        .as_str()
+        .unwrap()
+        .parse::<chrono::NaiveDate>()
+        .unwrap();
+    let start = today - chrono::Duration::days(364);
+    assert_eq!(empty["start"], json!(start));
+    for offset in [0, -1] {
+        let note = user
+            .create(
+                "/notes",
+                json!({"projectId":project,"markdown":"Past note"}),
+            )
+            .await;
+        sqlx::query("UPDATE swartz.notes SET created_at=$2 WHERE id=$1")
+            .bind(note.parse::<Uuid>().unwrap())
+            .bind(
+                start.and_time(chrono::NaiveTime::MIN).and_utc()
+                    + chrono::Duration::seconds(offset),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        user.get(&path).await["days"],
+        json!([
+            {"date":start,"questions":0,"notes":1},
+            {"date":today,"questions":1,"notes":1}
+        ])
+    );
+    user.delete(&format!("/threads/{thread}")).await;
+    assert_eq!(user.get(&path).await["days"][1]["questions"], 0);
+    server.abort();
+}
+
 /// Apply project membership before the cursor so other projects never consume a sidebar page.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]

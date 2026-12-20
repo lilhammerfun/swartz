@@ -1,4 +1,4 @@
-//! Project time estimates from accepted conversations, focus switches and explicit settings.
+//! Daily activity from current project content and time estimates from recorded intervals.
 //! Immutable boundaries let reads freeze idle stretches without a timer or writes on page views.
 use super::learning;
 use crate::models::{Error, Result};
@@ -7,6 +7,67 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+/// A rolling year of project activity, including today even for an empty project.
+#[derive(Serialize)]
+pub(crate) struct Activity {
+    /// First UTC day, inclusive.
+    start: NaiveDate,
+    /// Last UTC day, inclusive.
+    end: NaiveDate,
+    /// Only dates with activity, in chronological order.
+    days: Vec<ActivityDay>,
+}
+
+/// Counts for one day using the same UTC boundaries as study-time estimates.
+#[derive(Serialize, sqlx::FromRow)]
+struct ActivityDay {
+    /// Creation date, independent of the database session time zone.
+    date: NaiveDate,
+    /// Learner prompts across main and related conversations. Retries reuse the prompt.
+    questions: i64,
+    /// Newly created notes, counted once regardless of edits.
+    notes: i64,
+}
+
+/// Attribute prompts to the current root project so moves and deletions match the workspace.
+/// Neither opening the calendar nor editing an existing note records an event.
+pub(crate) async fn activity(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Activity> {
+    let mut tx = pool.begin().await?;
+    super::projects::destination(&mut tx, user, project).await?;
+    let until = midnight_after(Utc::now());
+    let since = until - chrono::Duration::days(365);
+    let days = sqlx::query_as(
+        "SELECT (created_at AT TIME ZONE 'UTC')::date AS date,
+                count(*) FILTER (WHERE question) AS questions,
+                count(*) FILTER (WHERE NOT question) AS notes
+         FROM (
+             SELECT m.created_at, true AS question
+             FROM swartz.threads root
+             JOIN swartz.threads t ON t.root_thread_id=root.id
+             JOIN swartz.messages m ON m.thread_id=t.id
+             WHERE root.owner_id=$1 AND root.project_id=$2
+               AND root.deleted_at IS NULL AND t.deleted_at IS NULL AND m.kind='user'
+             UNION ALL
+             SELECT created_at, false FROM swartz.notes
+             WHERE owner_id=$1 AND project_id=$2 AND deleted_at IS NULL
+         ) events
+         WHERE created_at >= $3 AND created_at < $4
+         GROUP BY 1 ORDER BY 1",
+    )
+    .bind(user)
+    .bind(project)
+    .bind(since)
+    .bind(until)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Activity {
+        start: since.date_naive(),
+        end: until.date_naive().pred_opt().unwrap(),
+        days,
+    })
+}
 
 /// Positive project preferences. Existing days keep their original budget.
 #[derive(Deserialize, Serialize, Clone, Copy)]
