@@ -1,6 +1,6 @@
 /** Stable workspace addresses and local view membership for private resources. */
 import { validate as isUuid } from "uuid";
-import type { Thread } from "../../lib/types.ts";
+import type { Thread, Tab } from "../../lib/types.ts";
 
 /** Remove cached views of a deleted root or branch and its descendants. The
  * server owns deletion. A missing intermediate tab must not orphan a root's children. */
@@ -178,4 +178,36 @@ export function workspaceLocation(
     query: !invalid && view === "notes" ? (params.get("q") ?? "") : "",
     invalid,
   } as const;
+}
+
+/** Only identify a follow-up in its own parent URL. Selecting another tab
+ * clears that reference but preserves the primary edition, note or search. */
+export function supportHref(
+  location: ReturnType<typeof workspaceLocation>,
+  root?: string,
+  thread?: Thread,
+  origin?: Tab["origin"],
+) {
+  const { view, project, bookSection, version } = location;
+  if (view === "chats" && root) {
+    const target = thread?.rootThreadId === root ? thread.id : root;
+    return target === location.thread ? null : chatsHref(target, project);
+  }
+  if (view === "textbook" && project) {
+    const discussion =
+      thread &&
+      origin &&
+      origin.sectionId === bookSection &&
+      (!version || version === origin.version)
+        ? thread.id
+        : null;
+    if (discussion !== location.discussion)
+      return textbookHref(
+        project,
+        bookSection,
+        discussion ? origin?.version : version,
+        discussion,
+      );
+  }
+  return null;
 }

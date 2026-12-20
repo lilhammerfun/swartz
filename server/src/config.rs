@@ -41,6 +41,8 @@ pub struct Config {
     pub encryption_key: [u8; 32],
     /// Trusted local Docker image with Bash and GNU timeout. Absence disables terminal access.
     pub terminal_image: Option<String>,
+    /// One exact private API root allowed only on a loopback-bound development server.
+    pub local_model_base_url: Option<String>,
     /// Next.js static-export directory served on the Rust API origin.
     pub web_dir: String,
 }
@@ -54,9 +56,14 @@ impl Config {
             .try_into()
             .map_err(|_| anyhow::anyhow!("Encryption key must decode to 32 bytes"))?;
         let public_origin = required("PUBLIC_ORIGIN")?.trim_end_matches('/').to_owned();
+        let listen_addr = std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:17422".into());
+        let local_model_base_url = optional("SWARTZ_LOCAL_MODEL_BASE_URL")
+            .map(|value| local_model_root(&value, &listen_addr, &public_origin))
+            .transpose()?;
         Ok(Self {
             database_url: required("DATABASE_URL")?,
-            listen_addr: std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:17422".into()),
+            listen_addr,
+            local_model_base_url,
             github_client_id: required("GITHUB_CLIENT_ID")?,
             github_client_secret: required("GITHUB_CLIENT_SECRET")?,
             github_redirect_uri: required("GITHUB_REDIRECT_URI")?,
@@ -80,6 +87,45 @@ impl Config {
     }
 }
 
+/// A local operator can opt into a single LAN endpoint. Never trust a browser-supplied
+/// destination or relax the DNS policy for other connections on the same instance.
+fn local_model_root(raw: &str, listen: &str, origin: &str) -> anyhow::Result<String> {
+    let addr = listen.parse::<std::net::SocketAddr>()?;
+    let origin = reqwest::Url::parse(origin)?;
+    anyhow::ensure!(
+        addr.ip().is_loopback()
+            && matches!(origin.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        "A local model endpoint requires a loopback listener and origin"
+    );
+    let url = reqwest::Url::parse(raw)?;
+    anyhow::ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url
+                .host_str()
+                .and_then(|h| h.parse::<std::net::Ipv4Addr>().ok())
+                .is_some_and(|ip| ip.is_private())
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "Expected a private IPv4 model API root without credentials, query or fragment"
+    );
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// A public deployment must never inherit a development machine's LAN exception.
+#[test]
+fn local_model_is_loopback_only() {
+    let local = "127.0.0.1:17422";
+    let origin = "http://127.0.0.1:17422";
+    let root = "http://10.1.2.3:8100/v1";
+    assert_eq!(local_model_root(root, local, origin).unwrap(), root);
+    assert!(local_model_root(root, "0.0.0.0:17422", origin).is_err());
+    assert!(local_model_root(root, local, "https://app.example.org").is_err());
+    assert!(local_model_root("http://example.com/v1", local, origin).is_err());
+    assert!(local_model_root("http://10.1.2.3/?key=demo", local, origin).is_err());
+}
+
 #[cfg(test)]
 impl Config {
     /// Build an isolated HTTP test configuration with all outbound providers disabled by default.
@@ -95,6 +141,7 @@ impl Config {
             google: None,
             resend: None,
             terminal_image: None,
+            local_model_base_url: None,
             web_dir: String::new(),
         }
     }

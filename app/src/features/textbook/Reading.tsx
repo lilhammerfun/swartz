@@ -182,7 +182,7 @@ export function Contents({
   go,
 }: {
   sections: Numbered[];
-  active: string;
+  active?: string;
   go: (id: string) => void;
 }) {
   const { t: tr } = useTranslation();

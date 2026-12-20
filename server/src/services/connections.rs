@@ -47,12 +47,16 @@ pub fn open(key: &[u8; 32], user: Uuid, id: Uuid, sealed: &[u8]) -> Result<Strin
 }
 /// Keep Rig's API path prefix but never persist URL credentials, query secrets or fragments.
 /// Literal IPs bypass DNS, so apply the model client's network policy here as well.
-fn normalize_base_url(raw: &str) -> Result<String> {
+fn normalize_base_url(raw: &str, local_root: Option<&str>) -> Result<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Ok(String::new());
     }
     let url = reqwest::Url::parse(raw).map_err(|_| Error::Invalid("invalid_base_url"))?;
+    let root = url.as_str().trim_end_matches('/');
+    if Some(root) == local_root {
+        return Ok(root.to_owned());
+    }
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -68,7 +72,7 @@ fn normalize_base_url(raw: &str) -> Result<String> {
     {
         return Err(Error::Invalid("invalid_base_url"));
     }
-    Ok(url.as_str().trim_end_matches('/').to_owned())
+    Ok(root.to_owned())
 }
 
 /// Save a provider connection; saving does not claim the key has passed an inference request.
@@ -92,7 +96,10 @@ pub async fn create(
         id,
         provider,
         label,
-        base_url.map(normalize_base_url).transpose()?.as_deref(),
+        base_url
+            .map(|url| normalize_base_url(url, state.config.local_model_base_url.as_deref()))
+            .transpose()?
+            .as_deref(),
         (&sealed, &suffix(key)),
     )
     .await?;
@@ -126,7 +133,10 @@ pub async fn update(
         user,
         id,
         label,
-        base_url.map(normalize_base_url).transpose()?.as_deref(),
+        base_url
+            .map(|url| normalize_base_url(url, state.config.local_model_base_url.as_deref()))
+            .transpose()?
+            .as_deref(),
         sealed.as_deref(),
         suffix.as_deref(),
     )
@@ -149,6 +159,12 @@ pub(crate) fn suffix(key: &str) -> String {
 /// Read the provider, destination and secret together so edits cannot split a key from its host.
 pub(crate) async fn load(state: &AppState, user: Uuid, id: Uuid) -> Result<llm::Connection> {
     let credential = storage::connections::credential(&state.pool, user, id).await?;
+    // Recheck saved addresses when the operator changes or removes the local exception.
+    let base_url = credential
+        .base_url
+        .as_deref()
+        .map(|url| normalize_base_url(url, state.config.local_model_base_url.as_deref()))
+        .transpose()?;
     let key = open(
         &state.config.encryption_key,
         credential.owner_id,
@@ -157,7 +173,7 @@ pub(crate) async fn load(state: &AppState, user: Uuid, id: Uuid) -> Result<llm::
     )?;
     Ok(llm::Connection {
         provider_id: credential.provider_id,
-        base_url: credential.base_url,
+        base_url,
         key,
     })
 }
@@ -181,8 +197,26 @@ mod tests {
             "https://example.com/?key=fixture",
             "https://example.com/#fragment",
         ] {
-            assert!(normalize_base_url(raw).is_err(), "{raw}");
+            assert!(normalize_base_url(raw, None).is_err(), "{raw}");
         }
+    }
+
+    /// The private root does not grant access to other addresses, ports or paths.
+    #[test]
+    fn local_root_is_exact() {
+        let root = "http://10.1.2.3:8100/v1";
+        assert_eq!(
+            normalize_base_url(&format!("{root}/"), Some(root)).unwrap(),
+            root
+        );
+        for other in [
+            "http://10.1.2.4:8100/v1",
+            "http://10.1.2.3:8101/v1",
+            "http://10.1.2.3:8100/v2",
+        ] {
+            assert!(normalize_base_url(other, Some(root)).is_err());
+        }
+        assert!(normalize_base_url(root, None).is_err());
     }
 
     /// A stored key decrypts only with the original account, connection and encryption key.

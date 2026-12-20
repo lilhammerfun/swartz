@@ -12,6 +12,7 @@ import {
   threadSubtree,
   workspaceLocation,
   workspaceReturnHref,
+  supportHref,
 } from "./navigation.ts";
 import type { Thread } from "../../lib/types.ts";
 
@@ -212,4 +213,48 @@ test("project preferences stay separate from account settings", () => {
       true,
     );
   }
+});
+
+test("support tabs keep the selected note and only address discussions in their chapter", () => {
+  const child = { ...branch(threadId, "root"), projectId };
+  const origin = { sectionId: noteId, version: 4 };
+  const note = workspaceLocation(
+    "/notes/",
+    new URLSearchParams({ project: projectId, note: noteId, q: "sample" }),
+  );
+  assert.equal(supportHref(note, undefined, child, origin), null);
+  assert.equal(supportHref(note), null);
+  const home = workspaceLocation(
+    "/textbook/",
+    new URLSearchParams({ project: projectId }),
+  );
+  assert.equal(supportHref(home, undefined, child, origin), null);
+  const reader = { ...home, bookSection: noteId, version: 4 };
+  assert.equal(
+    supportHref(reader, undefined, child, origin),
+    textbookHref(projectId, noteId, 4, threadId),
+  );
+  assert.equal(
+    supportHref({ ...reader, discussion: threadId }),
+    textbookHref(projectId, noteId, 4),
+  );
+  assert.equal(
+    supportHref({ ...reader, version: 5 }, undefined, child, origin),
+    null,
+  );
+  assert.equal(
+    supportHref({ ...reader, bookSection: threadId }, undefined, child, origin),
+    null,
+  );
+});
+test("a sibling editor returns the chat address to its root", () => {
+  const location = workspaceLocation(
+    "/chat/",
+    new URLSearchParams({ project: projectId, thread: threadId }),
+  );
+  assert.equal(supportHref(location, noteId), chatsHref(noteId, projectId));
+  assert.equal(
+    supportHref(location, noteId, branch(threadId, noteId, noteId)),
+    null,
+  );
 });

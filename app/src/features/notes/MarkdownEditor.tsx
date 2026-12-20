@@ -1,7 +1,13 @@
 "use client";
 /** CodeMirror keeps Markdown as the document; inactive syntax is styled in place for reading. */
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type MouseEvent,
+} from "react";
 import dynamic from "next/dynamic";
 import { IconX } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
@@ -11,15 +17,29 @@ import { ImageDialog } from "./editor/ImageDialog";
 import {
   imageData,
   imageEditor,
+  imageMarkup,
+  checkImageSize,
   placeImage,
   type SelectedImage,
   type NoteImage,
 } from "./editor/images";
-import { formatKeys } from "./editor/commands";
-import { blockPreview } from "./editor/blocks";
-import { liveMarkdown } from "./editor/preview";
-import { IconButton } from "@/components/ui/controls";
+import {
+  besideBlock,
+  blockAt,
+  formatKeys,
+  tableSeparation,
+} from "./editor/commands";
+import {
+  blockPreview,
+  expandDiagram,
+  type DiagramPreview,
+} from "./editor/blocks";
+import { liveMarkdown, outline } from "./editor/preview";
+import { pasteLink } from "./editor/links";
+import { Dialog, IconButton } from "@/components/ui/controls";
+import { Button } from "@/components/ui/button";
 import { Annotation, EditorState } from "@codemirror/state";
+import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import {
   defaultKeymap,
@@ -56,6 +76,20 @@ export default function MarkdownEditor({
   const latestNote = useRef(note);
   latestNote.current = note;
   const [expanded, setExpanded] = useState(false);
+  const [diagram, setDiagram] = useState<DiagramPreview>();
+  const [navigation, setNavigation] = useState<{
+    /** Parsed headings cached while the outline is open. */
+    entries: ReturnType<typeof outline>;
+    /** Source position at the caret or the top of the viewport. */
+    position: number;
+  } | null>(null);
+  const activeHeading = navigation?.entries.findLast(
+    (entry) => entry.from <= navigation.position,
+  );
+  const activeOutlineButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeOutlineButton.current?.scrollIntoView({ block: "nearest" });
+  }, [activeHeading?.from]);
   const [editingCell, setEditingCell] = useState(false);
   const [image, setImage] = useState<SelectedImage>();
   const [drawing, setDrawing] = useState(false);
@@ -68,23 +102,55 @@ export default function MarkdownEditor({
   save.current = onSave;
   const focused = useRef(onFocused);
   focused.current = onFocused;
-  /** Do not let a slow file read overwrite typing that followed a paste or picker action. */
-  async function insertImage(file: File) {
+  /** Keep ordinary line clicks native. Below the last line, use the same
+   * paragraph target whether the table is rendered or open as Markdown. */
+  function focusEnd(event: MouseEvent<HTMLDivElement>) {
     const view = editor.current;
-    if (!view) return;
-    const { doc, selection } = view.state;
+    if (!view || event.button !== 0 || event.shiftKey || event.detail > 1)
+      return;
+    const content = view.contentDOM;
+    const last = content.lastElementChild;
+    if (
+      !last ||
+      (event.target !== content && event.target !== event.currentTarget)
+    )
+      return;
+    if (event.clientY < last.getBoundingClientRect().bottom) return;
+    event.preventDefault();
+    const end = view.state.doc.length;
+    if (
+      blockAt(view.state, end) ||
+      last.matches(".md-block") ||
+      last.querySelector(".md-block")
+    )
+      besideBlock(end, false)(view);
+    else view.dispatch({ selection: { anchor: end } });
+    view.focus();
+  }
+  /** Do not let a slow file read overwrite typing that followed a paste or picker action. */
+  async function insertImage(file: File, target = editor.current) {
+    const view = editor.current;
+    if (!view || !target) return;
+    const { doc, selection } = target.state;
     try {
       const src = await imageData(file);
       if (view !== editor.current) return;
-      if (doc !== view.state.doc)
+      if (doc !== target.state.doc || !target.dom.isConnected)
         throw new Error(tr("The note changed. Insert the image again."));
-      placeImage(
-        view,
-        latestNote.current,
-        { src, alt: file.name.replace(/\.[^.]+$/, "") },
-        selection.main,
-      );
-      view.focus();
+      const next = { src, alt: file.name.replace(/\.[^.]+$/, "") };
+      if (target === view) {
+        placeImage(view, latestNote.current, next, selection.main);
+      } else {
+        const insert = imageMarkup(next);
+        checkImageSize(latestNote.current, view.state.doc.toString() + insert);
+        const { from, to } = selection.main;
+        target.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + insert.length },
+          userEvent: "input.paste",
+        });
+      }
+      target.focus();
       setError("");
     } catch (e) {
       setError(
@@ -114,22 +180,43 @@ export default function MarkdownEditor({
             ...defaultKeymap,
             ...historyKeymap,
           ]),
-          imageEditor.of(setImage),
-          blockPreview,
-          EditorView.domEventHandlers({
-            paste(event) {
-              const file = event.clipboardData?.files[0];
-              if (!file?.type.startsWith("image/")) return false;
-              event.preventDefault();
-              void insertImage(file);
-              return true;
-            },
+          imageEditor.of((selected, change) => {
+            if (!change) return setImage(selected);
+            try {
+              placeImage(
+                view,
+                latestNote.current,
+                { ...selected, ...change },
+                selected,
+                true,
+              );
+              setError("");
+            } catch (error) {
+              setError(
+                error instanceof Error
+                  ? error.message
+                  : tr("Unable to update the image."),
+              );
+            }
           }),
+          expandDiagram.of(setDiagram),
+          blockPreview,
+          tableSeparation,
           EditorView.lineWrapping,
           placeholder(tr("Start writing or paste something from a chat…")),
           liveMarkdown,
           EditorView.contentAttributes.of({ "aria-label": tr("Note content") }),
           EditorView.updateListener.of((update) => {
+            if (update.docChanged || update.selectionSet) {
+              const { state, docChanged } = update;
+              setNavigation(
+                (current) =>
+                  current && {
+                    entries: docChanged ? outline(state) : current.entries,
+                    position: state.selection.main.head,
+                  },
+              );
+            }
             if (
               update.docChanged &&
               !update.transactions.some((t) =>
@@ -142,6 +229,10 @@ export default function MarkdownEditor({
       }),
     });
     editor.current = view;
+    // Embedded images can exceed the initial parse budget on their own.
+    // Complete the visible preview before painting a line of base64 text.
+    if (!syntaxTreeAvailable(view.state, view.viewport.to))
+      forceParsing(view, view.viewport.to, 25);
     return () => {
       view.destroy();
       editor.current = null;
@@ -250,6 +341,19 @@ export default function MarkdownEditor({
         editingCell={editingCell}
         expanded={expanded}
         onExpand={() => setExpanded(!expanded)}
+        outlineOpen={navigation !== null}
+        onOutline={() => {
+          const view = editor.current;
+          if (!view) return;
+          setNavigation(
+            navigation
+              ? null
+              : {
+                  position: view.state.selection.main.head,
+                  entries: outline(view.state),
+                },
+          );
+        }}
         onImage={insertImage}
         onDraw={() => setDrawing(true)}
         onDownload={download}
@@ -262,17 +366,123 @@ export default function MarkdownEditor({
           </IconButton>
         </Alert>
       )}
-      <div className="markdown-editor">
-        {documentHeading}
+      <div className="note-editor-layout">
         <div
-          className="markdown-body"
-          ref={container}
-          onFocusCapture={(event) =>
-            setEditingCell(event.target instanceof HTMLTextAreaElement)
-          }
-          onBlurCapture={() => setEditingCell(false)}
-        />
+          className="markdown-editor"
+          onMouseDownCapture={focusEnd}
+          onScroll={(event) => {
+            const view = editor.current;
+            if (navigation && view) {
+              const y = Math.max(
+                0,
+                event.currentTarget.getBoundingClientRect().top -
+                  view.documentTop +
+                  8,
+              );
+              const position = view.lineBlockAtHeight(y).from;
+              setNavigation((current) =>
+                current && current.position !== position
+                  ? { ...current, position }
+                  : current,
+              );
+            }
+          }}
+        >
+          {documentHeading}
+          <div
+            className="markdown-body"
+            ref={container}
+            onPasteCapture={(event) => {
+              const target = EditorView.findFromDOM(
+                event.target as HTMLElement,
+              );
+              if (!target) return;
+              const file = Array.from(event.clipboardData.files).find((file) =>
+                file.type.startsWith("image/"),
+              );
+              if (!file && !pasteLink(target, event.clipboardData)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (file) void insertImage(file, target);
+            }}
+            onFocusCapture={(event) =>
+              setEditingCell(!!event.target.closest(".md-cell-input"))
+            }
+            onBlurCapture={() => setEditingCell(false)}
+          />
+        </div>
+        {navigation && (
+          <nav aria-label={tr("Document outline")} className="note-outline">
+            <div className="flex items-center justify-between pl-2">
+              <strong>{tr("Outline")}</strong>
+              <IconButton
+                label={tr("Close outline")}
+                onClick={() => setNavigation(null)}
+              >
+                <IconX />
+              </IconButton>
+            </div>
+            {navigation.entries.length ? (
+              navigation.entries.map(({ from, title, level }) => (
+                <Button
+                  key={from}
+                  ref={
+                    activeHeading?.from === from
+                      ? activeOutlineButton
+                      : undefined
+                  }
+                  variant="ghost"
+                  title={title}
+                  aria-current={
+                    activeHeading?.from === from ? "location" : undefined
+                  }
+                  className={"md-h" + level + " w-full justify-start"}
+                  style={{ paddingInlineStart: 8 * level }}
+                  onClick={(event) => {
+                    const view = editor.current;
+                    if (!view) return;
+                    if (
+                      getComputedStyle(event.currentTarget.parentElement!)
+                        .position === "absolute"
+                    )
+                      setNavigation(null);
+                    view.dispatch({
+                      selection: { anchor: from },
+                      effects: EditorView.scrollIntoView(from, {
+                        y: "start",
+                        yMargin: 8,
+                      }),
+                    });
+                    view.focus();
+                  }}
+                >
+                  <span className="truncate">{title}</span>
+                </Button>
+              ))
+            ) : (
+              <p className="p-2 text-sm text-muted-foreground">
+                {tr("No headings")}
+              </p>
+            )}
+          </nav>
+        )}
       </div>
+      {diagram && (
+        <Dialog
+          title={tr("Mermaid diagram")}
+          className="note-diagram"
+          onClose={() => setDiagram(undefined)}
+        >
+          <div className="flex flex-col overflow-auto bg-white" tabIndex={0}>
+            <img
+              src={diagram.src}
+              width={diagram.width}
+              alt={tr("Mermaid diagram")}
+              className="m-auto max-w-none shrink-0"
+            />
+          </div>
+        </Dialog>
+      )}
       {drawing ? (
         <DrawingDialog
           image={image}

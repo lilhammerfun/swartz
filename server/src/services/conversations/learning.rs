@@ -8,7 +8,7 @@ use crate::{
         learning::{Coverage, Decision, Draft, Learning, Plan, Reply},
         nonempty,
     },
-    storage::{goals, learning, study, textbooks::jobs},
+    storage::{goals, learning, study},
 };
 use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
@@ -247,7 +247,6 @@ pub(crate) async fn answer(
         "swartz.reply"
     };
     let result = respond(&mut tx, key, id, &mut checkpoint, question, &reply).await?;
-    let wake_editor = result["saved"]["planVersion"] == 1;
     let aside = Aside::new(
         kind,
         Author::user(),
@@ -278,9 +277,6 @@ pub(crate) async fn answer(
     }
     let live = state.runs.get(key.id).await;
     tx.commit().await?;
-    if wake_editor {
-        state.editor.notify_one();
-    }
     if let Some(live) = live {
         live.resume.notify_one();
     } else {
@@ -353,9 +349,6 @@ pub(super) async fn respond(
         );
         context.plan = Some(plan);
         context.plan_version = version;
-    }
-    if version == Some(1) {
-        jobs::enqueue(db, project, key.id).await?;
     }
     result["status"] = json!("saved");
     result["saved"] = json!({"projectId":project,"goalVersion":goal.as_ref().map(|g|g.version),"planVersion":version});

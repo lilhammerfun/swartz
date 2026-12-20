@@ -1,6 +1,5 @@
 [Unit]
 Description=Swartz Web learning and notes
-Requires=postgresql@16-main.service
 After=network-online.target docker.service postgresql@16-main.service
 Wants=network-online.target
 

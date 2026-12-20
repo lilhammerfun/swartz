@@ -176,7 +176,6 @@ export default {
   "Waiting for answer": "等待回答",
   "Your reply was received. Estimated study time could not be updated.":
     "已收到回复，预计学习时长未能更新。",
-  "Open private textbook": "打开个人教材",
   Subagent: "子智能体",
   Task: "任务",
   Error: "错误",
@@ -262,6 +261,7 @@ export default {
   Answer: "回答",
   "Use question again": "再次使用问题",
   "Add full answer to note": "将完整回答添加到笔记",
+  "Organize the full answer into textbook sections": "将完整回答整理进教材",
   Stopped: "已停止",
   "Run interrupted": "运行中断",
   "Response not saved": "回答未保存",
@@ -285,8 +285,8 @@ export default {
   goal: "学习目标",
   plan: "学习计划",
   "Your answer won’t change the goal or plan.": "回答不会更改学习目标或计划。",
-  "On approval, your selected model will create and update your private textbook. Provider charges may apply.":
-    "批准后，所选模型将为你创建和更新个人教材，服务商可能会收取费用。",
+  "The approved plan will guide future textbook edits. Approval alone won’t create a textbook.":
+    "批准后，编写教材时会参考这份计划。批准计划不会自动建书。",
   "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.":
     "批准后将替换整个计划。若移除当前主题，系统会清除当前选择，保留学习记录。",
   "Your current plan will stay in place.": "现有计划将保持不变。",
@@ -320,24 +320,27 @@ export default {
   "Project settings": "项目设置",
   General: "常规",
   "Study time": "学习时间",
-  "Estimated study time": "预计学习时长",
+  "Estimated study time": "累计学习时长（估算）",
   Active: "进行中",
   Paused: "已暂停",
-  "Daily minutes": "每天学习分钟数",
-  "Pause after (days)": "暂停前的空闲天数",
+  "Daily study time (minutes)": "每日学习时长（分钟）",
+  "Pause after (days)": "自动暂停前的空闲天数",
   "Save settings": "保存设置",
   "Pause until next message": "暂停至下一条消息",
   Updated: "已更新",
-  "How time is estimated": "时长如何估算",
-  "Each UTC day’s minutes are split between topics by how long each was selected. Long gaps after your last chat are excluded. This estimate doesn’t measure online time or mastery.":
-    "每天按世界协调时（UTC）统计，根据各主题被选中的时长分配当天的学习分钟数。上次对话后的长时间空闲不计入估算。此数据仅供参考，无法反映在线时长或掌握程度。",
+  "This estimate doesn’t measure time online or how much you’ve learned.":
+    "估算值仅供参考，无法反映实际在线时长或知识掌握程度。",
+  "Each day follows UTC. Topics share the daily minutes in proportion to how long each was selected.":
+    "每天按世界协调时（UTC）统计。各主题按选中时长的比例分配当天的学习时间。",
+  "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.":
+    "超过设定天数未发消息，学习时间只计到上次对话当天。再次发消息后恢复估算。",
   "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.":
     "请帮我为「{{project}}」制定{{kind}}。请结合项目背景和以往讨论，只询问缺失的信息，然后提供完整草稿供我确认。",
   "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.":
     "请根据我当前选中的主题、已学内容和学习目标开始或继续教学。跳过已标为跳过的内容。若我还没有选定主题，请给出下一步建议，由我来选择。",
   "Continue learning": "继续学习",
-  "Choose a model with tools to start a learning chat.":
-    "请选择支持工具调用的模型，再开始学习对话。",
+  "In New chat, choose a model that supports tools to start a learning chat.":
+    "请在「新建对话」中选择支持工具调用的模型，再开始学习对话。",
   "Plan history": "计划历史",
   "Goal history": "目标历史",
   "Back to current": "返回当前版本",
@@ -534,8 +537,19 @@ export default {
   "Use each chat’s model": "使用各对话的模型",
   "Use a separate model": "单独指定模型",
   "Select an available connection and model.": "请选择可用的连接和模型。",
-  "The editor uses this project’s learning material and conversations to revise your private textbook. Your provider may charge for these background requests.":
-    "编辑器会根据项目中的学习资料和对话更新个人教材。服务商可能会对后台请求收费。",
+  Systematize: "体系化",
+  "Systematize selection": "体系化选段",
+  "Manual (default)": "手动体系化（默认）",
+  "Automatic systematization": "自动体系化",
+  "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.":
+    "点击回答下方的书本图标，或选中段落后点击「体系化选段」，把零散知识整理成教材。",
+  "AI decides which new answers to include. It may include unrelated material or miss something you value.":
+    "AI 会判断每条新回答是否值得写入教材，可能收录无关内容，也可能漏掉你看重的知识。",
+  "The editor organizes selected knowledge into chapters, using your learning plan if available. Your provider may charge for these background requests.":
+    "编辑模型会将知识整理成章节，已有学习计划时会参考计划。服务商可能会对后台请求收费。",
+  "Submitted for systematization. Check Textbook for progress.":
+    "已提交体系化，可在教材中查看进度。",
+  "This selection was already submitted.": "这部分内容已提交过体系化。",
   "Edition history": "版本历史",
   Reading: "正在阅读",
   Read: "阅读",
@@ -584,25 +598,29 @@ export default {
   "Retry edit": "重新编辑",
   "Current edition": "当前版本",
   "Loading textbook…": "正在加载教材…",
-  "Start with a learning plan": "从学习计划开始",
   "Preparing your first edition": "正在准备第一版教材",
   "The first draft couldn’t be completed": "首版教材未能完成",
-  "Your learning plan is ready": "学习计划已就绪",
-  "Discuss a plan in chat and approve it to start building your private textbook.":
-    "在对话中讨论并批准学习计划，即可开始编写个人教材。",
+  "Build a textbook from your answers": "从对话中挑选知识，开始编写教材",
   "You can keep learning in chat. The outline and opening will appear here when ready.":
     "你可以继续在对话中学习。大纲和开篇完成后会显示在这里。",
-  "Your plan is saved. Retry the edit above or continue learning in chat.":
-    "计划已保存。请在上方重试编辑，或在对话中继续学习。",
-  "Your next completed chat response in this project will start the private textbook.":
-    "本项目下次完成对话回复时，将开始编写个人教材。",
-  "Open learning plan": "打开学习计划",
+  "Retry the edit above or select another answer in chat.":
+    "请在上方重试，或在对话中选择其他回答。",
+  "AI will evaluate new answers for your textbook. You can also choose Systematize yourself.":
+    "AI 会从新回答中挑选适合写入教材的知识。你也可以手动点击「体系化」。",
   Refresh: "刷新",
   "Section unavailable in this edition": "此版本中没有该章节",
   "The original passage remains with its discussion.":
     "原文仍保留在对应的讨论中。",
   "Open this edition": "打开此版本",
   Contents: "目录",
+  "Chapters: {{total}}": "{{total}} 章",
+  "Sections: {{total}}": "{{total}} 节",
+  "Edition {{version}}": "第 {{version}} 版",
+  "Updated {{date}}": "更新于 {{date}}",
+  "This note is empty.": "这篇笔记还没有内容。",
+  "Back to notes": "返回笔记列表",
+  "Edit note": "编辑笔记",
+  "Notes and textbook": "笔记和教材",
   "Textbook discussion": "教材讨论",
   "Back to textbook": "返回教材",
   Discussion: "讨论",
@@ -650,7 +668,6 @@ export default {
   "Support pane tabs": "辅助面板标签页",
   "Stack two tabs": "上下排列两个标签页",
   "Unable to load workspace.": "无法加载工作区。",
-  "Back to chat": "返回对话",
   Note: "笔记",
   "Project unavailable": "项目不可用",
   "Chat unavailable": "对话不可用",
@@ -725,6 +742,17 @@ export default {
   "Inline code": "行内代码",
   "Insert line before": "在上方插入一行",
   "Insert line after": "在下方插入一行",
+  "Insert paragraph above": "在上方插入段落",
+  "Insert paragraph below": "在下方插入段落",
+  "Close outline": "关闭大纲",
+  "Expand diagram": "放大图表",
+  "Resize column": "调整列宽",
+  "Resize column {{column}}": "调整第 {{column}} 列的宽度",
+  "Resize image": "调整图片大小",
+  "Insert row above": "在上方插入行",
+  "Insert column left": "在左侧插入列",
+  "Copy for Excel": "复制到 Excel",
+  "Could not copy the table.": "无法复制表格。",
   "Markdown formatting": "Markdown 格式",
   Emoji: "表情",
   "Insert emoji": "插入表情",

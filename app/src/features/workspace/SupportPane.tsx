@@ -1,5 +1,5 @@
 "use client";
-/** Layout for project notes, textbooks and subthreads beside the primary conversation. */
+/** Layout for project notes, textbooks and subthreads beside the primary workspace. */
 import { useTranslation } from "react-i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -20,7 +20,7 @@ const tabIcons = {
   textbook: IconBook2,
 };
 
-/** Show the chat home only when no tabs remain. Keep inactive editors mounted. */
+/** Show the support home only when no tabs remain. Keep inactive editors mounted. */
 export default function SupportPane({
   tabs: projectTabs,
   active,
@@ -44,13 +44,16 @@ export default function SupportPane({
 
   const [split, setSplit] = useState(false);
   const selectedTab = useRef<HTMLDivElement>(null);
-  // A new tab should reveal its title even when earlier tabs fill the strip.
+  // The strip also shrinks when the workspace switches from split to
+  // single-pane layout. Keep the active tab visible without scrolling the page.
   useEffect(() => {
-    if (supportVisible)
-      selectedTab.current?.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-      });
+    const tab = selectedTab.current;
+    if (!supportVisible || !tab?.parentElement) return;
+    const observer = new ResizeObserver(() =>
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+    observer.observe(tab.parentElement);
+    return () => observer.disconnect();
   }, [supportVisible, active, projectTabs.length]);
   useEffect(() => {
     if (projectTabs.length < 2) setSplit(false);

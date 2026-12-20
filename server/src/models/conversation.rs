@@ -149,6 +149,15 @@ pub fn preview_text(text: &str, limit: usize) -> String {
 /// Normalize only for comparison. Browsers add whitespace between table cells and
 /// the original quotation is needed for the thread and its first model request.
 pub fn require_passages(answer: &str, passages: &[String]) -> crate::models::Result<()> {
+    if covers_answer(answer, passages)? {
+        return Err(crate::models::Error::Invalid("invalid_passage"));
+    }
+    Ok(())
+}
+
+/// Validate ordered selections against the saved answer. A complete selection
+/// is valid for a textbook, but should never create a branch.
+pub(crate) fn covers_answer(answer: &str, passages: &[String]) -> crate::models::Result<bool> {
     let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let visible = normalize(&visible_markdown(answer));
     let mut remaining = visible.as_str();
@@ -164,11 +173,10 @@ pub fn require_passages(answer: &str, passages: &[String]) -> crate::models::Res
         skipped |= !before.trim().is_empty();
         remaining = after;
     }
-    // Splitting the complete answer into several selections must not enable a fork.
-    if passages.is_empty() || (!skipped && remaining.trim().is_empty()) {
+    if passages.is_empty() {
         return Err(crate::models::Error::Invalid("invalid_passage"));
     }
-    Ok(())
+    Ok(!skipped && remaining.trim().is_empty())
 }
 
 /// Only root conversations own project membership; subthreads follow their root automatically.
@@ -238,7 +246,7 @@ impl Checkpoint {
 /// A display snapshot with the final step's uncommitted data, if any.
 #[derive(Default)]
 pub struct Outcome {
-    /// Project with an existing plan when the turn began, including text-only models.
+    /// Project eligible for automatic editing on a teaching turn, subject to its saved preference.
     pub(crate) book_project: Option<Uuid>,
     /// Validated lesson links staged by Rig for this project's successful answer.
     pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,

@@ -48,8 +48,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { commands, insertText } from "./commands";
-import { cellCommands, formatCell } from "./TableEditor";
-import { outline } from "./preview";
+import { cellCommands, formatCell } from "./TableCell";
 
 type Action = readonly [string, Icon, StateCommand];
 const groups: Action[][] = [
@@ -78,12 +77,14 @@ const groups: Action[][] = [
 ];
 const emoji = Array.from("😀😊😂😍🤔😎🥳😅👍👏🙌💡🚀🔥🎉💯✅❌⭐📌📚📝🎯🔍");
 
-/** Read headings only when opening the outline, including edits not yet saved. */
+/** Run commands against the active note without remounting it when panels change. */
 export function EditorToolbar({
   editor,
   editingCell,
   expanded,
   onExpand,
+  outlineOpen,
+  onOutline,
   onImage,
   onDraw,
   onDownload,
@@ -92,6 +93,8 @@ export function EditorToolbar({
   editingCell: boolean;
   expanded: boolean;
   onExpand: () => void;
+  outlineOpen: boolean;
+  onOutline: () => void;
   onImage: (file: File) => void;
   onDraw: () => void;
   onDownload: (type: "md" | "docx") => void;
@@ -100,22 +103,26 @@ export function EditorToolbar({
 
   const picker = useRef<HTMLInputElement>(null);
   const [emojis, setEmojis] = useState(false);
-  const [entries, setEntries] = useState<ReturnType<typeof outline> | null>(
-    null,
-  );
   /** Preserve the CodeMirror selection when applying any toolbar command. */
   function run(command: StateCommand) {
     const view = editor.current;
     if (!view || formatCell(view, command)) return;
     command(view);
-    view.focus();
+    // Undoing a widget change must not activate an unrelated source caret.
+    if (command !== commands.undo && command !== commands.redo) view.focus();
   }
   /** Render identical pointer and keyboard action targets for each command. */
   function action([label, Symbol, command]: Action) {
     return (
       <IconButton
         key={label}
-        label={tr(label)}
+        label={tr(
+          editingCell && command === commands.before
+            ? "Insert paragraph above"
+            : editingCell && command === commands.after
+              ? "Insert paragraph below"
+              : label,
+        )}
         disabled={editingCell && !cellCommands.has(command)}
         side="bottom"
         onMouseDown={(event) => event.preventDefault()}
@@ -132,76 +139,78 @@ export function EditorToolbar({
       role="toolbar"
       aria-label={tr("Markdown formatting")}
     >
-      {groups.map((group, index) => (
-        <div className="editor-format-actions" key={group[0][0]}>
-          {index === 0 && (
-            <Popover open={emojis} onOpenChange={setEmojis}>
-              <PopoverTrigger asChild>
-                <IconButton
-                  label={tr("Emoji")}
-                  side="bottom"
-                  disabled={editingCell}
-                >
-                  <IconMoodSmile />
-                </IconButton>
-              </PopoverTrigger>
-              <PopoverContent
-                aria-label={tr("Insert emoji")}
-                className="grid w-fit grid-cols-6 gap-1 p-2"
-                onCloseAutoFocus={(event) => event.preventDefault()}
-              >
-                {emoji.map((value) => (
-                  <Button
-                    key={value}
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => {
-                      setEmojis(false);
-                      run(insertText(value));
-                    }}
+      <div className="editor-format-strip">
+        {groups.map((group, index) => (
+          <div className="editor-format-actions" key={group[0][0]}>
+            {index === 0 && (
+              <Popover open={emojis} onOpenChange={setEmojis}>
+                <PopoverTrigger asChild>
+                  <IconButton
+                    label={tr("Emoji")}
+                    side="bottom"
+                    disabled={editingCell}
                   >
-                    {value}
-                  </Button>
-                ))}
-              </PopoverContent>
-            </Popover>
-          )}
-          {group.map(action)}
+                    <IconMoodSmile />
+                  </IconButton>
+                </PopoverTrigger>
+                <PopoverContent
+                  aria-label={tr("Insert emoji")}
+                  className="grid w-fit grid-cols-6 gap-1 p-2"
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                >
+                  {emoji.map((value) => (
+                    <Button
+                      key={value}
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => {
+                        setEmojis(false);
+                        run(insertText(value));
+                      }}
+                    >
+                      {value}
+                    </Button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+            )}
+            {group.map(action)}
+          </div>
+        ))}
+        <div className="editor-format-actions">
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (file) onImage(file);
+              event.currentTarget.value = "";
+            }}
+          />
+          <IconButton
+            label={tr("Insert image")}
+            disabled={editingCell}
+            side="bottom"
+            onClick={() => picker.current?.click()}
+          >
+            <IconPhoto />
+          </IconButton>
+          {action(["Insert table", IconTable, commands.table])}
+          <IconButton
+            label={tr("Draw with Excalidraw")}
+            side="bottom"
+            disabled={editingCell}
+            onClick={onDraw}
+          >
+            <IconPencilPlus />
+          </IconButton>
         </div>
-      ))}
-      <div className="editor-format-actions">
-        <input
-          ref={picker}
-          type="file"
-          hidden
-          accept="image/png,image/jpeg,image/gif,image/webp"
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            if (file) onImage(file);
-            event.currentTarget.value = "";
-          }}
-        />
-        <IconButton
-          label={tr("Insert image")}
-          disabled={editingCell}
-          side="bottom"
-          onClick={() => picker.current?.click()}
-        >
-          <IconPhoto />
-        </IconButton>
-        {action(["Insert table", IconTable, commands.table])}
-        <IconButton
-          label={tr("Draw with Excalidraw")}
-          side="bottom"
-          disabled={editingCell}
-          onClick={onDraw}
-        >
-          <IconPencilPlus />
-        </IconButton>
-      </div>
-      <div className="editor-format-actions">
-        {action(["Undo", IconArrowBackUp, commands.undo])}
-        {action(["Redo", IconArrowForwardUp, commands.redo])}
+        <div className="editor-format-actions">
+          {action(["Undo", IconArrowBackUp, commands.undo])}
+          {action(["Redo", IconArrowForwardUp, commands.redo])}
+        </div>
       </div>
       <div className="editor-format-actions">
         <IconButton
@@ -212,55 +221,14 @@ export function EditorToolbar({
         >
           {expanded ? <IconArrowsMinimize /> : <IconArrowsMaximize />}
         </IconButton>
-        <Popover
-          open={entries !== null}
-          onOpenChange={(open) =>
-            setEntries(
-              open && editor.current ? outline(editor.current.state) : null,
-            )
-          }
+        <IconButton
+          label={tr("Outline")}
+          side="bottom"
+          aria-pressed={outlineOpen}
+          onClick={onOutline}
         >
-          <PopoverTrigger asChild>
-            <IconButton label={tr("Outline")} side="bottom">
-              <IconListTree />
-            </IconButton>
-          </PopoverTrigger>
-          <PopoverContent
-            aria-label={tr("Document outline")}
-            className="max-h-[60dvh] overflow-auto p-1"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              editor.current?.focus();
-            }}
-          >
-            {entries?.length ? (
-              entries.map(({ from, title, level }) => (
-                <Button
-                  key={from}
-                  variant="ghost"
-                  title={title}
-                  className={"md-h" + level + " w-full justify-start"}
-                  style={{ paddingInlineStart: 8 * level }}
-                  onClick={() => {
-                    const view = editor.current;
-                    if (!view) return;
-                    view.dispatch({
-                      selection: { anchor: from },
-                      effects: EditorView.scrollIntoView(from, { y: "center" }),
-                    });
-                    setEntries(null);
-                  }}
-                >
-                  <span className="truncate">{title}</span>
-                </Button>
-              ))
-            ) : (
-              <p className="p-2 text-sm text-muted-foreground">
-                {tr("No headings")}
-              </p>
-            )}
-          </PopoverContent>
-        </Popover>
+          <IconListTree />
+        </IconButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton label={tr("Download")} side="bottom">

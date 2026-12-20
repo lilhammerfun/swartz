@@ -92,12 +92,10 @@ async fn resolve(
         }
     }
     if planning {
-        instructions.push_str("\nThis turn is only for planning. After the decision, briefly report the actual outcome, mention how to start when ready, and stop. Do not begin a lesson, mark topics or choose a focus. The private textbook is prepared separately.");
+        instructions.push_str("\nThis turn is only for planning. After the decision, briefly report the actual outcome, mention how to start when ready, and stop. Do not begin a lesson, mark topics or choose a focus. Approving a plan does not start a textbook.");
     } else {
         instructions.push_str("\nTeach in the current response. Explain the reasoning here even when a book exists. The private textbook is edited separately for review. Never claim an edit or redirect the learner to the book instead of teaching.");
-        if context.plan.is_some() {
-            instructions.push_str("\nThe separate editor automatically considers this exchange after your answer is saved. For textbook feedback, address the learning issue directly. Never ask for another request, editing instructions or approval for a local correction. Do not promise it was or will be applied. Only a change to the book's organizing principle or primary reading path needs a separate review in Textbook. Do not use ask_user to approve textbook edits or change Goal or Plan in response to book feedback.");
-        }
+        instructions.push_str("\nThe learner can choose answers for the private textbook or opt into automatic editing. For textbook feedback, address the learning issue directly. Never ask for another request, editing instructions or approval for a local correction. Do not promise it was or will be applied. Only a change to the book's organizing principle or primary reading path needs a separate review in Textbook. Do not use ask_user to approve textbook edits or change Goal or Plan in response to book feedback.");
     }
     match storage::textbooks::reading_context(&state.pool, user, project, thread).await {
         Ok(Some(source)) => {
@@ -350,11 +348,12 @@ pub(crate) async fn generate(
             output.generated = Some(true);
             output.messages = checkpoint.agent.messages()[previous..].to_vec();
             if let Some(project) = checkpoint.project {
-                output.book_project = checkpoint
-                    .learning
-                    .as_ref()
-                    .and_then(|l| l.plan_version)
-                    .map(|_| project);
+                if !matches!(
+                    input.options.learning_request,
+                    Some(LearningRequest::Goal | LearningRequest::Plan)
+                ) {
+                    output.book_project = Some(project);
+                }
                 output.learning = Some((project, checkpoint.coverage));
             }
             return Ok(Progress::Finished);

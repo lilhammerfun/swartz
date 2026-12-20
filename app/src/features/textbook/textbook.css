@@ -121,38 +121,6 @@
 .book-neighbors button:last-child {
   text-align: end;
 }
-.book-discussion .support-header strong {
-  font-size: var(--text-ui);
-  margin-right: auto;
-  padding-left: 6px;
-}
-.book-discussion .thread-pane {
-  flex: 1;
-  height: auto;
-}
-.book-empty {
-  width: min(440px, 93%);
-  margin: auto;
-  text-align: center;
-  display: grid;
-  justify-items: center;
-  gap: 14px;
-  padding: 28px 14px;
-  overflow: auto;
-}
-.book-empty > svg {
-  color: var(--accent-ink);
-}
-.book-empty h2 {
-  font-size: var(--text-title);
-  line-height: 1.35;
-  font-weight: 600;
-}
-.book-empty p {
-  color: var(--muted);
-  font-size: var(--text-body);
-  line-height: 1.75;
-}
 .book-alerts:empty {
   display: none;
 }

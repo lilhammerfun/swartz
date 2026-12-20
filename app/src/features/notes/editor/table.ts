@@ -1,5 +1,6 @@
 /** GFM table edits retain original delimiter rows, escaped pipes and untouched cell spacing. */
 import { markdownLanguage } from "@codemirror/lang-markdown";
+import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 /** Positions are relative to the table so edits above the widget do not invalidate them. */
@@ -11,7 +12,7 @@ export type Cell = {
   /** Editable Markdown with structural pipes and line breaks decoded. */
   text: string;
 };
-/** The first row is the header. Keep column alignment independent of cell contents. */
+/** The first row is always the header, including after inserting above it. */
 export type TableData = {
   /** Header and data rows in document order, excluding the delimiter row. */
   rows: Cell[][];
@@ -19,9 +20,50 @@ export type TableData = {
   dividers: string[];
   /** Column count defined by the header separator. */
   columns: number;
+  /** Column widths as percentages of the available editor width, absent until resized. */
+  widths?: number[];
+  /** Characters occupied by the optional Local Markdown comment before the header. */
+  offset: number;
 };
 export type TableAction =
-  "add-row" | "remove-row" | "add-column" | "remove-column";
+  | "row-above"
+  | "add-row"
+  | "remove-row"
+  | "column-left"
+  | "add-column"
+  | "remove-column";
+
+/** Decode Local Markdown's optional layout comment. Leave unrelated or
+ * incomplete metadata visible as source rather than deleting it on edit. */
+export function tableWidths(comment: string, columns: number) {
+  const match =
+    /^<!--\s*local-markdown:table-widths\s*=\s*([\d., \t]+)(?:;\s*table-width\s*=\s*([\d.]+))?\s*-->$/i.exec(
+      comment.trim(),
+    );
+  if (!match) return;
+  const widths = match[1].split(",").map(Number);
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  const size = Number(match[2] ?? 100);
+  if (
+    widths.length !== columns ||
+    !widths.every((w) => w > 0) ||
+    !Number.isFinite(total) ||
+    !Number.isFinite(size) ||
+    size <= 0
+  )
+    return;
+  return widths.map((width) => (width / total) * size);
+}
+
+/** Persist one comment per resized table, keeping ordinary GFM portable. */
+export function widthComment(widths?: number[]) {
+  if (!widths) return "";
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  const fractions = widths.map((width) =>
+    Number(((width / total) * 100).toFixed(4)),
+  );
+  return `<!-- local-markdown:table-widths=${fractions.join(",")};table-width=${Number(total.toFixed(4))} -->\n`;
+}
 
 /** Apply the same GFM column alignment in the editor and exported document. */
 export function columnAlignment(divider: string) {
@@ -90,7 +132,22 @@ export function readTable(
   }
   if (!rows.length || rows.some((row) => row.length > dividers.length))
     return null;
-  return { rows, dividers, columns: dividers.length };
+  return { rows, dividers, columns: dividers.length, offset: 0 };
+}
+
+/** Local Markdown allows blank lines between a width comment and its table.
+ * Only pair them when there are no intervening blocks. */
+export function readTableAt(state: EditorState, node: SyntaxNode) {
+  const table = readTable(state.sliceDoc(node.from, node.to), node);
+  const comment = node.prevSibling;
+  if (table && comment?.name === "CommentBlock") {
+    table.widths = tableWidths(
+      state.sliceDoc(comment.from, node.from),
+      table.columns,
+    );
+    if (table.widths) table.offset = node.from - comment.from;
+  }
+  return table;
 }
 
 /** Inside a GFM cell literal pipes and line breaks may not delimit columns or rows. */
@@ -100,12 +157,12 @@ export function cellSource(value: string) {
     .replace(/\r?\n/g, "<br>");
 }
 
-/** Serialize a structural change only. Typing in a cell edits its own span instead. */
+/** Only structural changes or filling a missing trailing cell require a full rewrite. */
 export function changeTable(
   table: TableData,
   row: number,
   col: number,
-  action: TableAction,
+  action: TableAction | { text: string },
 ) {
   const rows = table.rows.map((cells) =>
     Array.from({ length: table.columns }, (_, i) =>
@@ -113,17 +170,29 @@ export function changeTable(
     ),
   );
   const dividers = table.dividers.slice();
-  if (action === "add-row")
-    rows.splice(row + 1, 0, Array(table.columns).fill(""));
-  if (action === "remove-row" && row > 0) rows.splice(row, 1);
-  if (action === "add-column") {
-    rows.forEach((cells) => cells.splice(col + 1, 0, ""));
-    dividers.splice(col + 1, 0, "---");
+  const widths = table.widths?.slice();
+  if (typeof action === "object") rows[row][col] = cellSource(action.text);
+  if (action === "add-row" || action === "row-above")
+    rows.splice(
+      row + Number(action === "add-row"),
+      0,
+      Array(table.columns).fill(""),
+    );
+  if (action === "remove-row" && rows.length > 1) rows.splice(row, 1);
+  if (action === "add-column" || action === "column-left") {
+    const next = col + Number(action === "add-column");
+    rows.forEach((cells) => cells.splice(next, 0, ""));
+    dividers.splice(next, 0, "---");
+    widths?.splice(next, 0, widths[col]);
   }
   if (action === "remove-column" && table.columns > 1) {
     rows.forEach((cells) => cells.splice(col, 1));
     dividers.splice(col, 1);
+    widths?.splice(col, 1);
   }
   rows.splice(1, 0, dividers);
-  return rows.map((cells) => "| " + cells.join(" | ") + " |").join("\n");
+  return (
+    widthComment(widths) +
+    rows.map((cells) => "| " + cells.join(" | ") + " |").join("\n")
+  );
 }

@@ -14,18 +14,17 @@ use uuid::Uuid;
 /// Project-level preferences apply before the first draft and to future edits.
 async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
-        "SELECT outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
+        "SELECT auto_systematize,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
     )
     .bind(project)
     .fetch_one(db)
     .await?)
 }
 
-/// Retrieve the book started by the first plan. This does not impose a project-wide
-/// uniqueness rule on future books or volumes.
+/// The project owns its book independently of any learning plan.
 async fn first(db: &mut PgConnection, project: Uuid) -> Result<Option<Uuid>> {
     Ok(
-        sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1 AND origin_plan=1")
+        sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
             .bind(project)
             .fetch_optional(db)
             .await?,
@@ -81,7 +80,7 @@ pub(crate) async fn status(pool: &PgPool, user: Uuid, project: Uuid) -> Result<V
            'version',(SELECT max(version) FROM swartz.textbook_revisions WHERE book_id=b.id),
            'jobs',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'status',status) ORDER BY created_at,id)
               FROM swartz.textbook_jobs WHERE book_id=b.id AND status NOT IN ('done','declined')), '[]'))
-         FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id AND b.origin_plan=1
+         FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
          WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL",
     )
     .bind(project)
@@ -205,8 +204,8 @@ pub(crate) async fn configure(
     {
         return Err(Error::Conflict("outline_would_be_truncated"));
     }
-    sqlx::query("UPDATE swartz.projects SET outline_depth=$2,author_connection=$3,author_model=$4 WHERE id=$1")
-        .bind(project).bind(prefs.outline_depth).bind(prefs.author_connection).bind(prefs.author_model)
+    sqlx::query("UPDATE swartz.projects SET outline_depth=$2,author_connection=$3,author_model=$4,auto_systematize=$5 WHERE id=$1")
+        .bind(project).bind(prefs.outline_depth).bind(prefs.author_connection).bind(prefs.author_model).bind(prefs.auto_systematize)
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -279,7 +278,7 @@ pub(crate) async fn chat_edition<'e>(
         "SELECT r.manuscript FROM swartz.threads t
          JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
          JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=t.owner_id
-         JOIN swartz.textbooks b ON b.project_id=p.id AND b.origin_plan=1
+         JOIN swartz.textbooks b ON b.project_id=p.id
          JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=$3
          WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
            AND root.deleted_at IS NULL AND p.deleted_at IS NULL",

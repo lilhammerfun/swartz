@@ -5,12 +5,23 @@ import { syntaxTree } from "@codemirror/language";
 import {
   StateEffect,
   StateField,
+  Facet,
   type EditorState,
   type Range,
 } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { TableWidget } from "./TableEditor";
-import { readTable } from "./table";
+import { readTableAt } from "./table";
+import { blockAt, blockFrame } from "./commands";
+
+/** Share the already-rendered, inert diagram with the note's modal. */
+export type DiagramPreview = {
+  /** Image URL used for both the inline preview and the enlarged view. */
+  src: string;
+  /** Intrinsic SVG width in CSS pixels, if Mermaid provided a viewBox. */
+  width?: number;
+};
+export const expandDiagram = Facet.define<(diagram: DiagramPreview) => void>();
 
 const focus = StateEffect.define<boolean>();
 const focused = StateField.define({
@@ -23,19 +34,32 @@ const focused = StateField.define({
 
 /** Render diagrams locally as inert images. Never insert generated markup into the editor. */
 class Diagram extends WidgetType {
+  /** Mermaid content without the surrounding Markdown fences. */
   readonly code: string;
+  /** First editable character relative to the opening fence. */
   readonly offset: number;
-  constructor(code: string, offset: number) {
+  /** Entire source range used by the paragraph controls. */
+  readonly length: number;
+  /** Keep positions relative so edits above the diagram can reuse the widget. */
+  constructor(code: string, offset: number, length: number) {
     super();
     this.code = code;
     this.offset = offset;
+    this.length = length;
   }
   /** Unrelated document edits do not require a fresh Mermaid render. */
   eq(other: Diagram) {
-    return this.code === other.code && this.offset === other.offset;
+    return (
+      this.code === other.code &&
+      this.offset === other.offset &&
+      this.length === other.length
+    );
   }
   /** Focus the first diagram source line at the widget's current position. */
   toDOM(view: EditorView) {
+    const panel = document.createElement("span");
+    panel.className = "md-diagram-panel";
+    const frame = blockFrame(view, panel, this.length);
     const button = document.createElement("button");
     button.className = "md-diagram";
     button.type = "button";
@@ -43,12 +67,13 @@ class Diagram extends WidgetType {
     button.setAttribute("aria-busy", "true");
     button.onclick = () => {
       view.dispatch({
-        selection: { anchor: view.posAtDOM(button) + this.offset },
+        selection: { anchor: view.posAtDOM(frame) + this.offset },
       });
       view.focus();
     };
+    panel.append(button);
     void this.render(button, view);
-    return button;
+    return frame;
   }
   /** A diagram with invalid syntax remains editable and never blocks autosave. */
   private async render(button: HTMLButtonElement, view: EditorView) {
@@ -72,6 +97,27 @@ class Diagram extends WidgetType {
       image.onload = () => view.requestMeasure();
       image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
       button.replaceChildren(image);
+      const expand = document.createElement("button");
+      expand.type = "button";
+      expand.className = "md-expand-diagram";
+      expand.title = translate("Expand diagram");
+      expand.setAttribute("aria-label", expand.title);
+      expand.textContent = "⤢";
+      expand.onclick = () => {
+        // Responsive Mermaid SVGs report a 300px intrinsic image width even
+        // for wide graphs. Read only the viewBox from the detached document.
+        const root = new DOMParser().parseFromString(
+          svg,
+          "image/svg+xml",
+        ).documentElement;
+        const width =
+          root instanceof SVGSVGElement ? root.viewBox.baseVal.width : 0;
+        view.state.facet(expandDiagram)[0]?.({
+          src: image.src,
+          width: Math.ceil(width) || undefined,
+        });
+      };
+      button.after(expand);
     } catch {
       button.textContent = translate(
         "Unable to display diagram. Edit Mermaid source",
@@ -86,18 +132,7 @@ class Diagram extends WidgetType {
 /** Only entering or leaving a block changes its visibility as the caret moves. */
 function editingBlock(state: EditorState) {
   if (!state.field(focused)) return -1;
-  const { head } = state.selection.main;
-  const top = syntaxTree(state).topNode;
-  const next = top.childAfter(head);
-  const node = next && next.from <= head ? next : top.childBefore(head);
-  if (
-    node &&
-    node.from <= head &&
-    node.to >= head &&
-    (node.name === "Table" || node.name === "FencedCode")
-  )
-    return node.from;
-  return -1;
+  return blockAt(state, state.selection.main.head)?.from ?? -1;
 }
 
 /** Restrict block replacements to complete top-level Markdown constructs. */
@@ -109,13 +144,16 @@ function build(state: EditorState) {
     node;
     node = node.nextSibling
   ) {
-    const { from, to } = node;
+    let from = node.from;
+    const to = node.to;
     if (from === editing) continue;
     let widget: WidgetType | undefined;
     if (node.name === "Table") {
-      const source = state.sliceDoc(from, to);
-      const table = readTable(source, node);
-      if (table) widget = new TableWidget(table, source);
+      const table = readTableAt(state, node);
+      if (table) {
+        from -= table.offset;
+        widget = new TableWidget(table, state.sliceDoc(from, to));
+      }
     } else if (node.name === "FencedCode") {
       const info = node.getChild("CodeInfo");
       const code = node.getChild("CodeText");
@@ -128,6 +166,7 @@ function build(state: EditorState) {
         widget = new Diagram(
           state.sliceDoc(code.from, code.to),
           code.from - from,
+          to - from,
         );
       }
     }

@@ -37,6 +37,11 @@ export function outline(state: EditorState) {
       let start = from;
       let label = "";
       node.cursor().iterate((part) => {
+        if (part.name === "Escape") {
+          label += state.sliceDoc(start, part.from);
+          start = part.from + 1;
+          return false;
+        }
         if (part.name === "URL" && part.node.parent?.name === "Autolink")
           return;
         if (
@@ -218,6 +223,8 @@ export function previewDecorations(
               : end,
           );
         }
+      } else if (name === "Escape" && !editing) {
+        hide(start, start + 1);
       } else if (inlineStyles[name]) {
         if (!touches) mark(start, end, inlineStyles[name]);
       } else if (
@@ -238,7 +245,15 @@ export function previewDecorations(
       ) {
         const image = parseImage(state, ref.node);
         if (image && (!touches || image.src.startsWith("data:")))
-          hide(start, end, new ImagePreview(image, end - start));
+          hide(
+            start,
+            end,
+            new ImagePreview(
+              image,
+              end - start,
+              start === line.from && end === line.to,
+            ),
+          );
         return false;
       } else if (name === "Link" || name === "Autolink") {
         const target = link(ref.node, state);

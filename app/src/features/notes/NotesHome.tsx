@@ -226,7 +226,7 @@ export default function NotesHome({
         ) : visible.length > 0 ? (
           <NoteCardGrid items={visible} {...cardActions} />
         ) : (
-          <Empty className="library-empty">
+          <Empty className="page-empty">
             {term ? <IconSearch size={28} /> : <IconBrandWikipedia size={32} />}
             <EmptyHeader>
               <EmptyTitle>

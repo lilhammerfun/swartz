@@ -374,7 +374,7 @@ async fn approval_is_atomic(pool: PgPool) {
         "SELECT (SELECT count(*) FROM swartz.approval_decisions WHERE decision='approve'),
         (SELECT count(*) FROM swartz.textbook_jobs), checkpoint IS NULL AND NOT in_flight FROM swartz.runs")
         .fetch_one(&pool).await.unwrap();
-    assert_eq!(counts, (1, 1, true));
+    assert_eq!(counts, (1, 0, true));
     assert_eq!(model.requests().len(), 2);
     server.abort();
 }

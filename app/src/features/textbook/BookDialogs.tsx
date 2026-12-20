@@ -45,6 +45,7 @@ export function BookSettings({
 }) {
   const { t: tr } = useTranslation();
 
+  const [automatic, setAutomatic] = useState(settings.autoSystematize);
   const [dedicated, setDedicated] = useState(!!settings.authorConnection);
   const [choice, setChoice] = useState({
     connectionId: settings.authorConnection ?? model.connectionId,
@@ -63,12 +64,48 @@ export function BookSettings({
         e.preventDefault();
         if (missing || busy) return;
         save({
+          autoSystematize: automatic,
           outlineDepth: Number(depth),
           authorConnection: dedicated ? choice.connectionId : null,
           authorModel: dedicated ? choice.modelId : null,
         });
       }}
     >
+      <fieldset className="grid min-w-0 gap-3 border-b pb-5">
+        <legend className="mb-3 font-medium">{tr("Systematize")}</legend>
+        <label className="flex items-baseline gap-2">
+          <input
+            type="radio"
+            name="systematize"
+            checked={!automatic}
+            onChange={() => setAutomatic(false)}
+          />
+          <span>
+            {tr("Manual (default)")}
+            <small className="mt-1 block text-muted-foreground">
+              {tr(
+                "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.",
+              )}
+            </small>
+          </span>
+        </label>
+        <label className="flex items-baseline gap-2">
+          <input
+            type="radio"
+            name="systematize"
+            checked={automatic}
+            onChange={() => setAutomatic(true)}
+          />
+          <span>
+            {tr("Automatic systematization")}
+            <small className="mt-1 block text-muted-foreground">
+              {tr(
+                "AI decides which new answers to include. It may include unrelated material or miss something you value.",
+              )}
+            </small>
+          </span>
+        </label>
+      </fieldset>
       <label className="flex items-center justify-between gap-4">
         <span>
           {tr("Maximum outline depth")}
@@ -127,7 +164,7 @@ export function BookSettings({
         )}
         <p className="text-muted-foreground">
           {tr(
-            "The editor uses this project’s learning material and conversations to revise your private textbook. Your provider may charge for these background requests.",
+            "The editor organizes selected knowledge into chapters, using your learning plan if available. Your provider may charge for these background requests.",
           )}
         </p>
       </fieldset>

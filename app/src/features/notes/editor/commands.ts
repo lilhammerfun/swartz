@@ -1,13 +1,15 @@
 /** Toolbar and keyboard commands edit the same Markdown document in single undo steps. */
 import { translate } from "../../../lib/i18n.ts";
+import { syntaxTree } from "@codemirror/language";
 import { isolateHistory, redo, undo } from "@codemirror/commands";
 import {
   type ChangeSpec,
-  type EditorState,
+  EditorState,
   type StateCommand,
   type TransactionSpec,
 } from "@codemirror/state";
-import type { KeyBinding } from "@codemirror/view";
+import type { EditorView, KeyBinding } from "@codemirror/view";
+import { readTableAt } from "./table.ts";
 
 /** Keep a formatting operation separate from the surrounding typed text. */
 export function edit(spec: TransactionSpec): StateCommand {
@@ -215,21 +217,100 @@ export function insertText(
   };
 }
 
+/** The caret needs a separator from the block and from any neighboring text.
+ * Reuse existing blank lines so repeated clicks do not grow the document. */
+function paragraphGap(state: EditorState, at: number, before: boolean) {
+  const nearby = before
+    ? state.sliceDoc(Math.max(0, at - 4), at)
+    : state.sliceDoc(at, at + 4);
+  const breaks = (before ? /\n*$/ : /^\n*/).exec(nearby)![0].length;
+  const available = before ? at : state.doc.length - at;
+  return "\n".repeat(Math.max(0, (available === breaks ? 2 : 4) - breaks));
+}
+
+/** Move to an editable paragraph outside the range replaced by a widget. */
+export function besideBlock(at: number, before: boolean): StateCommand {
+  return (target) => {
+    const insert = paragraphGap(target.state, at, before);
+    const anchor = before ? at + insert.length - 2 : at + 2;
+    return edit({
+      changes: insert ? { from: at, insert } : undefined,
+      selection: { anchor },
+    })(target);
+  };
+}
+
+/** A GFM table consumes text on the very next line as another row. Keep
+ * that separator when typing or pasting directly into it, including via IME. */
+export const tableSeparation = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent("input")) return tr;
+  const { doc, selection } = tr.startState;
+  const at = selection.main.head;
+  if (!selection.main.empty || !at || doc.lineAt(at).length) return tr;
+  const previous = syntaxTree(tr.startState).topNode.childBefore(at);
+  if (previous?.name !== "Table" || previous.to !== at - 1) return tr;
+  let separate = false;
+  tr.changes.iterChanges((from, to, _start, _end, inserted) => {
+    if (from === at && to === at && inserted.line(1).length) separate = true;
+  });
+  return separate
+    ? [tr, { changes: { from: at, insert: "\n" }, sequential: true }]
+    : tr;
+});
+
+/** Use the widget's live document position after preceding edits. */
+export function focusBeside(
+  view: EditorView,
+  frame: HTMLElement,
+  before: boolean,
+) {
+  const start = view.posAtDOM(frame);
+  besideBlock(
+    before ? start : start + Number(frame.dataset.length),
+    before,
+  )(view);
+  view.focus();
+}
+
+/** Give replaced blocks a keyboard-accessible insertion target on each edge.
+ * The frame is owned by CodeMirror, outside the table's independent React root. */
+export function blockFrame(
+  view: EditorView,
+  content: HTMLElement,
+  length: number,
+) {
+  const frame = document.createElement("span");
+  frame.className = "md-block";
+  frame.dataset.length = String(length);
+  /** Resolve the range on activation so resizing and table edits cannot leave stale offsets. */
+  function edge(before: boolean) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "md-insert-paragraph";
+    button.title = translate(
+      before ? "Insert paragraph above" : "Insert paragraph below",
+    );
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => focusBeside(view, frame, before);
+    return button;
+  }
+  frame.append(edge(true), content, edge(false));
+  return frame;
+}
+
 /** Keep a block separate from surrounding paragraphs, including Setext heading syntax. */
 function insertBlock(text: string): StateCommand {
   return (target) => {
     const { state } = target;
     const { from, to } = state.selection.main;
     const before = state.sliceDoc(Math.max(0, from - 2), from);
-    const after = state.sliceDoc(to, to + 2);
     const prefix =
       !from || before === "\n\n" ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-    const suffix =
-      after === "\n\n" ? "" : !after || after.startsWith("\n") ? "\n" : "\n\n";
+    const suffix = paragraphGap(state, to, false);
     // Place the caret on the blank line below so the new block immediately renders.
     return edit({
       changes: { from, to, insert: prefix + text + suffix },
-      selection: { anchor: from + prefix.length + text.length + 1 },
+      selection: { anchor: from + prefix.length + text.length + 2 },
     })(target);
   };
 }
@@ -250,11 +331,43 @@ const codeBlock: StateCommand = (target) => {
   })(target);
 };
 
-/** Insert a new line adjacent to the selection without replacing any selected content. */
+/** Resolve the same top-level block for toolbar commands and source editing,
+ * including a resized table whose first visible position is its layout comment. */
+export function blockAt(state: EditorState, at: number) {
+  const top = syntaxTree(state).topNode;
+  const next = top.childAfter(at);
+  const node = next && next.from <= at ? next : top.childBefore(at);
+  if (!node || node.from > at || node.to < at) return;
+  if (
+    node.name === "Table" ||
+    (node.name === "FencedCode" && node.getChildren("CodeMark").length === 2)
+  )
+    return node;
+  if (
+    node.name === "CommentBlock" &&
+    node.nextSibling?.name === "Table" &&
+    readTableAt(state, node.nextSibling)?.offset
+  )
+    return node.nextSibling;
+}
+
+/** A note may open with a table at selection zero. Inserting a line there
+ * must preserve the complete header, delimiter and any layout comment. */
 function newLine(before: boolean): StateCommand {
   return (target) => {
     const { state } = target;
     const { from, to } = state.selection.main;
+    const block = blockAt(state, before ? from : to);
+    if (block) {
+      const offset =
+        before && block.name === "Table"
+          ? (readTableAt(state, block)?.offset ?? 0)
+          : 0;
+      return besideBlock(
+        before ? block.from - offset : block.to,
+        before,
+      )(target);
+    }
     const at = before ? state.doc.lineAt(from).from : state.doc.lineAt(to).to;
     return edit({
       changes: { from: at, insert: "\n" },

@@ -49,7 +49,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
             reqwest_ssrf_guard::Acl::new().deny_local_network(),
         ))
         .no_proxy()
-        .https_only(true)
+        .https_only(config.local_model_base_url.is_none())
         .build()?;
     Ok(AppState {
         config: Arc::new(config),

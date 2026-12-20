@@ -41,6 +41,8 @@ export type Job = {
 };
 
 export type Preferences = {
+  /** Let the editor evaluate new answers without a manual selection. */
+  autoSystematize: boolean;
   /** Maximum number of levels, including chapters. */
   outlineDepth: number;
   /** Use the originating chat's connection when null. */
@@ -68,9 +70,9 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
 
 /** Each read is scoped to one live owner and project. */
 export type BookView = {
-  /** Absent before the first accepted plan. */
+  /** Absent until the first editorial submission. */
   id: string | null;
-  /** A plan can be adopted even if editing has failed. */
+  /** A learning plan is optional and independent of the textbook. */
   hasPlan: boolean;
   /** Only originals referenced by this edition or a pending proposal. */
   images?: ImageSources;

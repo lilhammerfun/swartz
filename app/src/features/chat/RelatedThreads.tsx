@@ -120,10 +120,7 @@ export default function RelatedThreads({
   ];
 
   return (
-    <section
-      className="related-home"
-      aria-label={tr("Subthreads in this chat")}
-    >
+    <section aria-label={tr("Subthreads in this chat")}>
       <h2>{tr("Subthreads")}</h2>
       {groups.map(({ label, items }) => (
         <SupportList key={label} title={label} items={items} showCount>
@@ -173,14 +170,14 @@ export default function RelatedThreads({
         </div>
       )}
       {!relatedLoading && !relatedError && !related.length && (
-        <Empty className="related-empty">
+        <Empty className="page-empty">
+          {hasChat ? (
+            <IconHighlight size={32} aria-hidden="true" />
+          ) : (
+            <IconMessageCircle size={32} aria-hidden="true" />
+          )}
           <EmptyHeader>
-            {hasChat ? (
-              <IconHighlight size={30} aria-hidden="true" />
-            ) : (
-              <IconMessageCircle size={30} aria-hidden="true" />
-            )}
-            <EmptyTitle className="text-base">
+            <EmptyTitle>
               {hasChat ? tr("No subthreads yet") : tr("No chat selected")}
             </EmptyTitle>
             <EmptyDescription>

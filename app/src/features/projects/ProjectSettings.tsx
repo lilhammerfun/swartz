@@ -76,12 +76,7 @@ export default function ProjectSettings({
     <section className="settings-page" aria-labelledby="settings-title">
       <div className="settings-content">
         <header className="settings-heading">
-          <div className="grid min-w-0 gap-1">
-            <p className="truncate text-sm text-muted-foreground">
-              {project.title}
-            </p>
-            <h1 id="settings-title">{tr(page.title)}</h1>
-          </div>
+          <h1 id="settings-title">{tr(page.title)}</h1>
         </header>
         {page.id === "general" && (
           <ProjectForm project={project} onSaved={onSaved} />

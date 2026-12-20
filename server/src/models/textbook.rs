@@ -102,6 +102,9 @@ impl Selection {
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Settings {
+    /// Consider future completed answers automatically. Defaults to explicit selection.
+    #[serde(default)]
+    pub auto_systematize: bool,
     /// Maximum number of levels, counting a chapter as one.
     pub outline_depth: i32,
     /// Owned model connection, if the reader configured an independent editor.
@@ -168,7 +171,8 @@ pub(crate) struct Proposal {
 pub(crate) struct Edit {
     /// Use restructure if the organizing principle or primary reading path changes.
     pub action: Action,
-    /// Explain the learner's need and how this change helps.
+    /// Required for revise and restructure. Summarize the change and its
+    /// benefit for version history, separately from the book's prose.
     #[serde(default)]
     pub reason: String,
     /// Migration of explanations and possible loss of context for a restructure.
@@ -253,8 +257,8 @@ impl Manuscript {
             .collect()
     }
 
-    /// Always give the editor the private map and complete reading order. Models
-    /// without tool access also need the bodies in their original request.
+    /// The author receives the outline and can read sections on demand.
+    /// Inline the manuscript and evidence only when read_sections is unavailable.
     pub fn for_editor(&self, inline_text: bool) -> Value {
         let keys: HashMap<_, _> = self.sections.iter().map(|s| (s.id, &s.key)).collect();
         let sections: Vec<_> = self
@@ -273,7 +277,7 @@ impl Manuscript {
                 heading
             })
             .collect();
-        json!({"title":self.title,"principle":self.principle,"guide":self.guide,"sections":sections})
+        json!({"title":self.title,"principle":self.principle,"sections":sections})
     }
 
     /// A reader sees no private editorial notes. Source destinations are resolved
@@ -343,9 +347,8 @@ impl Manuscript {
     /// identifiers and exchange provenance are never chosen by the model.
     pub fn edit(previous: Option<&Self>, edit: Edit, source: Uuid, depth: i32) -> Result<Change> {
         if edit.action == Action::Unchanged {
-            return previous
-                .map(|_| Change::Unchanged)
-                .ok_or(Error::Invalid("missing_opening"));
+            // A casual first exchange need not create an empty edition.
+            return Ok(Change::Unchanged);
         }
         let mut book = previous.cloned().unwrap_or_else(|| Self {
             title: String::new(),
@@ -459,7 +462,8 @@ impl Manuscript {
                             .any(|s| s.id == old.id && !s.markdown.trim().is_empty())
                 })
         });
-        nonempty(&edit.reason)?;
+        // The missing summary belongs to the model's edit, not the learner's input.
+        nonempty(&edit.reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
         let proposal = Proposal {
             manuscript: book,
             reason: edit.reason,
@@ -595,6 +599,24 @@ mod tests {
         let (_, across) = selection.resolve(&book).unwrap();
         assert_eq!(across["before"], "这个对象属于");
         assert_eq!(across["after"], "");
+    }
+
+    /// A summary is required only when the editor actually changes the book.
+    #[test]
+    fn missing_revision_summary_is_an_incomplete_edit() {
+        let book = opening();
+        let edit = serde_json::from_value(json!({
+            "action":"revise", "changes":[{"key":"rules","markdown":"Borrow by reference."}]
+        }))
+        .unwrap();
+        assert!(matches!(
+            Manuscript::edit(Some(&book), edit, Uuid::new_v4(), 3),
+            Err(Error::Invalid("invalid_book_edit"))
+        ));
+        assert!(matches!(
+            apply(Some(&book), json!({"action":"unchanged"})),
+            Change::Unchanged
+        ));
     }
 
     /// A new subdivision is local. Moving an established primary group ahead

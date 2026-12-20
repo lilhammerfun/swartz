@@ -9,9 +9,22 @@ import {
 import { history } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { commands } from "./commands.ts";
+import {
+  besideBlock,
+  commands,
+  insertText,
+  tableSeparation,
+} from "./commands.ts";
+import { linkForPaste, linkLabel, markdownLink } from "./links.ts";
 import { linkTarget, outline, previewDecorations } from "./preview.ts";
-import { cellSource, changeTable, readTable } from "./table.ts";
+import {
+  cellSource,
+  changeTable,
+  readTable,
+  readTableAt,
+  tableWidths,
+  widthComment,
+} from "./table.ts";
 import { imageData, imageMarkup, parseImage } from "./images.ts";
 import { imageCaptions } from "../image-captions.ts";
 
@@ -20,7 +33,11 @@ function draft(doc: string, anchor = 0, head = anchor) {
   let state = EditorState.create({
     doc,
     selection: { anchor, head },
-    extensions: [markdown({ base: markdownLanguage }), history()],
+    extensions: [
+      markdown({ base: markdownLanguage }),
+      history(),
+      tableSeparation,
+    ],
   });
   return {
     get state() {
@@ -211,4 +228,175 @@ test("oversized binary data is rejected before reading, and unsupported destinat
     linkTarget("https://example.org/path"),
     "https://example.org/path",
   );
+});
+
+const grid = "| Name | Result |\n| :--- | ---: |\n| A | B |";
+
+test("the paragraph below a table reuses trailing lines and leaves the last row intact", () => {
+  for (const end of ["", "\n", "\n\n"]) {
+    const d = draft(grid + end);
+    const after = besideBlock(grid.length, false);
+    assert.equal(d.run(after), grid + "\n\n");
+    assert.equal(d.run(after), grid + "\n\n");
+    assert.equal(d.run(insertText("正文")), grid + "\n\n正文");
+    const root = syntaxTree(d.state).topNode;
+    assert.equal(root.getChild("Table")?.to, grid.length);
+    assert.equal(root.lastChild?.name, "Paragraph");
+    assert.equal(d.run(commands.undo), grid + "\n\n");
+    assert.equal(d.run(commands.redo), grid + "\n\n正文");
+  }
+});
+
+test("typing, pasting and formatting in the first blank line cannot extend a GFM table", () => {
+  for (const userEvent of [
+    "input.type",
+    "input.type.compose.start",
+    "input.paste",
+    "input.format",
+  ]) {
+    const source = grid + "\n";
+    const state = draft(source, source.length).state;
+    const insert = "**Text**";
+    const updated = state.update({
+      ...state.replaceSelection(insert),
+      userEvent,
+    }).state;
+    assert.equal(updated.doc.toString(), grid + "\n\n" + insert);
+    assert.equal(updated.selection.main.head, updated.doc.length);
+    assert.equal(syntaxTree(updated).topNode.lastChild?.name, "Paragraph");
+  }
+  const d = draft("");
+  const table = d.run(commands.table);
+  assert.equal(d.run(insertText("Next")), table + "Next");
+  assert.equal(syntaxTree(d.state).topNode.lastChild?.name, "Paragraph");
+});
+
+test("inserting beside adjacent tables never splits the first header or detaches layout metadata", () => {
+  const sized = widthComment([36, 54]) + grid;
+  for (const table of [grid, sized]) {
+    const above = draft(table);
+    above.run(commands.before);
+    assert.equal(above.run(insertText("Before")), "Before\n\n" + table);
+    const below = draft(table);
+    below.run(commands.after);
+    assert.equal(below.run(insertText("After")), table + "\n\nAfter");
+    for (const before of [false, true]) {
+      const pair = draft(table + "\n\n" + table);
+      pair.run(besideBlock(table.length + (before ? 2 : 0), before));
+      assert.equal(
+        pair.run(insertText("Between")),
+        table + "\n\nBetween\n\n" + table,
+      );
+      assert.equal(
+        syntaxTree(pair.state).topNode.getChildren("Table").length,
+        2,
+      );
+    }
+  }
+});
+
+/** Read layout with exactly the same parser and source offsets used by the preview. */
+function parsedTable(source: string) {
+  const state = draft(source).state;
+  return readTableAt(state, syntaxTree(state).topNode.getChild("Table")!)!;
+}
+
+test("resized columns survive editing, adding a left column, deleting a column and replacing the header", () => {
+  const meta = widthComment([36, 54]);
+  const source = meta + grid;
+  const table = parsedTable(source);
+  assert.equal(table.offset, meta.length);
+  assert.deepEqual(table.widths, [36, 54]);
+  const first = table.rows[1][0];
+  assert.equal(
+    source.slice(table.offset + first.from, table.offset + first.to),
+    "A",
+  );
+  const expanded = parsedTable(changeTable(table, 1, 0, "column-left"));
+  assert.deepEqual(expanded.dividers, ["---", ":---", "---:"]);
+  assert.deepEqual(expanded.widths?.map(Math.round), [36, 36, 54]);
+  assert.deepEqual(
+    expanded.rows[1].map((cell) => cell.text),
+    ["", "A", "B"],
+  );
+  const restored = parsedTable(changeTable(expanded, 0, 0, "remove-column"));
+  assert.deepEqual(restored.widths?.map(Math.round), [36, 54]);
+  const above = parsedTable(changeTable(restored, 0, 1, "row-above"));
+  assert.deepEqual(
+    above.rows[0].map((cell) => cell.text),
+    ["", ""],
+  );
+  assert.deepEqual(
+    parsedTable(changeTable(above, 0, 1, "remove-row")).rows,
+    table.rows,
+  );
+  assert.equal(tableWidths(meta, 3), undefined);
+  assert.equal(
+    tableWidths("<!-- local-markdown:table-widths=0,1 -->", 2),
+    undefined,
+  );
+  assert.equal(parsedTable(meta + "\n" + grid).offset, meta.length + 1);
+  assert.equal(parsedTable(meta + "Intro\n\n" + grid).offset, 0);
+  assert.equal(imageCaptions(source).trim(), grid);
+});
+
+test("a previously omitted trailing cell can store an image, line break and escaped pipe", () => {
+  const short = parsedTable(grid + "\n| Short |");
+  const text =
+    imageMarkup({ src: "data:image/png;base64,AA==", alt: "Plot" }) + "\nA|B";
+  const next = changeTable(short, 2, 1, { text });
+  assert.deepEqual(
+    parsedTable(next).rows[2].map((cell) => cell.text),
+    ["Short", text],
+  );
+  assert.ok(!imageCaptions(next).includes("base64"));
+});
+
+test("a single pasted URL keeps file names and literal brackets in headings and previews", () => {
+  const url = new URL(
+    "https://example.org/files/%E8%AE%B0%E5%BD%95_2026.pdf?from=review",
+  );
+  assert.deepEqual(linkLabel(url), { file: true, label: "记录_2026.pdf" });
+  assert.deepEqual(linkLabel(new URL("https://www.example.org/how-to.html")), {
+    file: false,
+    label: "how to",
+  });
+  const caption = "Reading [notes] & research";
+  const source = "# " + markdownLink(caption, url);
+  const state = draft(source).state;
+  assert.equal(outline(state)[0].title, caption);
+  let visible = "";
+  let start = 0;
+  for (
+    const range = previewDecorations(state, false).iter();
+    range.value;
+    range.next()
+  ) {
+    if (range.value.spec.class) continue;
+    visible += source.slice(start, range.from);
+    start = range.to;
+  }
+  assert.equal(visible + source.slice(start), caption);
+  assert.equal(linkForPaste(draft("").state, url.href)?.href, url.href);
+  for (const input of [
+    "two " + url.href,
+    "https://user:secret@example.org/",
+    "file:///tmp/test",
+    "javascript:alert(1)",
+  ])
+    assert.equal(linkForPaste(draft("").state, input), undefined);
+  for (const source of [
+    "~~~\ncode\n~~~",
+    "[existing](https://example.org)",
+    grid,
+    "    code",
+  ]) {
+    const at =
+      source === grid
+        ? source.indexOf("Result")
+        : source.includes("existing")
+          ? source.indexOf("example")
+          : source.indexOf("code") + 4;
+    assert.equal(linkForPaste(draft(source, at).state, url.href), undefined);
+  }
 });

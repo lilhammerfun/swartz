@@ -3,36 +3,75 @@
 use super::*;
 use crate::{services::authoring, storage::textbooks::jobs};
 
-/// Exercise the private read tool and structured edit through the provider protocol.
+/// Only the extractor sees the exchange. Only the writer reads the current edition.
 async fn edit(pool: &PgPool, response: Value) {
     let job = jobs::claim(pool).await.unwrap().unwrap();
-    let existing = jobs::base(pool, &job).await.unwrap().head.is_some();
+    let head = jobs::base(pool, &job).await.unwrap().head;
+    let notes = "Borrowing and the scope of exclusive access.";
+    let extraction = answer(notes);
     let result = learning_call("draft", "final_result", response);
-    let model = if existing {
+    let model = if head.is_some() {
         SequencedHttpClient::new([
-            learning_call("read", "read_sections", json!({"keys":["a"]})),
+            extraction,
+            learning_call("inspect", "read_sections", json!({"keys":["a"]})),
             result,
         ])
     } else {
-        SequencedHttpClient::new([result])
+        SequencedHttpClient::new([extraction, result])
     };
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
     authoring::write(&state, &job).await.unwrap();
     let sent = model.requests();
-    let body: Value = serde_json::from_slice(&sent[0].body).unwrap();
-    if existing {
+    let reader: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    let body: Value = serde_json::from_slice(&sent[1].body).unwrap();
+    let draft: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
+    let input = |request: &Value| -> Value {
+        let prompt = request["messages"].as_array().unwrap().last().unwrap();
+        serde_json::from_str(prompt["content"].as_str().unwrap()).unwrap()
+    };
+    let records = input(&reader);
+    let material = input(&body);
+    assert!(records.get("currentBook").is_none());
+    assert!(records.get("earlierDiscussions").is_none());
+    assert!(tool_names(&reader).is_empty());
+    assert_eq!(material["automatic"], job.excerpt.is_none());
+    assert_eq!(material["subjectNotes"], notes);
+    assert_eq!(material["plan"]["overview"], "Read Rust");
+    assert_eq!(material["background"], "I know Python.");
+    assert!(records["answer"].is_string());
+    assert!(material.get("answer").is_none());
+    assert!(material.get("question").is_none());
+    if matches!(head, Some((1, _))) {
+        assert_eq!(records["question"], "What about exclusivity?");
+        assert_eq!(records["answer"], "Only one exclusive borrow.");
+        assert_eq!(
+            records["bookPassage"]["originalText"],
+            "Borrow **without** moving."
+        );
+        assert_eq!(material["bookPassage"]["quote"], "without moving");
+        assert_eq!(material["bookPassage"]["currentTitle"], "Ownership");
+        assert!(material["bookPassage"].get("originalText").is_none());
+        assert!(material["bookPassage"].get("currentText").is_none());
+        let messages = draft["messages"].to_string();
+        assert!(!messages.contains("What about exclusivity?"));
+        assert!(!messages.contains("Only one exclusive borrow."));
+        assert!(!messages.contains("Plan saved"));
+    }
+    if head.is_some() {
+        assert_eq!(material["guide"], "Private notes");
+        assert!(records.get("guide").is_none());
         assert_eq!(
             tool_names(&body),
             ["final_result", "read_sections", "web_fetch", "web_search"]
         );
         assert!(!body["messages"].to_string().contains("Run the example."));
-        let with_passage: Value = serde_json::from_slice(&sent[1].body).unwrap();
         assert!(
-            with_passage["messages"]
+            !body["messages"]
                 .to_string()
-                .contains("Run the example.")
+                .contains("Borrow **without** moving.")
         );
+        assert!(draft["messages"].to_string().contains("Run the example."));
     } else {
         assert_eq!(
             tool_names(&body),
@@ -54,6 +93,7 @@ async fn textbook_lifecycle(pool: PgPool) {
             "nodes":[{"depth":0,"title":"Borrowing","markdown":"Study access rules"}]}}}),
         ),
         answer("Plan saved"),
+        answer("A borrow allows access without moving."),
         answer("Only one exclusive borrow."),
         answer("Use a slice."),
         answer("A different path"),
@@ -107,6 +147,18 @@ async fn textbook_lifecycle(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
+    assert!(user.get(&book).await["id"].is_null());
+    let run = start_turn(&user, &thread, &connection, "Explain borrowing").await;
+    user.completed(&run).await;
+    let messages = user.get(&format!("/threads/{thread}/messages")).await;
+    let id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
+    user.request(
+        Method::POST,
+        &format!("{book}/systematize"),
+        json!({"messageIds":[id]}),
+        StatusCode::ACCEPTED,
+    )
+    .await;
     let pending = user.get(&book).await;
     assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -127,8 +179,8 @@ async fn textbook_lifecycle(pool: PgPool) {
         .to_owned();
     assert_eq!(
         user.get(&format!("{root}/nodes/{initial_node}/links"))
-            .await,
-        json!([])
+            .await[0]["messageId"],
+        *id
     );
     assert!(!v1.to_string().contains("Private notes"));
     assert!(v1["manuscript"]["sections"][1]["markdown"] == "");
@@ -152,7 +204,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         StatusCode::NOT_FOUND,
     )
     .await;
-    user.request(Method::PUT,&prefs,json!({"outlineDepth":4,"authorConnection":connection,"authorModel":rig::providers::deepseek::DEEPSEEK_FLASH}),StatusCode::NO_CONTENT).await;
+    user.request(Method::PUT,&prefs,json!({"autoSystematize":true,"outlineDepth":4,"authorConnection":connection,"authorModel":rig::providers::deepseek::DEEPSEEK_FLASH}),StatusCode::NO_CONTENT).await;
     let discussions = format!("{book}/discussions");
     let mut quote = json!({"version":1,"sectionId":v1["manuscript"]["sections"][0]["id"],"quote":"without moving","occurrence":1});
     user.request(
@@ -572,12 +624,13 @@ async fn illustrated_edition(pool: PgPool) {
         .await;
     let root = format!("/projects/{project}");
     let thread = user.create("/threads", json!({"projectId":project})).await;
-    sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES ($1,1,$2)")
-        .bind(Uuid::parse_str(&project).unwrap())
-        .bind(json!({"overview":"How data flows","nodes":[]}))
-        .execute(&pool)
-        .await
-        .unwrap();
+    user.request(
+        Method::PUT,
+        &format!("{root}/textbook/settings"),
+        json!({"autoSystematize":true,"outlineDepth":3}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let run = start_turn(&user, &thread, &connection, "Keep the original diagram.").await;
     user.completed(&run).await;
     let job = jobs::claim(&pool).await.unwrap().unwrap();
@@ -627,5 +680,138 @@ async fn illustrated_edition(pool: PgPool) {
     other.assert_missing(&path).await;
     user.delete(&root).await;
     user.assert_missing(&path).await;
+    server.abort();
+}
+
+/// A project without a plan starts with the chosen paragraphs. Automatic
+/// evaluation can skip an answer and leaves explicit selection available.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn systematize_answers(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("First **concept**.\n\nUnrelated detail.\n\nThird concept."),
+        answer("See you tomorrow."),
+        answer("One more answer."),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user.create("/projects", json!({"title":"Concepts"})).await;
+    let second = user.create("/projects", json!({"title":"Unrelated"})).await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let book = format!("/projects/{project}/textbook");
+    let action = format!("{book}/systematize");
+    let settings = format!("{book}/settings");
+    let run = start_turn(&user, &thread, &connection, "Question outside selection").await;
+    user.completed(&run).await;
+    let messages = user.get(&format!("/threads/{thread}/messages")).await;
+    let id = &messages["items"][1]["id"];
+    let view = user.get(&book).await;
+    assert_eq!(view["settings"]["autoSystematize"], false);
+    assert!(view["id"].is_null());
+    let selected = json!({"messageIds":[id],"passages":["First concept.","Third concept."]});
+    other
+        .request(
+            Method::POST,
+            &action,
+            selected.clone(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    user.request(
+        Method::POST,
+        &format!("/projects/{second}/textbook/systematize"),
+        selected.clone(),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &action,
+        json!({"messageIds":[id],"passages":["Invented"]}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        &settings,
+        json!({"outlineDepth":3,"autoSystematize":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    let run = start_turn(&user, &thread, &connection, "Bye").await;
+    user.completed(&run).await;
+    let automatic = jobs::claim(&pool).await.unwrap().unwrap();
+    assert!(automatic.excerpt.is_none());
+    user.request(
+        Method::PUT,
+        &settings,
+        json!({"outlineDepth":3,"autoSystematize":false}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let writer = SequencedHttpClient::new([
+        answer("No subject."),
+        learning_call("skip", "final_result", json!({"action":"unchanged"})),
+        answer("Two concepts."),
+        learning_call(
+            "draft",
+            "final_result",
+            json!({"action":"revise","title":"Concepts","principle":"By subject","reason":"Opening","outline":[{"key":"a","level":1,"title":"First"}],"changes":[{"key":"a","markdown":"Two concepts."}]}),
+        ),
+    ]);
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(writer.clone());
+    authoring::write(&state, &automatic).await.unwrap();
+    assert!(user.get(&book).await["version"].is_null());
+    let run = start_turn(&user, &thread, &connection, "Another question").await;
+    user.completed(&run).await;
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    for expected in [true, false] {
+        let response = user
+            .request(
+                Method::POST,
+                &action,
+                selected.clone(),
+                StatusCode::ACCEPTED,
+            )
+            .await;
+        assert_eq!(response["queued"], expected);
+    }
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    authoring::write(&state, &job).await.unwrap();
+    let requests = writer.requests();
+    let extraction = String::from_utf8_lossy(&requests[2].body);
+    assert!(extraction.contains("First concept.") && extraction.contains("Third concept."));
+    assert!(
+        !extraction.contains("Unrelated detail")
+            && !extraction.contains("Question outside selection")
+    );
+    let view = user.get(&book).await;
+    assert_eq!(view["hasPlan"], false);
+    assert_eq!(view["version"], 1);
+    let whole = user
+        .request(
+            Method::POST,
+            &action,
+            json!({"messageIds":[id]}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    assert_eq!(whole["queued"], true);
+    assert_eq!(
+        jobs::claim(&pool)
+            .await
+            .unwrap()
+            .unwrap()
+            .excerpt
+            .as_deref(),
+        messages["items"][1]["text"].as_str()
+    );
     server.abort();
 }

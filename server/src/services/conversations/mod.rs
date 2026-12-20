@@ -155,7 +155,7 @@ pub async fn complete(
             .await?
             .ok_or(Error::Conflict("missing_final_answer"))?;
         if let Some(project) = outcome.book_project {
-            queued = crate::storage::textbooks::jobs::enqueue(&mut tx, project, run).await?;
+            queued = crate::storage::textbooks::jobs::enqueue(&mut tx, project, run, None).await?;
         }
         store::finish(
             &mut tx,

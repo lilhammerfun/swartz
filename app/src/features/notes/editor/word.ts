@@ -12,6 +12,7 @@ import {
   Table,
   TableRow,
   TableCell,
+  WidthType,
   Packer,
   type ParagraphChild,
   type IRunOptions,
@@ -21,7 +22,7 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { SyntaxNode } from "@lezer/common";
 import { parseImage, type NoteImage } from "./images.ts";
 import { linkTarget } from "./preview.ts";
-import { columnAlignment, readTable } from "./table.ts";
+import { columnAlignment, readTableAt, type TableData } from "./table.ts";
 
 const headings = [
   HeadingLevel.HEADING_1,
@@ -129,7 +130,7 @@ async function runs(
       const [a, b] = child.getChildren("LinkMark");
       const label =
         a && b
-          ? state.sliceDoc(a.to, b.from)
+          ? state.sliceDoc(a.to, b.from).replace(/\\([\\[\]])/g, "$1")
           : state.sliceDoc(child.from, child.to);
       result.push(
         dest
@@ -160,9 +161,12 @@ async function runs(
 }
 
 /** Empty GFM cells have no syntax node. Match the rest by position, never by array index. */
-async function wordTable(state: EditorState, node: SyntaxNode) {
-  const table = readTable(state.sliceDoc(node.from, node.to), node);
-  if (!table) return;
+async function wordTable(
+  state: EditorState,
+  node: SyntaxNode,
+  table: TableData,
+) {
+  const total = table.widths?.reduce((sum, width) => sum + width, 0);
   const nodes = new Map<number, SyntaxNode>();
   for (let row = node.firstChild; row; row = row.nextSibling)
     for (const cell of row.getChildren("TableCell"))
@@ -174,6 +178,13 @@ async function wordTable(state: EditorState, node: SyntaxNode) {
       const cell = nodes.get(row[column]?.from);
       cells.push(
         new TableCell({
+          width:
+            total && table.widths
+              ? {
+                  type: WidthType.PERCENTAGE,
+                  size: (table.widths[column] * 100) / total,
+                }
+              : undefined,
           children: [
             new Paragraph({
               alignment: columnAlignment(divider),
@@ -187,7 +198,12 @@ async function wordTable(state: EditorState, node: SyntaxNode) {
     }
     rows.push(new TableRow({ tableHeader: index === 0, children: cells }));
   }
-  return new Table({ rows });
+  return new Table({
+    rows,
+    width: total
+      ? { type: WidthType.PERCENTAGE, size: Math.min(100, total) }
+      : undefined,
+  });
 }
 
 /** Use real Word headings and tables. Preserve code and diagrams as editable source. */
@@ -200,10 +216,12 @@ export async function wordDocument(source: string, title: string) {
   const tree = markdownLanguage.parser.parse(source);
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
     const value = source.slice(node.from, node.to);
-    if (node.name === "Table") {
-      const table = await wordTable(state, node);
-      if (table) {
-        children.push(table);
+    const candidate = node.name === "CommentBlock" ? node.nextSibling : node;
+    if (candidate?.name === "Table") {
+      const table = readTableAt(state, candidate);
+      if (table && (node === candidate || table.offset)) {
+        children.push(await wordTable(state, candidate, table));
+        node = candidate;
         continue;
       }
     }

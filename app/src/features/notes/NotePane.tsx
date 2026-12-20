@@ -1,61 +1,80 @@
 "use client";
-/** Edit a note's title and Markdown while the shared draft owns autosave. */
+/** Read and edit one note through the same live, autosaved Markdown draft. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
-import { useEffect, useSyncExternalStore, useState } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useSyncExternalStore,
+  useState,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
+import MessageText from "@/features/chat/MessageText";
 import { api, ApiError, errorText } from "@/lib/api";
 import type { Note } from "@/lib/types";
 import { notes, type Insertion } from "./note-store";
 import MarkdownEditor from "./MarkdownEditor";
 import { useConfirmation } from "@/components/ui/controls";
-/** Edit a saved note while the shared draft store owns autosave beyond this tab's lifetime. */
-export default function NotePane({
-  id,
-  onChanged,
-  onOpen,
-  focus,
-  onFocused,
-}: {
-  id: string;
-  onChanged: () => void;
-  onOpen: (note: Note) => void;
-  focus?: Insertion;
-  onFocused?: () => void;
-}) {
+/** The main document and its editor can mount together. Share the initial
+ * request and leave all subsequent edits and conflict resolution to the store. */
+export default function NotePane(
+  props: { id: string } & (
+    | { readOnly: true }
+    | {
+        readOnly?: false;
+        onChanged: () => void;
+        onOpen: (note: Note) => void;
+        focus?: Insertion;
+        onFocused?: () => void;
+      }
+  ),
+) {
+  const { id } = props;
   const { t: tr } = useTranslation();
-
   const draft = useSyncExternalStore(
     notes.subscribe,
     () => notes.get(id),
     () => undefined,
   );
+  const read = useQuery({
+    queryKey: ["note", id],
+    enabled: !draft,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const note = await api<Note>(`/notes/${id}`, { signal });
+      notes.seed(note);
+      return note.id;
+    },
+  });
   const [error, setError] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
-  const [readAttempt, setReadAttempt] = useState(0);
   const confirmation = useConfirmation();
   useEffect(() => {
-    let alive = true;
-    setError("");
-    setUnavailable(false);
-    if (!notes.get(id))
-      api<Note>(`/notes/${id}`)
-        .then((note) => notes.seed(note))
-        .catch((e) => {
-          if (alive) {
-            setError(errorText(e));
-            setUnavailable(e instanceof ApiError && e.status === 404);
-          }
-        });
-    return () => {
-      alive = false;
-    };
-  }, [id, readAttempt]);
-  useEffect(() => {
-    if (draft?.status === "saved") onChanged();
+    if (!props.readOnly && draft?.status === "saved") props.onChanged();
   }, [draft?.savedRevision, id]);
+  if (!draft) {
+    if (!read.error) return <NoteSkeleton />;
+    const unavailable =
+      read.error instanceof ApiError && read.error.status === 404;
+    return (
+      <Alert variant="destructive" className="error-bar">
+        {unavailable
+          ? tr("This note no longer exists or is not accessible.")
+          : tr("Unable to load note: {{error}}", {
+              error: errorText(read.error),
+            })}
+        {!unavailable && (
+          <Button variant="ghost" onClick={() => void read.refetch()}>
+            {tr("Reload")}
+          </Button>
+        )}
+      </Alert>
+    );
+  }
+  if (props.readOnly) return <NoteReader note={draft.note} />;
+  const { onOpen, onChanged, focus, onFocused } = props;
   /** Reload is explicit because replacing a conflicting draft would otherwise lose the user's writing. */
   function reload() {
     confirmation.confirm({
@@ -87,24 +106,6 @@ export default function NotePane({
       setError(errorText(e));
     }
   }
-  if (!draft)
-    return error ? (
-      <Alert variant="destructive" className="error-bar">
-        {unavailable
-          ? tr("This note no longer exists or is not accessible.")
-          : tr("Unable to load note: {{error}}", { error })}
-        {!unavailable && (
-          <Button
-            variant="ghost"
-            onClick={() => setReadAttempt((value) => value + 1)}
-          >
-            {tr("Reload")}
-          </Button>
-        )}
-      </Alert>
-    ) : (
-      <NoteSkeleton />
-    );
   return (
     <section className="note-pane">
       <span className="sr-only" role="status">
@@ -171,5 +172,23 @@ export default function NotePane({
       />
       {confirmation.dialog}
     </section>
+  );
+}
+
+/** Defer rich rendering so typing in the adjacent editor stays responsive. */
+function NoteReader({ note }: { note: Note }) {
+  const { t: tr } = useTranslation();
+  const markdown = useDeferredValue(note.markdown);
+  return (
+    <div className="book-scroll">
+      <article className="book-page book-prose">
+        <h2>{note.title || tr("Untitled note")}</h2>
+        {markdown.trim() ? (
+          <MessageText>{markdown}</MessageText>
+        ) : (
+          <p className="text-muted-foreground">{tr("This note is empty.")}</p>
+        )}
+      </article>
+    </div>
   );
 }

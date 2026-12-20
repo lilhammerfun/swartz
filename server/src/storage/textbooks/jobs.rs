@@ -1,5 +1,4 @@
-//! Durable inputs and atomic outcomes for the independent book editor. Only an
-//! approved plan or a saved answer can enqueue work. Replaying the same run is safe.
+//! Queue saved answers or selected excerpts for one project book and commit editorial outcomes.
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
@@ -14,49 +13,101 @@ use uuid::Uuid;
 /// One unit of editorial work, claimed by the application's single executor.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Job {
-    /// Idempotent operation identified by its book and source run.
+    /// One operation per book, source run and distinct selection.
     pub id: Uuid,
     /// Private manuscript targeted by this operation.
     pub book_id: Uuid,
     /// Conversation turn that supplied the question and model selection.
     pub run_id: Uuid,
-    /// Project from the approved plan, rechecked at commit.
+    /// Project of the source conversation, rechecked at commit.
     pub project_id: Uuid,
     /// Account authorized to use project resources and model credentials.
     pub owner_id: Uuid,
+    /// Verified text selected by the reader. None asks the editor to evaluate the run automatically.
+    pub excerpt: Option<String>,
 }
 
-/// Enqueue in the transaction that saves the learning decision or answer.
-/// A plan approval and the completed answer from the same run share a single job.
-pub(crate) async fn enqueue(tx: &mut sqlx::PgConnection, project: Uuid, run: Uuid) -> Result<bool> {
-    let allowed = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM swartz.plan_revisions v
-        JOIN swartz.projects p ON p.id=v.project_id AND p.deleted_at IS NULL
+/// Resolve exactly the visible messages of one answer. An intervening ask_user
+/// can split a single run into several answers with different action bars.
+pub(crate) async fn systematize(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+    messages: &[Uuid],
+    passages: Option<&[String]>,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    learning::lock(&mut tx, user, project).await?;
+    let rows: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
+        "SELECT m.id,r.id,m.native_message FROM swartz.messages m
+         JOIN swartz.runs r ON r.id=m.run_id AND r.thread_id=m.thread_id
+         JOIN swartz.threads t ON t.id=m.thread_id
+         JOIN swartz.threads root ON root.id=t.root_thread_id
+         WHERE m.id=ANY($1) AND t.owner_id=$2 AND root.project_id=$3
+         AND t.deleted_at IS NULL AND root.deleted_at IS NULL
+         AND m.kind='assistant' AND r.status='succeeded' ORDER BY m.seq FOR SHARE OF root,t",
+    )
+    .bind(messages)
+    .bind(user)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    let run = rows.first().ok_or(Error::NotFound)?.1;
+    if rows.iter().any(|row| row.1 != run)
+        || rows.iter().map(|row| row.0).ne(messages.iter().copied())
+    {
+        return Err(Error::NotFound);
+    }
+    let mut text =
+        crate::storage::conversations::answer_text(rows.into_iter().map(|row| row.2).collect())?;
+    if let Some(passages) = passages
+        && !crate::models::conversation::covers_answer(&text, passages)?
+    {
+        text = passages.join("\n\n");
+    }
+    if text.trim().is_empty() {
+        return Err(Error::Invalid("invalid_passage"));
+    }
+    let queued = enqueue(&mut tx, project, run, Some(&text)).await?;
+    tx.commit().await?;
+    Ok(queued)
+}
+
+/// Automatic admission runs in the answer transaction. Manual requests have
+/// already locked the project and checked the selected messages above.
+pub(crate) async fn enqueue(
+    tx: &mut sqlx::PgConnection,
+    project: Uuid,
+    run: Uuid,
+    excerpt: Option<&str>,
+) -> Result<bool> {
+    if excerpt.is_none()
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM swartz.projects p
         JOIN swartz.threads root ON root.project_id=p.id AND root.deleted_at IS NULL
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
-        WHERE v.project_id=$1 AND v.version=1)",
-    )
-    .bind(project)
-    .bind(run)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !allowed {
+        WHERE p.id=$1 AND p.deleted_at IS NULL AND p.auto_systematize)",
+        )
+        .bind(project)
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?
+    {
         return Ok(false);
     }
-    sqlx::query(
-        "INSERT INTO swartz.textbooks(project_id,origin_plan) VALUES($1,1) ON CONFLICT DO NOTHING",
-    )
-    .bind(project)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1) ON CONFLICT DO NOTHING")
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id) VALUES($1,$2)
-        ON CONFLICT(book_id,run_id) DO NOTHING",
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt) VALUES($1,$2,$3)
+        ON CONFLICT DO NOTHING",
     )
     .bind(book)
     .bind(run)
+    .bind(excerpt)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -80,7 +131,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
             SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status IN ('writing','proposed','deferred'))
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing'
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,n.project_id,n.owner_id")
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -96,8 +147,7 @@ pub(crate) struct Source {
     pub thread: Uuid,
     /// Actual user prompt, including any selected passage.
     pub question: Value,
-    /// Public assistant turns, including explanations before tools. Empty
-    /// while the tutor has not completed the initial approval turn.
+    /// Visible assistant text for automatic evaluation only.
     pub answer: Vec<Value>,
     /// Committed web page results only. The service extracts public image
     /// references without passing tool transcripts to the editor.
@@ -114,7 +164,7 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
         "SELECT (r.request_snapshot->>'connectionId')::uuid AS connection,
         r.request_snapshot->>'modelId' AS model,t.id AS thread,q.native_message AS question,
         ARRAY(SELECT m.native_message FROM swartz.messages m
-           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq) AS answer,
+           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' AND $4 ORDER BY m.seq) AS answer,
         ARRAY(SELECT item->>'output' FROM jsonb_array_elements(r.activity->'tools') item
             WHERE item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
         r.request_snapshot->'textbook' AS textbook, coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
@@ -127,6 +177,7 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     .bind(job.run_id)
     .bind(job.owner_id)
     .bind(job.project_id)
+    .bind(job.excerpt.is_none())
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)
@@ -140,14 +191,10 @@ pub(crate) struct Base {
     pub head: Option<(i64, Arc<Manuscript>)>,
     /// Recent withdrawal and changes, so the editor respects prior decisions.
     pub history: Vec<Value>,
-    /// A few recent explanations to ground the opening or a follow-up.
-    pub discussions: Vec<Value>,
 }
 
-/// Load immutable material before the external call. Previous replies only supply
-/// context. The current exchange remains the source attached to changed sections.
+/// Freeze the current edition and its history without importing other chat replies.
 pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
-    use crate::storage::conversations::recent_discussions;
     let mut db = pool.acquire().await?;
     let head = revision(&mut db, job.book_id, None)
         .await?
@@ -160,13 +207,10 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     .bind(job.book_id)
     .fetch_all(&mut *db)
     .await?;
-    let discussions =
-        recent_discussions(&mut *db, job.project_id, job.owner_id, job.run_id).await?;
     Ok(Base {
         settings: prefs,
         head,
         history,
-        discussions,
     })
 }
 
@@ -194,7 +238,13 @@ pub(crate) async fn finish(
     .bind(job.book_id)
     .fetch_one(&mut *tx)
     .await?;
-    if current != version || settings(&mut tx, job.project_id).await? != base.settings {
+    // Changing how future answers enter the queue cannot invalidate a pending edit.
+    let prefs = settings(&mut tx, job.project_id).await?;
+    if current != version
+        || prefs.author_model != base.settings.author_model
+        || prefs.author_connection != base.settings.author_connection
+        || prefs.outline_depth != base.settings.outline_depth
+    {
         return Err(Error::Conflict("book_changed"));
     }
     super::images::save(&mut tx, job.book_id, originals).await?;

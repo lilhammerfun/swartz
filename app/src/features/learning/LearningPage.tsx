@@ -25,13 +25,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { RevisionStamp, savedAt } from "@/components/RevisionStamp";
 import { useRead } from "./useRead";
 import { api, errorText } from "@/lib/api";
 import type { Project } from "@/lib/types";
-import ModelPicker, {
-  type ModelPickerProps,
-} from "@/features/chat/ModelPicker";
+import type { ModelPickerProps } from "@/features/chat/ModelPicker";
 import MessageText from "@/features/chat/MessageText";
 import {
   outline,
@@ -46,10 +45,13 @@ import {
 type Props = {
   /** Current workspace project. */
   project: Project;
-  /** Use the same account and model as the project's new-chat composer. */
-  model: ModelPickerProps;
-  /** Return to the same project's chat or textbook without leaving the workspace. */
-  back: { href: string; label: string };
+  /** Read the new-chat model's capabilities without exposing selection controls. */
+  model: Pick<
+    ModelPickerProps,
+    "groups" | "connectionId" | "value" | "connectionsLoading"
+  >;
+  /** Return to the originating section, or the project textbook on a direct visit. */
+  textbookUrl: string;
   /** Prevent a second learning request while the first chat is being created. */
   creating: boolean;
   /** Submit an explicit learning request as a normal new chat. */
@@ -351,7 +353,7 @@ function History({
   );
 }
 
-/** A pause preserves focus and only a new conversation turn resumes the estimate. */
+/** Keep the estimation rules beside the settings they explain. Only a new message resumes a paused estimate. */
 export function StudySettings({ base }: { base: string }) {
   const { t: tr } = useTranslation();
 
@@ -367,22 +369,27 @@ export function StudySettings({ base }: { base: string }) {
     );
   const study = query.data;
   return (
-    <section className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-1">
-        <span className="text-muted-foreground">
-          {tr("Estimated study time")}
-        </span>
-        <span className="inline-flex items-baseline gap-2">
-          <strong className="font-medium tabular-nums">
-            {duration(study.minutes)}
-          </strong>
-          <span className="text-xs text-muted-foreground">
-            {study.active ? tr("Active") : tr("Paused")}
+    <section className="grid min-w-0 gap-5 text-sm">
+      <div className="grid gap-1.5 border-b pb-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="font-medium">{tr("Estimated study time")}</span>
+          <span className="inline-flex items-baseline gap-2">
+            <strong className="text-base font-medium tabular-nums">
+              {duration(study.minutes)}
+            </strong>
+            <span className="text-xs text-muted-foreground">
+              {study.active ? tr("Active") : tr("Paused")}
+            </span>
           </span>
-        </span>
+        </div>
+        <p className="leading-relaxed text-muted-foreground">
+          {tr(
+            "This estimate doesn’t measure time online or how much you’ve learned.",
+          )}
+        </p>
       </div>
       <form
-        className="grid gap-3"
+        className="grid gap-5"
         key={JSON.stringify(study.settings)}
         onSubmit={(event) => {
           event.preventDefault();
@@ -396,27 +403,47 @@ export function StudySettings({ base }: { base: string }) {
           });
         }}
       >
-        <div className="grid grid-cols-2 items-end gap-3">
-          <label className="grid gap-1.5">
-            {tr("Daily minutes")}
-            <Input
-              name="minutes"
-              type="number"
-              min={1}
-              required
-              defaultValue={study.settings.dailyMinutes}
-            />
-          </label>
-          <label className="grid gap-1.5">
-            {tr("Pause after (days)")}
-            <Input
-              name="days"
-              type="number"
-              min={1}
-              required
-              defaultValue={study.settings.pauseDays}
-            />
-          </label>
+        <div className="grid grid-cols-[1fr_6rem] items-center gap-x-4 gap-y-1">
+          <Label htmlFor="study-minutes">
+            {tr("Daily study time (minutes)")}
+          </Label>
+          <Input
+            id="study-minutes"
+            aria-describedby="study-minutes-help"
+            name="minutes"
+            type="number"
+            min={1}
+            required
+            defaultValue={study.settings.dailyMinutes}
+          />
+          <p
+            id="study-minutes-help"
+            className="col-span-full leading-relaxed text-muted-foreground"
+          >
+            {tr(
+              "Each day follows UTC. Topics share the daily minutes in proportion to how long each was selected.",
+            )}
+          </p>
+        </div>
+        <div className="grid grid-cols-[1fr_6rem] items-center gap-x-4 gap-y-1">
+          <Label htmlFor="study-days">{tr("Pause after (days)")}</Label>
+          <Input
+            id="study-days"
+            aria-describedby="study-days-help"
+            name="days"
+            type="number"
+            min={1}
+            required
+            defaultValue={study.settings.pauseDays}
+          />
+          <p
+            id="study-days-help"
+            className="col-span-full leading-relaxed text-muted-foreground"
+          >
+            {tr(
+              "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.",
+            )}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button disabled={change.isPending}>{tr("Save settings")}</Button>
@@ -434,21 +461,11 @@ export function StudySettings({ base }: { base: string }) {
         {change.error && <p role="alert">{errorText(change.error)}</p>}
         {change.isSuccess && <span role="status">{tr("Updated")}</span>}
       </form>
-      <details className="text-muted-foreground">
-        <summary className="cursor-pointer">
-          {tr("How time is estimated")}
-        </summary>
-        <p className="mt-2 leading-relaxed">
-          {tr(
-            "Each UTC day’s minutes are split between topics by how long each was selected. Long gaps after your last chat are excluded. This estimate doesn’t measure online time or mastery.",
-          )}
-        </p>
-      </details>
     </section>
   );
 }
 
-/** Use the same icon-only project destination in both workspace toolbars. */
+/** Open the project plan from the textbook, including before the first edition. */
 export function LearningLink({ projectId }: { projectId: string }) {
   const { t: tr } = useTranslation();
 
@@ -533,7 +550,7 @@ function RevisionRequest({
  * explicit chat actions create a conversation or send a learning request. */
 export default function LearningPage({
   project,
-  back,
+  textbookUrl,
   model,
   creating,
   onStart,
@@ -546,9 +563,10 @@ export default function LearningPage({
   const { data } = learning;
   const study = useRead<Study>(base + "/study");
   const [history, setHistory] = useState<"goal" | "plan">();
-  const tools = model.groups
-    .find((g) => g.connection.id === model.connectionId)
-    ?.models.find((m) => m.id === model.value)?.tools;
+  const catalog = model.connectionId
+    ? model.groups.find((g) => g.connection.id === model.connectionId)
+    : model.groups[0];
+  const tools = catalog?.models.find((m) => m.id === model.value)?.tools;
   const start = tools && !creating ? onStart : undefined;
 
   /** Creation can start with the project background and ask for missing information. */
@@ -583,22 +601,28 @@ export default function LearningPage({
   return (
     <div className="primary-pane @container">
       <WorkspaceToolbar>
-        <IconButton asChild type={undefined} label={back.label} side="bottom">
-          <Link href={back.href} scroll={false}>
+        <IconButton
+          asChild
+          type={undefined}
+          label={tr("Back to textbook")}
+          side="bottom"
+        >
+          <Link href={textbookUrl} scroll={false}>
             <IconArrowLeft aria-hidden="true" />
           </Link>
         </IconButton>
         <h1 className="truncate text-base">{tr("Learning plan")}</h1>
-        <ModelPicker {...model} disabled={creating || model.disabled} />
       </WorkspaceToolbar>
       <div
         className="min-h-0 flex-1 overflow-auto overscroll-contain text-sm wrap-anywhere"
         key={history ?? "current"}
       >
         <div className="mx-auto grid max-w-[1120px] gap-5 p-4 pb-14 @[520px]:p-6">
-          {!tools && !model.connectionsLoading && (
+          {!tools && !model.connectionsLoading && !catalog?.loading && (
             <p className="text-muted-foreground">
-              {tr("Choose a model with tools to start a learning chat.")}
+              {tr(
+                "In New chat, choose a model that supports tools to start a learning chat.",
+              )}
             </p>
           )}
           {history ? (
@@ -660,12 +684,9 @@ export default function LearningPage({
                       />
                     </>
                   ) : (
-                    <Empty className="gap-4 bg-muted px-4 py-10 md:px-6">
+                    <Empty className="page-empty">
+                      <IconRoute size={32} aria-hidden="true" />
                       <EmptyHeader>
-                        <IconRoute
-                          className="mb-2 size-8 text-primary"
-                          aria-hidden="true"
-                        />
                         <EmptyTitle>{tr("No plan yet")}</EmptyTitle>
                         <EmptyDescription>
                           {tr("Review the draft before saving your plan.")}

@@ -48,7 +48,38 @@ async fn status(
     Ok(Json(textbooks::status(&s.pool, user, project).await?))
 }
 
-/// Store an optional dedicated model and the finite outline limit.
+/// The message IDs belong to the visible answer. Optional quotes narrow it further.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Systematize {
+    /// Ordered saved assistant messages, excluding tools and earlier answers.
+    message_ids: Vec<Uuid>,
+    /// Visible text in reading order, omitted for the complete Markdown answer.
+    passages: Option<Vec<String>>,
+}
+
+/// Acknowledge submission independently of the background editor's eventual decision.
+async fn systematize(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(project): Path<Uuid>,
+    Json(input): Json<Systematize>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let queued = textbooks::jobs::systematize(
+        &s.pool,
+        user,
+        project,
+        &input.message_ids,
+        input.passages.as_deref(),
+    )
+    .await?;
+    if queued {
+        s.editor.notify_one();
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({"queued":queued}))))
+}
+
+/// Store automatic admission, the optional editor model and outline depth.
 async fn configure(
     State(s): State<AppState>,
     User(user): User,
@@ -100,6 +131,7 @@ pub(super) fn router() -> axum::Router<AppState> {
         .route("/projects/{id}/textbook", get(read))
         .route("/projects/{id}/textbook/status", get(status))
         .route("/projects/{id}/textbook/settings", put(configure))
+        .route("/projects/{id}/textbook/systematize", post(systematize))
         .route("/projects/{id}/textbook/jobs/{job}", post(decide))
         .route(
             "/projects/{id}/textbook/revisions/{version}/undo",

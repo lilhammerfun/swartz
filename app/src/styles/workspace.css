@@ -171,7 +171,7 @@ small {
 .nav-row:hover {
   background: var(--panel);
 }
-.primary-navigation [aria-current="page"],
+.primary-navigation :is([aria-current="page"], [aria-current="location"]),
 .nav-content [data-active="true"],
 .nav-row.selected {
   background: var(--panel);
@@ -601,6 +601,13 @@ small {
   padding: 12px 28px;
 }
 
+.page-empty {
+  border: 1px dashed var(--divider);
+  min-height: 260px;
+}
+.page-empty > svg {
+  color: var(--accent-ink);
+}
 .nav-empty {
   padding: 12px 8px;
   align-items: flex-start;
@@ -1035,7 +1042,7 @@ small {
   }
 }
 @media (max-width: 960px) {
-  /* Keep the primary toggle reachable above the full-width pane. */
+  /* The support home has no tabs and uses the ordinary workspace toolbar. */
   .working-panes:has(> .support-pane:not([hidden])) {
     flex-direction: column;
   }
@@ -1054,6 +1061,45 @@ small {
     max-width: none;
     min-width: 0;
     border-left: 0;
+  }
+  /* When tabs take over the workspace, share the navigation row. Subgrid
+     lets the real action widths reserve both ends without cloning controls
+     or moving the Radix tab list out of its owning pane. */
+  .working-panes:not([hidden]):has(
+      > .support-pane:not([hidden]) > .support-header
+    ) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    > .primary-pane:not([hidden]),
+    > .support-pane {
+      display: contents;
+    }
+    .primary-pane > .workspace-toolbar {
+      grid-area: 1 / 1 / 2 / -1;
+      display: grid;
+      grid-template-columns: subgrid;
+      column-gap: 0;
+      > :last-child {
+        grid-column: 3;
+      }
+      > .chat-heading {
+        display: none;
+      }
+    }
+    .support-header {
+      grid-area: 1 / 2;
+      min-width: 0;
+      margin-inline: 8px;
+      z-index: 1;
+    }
+    .support-content {
+      grid-area: 2 / 1 / 3 / -1;
+      min-width: 0;
+    }
+    .tabs {
+      scrollbar-width: none;
+    }
   }
 }
 @media (max-width: 640px) {
@@ -1090,6 +1136,19 @@ small {
   }
   .login-card {
     padding: 28px 24px;
+  }
+}
+@media (max-width: 440px) {
+  .working-panes:has(> .support-pane:not([hidden]) > .support-header)
+    .new-note-action {
+    width: var(--control-height);
+    padding: 0;
+    > span {
+      display: none;
+    }
+    > svg {
+      margin: 0;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1143,7 +1202,6 @@ small {
   border-color: var(--accent-ink);
 }
 .support-shortcuts > button > svg,
-.related-empty svg,
 .related-open > svg {
   color: var(--accent-ink);
 }
@@ -1211,10 +1269,6 @@ small {
   gap: 2px;
   font-size: var(--text-detail);
   color: var(--accent-ink);
-}
-.related-empty {
-  min-height: 200px;
-  background: var(--panel);
 }
 @container support (max-width: 400px) {
   .support-home h2 {
@@ -1444,13 +1498,6 @@ a.note-card:hover {
   padding-top: 4px;
   font-size: var(--text-detail);
   color: var(--muted);
-}
-.library-empty {
-  border: 1px dashed var(--divider);
-  min-height: 260px;
-}
-.library-empty > svg {
-  color: var(--accent-ink);
 }
 /* Location is secondary to the page title and contains only meaningful ancestor links. */
 .page-breadcrumbs {

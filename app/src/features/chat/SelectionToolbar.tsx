@@ -2,7 +2,7 @@
 
 /** Share selection actions across chat answers and textbook passages. */
 import { useTranslation } from "react-i18next";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   autoUpdate,
   computePosition,
@@ -25,6 +25,7 @@ export function SelectionToolbar({
   onClear,
   onAdd,
   onFollowUp,
+  children,
   busy,
 }: {
   /** Identify the source in workspaces with adjacent panes. */
@@ -35,6 +36,8 @@ export function SelectionToolbar({
   onClear: () => void;
   /** Open the shared note preview without writing yet. */
   onAdd: (markdown: string) => void;
+  /** Context-specific actions, such as adding a chat passage to the textbook. */
+  children?: ReactNode;
   /** Omit when this selection cannot start a discussion. */
   onFollowUp?: () => void;
   /** Prevent duplicate requests while opening a discussion. */
@@ -163,6 +166,7 @@ export function SelectionToolbar({
         <IconBrandWikipedia size={14} />
         {tr("Add to note")}
       </Button>
+      {children}
       {onFollowUp && (
         <Button
           variant="outline"

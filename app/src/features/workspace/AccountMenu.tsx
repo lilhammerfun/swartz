@@ -1,12 +1,14 @@
 "use client";
-/** Account actions shared by the desktop sidebar and mobile drawer. */
+/** The navigation footer separates account actions from the sidebar control. */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import Link from "next/link";
-import { SidebarFooter } from "@/components/ui/sidebar";
-import type { useTheme } from "@/components/ui/controls";
+import { SidebarFooter, useSidebar } from "@/components/ui/sidebar";
+import { IconButton, type useTheme } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
+  IconArrowBarToLeft,
+  IconArrowBarToRight,
   IconSettings,
   IconMoon,
   IconSun,
@@ -69,6 +71,9 @@ export default function AccountMenu({
   logout: () => Promise<void>;
 }) {
   const { t: tr } = useTranslation();
+  const { open, isMobile, setOpen, toggleSidebar } = useSidebar();
+  // Only a temporary desktop drawer can become a pinned column.
+  const canPin = !isMobile && !open;
 
   // GitHub profiles without a public name use the login as their display name.
   const name = user.displayName.trim();
@@ -126,6 +131,18 @@ export default function AccountMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <IconButton
+        label={
+          isMobile
+            ? tr("Close sidebar")
+            : canPin
+              ? tr("Pin sidebar open")
+              : tr("Collapse sidebar")
+        }
+        onClick={canPin ? () => setOpen(true) : toggleSidebar}
+      >
+        {canPin ? <IconArrowBarToRight /> : <IconArrowBarToLeft />}
+      </IconButton>
     </SidebarFooter>
   );
 }

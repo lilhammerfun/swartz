@@ -145,6 +145,8 @@ export type Tab = {
   kind: "thread" | "note" | "textbook";
   /** Note or thread UUID, or a project-scoped textbook key before the first edition exists. */
   id: string;
+  /** Discussion location inherited by its replies, independent of the active reader. */
+  origin?: Pick<NonNullable<Thread["bookOrigin"]>, "sectionId" | "version">;
   /** Initial label before live note and thread titles are available. */
   title: string;
 };

@@ -1,6 +1,6 @@
 "use client";
 
-/** Open subthreads, project notes and the textbook without leaving the current chat. */
+/** Open subthreads, project notes and the textbook without leaving the primary workspace. */
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import {
@@ -118,7 +118,7 @@ export default function ChatOverview({
   textbook,
   active,
 }: {
-  subthreads: Collection<Thread>;
+  subthreads?: Collection<Thread>;
   notes: Collection<NoteSummary>;
   /** Both entry points open the same project-specific tab. */
   textbook?: { id: string; onOpen: () => void };
@@ -127,15 +127,17 @@ export default function ChatOverview({
   const { t: tr } = useTranslation();
 
   const [open, setOpen] = useState(false);
-  const label = textbook
-    ? tr("Subthreads, notes and textbook")
-    : tr("Subthreads and notes");
+  const label = !subthreads
+    ? tr("Notes and textbook")
+    : textbook
+      ? tr("Subthreads, notes and textbook")
+      : tr("Subthreads and notes");
   const selectedThread = useRef<Thread | null>(null);
 
   /** Release the menu's focus trap before opening a prompt. Escape still returns to the trigger. */
   function finishMenuClose(event: Event) {
     const thread = selectedThread.current;
-    if (!thread) return;
+    if (!thread || !subthreads) return;
     selectedThread.current = null;
     event.preventDefault();
     subthreads.onOpen(thread);
@@ -160,17 +162,22 @@ export default function ChatOverview({
         collisionPadding={8}
         className="w-80 max-w-[calc(100vw-1rem)]"
       >
-        <OverviewGroup
-          label="Subthreads"
-          collection={{
-            ...subthreads,
-            onOpen: (thread) => {
-              selectedThread.current = thread;
-            },
-          }}
-          active={active}
-        />
-        <DropdownMenuSeparator />
+        {subthreads && (
+          <>
+            {" "}
+            <OverviewGroup
+              label="Subthreads"
+              collection={{
+                ...subthreads,
+                onOpen: (thread) => {
+                  selectedThread.current = thread;
+                },
+              }}
+              active={active}
+            />
+            <DropdownMenuSeparator />
+          </>
+        )}
         <OverviewGroup label="Notes" collection={notes} active={active} />
         {textbook && (
           <>

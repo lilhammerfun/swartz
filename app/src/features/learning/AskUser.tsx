@@ -1,9 +1,7 @@
 "use client";
 /** Present live and answered questions in the same card and keep replies in their own bubbles. */
 import { useTranslation } from "react-i18next";
-import Link from "next/link";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { textbookHref } from "@/features/workspace/navigation";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import { IconChevronRight, IconRoute, IconTarget } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -59,16 +57,6 @@ export function UserReply({ reply }: { reply: LearningReply }) {
           )}
         </p>
       )}
-      {reply.status === "saved" &&
-        reply.saved?.planVersion === 1 &&
-        reply.saved.projectId && (
-          <Link
-            className="self-end text-sm text-primary underline underline-offset-4"
-            href={textbookHref(reply.saved.projectId)}
-          >
-            {tr("Open private textbook")}
-          </Link>
-        )}
     </>
   );
 }
@@ -339,7 +327,7 @@ export function AskUser({
                 ? tr("Your answer won’t change the goal or plan.")
                 : item.draft.plan && !item.draft.planVersion
                   ? tr(
-                      "On approval, your selected model will create and update your private textbook. Provider charges may apply.",
+                      "The approved plan will guide future textbook edits. Approval alone won’t create a textbook.",
                     )
                   : item.draft.plan
                     ? tr(

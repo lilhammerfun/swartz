@@ -7,7 +7,8 @@ import type { SyntaxNode } from "@lezer/common";
 import type { Note } from "../../../lib/types.ts";
 import { notePayload } from "../note-store.ts";
 import { imageAttributes } from "../image-captions.ts";
-import { edit } from "./commands.ts";
+import { blockFrame, edit } from "./commands.ts";
+import { dragWidth } from "./resize.ts";
 
 /** Portable image data. The PNG title identifies scenes that can be reopened for drawing. */
 export type NoteImage = {
@@ -32,14 +33,20 @@ export type SelectedImage = NoteImage & {
   to: number;
 };
 
-export const imageEditor = Facet.define<(image: SelectedImage) => void>();
+export const imageEditor =
+  Facet.define<
+    (
+      image: SelectedImage,
+      change?: Partial<Pick<NoteImage, "width" | "align">>,
+    ) => void
+  >();
 // The note API limits the entire JSON request, including the base64 payload.
 const maxNoteBytes = 4 * 1024 * 1024;
 const oversizedImage =
   "This image would exceed the note size limit. Choose a smaller image.";
 
 /** Do not navigate to local files or invoke executable URLs from a note. */
-function supported(source: string) {
+export function supportedImage(source: string) {
   return /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(
     source,
   );
@@ -54,7 +61,7 @@ export function parseImage(
     const url = node.getChild("URL");
     if (!url) return;
     const src = state.sliceDoc(url.from, url.to).replace(/^<(.+)>$/, "$1");
-    if (!supported(src)) return;
+    if (!supportedImage(src)) return;
     const [first, last] = node.getChildren("LinkMark");
     const title = node.getChild("LinkTitle");
     return {
@@ -67,7 +74,7 @@ export function parseImage(
   if (!/^<img\s[^>]+>$/i.test(markup)) return;
   const attributes = imageAttributes(markup);
   const src = attributes.get("src");
-  if (!src || !supported(src)) return;
+  if (!src || !supportedImage(src)) return;
   const width = Number(attributes.get("width"));
   const align = attributes.get("align");
   return {
@@ -116,18 +123,25 @@ export function imageMarkup(image: NoteImage) {
 
 /** Preview using an image element only, with controls outside the editable source. */
 export class ImagePreview extends WidgetType {
+  /** Original source and portable display settings. */
   readonly image: NoteImage;
+  /** Length of the replacement span in the current document. */
   readonly length: number;
-  constructor(image: NoteImage, length: number) {
+  /** Only standalone images provide paragraph insertion at their edges. */
+  readonly standalone: boolean;
+  /** Store relative offsets so moving the image does not require reloading it. */
+  constructor(image: NoteImage, length: number, standalone: boolean) {
     super();
     this.image = image;
     this.length = length;
+    this.standalone = standalone;
   }
   /** Reuse a loaded image until its data or display options change. */
   eq(other: ImagePreview) {
     const { src, alt, width, title, align } = this.image;
     return (
       other.length === this.length &&
+      other.standalone === this.standalone &&
       other.image.src === src &&
       other.image.alt === alt &&
       other.image.width === width &&
@@ -137,16 +151,6 @@ export class ImagePreview extends WidgetType {
   }
   /** Create a real button so image editing is available without a pointer. */
   toDOM(view: EditorView) {
-    const button = document.createElement("button");
-    button.className = "md-image";
-    button.type = "button";
-    button.dataset.align = this.image.align ?? "left";
-    button.setAttribute(
-      "aria-label",
-      translate("Edit image: {{label}}", {
-        label: this.image.alt || translate("Image"),
-      }),
-    );
     const img = document.createElement("img");
     img.alt = this.image.alt || translate("Image");
     img.referrerPolicy = "no-referrer";
@@ -156,17 +160,118 @@ export class ImagePreview extends WidgetType {
       img.alt = translate("Image unavailable: {{label}}", { label: img.alt });
     };
     img.src = this.image.src;
+    const update = view.state.facet(imageEditor)[0];
+    // A table cell displays the same image but has no block-layout controls.
+    if (!update) return img;
+    const panel = document.createElement("span");
+    panel.className = "md-image";
+    panel.dataset.align = this.image.align ?? "left";
+    const frame = this.standalone
+      ? blockFrame(view, panel, this.length)
+      : panel;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "md-image-open";
+    button.setAttribute(
+      "aria-label",
+      translate("Edit image: {{label}}", { label: img.alt }),
+    );
     button.append(img);
-    button.onclick = () => {
-      const from = view.posAtDOM(button);
-      view.state.facet(imageEditor)[0]?.({
-        ...this.image,
-        doc: view.state.doc,
-        from,
-        to: from + this.length,
-      });
+    /** Re-read the position at activation after any preceding edits. */
+    const apply = (change?: Partial<Pick<NoteImage, "width" | "align">>) => {
+      if (!frame.isConnected) return;
+      const from = view.posAtDOM(frame);
+      update(
+        {
+          ...this.image,
+          doc: view.state.doc,
+          from,
+          to: from + this.length,
+        },
+        change,
+      );
     };
-    return button;
+    button.onclick = () => apply();
+    const controls = document.createElement("span");
+    controls.className = "md-image-align";
+    for (const [align, label] of [
+      ["left", "Left"],
+      ["center", "Center"],
+      ["right", "Right"],
+    ] as const) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.textContent = translate(label);
+      action.setAttribute(
+        "aria-pressed",
+        String(panel.dataset.align === align),
+      );
+      action.onclick = () => apply({ align });
+      controls.append(action);
+    }
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "md-resize-image";
+    handle.title = translate("Resize image");
+    handle.setAttribute("aria-label", handle.title);
+    handle.onpointerdown = (event) => {
+      handle.focus({ preventScroll: true });
+      const start = img.getBoundingClientRect().width;
+      const previous = img.style.width;
+      const max = frame.parentElement!.clientWidth;
+      const factor =
+        this.image.align === "center"
+          ? 2
+          : this.image.align === "right"
+            ? -1
+            : 1;
+      /** Move the free edge and scale a centered image around its midpoint. */
+      const width = (delta: number) =>
+        Math.max(1, Math.min(max, Math.round(start + delta * factor)));
+      dragWidth(
+        handle,
+        event,
+        (delta) => {
+          img.style.width = width(delta) + "px";
+        },
+        (delta) => apply({ width: width(delta) }),
+        () => {
+          img.style.width = previous;
+        },
+      );
+    };
+    handle.onkeydown = (event) => {
+      if (
+        !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+      )
+        return;
+      event.preventDefault();
+      const step = event.shiftKey ? 50 : 10;
+      const delta =
+        event.key === "ArrowLeft" || event.key === "ArrowUp" ? -step : step;
+      const from = view.posAtDOM(frame);
+      apply({
+        width: Math.max(
+          1,
+          Math.min(frame.parentElement!.clientWidth, img.width + delta),
+        ),
+      });
+      // Resizing replaces the Markdown span and its controls. Return focus to
+      // the new handle at that same source position for consecutive key presses.
+      for (const next of view.contentDOM.querySelectorAll<HTMLButtonElement>(
+        ".md-resize-image",
+      )) {
+        const widget = next.closest(
+          this.standalone ? ".md-block" : ".md-image",
+        );
+        if (widget && view.posAtDOM(widget) === from) {
+          next.focus({ preventScroll: true });
+          break;
+        }
+      }
+    };
+    panel.append(button, controls, handle);
+    return frame;
   }
 }
 
@@ -183,6 +288,12 @@ export async function imageData(file: Blob) {
       reject(new Error(translate("Unable to read this image.")));
     reader.readAsDataURL(file);
   });
+}
+
+/** Include UTF-8 text and JSON escaping in the existing 4 MiB API limit. */
+export function checkImageSize(note: Note, markdown: string) {
+  if (new Blob([notePayload({ ...note, markdown })]).size > maxNoteBytes)
+    throw new Error(translate(oversizedImage));
 }
 
 /** Avoid inserting a binary payload that the note JSON endpoint cannot accept. */
@@ -202,12 +313,10 @@ export function placeImage(
       markup +
       (state.doc.lineAt(to).to === to ? "" : "\n");
   const changes = state.changes({ from, to, insert });
-  // Match the HTTP router's 4 MiB request-body limit, including UTF-8 text and JSON escaping.
-  if (
-    new Blob([
-      notePayload({ ...note, markdown: changes.apply(state.doc).toString() }),
-    ]).size > maxNoteBytes
-  )
-    throw new Error(translate(oversizedImage));
-  edit({ changes, selection: { anchor: from + insert.length } })(view);
+  checkImageSize(note, changes.apply(state.doc).toString());
+  edit({
+    changes,
+    selection: { anchor: from + insert.length },
+    scrollIntoView: !replacing,
+  })(view);
 }

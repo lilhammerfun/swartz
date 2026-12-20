@@ -1,17 +1,22 @@
 "use client";
-/** Cells edit source ranges in the parent CodeMirror history. The table view
- * owns transient focus only, never an independent note or save timer. */
+/** A table is a projection of a single source range in the note. Both menus
+ * and keyboard navigation operate on that range through the same commands. */
 import { useTranslation } from "react-i18next";
-import { useState, useLayoutEffect, type KeyboardEvent } from "react";
+import {
+  useRef,
+  useState,
+  useLayoutEffect,
+  useEffect,
+  type KeyboardEvent,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { EditorState, type StateCommand } from "@codemirror/state";
 import {
   runScopeHandlers,
   WidgetType,
   type EditorView,
 } from "@codemirror/view";
 import { IconDots } from "@tabler/icons-react";
-import { Streamdown } from "streamdown";
+import { ContextMenu } from "radix-ui";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -19,56 +24,20 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { commands, edit } from "./commands";
+import { i18n } from "@/lib/i18n";
+import { CellDisplay, CellInput, formatCell } from "./TableCell";
+import { blockFrame, commands, edit } from "./commands";
+import { copyTable, resizeColumn } from "./table-dom";
 import {
   cellSource,
   changeTable,
   columnAlignment,
+  widthComment,
   type TableAction,
   type TableData,
 } from "./table";
 
-/** Block operations would edit a stale caret outside the active cell. */
-export const cellCommands = new Set<StateCommand>([
-  commands.bold,
-  commands.italic,
-  commands.strike,
-  commands.inlineCode,
-  commands.link,
-  commands.undo,
-  commands.redo,
-]);
-
-/** Apply inline commands to the native selection in a table cell. */
-export function formatCell(view: EditorView, command: StateCommand) {
-  const input = view.dom.ownerDocument.activeElement;
-  if (!(input instanceof HTMLTextAreaElement) || !view.dom.contains(input))
-    return false;
-  if (!cellCommands.has(command)) return true;
-  if (command === commands.undo || command === commands.redo) {
-    input.blur();
-    command(view);
-    return true;
-  }
-  const state = EditorState.create({
-    doc: input.value,
-    selection: { anchor: input.selectionStart, head: input.selectionEnd },
-  });
-  return command({
-    state,
-    dispatch: (transaction) => {
-      input.value = transaction.newDoc.toString();
-      input.setSelectionRange(
-        transaction.newSelection.main.from,
-        transaction.newSelection.main.to,
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    },
-  });
-}
-
-/** Keep an active native text control for IME composition. Other cells render inline Markdown. */
+/** Keep selection local to the visible table while forwarding every edit to the note. */
 function TableEditor({
   view,
   host,
@@ -80,15 +49,29 @@ function TableEditor({
   table: TableData;
   source: string;
 }) {
-  const { t: tr } = useTranslation();
-
+  // CodeMirror widgets mount in their own React root, outside LanguageProvider.
+  const { t: tr } = useTranslation(undefined, { i18n });
+  const element = useRef<HTMLTableElement>(null);
   const [selected, setSelected] = useState([0, 0]);
-  const [row, col] = selected;
   const [editing, setEditing] = useState(false);
-  const { rows, columns } = table;
+  const [copyStatus, setCopyStatus] = useState("");
+  const { rows, columns, widths } = table;
+  const row = Math.min(selected[0], rows.length - 1);
+  const col = Math.min(selected[1], columns - 1);
+  const total = widths?.reduce((sum, width) => sum + width, 0);
   useLayoutEffect(() => view.requestMeasure(), [table, editing, view]);
-  /** Only rewrite the whole block for explicit structural operations. */
-  function change(action: TableAction) {
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = setTimeout(() => setCopyStatus(""), 2500);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
+  /** Enter a cell, including the first cell of a row just added by Tab. */
+  function select(r: number, c: number) {
+    setSelected([r, c]);
+    setEditing(true);
+  }
+  /** Structural commands are isolated undo steps. Tab alone continues typing. */
+  function change(action: TableAction, advance = false) {
     const from = view.posAtDOM(host);
     edit({
       changes: {
@@ -96,67 +79,75 @@ function TableEditor({
         to: from + source.length,
         insert: changeTable(table, row, col, action),
       },
-      // The document caret can be far away while the user works inside a widget.
       scrollIntoView: false,
     })(view);
-    setSelected([0, 0]);
-    setEditing(false);
+    if (advance) select(row + 1, 0);
+    else setEditing(false);
   }
-  /** Source offsets are relative to the table; the user can edit preceding text at any time. */
-  function commit(input: HTMLTextAreaElement) {
-    const cell = rows[row]?.[col];
-    const value = input.value.replace(/^[ \t]+|[ \t]+$/g, "");
-    if (!cell || value === cell.text) return;
+  /** Replace only the metadata line, leaving whitespace and cell markup intact. */
+  function saveWidths(next: number[]) {
+    if (!host.isConnected) return;
+    const from = view.posAtDOM(host);
+    edit({
+      changes: { from, to: from + table.offset, insert: widthComment(next) },
+      scrollIntoView: false,
+    })(view);
+  }
+  /** Resolve the current source position after any earlier paragraph edits. */
+  function commit(text: string, userEvent: string) {
+    const cell = rows[row][col];
+    const value = text.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (value === (cell?.text ?? "")) return;
     const start = view.posAtDOM(host);
+    const header = start + table.offset;
     view.dispatch({
-      changes: {
-        from: start + cell.from,
-        to: start + cell.to,
-        insert: cellSource(value),
-      },
-      userEvent: "input.type",
+      changes: cell
+        ? {
+            from: header + cell.from,
+            to: header + cell.to,
+            insert: cellSource(value),
+          }
+        : {
+            from: start,
+            to: start + source.length,
+            insert: changeTable(table, row, col, { text: value }),
+          },
+      userEvent,
     });
   }
-  /** Use the note history for edits and retain native tab order through the other cells. */
-  function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  /** Enter stays in the cell. Tab and Shift+Tab traverse the rectangular grid. */
+  function keydown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.currentTarget.blur();
-      return;
-    }
-    if (!event.metaKey && !event.ctrlKey) return;
     const key = event.key.toLowerCase();
-    if (key === "s" && !event.shiftKey) {
-      if (runScopeHandlers(view, event.nativeEvent, "editor")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    const keys: Record<string, StateCommand> = {
-      z: event.shiftKey ? commands.redo : commands.undo,
-      y: commands.redo,
-      b: commands.bold,
-      i: commands.italic,
-      e: commands.inlineCode,
-      k: commands.link,
-      ...(event.shiftKey && { x: commands.strike }),
-    };
-    const command = keys[key];
-    if (!command) return;
+    if (event.metaKey || event.ctrlKey) {
+      if (key === "s") {
+        if (!runScopeHandlers(view, event.nativeEvent, "editor")) return;
+      } else if (key === "z" || key === "y") {
+        formatCell(
+          view,
+          key === "y" || event.shiftKey ? commands.redo : commands.undo,
+        );
+      } else return;
+    } else if (key === "escape") {
+      setEditing(false);
+      host.querySelector<HTMLElement>(".md-table-actions")?.focus();
+    } else if (key === "tab") {
+      const index = row * columns + col + (event.shiftKey ? -1 : 1);
+      if (index < 0) return;
+      if (index === rows.length * columns) change("add-row", true);
+      else select(Math.floor(index / columns), index % columns);
+    } else return;
     event.preventDefault();
     event.stopPropagation();
-    formatCell(view, command);
   }
-  /** A table header stays in place when rows are added or removed. */
+  /** Only the focused cell needs a live input. Missing trailing cells in GFM
+   * behave like empty cells until their first edit. */
   function renderRow(r: number) {
     const Tag = r === 0 ? "th" : "td";
     return (
       <tr key={r}>
-        {rows[r].map((cell, c) => {
-          const active = editing && row === r && col === c;
+        {table.dividers.map((divider, c) => {
+          const text = rows[r][c]?.text ?? "";
           const label = tr("Row {{row}}, column {{column}}", {
             row: r + 1,
             column: c + 1,
@@ -164,53 +155,49 @@ function TableEditor({
           return (
             <Tag
               key={c}
-              style={{ textAlign: columnAlignment(table.dividers[c]) }}
+              style={{ textAlign: columnAlignment(divider) }}
+              onContextMenu={() => setSelected([r, c])}
+              onPointerDown={(event) => {
+                if (event.pointerType === "touch") setSelected([r, c]);
+              }}
             >
-              {active ? (
-                <Textarea
-                  autoFocus
-                  aria-label={label}
-                  rows={1}
-                  defaultValue={cell.text}
-                  onKeyDown={keydown}
-                  onInput={(event) => {
-                    if (!(event.nativeEvent as InputEvent).isComposing)
-                      commit(event.currentTarget);
-                  }}
-                  onCompositionEnd={(event) => commit(event.currentTarget)}
-                  onBlur={() => setEditing(false)}
-                />
-              ) : (
-                <div
-                  className="md-cell"
-                  tabIndex={0}
-                  role="button"
-                  aria-label={label + ": " + cell.text}
-                  onFocus={() => {
-                    setSelected([r, c]);
-                    setEditing(true);
-                  }}
-                >
-                  {/[*_~`\[]/.test(cell.text) ? (
-                    <Streamdown
-                      mode="static"
-                      controls={false}
-                      allowedElements={[
-                        "p",
-                        "em",
-                        "strong",
-                        "del",
-                        "code",
-                        "br",
-                      ]}
-                      unwrapDisallowed
-                    >
-                      {cell.text}
-                    </Streamdown>
-                  ) : (
-                    cell.text
-                  )}
+              {editing && row === r && col === c ? (
+                <div onKeyDownCapture={keydown}>
+                  <CellInput
+                    text={text}
+                    label={label}
+                    onChange={commit}
+                    onBlur={() => setEditing(false)}
+                  />
                 </div>
+              ) : (
+                <CellDisplay
+                  text={text}
+                  label={label}
+                  onFocus={() => select(r, c)}
+                />
+              )}
+              {r === 0 && (
+                <button
+                  type="button"
+                  className="md-resize-column"
+                  aria-label={tr("Resize column {{column}}", { column: c + 1 })}
+                  title={tr("Resize column")}
+                  onPointerDown={(event) =>
+                    resizeColumn(event.currentTarget, event, saveWidths)
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+                      return;
+                    event.preventDefault();
+                    resizeColumn(
+                      event.currentTarget,
+                      (event.key === "ArrowLeft" ? -1 : 1) *
+                        (event.shiftKey ? 50 : 10),
+                      saveWidths,
+                    );
+                  }}
+                />
               )}
             </Tag>
           );
@@ -218,19 +205,104 @@ function TableEditor({
       </tr>
     );
   }
+  /** Copy rendered values. Browser clipboard permissions must not affect the note. */
+  async function copy() {
+    try {
+      await copyTable(element.current!);
+      setCopyStatus(tr("Copied"));
+    } catch {
+      setCopyStatus(tr("Could not copy the table."));
+    }
+  }
+  /** Touch, keyboard and context menus share all actions and constraints. */
+  function items(Item: typeof ContextMenu.Item | typeof DropdownMenuItem) {
+    return (
+      <>
+        <Item onSelect={() => change("row-above")}>
+          {tr("Insert row above")}
+        </Item>
+        <Item onSelect={() => change("add-row")}>{tr("Insert row below")}</Item>
+        <Item disabled={rows.length < 2} onSelect={() => change("remove-row")}>
+          {tr("Delete row")}
+        </Item>
+        <Item onSelect={() => change("column-left")}>
+          {tr("Insert column left")}
+        </Item>
+        <Item onSelect={() => change("add-column")}>
+          {tr("Insert column right")}
+        </Item>
+        <Item disabled={columns < 2} onSelect={() => change("remove-column")}>
+          {tr("Delete column")}
+        </Item>
+        <Item onSelect={() => void copy()}>{tr("Copy for Excel")}</Item>
+        <Item
+          onSelect={() => {
+            view.dispatch({
+              selection: { anchor: view.posAtDOM(host) + table.offset },
+            });
+            requestAnimationFrame(() => view.focus());
+          }}
+        >
+          {tr("Edit Markdown")}
+        </Item>
+      </>
+    );
+  }
   return (
     <>
-      <div className="md-table-scroll">
-        <table>
-          <thead>{renderRow(0)}</thead>
-          <tbody>{rows.slice(1).map((_, i) => renderRow(i + 1))}</tbody>
-        </table>
-      </div>
-      <DropdownMenu>
+      <ContextMenu.Root
+        onOpenChange={(open) => {
+          if (open) setCopyStatus("");
+        }}
+      >
+        <ContextMenu.Trigger asChild>
+          <div className="md-table-scroll">
+            <table
+              ref={element}
+              style={{
+                width: total ? total + "%" : undefined,
+                tableLayout: total ? "fixed" : undefined,
+                minWidth: columns * 48,
+              }}
+            >
+              <colgroup>
+                {table.dividers.map((_, i) => (
+                  <col
+                    key={i}
+                    style={{
+                      width:
+                        widths && total
+                          ? (widths[i] * 100) / total + "%"
+                          : undefined,
+                    }}
+                  />
+                ))}
+              </colgroup>
+              <thead>{renderRow(0)}</thead>
+              <tbody>{rows.slice(1).map((_, i) => renderRow(i + 1))}</tbody>
+            </table>
+          </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content
+            className="md-table-menu"
+            aria-label={tr("Table actions")}
+            collisionPadding={6}
+          >
+            {items(ContextMenu.Item)}
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (open) setCopyStatus("");
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button
+            className="md-table-actions"
             aria-label={tr("Table actions")}
-            title={tr("Table actions")}
+            title={copyStatus || tr("Table actions")}
             variant="ghost"
             size="icon-xs"
           >
@@ -238,34 +310,14 @@ function TableEditor({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => change("add-row")}>
-            {tr("Insert row below")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => change("add-column")}>
-            {tr("Insert column right")}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!row}
-            onSelect={() => change("remove-row")}
-          >
-            {tr("Delete row")}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={columns < 2}
-            onSelect={() => change("remove-column")}
-          >
-            {tr("Delete column")}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              view.dispatch({ selection: { anchor: view.posAtDOM(host) } });
-              requestAnimationFrame(() => view.focus());
-            }}
-          >
-            {tr("Edit Markdown")}
-          </DropdownMenuItem>
+          {items(DropdownMenuItem)}
         </DropdownMenuContent>
       </DropdownMenu>
+      {copyStatus && (
+        <span role="status" className="md-table-status">
+          {copyStatus}
+        </span>
+      )}
     </>
   );
 }
@@ -278,6 +330,7 @@ export class TableWidget extends WidgetType {
   readonly table: TableData;
   /** Original text, including spacing not present in the rendered cells. */
   readonly source: string;
+  /** Keep the parsed table tied to the exact source span it replaces. */
   constructor(table: TableData, source: string) {
     super();
     this.table = table;
@@ -291,22 +344,24 @@ export class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const dom = document.createElement("div");
     dom.className = "md-table";
+    const frame = blockFrame(view, dom, this.source.length);
     const root = createRoot(dom);
-    roots.set(dom, root);
+    roots.set(frame, root);
     root.render(
       <TableEditor
         view={view}
-        host={dom}
+        host={frame}
         source={this.source}
         table={this.table}
       />,
     );
-    return dom;
+    return frame;
   }
-  /** Keep the active textarea mounted across edits and input method composition. */
+  /** Keep the active cell input mounted across edits and input method composition. */
   updateDOM(dom: HTMLElement, view: EditorView) {
     const root = roots.get(dom);
     if (!root) return false;
+    dom.dataset.length = String(this.source.length);
     root.render(
       <TableEditor
         view={view}

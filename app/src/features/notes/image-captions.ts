@@ -21,6 +21,7 @@ export function imageAttributes(markup: string) {
 /** Keep all offsets and saved Markdown in the original source, outside this display string. */
 export function imageCaptions(source: string) {
   return source
+    .replace(/^\s*<!--\s*local-markdown:table-widths\s*=[^>]*(?:-->|$)/gim, "")
     .replace(
       /!\[([^\]\n]*)\]\(data:image\/[^)\n]*(?:\)|$)/gi,
       (_, alt: string) => alt || translate("Image"),
