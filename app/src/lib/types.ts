@@ -1,4 +1,11 @@
 /** Public API views deliberately omit native context snapshots and model credentials. */
+/** Half-open UTF-16 offsets in a rendered answer with layout whitespace removed. */
+export type SourceRange = {
+  /** First selected code unit. */
+  start: number;
+  /** First code unit after the selection. */
+  end: number;
+};
 /** A root or subthread identity shared by source links, project navigation and open tabs. */
 export type Thread = {
   /** Stable identity, also used as the support tab key for a child. */
@@ -26,8 +33,8 @@ export type Thread = {
     /** Zero-based occurrence of this passage. */
     occurrence: number;
   } | null;
-  /** UTF-16 offset of the last selected source block, absent for older quotes. */
-  sourceBlockStart?: number | null;
+  /** One range per passage. Unresolvable legacy excerpts have no positions. */
+  sourceRanges?: SourceRange[] | null;
   /** A bounded excerpt of the actual first question, independent of the thread title. */
   questionPreview?: string;
   /** Plain text from the first question's successful final answer only. */
@@ -159,4 +166,8 @@ export type Project = {
   title: string;
   /** Optional shared instructions; an empty string adds no context. */
   background: string;
+  /** Display the first reply in inline chat and textbook discussions. */
+  showAnswerPreview: boolean;
+  /** Maximum rendered lines, also remembered when previews are off. */
+  answerPreviewLines: number;
 };

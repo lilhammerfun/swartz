@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import ChatComposer, { type QuoteTarget } from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
+import { BranchBlock, revealBranch } from "./BranchPreview";
 import { NoteProposals } from "./NoteProposals";
 import { Trace } from "@/components/ui/trace";
 import { Tool } from "./ExecutionElements";
@@ -42,12 +43,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import {
-  IconArrowUpRight,
-  IconBook2,
-  IconEdit,
-  IconBrandWikipedia,
-} from "@tabler/icons-react";
+import { IconBook2, IconEdit, IconBrandWikipedia } from "@tabler/icons-react";
 import {
   type SendRequest,
   type PromptDraft,
@@ -73,7 +69,7 @@ type ChatDraft = PromptDraft & {
 const drafts = new Map<string, ChatDraft>();
 const scrolls = new Map<string, number>();
 
-/** Opening a follow-up targets the prompt. View source targets its inline link. */
+/** Opening a follow-up targets the prompt. View source reveals the quoted passage. */
 export type ThreadFocus = "composer" | { message: string; branch: string };
 
 /** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
@@ -347,8 +343,7 @@ function ThreadContent({
     if (!target) return;
     const row = document.getElementById(`branch-${focus.branch}`);
     if (row && viewport.current?.contains(row)) {
-      row.scrollIntoView({ block: "center", behavior: "instant" });
-      row.focus({ preventScroll: true });
+      revealBranch(row, viewport.current);
     } else {
       scrollToMessage(target.id, { align: "center", behavior: "instant" });
     }
@@ -510,7 +505,7 @@ function ThreadContent({
         thread.id,
         message.id,
         value.passages,
-        value.sourceBlockStart,
+        value.sourceRanges,
       );
       if (!mounted.current) return;
       setSelection(null);
@@ -574,28 +569,30 @@ function ThreadContent({
   return (
     <section className="thread-pane" aria-label={thread.title}>
       {(thread.selectedText || thread.sourceThreadId) && (
-        <div className="thread-origin">
-          {thread.selectedText && (
-            <blockquote className="origin-quote">
-              {thread.selectedText}
-            </blockquote>
-          )}
-          {thread.sourceThreadId && (
-            <Button
-              variant="ghost"
-              className="text-button self-end"
-              onClick={() =>
-                onSource(
-                  thread.sourceThreadId!,
-                  thread.sourceMessageId!,
-                  thread.id,
-                )
-              }
-            >
-              {tr("View source")} <IconArrowUpRight size={14} />
-            </Button>
-          )}
-        </div>
+        <BranchBlock
+          className="thread-origin"
+          action={
+            thread.sourceThreadId
+              ? {
+                  children: tr("View source"),
+                  onClick: () =>
+                    onSource(
+                      thread.sourceThreadId!,
+                      thread.sourceMessageId!,
+                      thread.id,
+                    ),
+                }
+              : undefined
+          }
+        >
+          <div className="min-w-0 flex-1">
+            {thread.selectedText && (
+              <blockquote className="origin-quote">
+                {thread.selectedText}
+              </blockquote>
+            )}
+          </div>
+        </BranchBlock>
       )}
       <MessageScroller className="flex-1">
         <MessageScrollerViewport

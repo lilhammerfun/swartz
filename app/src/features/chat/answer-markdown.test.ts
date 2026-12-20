@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { defaultRehypePlugins, Streamdown } from "streamdown";
 import {
   answerBlock,
-  branchBlock,
+  branchPassages,
   markdownSlice,
   quoteSlice,
   selectedBlocks,
@@ -55,7 +55,10 @@ test("block multi-selection preserves reading order, exact gaps and Markdown syn
   assert.deepEqual(selectedBlocks(source, blocks, indexes), {
     markdown: paragraph + "\n\n" + table,
     passages: ["one and two", "n\t2n\n1\t2"],
-    sourceBlockStart: source.indexOf(table),
+    sourceRanges: [
+      { start: 7, end: 16 },
+      { start: 25, end: 30 },
+    ],
     canFollowUp: true,
   });
   assert.equal(
@@ -90,13 +93,67 @@ test("follow-ups stay below the last selected block even with repeated quotes an
   const source = "## 📐\n\n**same**\n\nexample\n\nsame\n\nend";
   const blocks = parse(source).map(answerBlock);
   const selection = selectedBlocks(source, blocks, [1, 3]);
-  assert.equal(selection.sourceBlockStart, source.lastIndexOf("same"));
-  assert.equal(branchBlock(blocks, selection.sourceBlockStart, "same"), 3);
-  assert.equal(branchBlock(blocks, 0, "📐"), 0);
-  assert.equal(branchBlock(blocks, null, "same\n\nexample"), 2);
-  assert.equal(branchBlock(blocks, null, "same\n\nsame"), 3);
-  assert.equal(branchBlock(blocks, null, "example\nsame"), 3);
-  assert.equal(branchBlock(blocks, null, "unmatched old quote"), 4);
+  assert.deepEqual(selection.sourceRanges, [
+    { start: 2, end: 6 },
+    { start: 13, end: 17 },
+  ]);
+  assert.deepEqual(
+    branchPassages(blocks, selection.sourceRanges, "same\n\nsame"),
+    [
+      { index: 1, start: 0, quote: "same" },
+      { index: 3, start: 0, quote: "same" },
+    ],
+  );
+  assert.deepEqual(branchPassages(blocks, [], "same"), []);
+  assert.deepEqual(branchPassages(blocks, [{ start: 0, end: 2 }], "📐"), [
+    { index: 0, start: 0, quote: "📐" },
+  ]);
+});
+
+test("long and disjoint selections restore only the quoted blocks", () => {
+  const long = "原文".repeat(500) + "结束";
+  const source = "从**这里**开始\n\n跳过这段\n\n" + long + "\n\n最后一段";
+  const blocks = parse(source).map(answerBlock);
+  const selection = selectedBlocks(source, blocks, [0, 2, 3]);
+  assert.deepEqual(
+    branchPassages(
+      blocks,
+      selection.sourceRanges,
+      selection.passages.join("\n\n"),
+    ),
+    [
+      { index: 0, start: 0, quote: "从这里开始" },
+      { index: 2, start: 0, quote: long },
+      { index: 3, start: 0, quote: "最后一段" },
+    ],
+  );
+  assert.deepEqual(
+    branchPassages(
+      blocks,
+      [{ start: 1, end: 11 }],
+      "这里开始\n\n跳过这段\n\n原文",
+    ),
+    [
+      { index: 0, start: 1, quote: "这里开始" },
+      { index: 1, start: 0, quote: "跳过这段" },
+      { index: 2, start: 0, quote: "原文" },
+    ],
+  );
+  assert.deepEqual(
+    branchPassages(blocks, selection.sourceRanges, long + "changed"),
+    [],
+  );
+});
+
+test("two identical phrases in a block retain distinct positions after a round trip", () => {
+  const blocks = parse("📐 **同一句**，同一句。").map(answerBlock);
+  for (const start of [2, 6]) {
+    const saved = JSON.stringify([{ start, end: start + 3 }]);
+    assert.deepEqual(branchPassages(blocks, JSON.parse(saved), "同一句"), [
+      { index: 0, start, quote: "同一句" },
+    ]);
+  }
+  assert.deepEqual(branchPassages(blocks, undefined, "同一句"), []);
 });
 
 test("a partial selection keeps source escapes, entities, and Unicode characters", () => {

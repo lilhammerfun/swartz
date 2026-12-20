@@ -14,11 +14,11 @@ import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
 import type { ExtraProps } from "streamdown";
 import type { ElementContent } from "hast";
 import { Button } from "@/components/ui/button";
-import type { Thread } from "@/lib/types";
+import type { SourceRange, Thread } from "@/lib/types";
 import { BranchPreview } from "./BranchPreview";
 import {
   answerBlock,
-  branchBlock,
+  branchPassages,
   contentLength,
   markdownSlice,
   quoteSlice,
@@ -32,8 +32,8 @@ export type Passage = {
   markdown: string;
   /** Whole answers can be copied and saved but cannot start a subthread. */
   canFollowUp: boolean;
-  /** The source offset of the final quoted block, independent of DOM reflow. */
-  sourceBlockStart?: number;
+  /** A native drag is contiguous. Checked blocks keep separate source positions. */
+  sourceRanges: SourceRange[];
 } & (
   | { kind: "text"; passages: string; range: Range }
   | { kind: "blocks"; passages: string[]; indexes: number[]; anchor: number }
@@ -123,7 +123,7 @@ function textPassage(
     if (outside.toString().trim()) return null;
   }
   const quotes: string[] = [];
-  let sourceBlockStart: number | undefined;
+  let firstOffset: number | undefined;
   let canFollowUp = false;
   let markdown = "";
   let previousEnd: number | undefined;
@@ -143,7 +143,11 @@ function textPassage(
     const quote = quoteSlice(node, from, to);
     if (quote) {
       quotes.push(quote);
-      sourceBlockStart = start;
+      if (firstOffset == null && body.classList.contains("answer-body")) {
+        firstOffset = from;
+        for (let i = 0; i < index; i++)
+          firstOffset += contentLength(answerBlock(nodes[i])?.quote ?? "");
+      }
     }
     if (previousEnd != null && start != null)
       markdown += source.slice(previousEnd, start);
@@ -151,18 +155,22 @@ function textPassage(
     previousEnd = node.position?.end.offset;
   }
   if (!markdown || !quotes.length) return null;
+  const passages = quotes.join("\n\n");
   return {
     kind: "text",
     markdown: canFollowUp ? markdown : source,
-    passages: quotes.join("\n\n"),
-    sourceBlockStart,
+    passages,
+    sourceRanges:
+      firstOffset == null
+        ? []
+        : [{ start: firstOffset, end: firstOffset + contentLength(passages) }],
     canFollowUp,
     range,
   };
 }
 
 /** The gutter button and Markdown share one grid row. Follow-ups occupy their
- * own rows so expanding a preview never enlarges the block's click target. */
+ * own rows so a reply preview never enlarges the block's click target. */
 export function AnswerBody({
   children,
   node,
@@ -201,15 +209,19 @@ export function AnswerBody({
     );
   const { source, selection, onChange, branches, onBranch } = context;
   const checked = selection?.kind === "blocks" ? selection : null;
-  const byBlock = new Map<number, Thread[]>();
+  const byBlock = new Map<
+    number,
+    { branch: Thread; parts: ReturnType<typeof branchPassages> }[]
+  >();
   for (const branch of branches) {
-    const index = branchBlock(
+    const parts = branchPassages(
       blocks,
-      branch.sourceBlockStart,
+      branch.sourceRanges,
       branch.selectedText,
     );
+    const index = parts.at(-1)?.index ?? blocks.length - 1;
     const rows = byBlock.get(index) ?? [];
-    rows.push(branch);
+    rows.push({ branch, parts });
     byBlock.set(index, rows);
   }
 
@@ -311,10 +323,11 @@ export function AnswerBody({
               </Button>
             )}
             <div className="answer-block-content">{child}</div>
-            {attached?.map((branch) => (
+            {attached?.map(({ branch, parts }) => (
               <BranchPreview
                 key={branch.id}
                 thread={branch}
+                parts={parts}
                 onOpen={onBranch}
               />
             ))}

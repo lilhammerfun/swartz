@@ -94,6 +94,9 @@ export function errorText(error: unknown): string {
         source_not_completed: translate(
           "Only a completed answer can start a subthread. Refresh the chat and try again.",
         ),
+        invalid_preview_lines: translate(
+          "Enter a positive whole number of lines.",
+        ),
         invalid_passage: translate(
           "Select part of a single answer to follow up. Use the main chat for the whole answer.",
         ),

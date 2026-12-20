@@ -1,5 +1,6 @@
 /** Keep selections anchored to the Markdown positions produced by Streamdown's own parser. */
 import type { ElementContent, Root } from "hast";
+import type { SourceRange } from "../../lib/types.ts";
 
 /** Wrap the sanitized answer once, keeping its top-level nodes and rendered children paired.
  * Parsing separate strings would lose references shared across blocks. */
@@ -86,11 +87,14 @@ export function selectedBlocks(
   const passages: string[] = [];
   let markdown = "";
   let last: AnswerBlock | undefined;
-  let sourceBlockStart: number | undefined;
+  const sourceRanges: SourceRange[] = [];
+  let cursor = 0;
   let complete = true;
   let unquotedText = false;
   for (const [index, block] of blocks.entries()) {
     if (!block) continue;
+    const start = cursor;
+    cursor += contentLength(block.quote);
     if (!selected.has(index)) {
       complete = false;
       unquotedText ||= !!block.quote;
@@ -102,42 +106,47 @@ export function selectedBlocks(
     markdown += source.slice(block.start, block.end);
     if (block.quote) {
       passages.push(block.quote);
-      sourceBlockStart = block.start;
+      sourceRanges.push({ start, end: cursor });
     }
     last = block;
   }
   return {
     markdown: complete ? source : markdown,
     passages,
-    sourceBlockStart,
+    sourceRanges,
     canFollowUp: unquotedText && passages.length > 0,
   };
 }
 
-/** Place a branch once, beneath the end of its selection. Older records have only
- * a quote, so match the visible lines in order, ignoring layout whitespace. */
-export function branchBlock(
+/** Split saved positions at block boundaries without marking gaps or the cards
+ * themselves. An unresolved quote remains readable at the end of the answer. */
+export function branchPassages(
   blocks: (AnswerBlock | undefined)[],
-  offset: number | null | undefined,
+  ranges: SourceRange[] | null | undefined,
   quote: string | null,
 ) {
-  if (offset != null) {
-    const index = blocks.findIndex((block) => block?.start === offset);
-    if (index !== -1) return index;
-  }
-  const text = blocks.map((block) => block?.quote.replace(/\s/g, "") ?? "");
-  const source = text.join("");
-  let end = 0;
-  for (const line of (quote ?? "").split("\n")) {
-    const part = line.replace(/\s/g, "");
-    if (!part) continue;
-    const index = source.indexOf(part, end);
-    if (index === -1) return blocks.length - 1;
-    end = index + part.length;
-  }
-  if (!end) return blocks.length - 1;
+  const parts: { index: number; start: number; quote: string }[] = [];
+  if (!ranges?.length || !quote) return parts;
   let cursor = 0;
-  return text.findIndex((chunk) => (cursor += chunk.length) >= end);
+  let i = 0;
+  for (const [index, block] of blocks.entries()) {
+    if (!block || i === ranges.length) continue;
+    const text = block.quote.replace(/\s/g, "");
+    const end = cursor + text.length;
+    while (i < ranges.length && ranges[i].start < end) {
+      const span = ranges[i];
+      const start = Math.max(span.start - cursor, 0);
+      const part = text.slice(start, span.end - cursor);
+      if (part) parts.push({ index, start, quote: part });
+      if (span.end > end) break;
+      i++;
+    }
+    cursor = end;
+  }
+  return i === ranges.length &&
+    parts.map((p) => p.quote).join("") === quote.replace(/\s/g, "")
+    ? parts
+    : [];
 }
 
 /** Ignore layout-only whitespace when comparing browser and parser positions. */

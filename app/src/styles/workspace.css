@@ -307,32 +307,15 @@ small {
   height: auto;
 }
 .thread-origin {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex: none;
   margin: 12px 20px 0;
 }
-.text-button {
-  color: var(--ink);
-  font-size: var(--text-detail);
-  min-height: 26px;
-  padding: 3px 6px;
-}
 .origin-quote {
-  overflow-wrap: anywhere;
   margin: 0;
-  padding: 10px 12px;
-  border: 0;
-  border-left: 2px solid var(--accent-ink);
-  border-radius: 0 var(--radius-detail) var(--radius-detail) 0;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: var(--text-detail);
-  line-height: 1.7;
   max-height: 100px;
   overflow: auto;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
-  flex: none;
 }
 .messages-content {
   /* Reserve both insets around the size-4 checkbox without shrinking it. */
@@ -393,34 +376,78 @@ small {
 .prose img {
   max-width: 100%;
 }
-/* Stack the quote, question and disclosure below the source so the question
-   keeps the full text width even when a second pane is open. */
-.branch-preview {
-  grid-column: 2;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: 8px;
-  align-items: center;
-  padding: 8px 10px 2px;
+/* Keep the original Markdown and native text selection intact, even for long quotes. */
+.answer-block-content ::highlight(chat-quote) {
+  background-color: color-mix(in srgb, var(--accent-ink) 10%, transparent);
+}
+.answer-block-content ::highlight(chat-quote-active) {
+  background-color: color-mix(in srgb, var(--accent-ink) 23%, transparent);
+}
+/* Label each part of the exchange so a preview cannot be mistaken for the original answer. */
+.branch-block {
   min-width: 0;
-  margin-block-start: 8px;
-  border-inline-start: 2px solid var(--divider);
-  background: var(--panel);
   font-family: var(--font-body);
   line-height: 1.55;
+  font-size: var(--text-ui);
+}
+.branch-preview {
+  grid-column: 2;
+  container: branch / inline-size;
+  margin-block-start: 8px;
+}
+.branch-lines {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.branch-lines dt,
+.branch-actions {
+  color: var(--muted);
   font-size: var(--text-detail);
 }
-.branch-preview[data-state="open"] {
-  border-inline-start-color: var(--accent-ink);
+.branch-lines dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
-.branch-icon {
+.branch-lines dt.text-primary {
   color: var(--accent-ink);
 }
-.branch-preview > .branch-quote,
-.branch-open,
-.branch-more,
-.branch-excerpt {
-  grid-column: 2;
+.branch-question {
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+.branch-actions button {
+  font-size: var(--text-ui);
+  padding-inline: 8px;
+}
+.branch-preview[data-prompt] .branch-summary {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+.branch-preview[data-prompt] .branch-summary .branch-lines {
+  flex: none;
+}
+.branch-preview[data-prompt] .branch-summary .branch-open {
+  padding-inline: 0;
+}
+/* Keep the source pane selectable and scrollable. Only preview rows open on a row click. */
+.branch-preview .branch-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+@container branch (max-width: 560px) {
+  .branch-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
 }
 .branch-quote {
   display: flex;
@@ -432,65 +459,17 @@ small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.branch-open,
-.branch-more {
-  justify-self: start;
-  padding-inline: 0;
-}
-.branch-open {
-  height: auto;
-  min-height: var(--control-height);
-  min-width: 0;
-  max-width: 100%;
-  text-align: start;
-  white-space: normal;
-  font-size: var(--text-ui);
-}
-.branch-question {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.branch-more,
-.branch-status,
-.branch-open > svg,
-.branch-preview[data-draft] .branch-open {
-  color: var(--muted);
-  font-size: var(--text-detail);
-}
-@container thread (width > 480px) {
-  .branch-preview[data-draft] {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    padding-block: 2px;
-  }
-  .branch-preview[data-draft] .branch-open {
-    grid-column: 3;
-  }
-}
-@container thread (max-width: 480px) {
-  .branch-open:has(.branch-status) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .branch-status {
-    grid-area: 2 / 1 / auto / -1;
-  }
-}
-.branch-more[aria-expanded="true"] > svg {
-  transform: rotate(180deg);
-}
 .branch-excerpt {
-  padding-block: 2px 8px;
-  overflow-wrap: anywhere;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
 }
-.branch-reply {
+.answer-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  font-size: var(--text-ui);
 }
 .run-feedback {
   margin: 12px 0;
@@ -611,8 +590,14 @@ small {
   padding: 12px 28px;
 }
 
-.page-empty {
+/* Frame workspace controls separately from authored Markdown, including blockquotes. */
+.page-empty,
+.book-contents-block,
+.branch-block {
   border: 1px dashed var(--divider);
+  background: transparent;
+}
+.page-empty {
   min-height: 260px;
 }
 .page-empty > svg {
@@ -754,15 +739,11 @@ small {
 }
 /* Keep the answer readable when two branch views share the pane height. */
 .support-content.split .thread-origin {
-  flex-direction: row;
-  align-items: center;
   margin-top: 4px;
+  padding-block: 4px;
 }
 .support-content.split .origin-quote {
-  flex: 1;
-  min-width: 0;
   max-height: 48px;
-  padding-block: 4px;
 }
 .support-content.split .composer textarea {
   min-height: 44px;

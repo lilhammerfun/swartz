@@ -1,7 +1,7 @@
 "use client";
 /** Edit explicit project settings without changing chat history or notebook content. */
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +25,11 @@ export default function ProjectForm({
 
   const [title, setTitle] = useState(project?.title ?? "");
   const [background, setBackground] = useState(project?.background ?? "");
+  const [showPreview, setShowPreview] = useState(project?.showAnswerPreview);
+  const lineInput = useRef<HTMLInputElement>(null);
+  const [lines, setLines] = useState(
+    project?.answerPreviewLines.toString() ?? "",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState(false);
@@ -39,7 +44,12 @@ export default function ProjectForm({
         project ? `/projects/${project.id}` : "/projects",
         {
           method: project ? "PATCH" : "POST",
-          body: JSON.stringify({ title, background }),
+          body: JSON.stringify({
+            title,
+            background,
+            showAnswerPreview: showPreview,
+            answerPreviewLines: project ? Number(lines) : undefined,
+          }),
         },
       );
       setUpdated(true);
@@ -84,6 +94,44 @@ export default function ProjectForm({
           "Used for future responses in this project’s chats and subthreads, including existing chats.",
         )}
       </p>
+      {project && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Label>
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={showPreview}
+              disabled={busy}
+              onChange={(event) => {
+                setShowPreview(event.target.checked);
+                // A disabled number field is exempt from native form validation.
+                if (
+                  !event.target.checked &&
+                  !lineInput.current?.validity.valid
+                ) {
+                  setLines(String(project.answerPreviewLines));
+                }
+              }}
+            />
+            {tr("Show reply previews in follow-ups and textbook discussions")}
+          </Label>
+          <Label className="text-muted-foreground">
+            {tr("Maximum preview lines")}
+            <Input
+              ref={lineInput}
+              className="w-20"
+              type="number"
+              min={1}
+              max={2147483647}
+              step={1}
+              required
+              disabled={!showPreview || busy}
+              value={lines}
+              onChange={(event) => setLines(event.target.value)}
+            />
+          </Label>
+        </div>
+      )}
       {error && <Alert variant="destructive">{error}</Alert>}
       <footer className="dialog-actions">
         {updated && <span role="status">{tr("Updated")}</span>}

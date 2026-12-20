@@ -118,6 +118,7 @@ import {
   type Account,
 } from "@/features/auth/session";
 import ProjectSettings from "@/features/projects/ProjectSettings";
+import { AnswerPreviewLines } from "@/features/projects/AnswerPreviewLines";
 import ProjectForm from "@/features/projects/ProjectDialog";
 import ProjectSwitcher from "@/features/projects/ProjectSwitcher";
 import ProjectNavigation from "@/features/projects/ProjectNavigation";
@@ -1271,7 +1272,7 @@ function WorkspaceContent({
       logout={logout}
     />
   );
-  return (
+  const workspace = (
     <main className="workspace">
       <Sidebar className="workspace-sidebar" aria-label="OpenSwartz">
         <nav
@@ -1822,5 +1823,16 @@ function WorkspaceContent({
       )}
       {confirmation.dialog}
     </main>
+  );
+  return (
+    <AnswerPreviewLines
+      value={
+        selectedProject?.showAnswerPreview
+          ? selectedProject.answerPreviewLines
+          : null
+      }
+    >
+      {workspace}
+    </AnswerPreviewLines>
   );
 }

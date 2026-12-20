@@ -5,6 +5,7 @@ import type {
   Thread,
   Run,
   TextbookSelection,
+  SourceRange,
 } from "../../lib/types.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
@@ -145,7 +146,7 @@ export function branchFromMessage(
   thread: string,
   sourceMessageId: string,
   selection: string | string[],
-  sourceBlockStart?: number,
+  sourceRanges: SourceRange[],
 ) {
   const passage =
     typeof selection === "string"
@@ -153,7 +154,7 @@ export function branchFromMessage(
       : { selectedPassages: selection };
   return api<Thread>(`/threads/${thread}/branches`, {
     method: "POST",
-    body: JSON.stringify({ sourceMessageId, sourceBlockStart, ...passage }),
+    body: JSON.stringify({ sourceMessageId, sourceRanges, ...passage }),
   });
 }
 
