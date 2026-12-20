@@ -28,7 +28,7 @@ import {
   EmptyDescription,
 } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
-import { Skeleton } from "@/components/ui/skeleton";
+import { NoteCardsSkeleton } from "@/components/LoadingViews";
 import type { NoteSummary, Project } from "@/lib/types";
 import ProjectPicker from "@/features/projects/ProjectPicker";
 import { recentNotes } from "./NoteBrowser";
@@ -199,23 +199,7 @@ export default function NotesHome({
           )}
         </div>
         {searching ? (
-          <div
-            className="note-card-grid"
-            role="status"
-            aria-label={tr("Loading notes")}
-          >
-            {[0, 1, 2].map((index) => (
-              <div key={index} className="note-card" aria-hidden="true">
-                <div className="note-card-heading">
-                  <Skeleton className="size-5" />
-                  <Skeleton className="h-5 w-2/3" />
-                </div>
-                <Skeleton className="h-3 w-full" />
-                <Skeleton className="h-3 w-4/5" />
-                <Skeleton className="mt-auto h-3 w-16" />
-              </div>
-            ))}
-          </div>
+          <NoteCardsSkeleton />
         ) : error ? (
           <Alert variant="destructive" className="error-bar">
             {error}

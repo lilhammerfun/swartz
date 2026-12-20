@@ -55,7 +55,7 @@ export default function NotePane(
     if (!props.readOnly && draft?.status === "saved") props.onChanged();
   }, [draft?.savedRevision, id]);
   if (!draft) {
-    if (!read.error) return <NoteSkeleton />;
+    if (!read.error) return <NoteSkeleton readOnly={props.readOnly} />;
     const unavailable =
       read.error instanceof ApiError && read.error.status === 404;
     return (

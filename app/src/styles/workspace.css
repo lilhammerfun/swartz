@@ -588,11 +588,20 @@ small {
   flex-direction: column;
   gap: 12px;
 }
+.boot-overview,
+[data-workspace-detail] .boot-detail {
+  display: contents;
+}
+.boot-detail,
+[data-workspace-detail] .boot-overview {
+  display: none;
+}
 .boot-navigation {
-  width: 216px;
+  display: flex;
+  flex-direction: column;
   flex: none;
+  width: var(--sidebar-width, 216px);
   border-right: 1px solid var(--line);
-  padding-top: 52px;
 }
 .nav-skeleton {
   padding: 12px;
@@ -1390,14 +1399,16 @@ small {
 }
 
 /* Recent notes and the project's note cards share the same reading width. */
-.notes-home {
+.notes-home,
+.library-home {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 0 clamp(16px, 4vw, 56px) 48px;
   scrollbar-width: thin;
 }
-.notes-home > * {
+.notes-home > *,
+.library-home > * {
   max-width: 1080px;
   margin-inline: auto;
 }

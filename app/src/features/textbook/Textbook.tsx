@@ -2,7 +2,7 @@
 /** A private reading workspace. The current edition is refreshed independently
  * of the open page, so editing never steals the reader's place. */
 
-import { Skeleton } from "@/components/ui/skeleton";
+import { TextbookSkeleton } from "@/components/LoadingViews";
 import {
   Empty,
   EmptyDescription,
@@ -505,22 +505,7 @@ export default function Textbook({
           )}
         </div>
       ) : !book ? (
-        <div
-          className="book-scroll"
-          role="status"
-          aria-label={tr("Loading textbook…")}
-        >
-          <div className="book-page skeleton-lines" aria-hidden="true">
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="mb-4 h-8 w-2/3" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-11/12" />
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="mt-5 mb-2 h-6 w-2/5" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-5/6" />
-          </div>
-        </div>
+        <TextbookSkeleton chapter={!!route.bookSection} />
       ) : book.manuscript && !route.bookSection ? (
         <div className="book-scroll" key={book.version}>
           <article className="book-page">

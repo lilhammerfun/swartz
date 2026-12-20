@@ -30,15 +30,20 @@ export function useChatPages(projectId: string | null, enabled: boolean) {
   });
 }
 
-/** Load independent collections in parallel once the session is known. */
-export function useWorkspaceData() {
-  const client = useQueryClient();
-  const [error, setError] = useState("");
-  const projectsQuery = useQuery({
+/** The initial shell needs the project result, but no private request may precede authentication. */
+export function useProjects(authenticated: boolean) {
+  return useQuery({
+    enabled: authenticated,
     queryKey: ["projects"],
     queryFn: async ({ signal }) =>
       (await api<{ items: Project[] }>("/projects", { signal })).items,
   });
+}
+
+/** Load independent collections in parallel once the session is known. */
+export function useWorkspaceData() {
+  const client = useQueryClient();
+  const [error, setError] = useState("");
   const notesQuery = useQuery({
     queryKey: ["notes"],
     queryFn: async ({ signal }) =>
@@ -74,8 +79,6 @@ export function useWorkspaceData() {
   }, []);
 
   return {
-    projectsQuery,
-    projects: projectsQuery.data ?? [],
     setProjects,
     notesQuery,
     noteList: notesQuery.data ?? noNotes,

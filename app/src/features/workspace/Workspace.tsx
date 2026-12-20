@@ -7,7 +7,6 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Sidebar,
   SidebarProvider,
@@ -27,7 +26,11 @@ import { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
 import RelatedThreads from "@/features/chat/RelatedThreads";
 import {
   WorkspaceSkeleton,
-  NavigationSkeleton,
+  ChatListSkeleton,
+  ConversationSkeleton,
+  ProjectLinksSkeleton,
+  NoteSkeleton,
+  SettingsSkeleton,
 } from "@/components/LoadingViews";
 
 import { Button, ButtonGroup } from "@/components/ui/button";
@@ -49,9 +52,18 @@ import {
   useSyncExternalStore,
 } from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import { NoteSearchInput } from "@/features/notes/NoteSearchInput";
-import { useChatPages, useWorkspaceData } from "./useWorkspaceData";
+import {
+  useChatPages,
+  useProjects,
+  useWorkspaceData,
+} from "./useWorkspaceData";
 import AccountMenu from "./AccountMenu";
 import {
   notesHref,
@@ -137,7 +149,7 @@ export default function Workspace() {
   );
 }
 
-/** Authenticate once before mounting any private reads, including deep-link searches. */
+/** Keep the initial shell mounted while the session and project requests settle. */
 function WorkspaceSession() {
   const { t: tr } = useTranslation();
 
@@ -151,8 +163,11 @@ function WorkspaceSession() {
   useEffect(() => {
     if (unauthorized) redirectToLogin();
   }, [unauthorized]);
-  if (session.isPending || unauthorized) return <WorkspaceSkeleton />;
-  if (!session.data)
+  const { area } = useParams();
+  const projectsQuery = useProjects(!!session.data && !unauthorized);
+  // Account settings can open immediately, even if the project list fails.
+  const waitingForProjects = area !== "settings" && projectsQuery.isPending;
+  if (!session.data && !session.isPending && !unauthorized)
     return (
       <main className="loading">
         <Alert variant="destructive" className="error-bar">
@@ -165,13 +180,30 @@ function WorkspaceSession() {
     );
   return (
     <SidebarProvider>
-      <WorkspaceContent user={session.data} />
+      {(session.isPending || unauthorized || waitingForProjects) && (
+        <WorkspaceSkeleton />
+      )}
+      {session.data && !unauthorized && (
+        <WorkspaceContent
+          user={session.data}
+          projectsQuery={projectsQuery}
+          waitingForProjects={waitingForProjects}
+        />
+      )}
     </SidebarProvider>
   );
 }
 
 /** Keep one sidebar and the active learning views mounted across workspace navigation. */
-function WorkspaceContent({ user }: { user: Account }) {
+function WorkspaceContent({
+  user,
+  projectsQuery,
+  waitingForProjects,
+}: {
+  user: Account;
+  projectsQuery: ReturnType<typeof useProjects>;
+  waitingForProjects: boolean;
+}) {
   const { t: tr } = useTranslation();
 
   const { setDrawerOpen } = useSidebar();
@@ -220,9 +252,8 @@ function WorkspaceContent({ user }: { user: Account }) {
     finishNavigation();
   }
 
+  const projects = projectsQuery.data ?? [];
   const {
-    projectsQuery,
-    projects,
     setProjects,
     notesQuery,
     noteList,
@@ -301,7 +332,6 @@ function WorkspaceContent({ user }: { user: Account }) {
   const missingProject =
     !!requestedProject && !!projectsQuery.data && !selectedProject;
   const noProjects = !!projectsQuery.data && projects.length === 0;
-  const projectsLoading = !requestedProject && projectsQuery.isPending;
   const chats = useChatPages(
     projectId,
     view !== "settings" &&
@@ -1107,6 +1137,10 @@ function WorkspaceContent({ user }: { user: Account }) {
     () => noteList.filter((note) => note.projectId === projectId),
     [noteList, projectId],
   );
+  // Keep deep-link, notes and model reads parallel with the first project read.
+  // An ID in the URL alone cannot distinguish an existing project from an empty account.
+  if (waitingForProjects) return null;
+
   const supportNotes = {
     items: projectNotes,
     loading: notesQuery.isPending,
@@ -1170,6 +1204,8 @@ function WorkspaceContent({ user }: { user: Account }) {
           projectTitle={selectedProject?.title}
           onNavigate={finishNavigation}
         />
+      ) : pendingScope ? (
+        <ChatListSkeleton />
       ) : (
         selectedProject && (
           <ProjectNavigation
@@ -1266,12 +1302,8 @@ function WorkspaceContent({ user }: { user: Account }) {
                     <span>{tr("Back to OpenSwartz")}</span>
                   </Link>
                 </SidebarMenuButton>
-              ) : projectsQuery.isPending || pendingScope ? (
-                <Skeleton
-                  className="h-8 w-full"
-                  role="status"
-                  aria-label={tr("Loading projects")}
-                />
+              ) : pendingScope ? (
+                <ProjectLinksSkeleton />
               ) : projectsQuery.error ? (
                 <Button
                   variant="outline"
@@ -1296,7 +1328,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                 />
               )}
             </SidebarMenuItem>
-            {view !== "settings" && selectedProject && (
+            {view !== "settings" && !pendingScope && selectedProject && (
               <>
                 <SidebarMenuItem>{noteSearch}</SidebarMenuItem>
                 <SidebarMenuItem>
@@ -1406,7 +1438,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                 onDelete={deleteProject}
               />
             ) : projectsQuery.isPending ? (
-              <NavigationSkeleton />
+              <SettingsSkeleton />
             ) : (
               <p role="alert">
                 {projectsQuery.error
@@ -1454,16 +1486,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                 </Button>
               </section>
             ) : !selectedProject ? (
-              projectsQuery.error ? (
-                <section className="page-state" role="alert">
-                  <p>{errorText(projectsQuery.error)}</p>
-                  <Button onClick={() => void projectsQuery.refetch()}>
-                    {tr("Retry")}
-                  </Button>
-                </section>
-              ) : (
-                <NavigationSkeleton />
-              )
+              projectsErrorState
             ) : view === "learning" ? (
               <LearningPage
                 key={selectedProject.id}
@@ -1563,8 +1586,8 @@ function WorkspaceContent({ user }: { user: Account }) {
                     </Link>
                   </Button>
                 </section>
-              ) : projectsLoading || pendingScope ? (
-                <NavigationSkeleton />
+              ) : pendingScope ? (
+                <NoteSkeleton readOnly />
               ) : projectsQuery.error && !selectedProject ? (
                 projectsErrorState
               ) : !selectedProject ? (
@@ -1582,11 +1605,7 @@ function WorkspaceContent({ user }: { user: Account }) {
                     (note) => note.projectId === selectedProject.id,
                   )}
                   query={search}
-                  searching={
-                    search.trim()
-                      ? searching || pendingScope
-                      : notesQuery.isPending
-                  }
+                  searching={search.trim() ? searching : notesQuery.isPending}
                   error={
                     search.trim()
                       ? searchError
@@ -1643,8 +1662,10 @@ function WorkspaceContent({ user }: { user: Account }) {
                   </Button>
                 )}
               </section>
-            ) : chatLoading || projectsLoading || pendingScope ? (
-              <NavigationSkeleton />
+            ) : chatLoading ? (
+              <div className="messages-content">
+                <ConversationSkeleton />
+              </div>
             ) : projectsQuery.error && !selectedProject ? (
               projectsErrorState
             ) : !selectedProject ? (
