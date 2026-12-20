@@ -3,27 +3,18 @@ use crate::models::{Error, Result, project::Project};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-/// Map persisted project fields to the public business value without exposing ownership metadata.
-fn project((id, title, background): (Uuid, String, String)) -> Project {
-    Project {
-        id,
-        title,
-        background,
-    }
-}
-
 /// List the account's live projects; deleted projects never appear in selectors.
 pub async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Project>> {
-    let rows = sqlx::query_as("SELECT id,title,background FROM swartz.projects WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id")
+    let rows = sqlx::query_as::<_, Project>("SELECT id,title,background,show_answer_preview,answer_preview_lines FROM swartz.projects WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id")
         .bind(user).fetch_all(pool).await?;
-    Ok(rows.into_iter().map(project).collect())
+    Ok(rows)
 }
 
 /// Create a project with its initial optional background.
 pub async fn create(pool: &PgPool, user: Uuid, title: &str, background: &str) -> Result<Project> {
-    let row = sqlx::query_as("INSERT INTO swartz.projects(id,owner_id,title,background) VALUES($1,$2,$3,$4) RETURNING id,title,background")
+    let row = sqlx::query_as::<_, Project>("INSERT INTO swartz.projects(id,owner_id,title,background) VALUES($1,$2,$3,$4) RETURNING id,title,background,show_answer_preview,answer_preview_lines")
         .bind(Uuid::new_v4()).bind(user).bind(title).bind(background).fetch_one(pool).await?;
-    Ok(project(row))
+    Ok(row)
 }
 
 /// Replace current settings; existing chats read this background on their next execution.
@@ -33,10 +24,26 @@ pub async fn update(
     id: Uuid,
     title: &str,
     background: &str,
+    show_answer_preview: Option<bool>,
+    answer_preview_lines: Option<i32>,
 ) -> Result<Project> {
-    let row = sqlx::query_as("UPDATE swartz.projects SET title=$3,background=$4,updated_at=now() WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING id,title,background")
-        .bind(user).bind(id).bind(title).bind(background).fetch_optional(pool).await?.ok_or(Error::NotFound)?;
-    Ok(project(row))
+    let row = sqlx::query_as::<_, Project>(
+        "UPDATE swartz.projects SET title=$3, background=$4, updated_at=now(),
+         show_answer_preview=COALESCE($5, show_answer_preview),
+         answer_preview_lines=COALESCE($6, answer_preview_lines)
+         WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL
+         RETURNING id,title,background,show_answer_preview,answer_preview_lines",
+    )
+    .bind(user)
+    .bind(id)
+    .bind(title)
+    .bind(background)
+    .bind(show_answer_preview)
+    .bind(answer_preview_lines)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::NotFound)?;
+    Ok(row)
 }
 
 /// Protect a live destination from deletion until the membership transaction commits.
@@ -190,7 +197,20 @@ mod tests {
         }
 
         // live_user: one existing project, one ungrouped live root + subthread, one ungrouped live note.
-        let existing_project = create(&pool, live_user, "Existing", "").await.unwrap().id;
+        // Seed both projects against schema 0018, before the current project fields exist.
+        let existing_project = Uuid::new_v4();
+        let clean_project = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO swartz.projects(id,owner_id,title,background)
+             VALUES ($1,$2,'Existing',''),($3,$4,'Clean','')",
+        )
+        .bind(existing_project)
+        .bind(live_user)
+        .bind(clean_project)
+        .bind(grouped_only_user)
+        .execute(&pool)
+        .await
+        .unwrap();
         let grouped_root = Uuid::new_v4();
         let ungrouped_root = Uuid::new_v4();
         let ungrouped_child = Uuid::new_v4();
@@ -264,10 +284,6 @@ mod tests {
         .unwrap();
 
         // grouped_only_user: only an explicit project and grouped items.
-        let clean_project = create(&pool, grouped_only_user, "Clean", "")
-            .await
-            .unwrap()
-            .id;
         sqlx::query(
             "INSERT INTO swartz.notes(id,owner_id,title,markdown,project_id)
              VALUES ($1,$2,'Clean note','',$3)",

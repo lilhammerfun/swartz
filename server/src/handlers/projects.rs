@@ -2,7 +2,7 @@
 use crate::middleware::User;
 use crate::{
     AppState,
-    models::{Result, nonempty, project::Project},
+    models::{Error, Result, nonempty, project::Project},
     storage::projects as store,
 };
 use axum::{
@@ -24,6 +24,19 @@ struct Settings {
     pub background: String,
 }
 
+/// Changes to the project form preserve omitted display preferences.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateSettings {
+    /// The same name and context fields used when creating a project.
+    #[serde(flatten)]
+    settings: Settings,
+    /// Hide replies without affecting the questions or their full conversations.
+    show_answer_preview: Option<bool>,
+    /// A positive number of visual lines, independent of character count.
+    answer_preview_lines: Option<i32>,
+}
+
 /// List projects available to the authenticated account.
 async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value>> {
     Ok(Json(json!({"items":store::list(&s.pool,u).await?})))
@@ -42,16 +55,28 @@ async fn create(
     ))
 }
 
-/// Replace the name and background used by subsequent requests in existing chats.
+/// Save project context and display preferences together.
 async fn update(
     State(s): State<AppState>,
     User(u): User,
     Path(id): Path<Uuid>,
-    Json(i): Json<Settings>,
+    Json(i): Json<UpdateSettings>,
 ) -> Result<Json<Project>> {
-    nonempty(&i.title)?;
+    nonempty(&i.settings.title)?;
+    if i.answer_preview_lines.is_some_and(|lines| lines <= 0) {
+        return Err(Error::Invalid("invalid_preview_lines"));
+    }
     Ok(Json(
-        store::update(&s.pool, u, id, i.title.trim(), &i.background).await?,
+        store::update(
+            &s.pool,
+            u,
+            id,
+            i.settings.title.trim(),
+            &i.settings.background,
+            i.show_answer_preview,
+            i.answer_preview_lines,
+        )
+        .await?,
     ))
 }
 

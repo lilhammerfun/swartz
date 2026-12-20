@@ -3,7 +3,7 @@ use crate::models::{
     Error, Result,
     conversation::{
         Checkpoint, Outcome, RunKey, SourceRange, infer_ranges, passage_prefix, preview_text,
-        visible_markdown,
+        visible_blocks,
     },
 };
 use chrono::{DateTime, Utc};
@@ -109,7 +109,7 @@ struct ThreadView {
 }
 
 impl ThreadView {
-    /// Keep the response bounded and independent of custom titles and subsequent turns.
+    /// Project only the first exchange, independent of custom titles and subsequent turns.
     fn into_public(self) -> Result<Value> {
         let mut thread = self.identity;
         if let Some(question) = self.question {
@@ -121,7 +121,16 @@ impl ThreadView {
         }
         if let Some(answer) = self.answer {
             let text = display_text(answer, None)?;
-            thread["answerPreview"] = json!(preview_text(&visible_markdown(&text), 180));
+            // Preserve paragraph breaks. Only the reader knows how many lines fit
+            // after wrapping for the current pane width and font.
+            let mut reply = String::new();
+            visible_blocks(&text, |_, block| {
+                if !reply.is_empty() {
+                    reply.push('\n');
+                }
+                reply.push_str(block.trim());
+            });
+            thread["answerPreview"] = Value::String(reply);
         }
         Ok(thread)
     }

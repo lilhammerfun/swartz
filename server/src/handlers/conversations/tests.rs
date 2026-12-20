@@ -924,15 +924,73 @@ async fn excerpt_placement(pool: PgPool) {
     server.abort();
 }
 
+/// Verify the settings seen when switching projects and reopening the workspace.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn project_answer_previews(pool: PgPool) {
+    let model = SequencedHttpClient::new([]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let id = user.create("/projects", json!({"title":"Study"})).await;
+    let other = user.create("/projects", json!({"title":"Other"})).await;
+    let path = format!("/projects/{id}");
+    let saved = user
+        .request(
+            Method::PATCH,
+            &path,
+            json!({"title":"Study","showAnswerPreview":false,"answerPreviewLines":2}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(saved["showAnswerPreview"], false);
+    assert_eq!(saved["answerPreviewLines"], 2);
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"title":"Study","answerPreviewLines":0}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PATCH,
+        &path,
+        json!({"title":"Renamed"}),
+        StatusCode::OK,
+    )
+    .await;
+    let projects = user.get("/projects").await;
+    let items = projects["items"].as_array().unwrap();
+    let updated = items.iter().find(|p| p["id"] == id).unwrap();
+    let unchanged = items.iter().find(|p| p["id"] == other).unwrap();
+    assert_eq!(updated["showAnswerPreview"], false);
+    assert_eq!(updated["answerPreviewLines"], 2);
+    assert_eq!(unchanged["showAnswerPreview"], true);
+    assert_eq!(unchanged["answerPreviewLines"], 8);
+    let enabled = user
+        .request(
+            Method::PATCH,
+            &path,
+            json!({"title":"Renamed","showAnswerPreview":true}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(enabled["showAnswerPreview"], true);
+    assert_eq!(enabled["answerPreviewLines"], 2);
+    server.abort();
+}
+
 /// A branch uses its source for history, its root for project context and its
 /// own identity for questions. Reading, moving and deleting must not regenerate.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn subthread_lifecycle(pool: PgPool) {
+    let ratio_reply = format!(
+        "The diameter is twice the radius.\n\n{}",
+        "Diameter. ".repeat(24)
+    );
     let model = SequencedHttpClient::new([
         answer("A circle has a radius and a diameter."),
         answer("Later root answer"),
-        answer("The diameter is twice the radius."),
+        answer(&ratio_reply),
         answer("Nested answer"),
         answer("After deletion"),
     ]);
@@ -1164,7 +1222,7 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(first_turn["questionPreview"], "What is the ratio?");
     assert_eq!(
         first_turn["answerPreview"],
-        "The diameter is twice the radius."
+        ratio_reply.trim().replace("\n\n", "\n")
     );
     assert_eq!(first_turn["sourceRanges"], json!([{"start":10,"end":17}]));
     let stopped_turn = root_view["branches"]
