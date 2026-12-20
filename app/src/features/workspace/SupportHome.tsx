@@ -29,8 +29,11 @@ type Heading = {
   lastOpenedAt: string | null;
 };
 
-/** Load the edition's outline and visits in both support views. Only the reader loads prose. */
-function useTextbookSections(projectId?: string, version?: number | null) {
+/** Share the edition's outline and visits with the project home. Only the reader loads prose. */
+export function useTextbookSections(
+  projectId?: string,
+  version?: number | null,
+) {
   return useQuery({
     queryKey: ["textbook", projectId, "sections", version],
     enabled: !!projectId && !!version,

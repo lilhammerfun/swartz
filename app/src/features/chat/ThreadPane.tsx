@@ -57,7 +57,7 @@ import {
   subscribeToRun,
   systematizeAnswer,
 } from "./api";
-import { ApiError, errorText } from "@/lib/api";
+import { api, ApiError, errorText } from "@/lib/api";
 import type { Thread, Run } from "@/lib/types";
 import { answerQuestion, type Excerpt } from "@/features/notes/excerpt";
 // Keep the submitted request with its draft across tab closure. A lost
@@ -385,6 +385,17 @@ function ThreadContent({
     updateDraft({ text, options, attachments, textbook, request });
     try {
       const accepted = await sendQuestion(thread.id, request);
+      // Naming is optional and independent of the stream. Keep the editable placeholder on failure.
+      if (message?.nameProject) {
+        void api<void>(
+          `/projects/${thread.projectId}/name-from/${accepted.id}`,
+          { method: "POST" },
+        )
+          .then(() => client.invalidateQueries({ queryKey: ["projects"] }))
+          .catch((error) =>
+            console.warn("Project naming failed", errorText(error)),
+          );
+      }
       if (drafts.get(thread.id)?.request === request) updateDraft({ text: "" });
       // Publish the first question even if the reader closes the pane before the reply.
       if (

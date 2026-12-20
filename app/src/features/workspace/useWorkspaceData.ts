@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { translate } from "@/lib/i18n";
 import type { Project, NoteSummary } from "@/lib/types";
 import { useModelSelection } from "@/features/chat/useModelSelection";
 import { listChatPage } from "@/features/chat/api";
@@ -35,8 +36,19 @@ export function useProjects(authenticated: boolean) {
   return useQuery({
     enabled: authenticated,
     queryKey: ["projects"],
-    queryFn: async ({ signal }) =>
-      (await api<{ items: Project[] }>("/projects", { signal })).items,
+    queryFn: async ({ signal }) => {
+      const { items } = await api<{ items: Project[] }>("/projects", {
+        signal,
+      });
+      if (items.length) return items;
+      // Keep the shell loading until all tabs agree on the same starter project.
+      const workspace = await api<{ items: Project[] }>("/projects/default", {
+        method: "PUT",
+        signal,
+        body: JSON.stringify({ title: translate("My learning project") }),
+      });
+      return workspace.items;
+    },
   });
 }
 

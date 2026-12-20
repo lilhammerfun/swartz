@@ -140,10 +140,10 @@ export function SettingsSkeleton() {
   );
 }
 
-/** Match the initial composer without mounting controls or reading a model before sign-in. */
+/** Reserve the home layout on first paint. A blank chat only needs the centered prompt. */
 function ComposerSkeleton() {
   return (
-    <div className="new-conversation">
+    <div className="new-conversation project-home boot-composer">
       <div className="composer border border-input">
         <div className="min-h-20 p-3">
           <Skeleton className="h-4 w-32" />
@@ -154,11 +154,13 @@ function ComposerSkeleton() {
           <Skeleton className="size-8" />
         </div>
       </div>
+      <div className="swartz-questions" />
+      <div className="study-overview" />
     </div>
   );
 }
 
-/** Keep the switcher, search and destinations in place while a deep link resolves its project. */
+/** Keep the switcher, search field and destinations in place while the project loads. */
 export function ProjectLinksSkeleton() {
   const { t: tr } = useTranslation();
   return (
@@ -176,12 +178,13 @@ export function ProjectLinksSkeleton() {
   );
 }
 
-/** Reserve the chat heading until ProjectNavigation can render the project-specific list. */
+/** Reserve the chat heading and create action until ProjectNavigation can render the project-specific list. */
 export function ChatListSkeleton() {
   return (
     <>
-      <div className="section-label" aria-hidden="true">
+      <div className="section-label chat-list-heading" aria-hidden="true">
         <Skeleton className="h-[1lh] w-16" />
+        <Skeleton className="mr-2 size-4" />
       </div>
       <NavigationSkeleton />
     </>
@@ -230,7 +233,7 @@ export function WorkspaceSkeleton() {
           <>
             <script
               dangerouslySetInnerHTML={{
-                __html: `document.documentElement.toggleAttribute("data-workspace-detail", new URLSearchParams(location.search).has("${detailKey}"))`,
+                __html: `{const params = new URLSearchParams(location.search); document.documentElement.toggleAttribute("data-workspace-detail", params.has("${detailKey}")); document.documentElement.toggleAttribute("data-blank-chat", params.get("new") === "1")}`,
               }}
             />
             <div className="boot-overview">

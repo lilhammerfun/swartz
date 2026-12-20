@@ -1,5 +1,5 @@
 "use client";
-/** Shared note discovery for navigation and explicit excerpt targets; selecting is delegated to the caller. */
+/** Recent note ordering and choices shared by the library, support pane and excerpt picker. */
 import { useTranslation } from "react-i18next";
 import { useId, useState } from "react";
 import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
@@ -15,7 +15,7 @@ import { NavigationSkeleton } from "@/components/LoadingViews";
 import { useNoteSearch } from "./useNoteSearch";
 import type { NoteSummary } from "@/lib/types";
 
-/** Use the recorded usage order for both the library and the chat's note shortcuts. */
+/** The notes library and excerpt picker include edits as well as opens in recent usage. */
 export function recentNotes(items: NoteSummary[]) {
   return items
     .filter((note) => note.lastUsedAt)
@@ -49,18 +49,16 @@ export function NoteChoice({
   );
 }
 
-/** The chat home already lists recent notes, so its picker can start with all project notes. */
+/** Select an existing excerpt destination or start a new note in the current project. */
 export default function NoteBrowser({
   items,
   projectId,
-  defaultMode = "recent",
   disabled = false,
   onChoose,
   onCreate,
 }: {
   items: NoteSummary[];
   projectId: string;
-  defaultMode?: "recent" | "all";
   disabled?: boolean;
   onChoose: (note: NoteSummary) => void;
   onCreate: () => void;
@@ -68,7 +66,7 @@ export default function NoteBrowser({
   const { t: tr } = useTranslation();
 
   const id = useId();
-  const [mode, setMode] = useState<string>(defaultMode);
+  const [mode, setMode] = useState("recent");
   const [query, setQuery] = useState("");
   const term = query.trim();
   const {

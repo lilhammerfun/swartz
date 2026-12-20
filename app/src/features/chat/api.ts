@@ -26,6 +26,8 @@ export type PromptDraft = {
 
 /** Capture the prompt and model selected when the user submits from the new-conversation screen. */
 export type InitialMessage = PromptDraft & {
+  /** Local handoff for an automatically created project. Never sent as a run option. */
+  nameProject?: boolean;
   connectionId: string;
   modelId: string;
 };
@@ -47,19 +49,25 @@ export function listChatPage(
   );
 }
 
+/** Fetch a single page of related discussions in activity order. */
+function relatedPage(
+  root: string,
+  options: { cursor: string | null; signal?: AbortSignal },
+) {
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  return api<{ items: Thread[]; nextCursor: string | null }>(
+    `/threads/${root}/related-threads${params.size ? "?" + params : ""}`,
+    { signal: options.signal },
+  );
+}
+
 /** The related pane needs the entire branch tree to close descendants together. */
 export async function listRelatedThreads(root: string, signal?: AbortSignal) {
-  const path = `/threads/${root}/related-threads`;
   const items: Thread[] = [];
   let cursor: string | null = null;
   do {
-    const suffix: string = cursor
-      ? `?cursor=${encodeURIComponent(cursor)}`
-      : "";
-    const page: { items: Thread[]; nextCursor: string | null } = await api(
-      path + suffix,
-      { signal },
-    );
+    const page = await relatedPage(root, { cursor, signal });
     items.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);

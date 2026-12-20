@@ -151,6 +151,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  onDrawerCloseAutoFocus,
   className,
   children,
   ...props
@@ -158,6 +159,10 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  /** A navigation action may move focus to its destination instead of the opener. */
+  onDrawerCloseAutoFocus?: React.ComponentProps<
+    typeof SheetContent
+  >["onCloseAutoFocus"];
 }) {
   const { t: tr } = useTranslation();
 
@@ -187,6 +192,8 @@ function Sidebar({
             opener.current = document.activeElement as HTMLElement | null;
           }}
           onCloseAutoFocus={(event) => {
+            onDrawerCloseAutoFocus?.(event);
+            if (event.defaultPrevented) return;
             // The workspace toolbar opens the Sheet without a SheetTrigger.
             if (opener.current?.isConnected) {
               event.preventDefault();

@@ -84,12 +84,17 @@ export function settingsHref(
   return href("settings", params);
 }
 
-/** A branch uses its own thread ID and inherits the root's project. */
+/** A missing thread leads to the project home. A branch inherits its root's project. */
 export function chatsHref(thread?: string | null, project?: string | null) {
   const params = new URLSearchParams();
   if (thread) params.set("thread", thread);
   if (project) params.set("project", project);
   return href("chat", params);
+}
+
+/** A blank composer is directly addressable without creating a persistent thread. */
+export function newChatHref(project: string) {
+  return href("chat", new URLSearchParams({ project, new: "1" }));
 }
 
 /** A selection never goes in a URL. Section and discussion IDs resolve it on the server. */
@@ -160,6 +165,8 @@ export function workspaceLocation(
         (project !== null && !isUuid(project));
   return {
     view,
+    compose:
+      !invalid && view === "chats" && !thread && params.get("new") === "1",
     settingsPage,
     projectSettingsPage,
     bookSection: invalid ? null : (bookSection?.toLowerCase() ?? null),

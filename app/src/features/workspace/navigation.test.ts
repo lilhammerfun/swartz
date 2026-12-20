@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   recentlyOpened,
   chatsHref,
+  newChatHref,
   notesHref,
   textbookHref,
   settingsHref,
@@ -123,6 +124,22 @@ test("deleting a branch follows its source chain even when descendants appear fi
   assert.deepEqual(
     threadSubtree("main", [threads[0], threads[4]]),
     new Set(["main", "leaf"]),
+  );
+});
+
+test("the blank composer survives reload without overriding home, a real chat or another area", () => {
+  const url = new URL(newChatHref(projectId), "https://localhost");
+  const draft = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(draft.project, projectId);
+  assert.equal(draft.thread, null);
+  assert.equal(draft.compose, true);
+  assert.equal(workspaceLocation("/notes/", url.searchParams).compose, false);
+  url.searchParams.set("thread", threadId);
+  assert.equal(workspaceLocation("/chat/", url.searchParams).compose, false);
+  const home = new URL(chatsHref(null, projectId), url);
+  assert.equal(
+    workspaceLocation(home.pathname, home.searchParams).compose,
+    false,
   );
 });
 

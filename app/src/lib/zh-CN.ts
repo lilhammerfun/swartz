@@ -7,6 +7,82 @@ export default {
     "请检查网址，或返回 OpenSwartz。",
   "Back to OpenSwartz": "返回 OpenSwartz",
   "Loading chat": "正在加载对话",
+  "Ask me one question about “{{topic}}” and wait for my answer.":
+    "请围绕「{{topic}}」出一道题，先等我回答。",
+  "Revisit the plan": "重新看看计划",
+  "Plan my next steps": "规划下一步",
+  "Help me plan what to learn next in “{{topic}}”. Check my goal and show me a draft first.":
+    "请结合我的目标，帮我安排「{{topic}}」接下来怎么学。先给我看草案。",
+  "Continue the lesson": "接着往下学",
+  "Try a different example": "换个例子试试",
+  "Start with an example": "从例子入手",
+  "Take my question “{{question}}” and change one condition. How would the answer change?":
+    "上次我问了「{{question}}」。如果只换一个条件，结论会怎么变？",
+  "Walk me through “{{topic}}” with a concrete example. Let me try the next step.":
+    "请用一个具体的例子讲讲「{{topic}}」，下一步让我自己试试。",
+  "Review first": "先帮我回忆",
+  "Help me recall what we covered in “{{project}}” and check what I remember before moving on.":
+    "帮我回顾「{{project}}」已经讲过的内容，先看看我还记得多少，再往下学。",
+  "Check my goal": "回顾学习目标",
+  "Set a learning goal": "定个学习目标",
+  "Help me clarify my goal for “{{project}}” and show me a draft for approval.":
+    "帮我梳理「{{project}}」的学习目标，先给我看草案，等我确认。",
+  "Learn from a real problem": "从实际问题学 SQL",
+  "I want to learn SQL. How can I find the three best-selling products in a table of orders?":
+    "我想学 SQL。怎么从订单表里找出销量最高的三件商品？",
+  "Make a study plan": "给概率论排个学习计划",
+  "I have 20 minutes a day to learn probability. Can we plan my first week?":
+    "我每天能拿出 20 分钟学概率论，能帮我安排第一周的学习计划吗？",
+  "It’s been a while. Does this direction still fit?":
+    "隔了这么久，你还想沿着这个方向学吗？",
+  "Let’s start with a quick recall question before moving on.":
+    "我们先用一道小题回忆上次的内容，再接着往下学。",
+  "Next, let’s work through “{{topic}}” with an example.":
+    "接下来，我们用一个例子弄懂「{{topic}}」。",
+  "Let’s try a problem to see what you can apply on your own.":
+    "我们试一道应用题，看看哪些地方你已经能独立解决。",
+  "All topics are skipped. Let’s revisit the plan.":
+    "计划里的内容都已跳过，我们先重新看看计划吧。",
+  "Let’s turn that goal into a plan, starting with one example.":
+    "我们可以从一个具体例子入手，把这个目标拆成几步。",
+  "Try changing one condition. Can you predict how the answer changes?":
+    "如果只换一个条件，你觉得结论会变吗？我们可以换个例子试试。",
+  "Try explaining “{{topic}}” in your own words. Where do you get stuck?":
+    "试着用自己的话讲讲「{{topic}}」，你会在哪里卡住？",
+  "What would you like to be able to do after studying “{{topic}}”?":
+    "学完「{{topic}}」，你希望自己能独立做成什么事？",
+  "Hi, I’m Swartz.": "你好，我是 Swartz。",
+  "What would you like to understand from the ground up?":
+    "你想系统地弄懂什么？",
+  "Have you ever asked an AI a dozen questions about the same subject? Each answer made sense, but when you tried to explain it to someone else, you found gaps between the pieces.":
+    "你有没有过这样的经历？为了弄懂一件事，你问了 AI 十几个问题。每个回答都看懂了，可当你试着把这件事讲给别人听，才发现有些地方还连不起来。",
+  "That’s where I can help. We’ll start with one of your questions, trace how the ideas fit together, and make a study plan that covers what you might not have known to ask about.":
+    "这正是我想帮你的地方。我们可以从一个问题出发，理清它背后各个概念之间的联系，一起制定学习计划，把那些你还没想到要问的关键知识也补上。",
+  "Use <notesLink>Notes</notesLink> to put ideas in your own words. In <bookLink>Textbook</bookLink>, you can organize this project’s conversations by topic. Today’s question and a follow-up a month later can end up in the same chapter.":
+    "你可以把自己的理解写进<notesLink>笔记</notesLink>，也可以打开<bookLink>教材</bookLink>，把这个项目里的对话按知识脉络整理成书。今天的问题和一个月后的追问，可以写进同一章。",
+  "When you return, I’ll remind you where you left off and suggest what to study next.":
+    "下次回来，我会提醒你学到了哪儿，建议你接下来学什么。",
+  "Your learning goal was “{{goal}}”": "你的学习目标是「{{goal}}」",
+  "We’ve covered {{explained}} of {{total}} topics in your plan.":
+    "计划里的 {{total}} 项内容，我们已经讲过 {{explained}} 项。",
+  "Last time you asked “<question/>”": "上次你问到「<question/>」",
+  "I couldn’t load your study progress.": "暂时读不到学习进度。",
+  "Continue reading <chapter/>.": "教材可以从 <chapter/> 接着读。",
+  "Revisit your note <noteLink/>.": "也可以翻翻笔记 <noteLink/>。",
+  "By the way, you can switch models below. To add another provider, go to <connection>Model connections</connection>.":
+    "哦，对了，想换个模型，点下面的模型名就行。要添加新的服务商，可以去<connection>模型连接</connection>。",
+  "I couldn’t load your <connection>Model connections</connection>. Open the page to retry.":
+    "暂时无法加载<connection>模型连接</connection>，请打开设置页重试。",
+  "Oh, and before you ask, remember to choose a provider and save your API key in <connection>Model connections</connection>. Then come back here and we can get started.":
+    "哦，对了，别忘了先去<connection>模型连接</connection>选个服务商，填好 API 密钥。保存后回来，我们就能开始了。",
+  "Choose a model below before sending. If none are available, check <connection>Model connections</connection>.":
+    "请先在下方选择模型。如果没有可用的模型，请检查<connection>模型连接</connection>。",
+  "Your plan was “{{overview}}”": "当时的计划是「{{overview}}」",
+  "We could pick up with “{{topic}}”. ": "可以从「{{topic}}」接着学。",
+  "Your plan has one topic.": "计划里有 1 项内容。",
+  "Your plan has {{total}} topics.": "计划里有 {{total}} 项内容。",
+  "I’d suggest trying an example from “{{topic}}” next.":
+    "我建议接下来用一个例子试试「{{topic}}」。",
   "Loading list": "正在加载列表",
   "Loading note": "正在加载笔记",
   "Loading workspace": "正在加载工作区",
@@ -428,9 +504,7 @@ export default {
   "Move to project…": "移动到项目…",
   "Move to": "移动到",
   "Select project": "选择项目",
-  "Create your first project": "创建你的第一个项目",
-  "Projects keep your chats, notes, learning plan and private textbook organized by topic.":
-    "项目按主题组织你的对话、笔记、学习计划和个人教材。",
+  "My learning project": "我的学习项目",
   "Switch project: {{title}}": "切换项目，当前为{{title}}",
   "Delete project": "删除项目",
   "This key will no longer be available for new messages. Existing chats and notes will be kept.":
@@ -667,6 +741,16 @@ export default {
   "Chat unavailable": "对话不可用",
   "Unable to load chat": "无法加载对话",
   "New chat": "新建对话",
+  Home: "主页",
+  "Create new chat": "创建新会话",
+  "Study activity": "学习活动",
+  "Active days in the past year: {{days}}": "过去一年活跃 {{days}} 天",
+  "{{date}} UTC, questions: {{questions}}, new notes: {{notes}}":
+    "{{date}} UTC，提问 {{questions}} 次，新建笔记 {{notes}} 篇",
+  Less: "少",
+  More: "多",
+  "Retry loading activity": "重新加载学习活动",
+  "Quiz me on this topic": "出道题考考我",
   "Unable to update recent notes: {{error}}": "无法更新最近的笔记，{{error}}",
   "Delete “{{title}}”?": "删除“{{title}}”？",
   "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.":

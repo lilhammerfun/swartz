@@ -1,13 +1,12 @@
-/** Project-scoped reads shared by the learning page and in-chat review. */
+/** Read project activity and study-time settings with the shared learning query key. */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
-/** Keep document history, current facts and estimates fresh on every opening. */
-export function useRead<T>(path: string, enabled = true) {
+/** Refresh activity on home entry and the estimate on settings entry. */
+export function useRead<T>(path: string) {
   return useQuery({
     queryKey: ["learning", path],
     queryFn: ({ signal }) => api<T>(path, { signal }),
-    enabled,
     staleTime: 0,
   });
 }

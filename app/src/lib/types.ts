@@ -180,8 +180,10 @@ export type Tab = {
 export type Project = {
   /** Stable project identity scoped to the authenticated account. */
   id: string;
-  /** User-supplied display name. */
+  /** Editable display name, initially localized for the starter project. */
   title: string;
+  /** Only an untouched starter project can be named from the first question. */
+  autoName: boolean;
   /** Optional shared instructions; an empty string adds no context. */
   background: string;
   /** Display the first reply in inline chat and textbook discussions. */

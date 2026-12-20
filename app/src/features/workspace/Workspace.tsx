@@ -21,7 +21,9 @@ import WorkspaceToolbar from "./WorkspaceToolbar";
 import SupportPane, { SupportTabActions } from "./SupportPane";
 import { ThreadActionItems } from "@/features/chat/ThreadActions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import SupportHome from "./SupportHome";
+import SupportHome, { useTextbookSections } from "./SupportHome";
+import SwartzGreeting, { resumeQuery, type Suggestion } from "./SwartzGreeting";
+import StudyOverview from "./StudyOverview";
 import ChatOverview from "./ChatOverview";
 import type { LearningActions } from "@/features/learning/LearningGoal";
 import Textbook from "@/features/textbook/Textbook";
@@ -37,12 +39,6 @@ import {
 } from "@/components/LoadingViews";
 
 import { Button, ButtonGroup } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import RenameChatDialog from "@/features/chat/RenameChatDialog";
 
 import { Alert } from "@/components/ui/alert";
@@ -73,6 +69,7 @@ import {
   notesHref,
   textbookHref,
   chatsHref,
+  newChatHref,
   settingsHref,
   threadSubtree,
   workspaceLocation,
@@ -81,11 +78,10 @@ import {
 import {
   IconArrowsMaximize,
   IconBrandCodesandbox,
-  IconFolder,
-  IconPlus,
   IconArrowLeft,
   IconRefresh,
   IconBrandWikipedia,
+  IconEdit,
   IconBrandAnthropic,
   IconBook2,
 } from "@tabler/icons-react";
@@ -208,7 +204,7 @@ function WorkspaceContent({
 }) {
   const { t: tr } = useTranslation();
 
-  const { setDrawerOpen } = useSidebar();
+  const { drawerOpen, setDrawerOpen } = useSidebar();
 
   const theme = useTheme();
   const router = useRouter();
@@ -326,7 +322,16 @@ function WorkspaceContent({
   const projectId = requestedProject ?? selectedProject?.id ?? null;
   const missingProject =
     !!requestedProject && !!projectsQuery.data && !selectedProject;
-  const noProjects = !!projectsQuery.data && projects.length === 0;
+  const isHome =
+    view === "chats" &&
+    !!selectedProject &&
+    !locationState.thread &&
+    !locationState.compose &&
+    !locationState.invalid;
+  const sections = useTextbookSections(
+    selectedProject?.id,
+    isHome ? bookStatus.data?.version : null,
+  );
   const chats = useChatPages(
     projectId,
     view !== "settings" &&
@@ -338,10 +343,11 @@ function WorkspaceContent({
   const threads = chats.data?.pages.flatMap((page) => page.items) ?? [];
   const scopeKey = projectId ?? "none";
   const newChatModel = modelSelection("new:" + scopeKey);
-  const newPrompt = prompts[scopeKey] ?? { text: "" };
-  /** Keep unfinished prompts separate when the project switcher changes scope. */
+  const draftKey = locationState.compose ? "compose:" + scopeKey : scopeKey;
+  const newPrompt = prompts[draftKey] ?? { text: "" };
+  /** Preserve an unfinished home question when opening the project's blank composer. */
   function setNewPrompt(prompt: PromptDraft) {
-    setPrompts((current) => ({ ...current, [scopeKey]: prompt }));
+    setPrompts((current) => ({ ...current, [draftKey]: prompt }));
   }
   useEffect(() => {
     if (view !== "settings" && selectedProject)
@@ -354,6 +360,12 @@ function WorkspaceContent({
 
   const [renamingThread, setRenamingThread] = useState<Thread | null>(null);
   const mainComposer = useRef<QuoteTarget>(null);
+  const newChatInput = useRef<HTMLTextAreaElement>(null);
+  const focusAfterDrawer = useRef(false);
+  useEffect(() => {
+    if (locationState.compose && !root && !waitingForProjects)
+      newChatInput.current?.focus({ preventScroll: true });
+  }, [locationState.compose, root, waitingForProjects, projectId]);
   const [focus, setFocus] = useState<{
     thread: string;
     target: ThreadFocus;
@@ -412,6 +424,9 @@ function WorkspaceContent({
     setRouteError("");
     setRouteMissing(false);
     if (!id) {
+      // Browser Back from a follow-up must reveal the draft on compact screens.
+      if (root && active && threadCache[active]?.rootThreadId === root.id)
+        setSupportVisible(false);
       setRoot(null);
       setResolvedThread(null);
       setInitialMessage(undefined);
@@ -494,7 +509,10 @@ function WorkspaceContent({
         return;
       const project = threadId ? currentRoot!.projectId : selectedProject.id;
       if (locationState.project !== project) {
-        router.replace(chatsHref(threadId, project) + location.hash, {
+        const target = locationState.compose
+          ? newChatHref(project)
+          : chatsHref(threadId, project);
+        router.replace(target + location.hash, {
           scroll: false,
         });
       }
@@ -549,9 +567,7 @@ function WorkspaceContent({
               ? currentNote?.title || tr("Note")
               : missingProject
                 ? tr("Project unavailable")
-                : noProjects
-                  ? tr("Create your first project")
-                  : tr("Notes")
+                : tr("Notes")
             : missingProject
               ? tr("Project unavailable")
               : routeError
@@ -560,9 +576,9 @@ function WorkspaceContent({
                   : tr("Unable to load chat")
                 : chatLoading
                   ? tr("Loading chat")
-                  : noProjects
-                    ? tr("Create your first project")
-                    : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
+                  : locationState.compose
+                    ? tr("Create new chat")
+                    : (chatTitle ?? selectedProject?.title ?? tr("Home"));
   useEffect(() => {
     document.title = pageTitle || "OpenSwartz";
   }, [pageTitle, routeKey]);
@@ -601,6 +617,30 @@ function WorkspaceContent({
       relatedRequest.current?.abort();
     };
   }, [refreshRelated]);
+  // If a learner returns before the answer finishes, reuse the run stream until
+  // the committed turn is readable. Idle projects never subscribe or poll.
+  useEffect(() => {
+    if (!isHome || !chats.data) return;
+    function refreshHome() {
+      void client.invalidateQueries({ queryKey: ["learning"] });
+      refreshThreads();
+    }
+    const subscriptions = chats.data.pages
+      .flatMap((page) => page.items)
+      .flatMap((thread) =>
+        thread.activeRunId
+          ? [
+              subscribeToRun(thread.id, thread.activeRunId, {
+                snapshot: (_, terminal) => {
+                  if (terminal) refreshHome();
+                },
+                deleted: refreshHome,
+              }),
+            ]
+          : [],
+      );
+    return () => subscriptions.forEach((subscription) => subscription.close());
+  }, [isHome, chats.data, client, refreshThreads]);
   // Open tabs own their streams. Closed branches can still be generating in
   // the source links and related list. Only observe these runs until completion.
   useEffect(() => {
@@ -688,7 +728,10 @@ function WorkspaceContent({
       router.push(notesHref(id), { scroll: false });
       finishNavigation();
     } else {
-      router.push(chatsHref(null, id), { scroll: false });
+      router.push(
+        locationState.compose ? newChatHref(id) : chatsHref(null, id),
+        { scroll: false },
+      );
       showPrimary();
     }
   }
@@ -723,6 +766,7 @@ function WorkspaceContent({
     setExcerpt(null);
     openSupportNote(note);
     setNoteFocus({ id: note.id, ...range });
+    refreshActivity();
     refreshNotes();
   }
   /** Closing the final tab reveals the shared picker without navigating the main pane. */
@@ -735,8 +779,13 @@ function WorkspaceContent({
       if (!next && view === "chats") refreshRelated();
     }
   }
+  /** The home page can stay mounted while a sidebar or support-pane action changes its counts. */
+  function refreshActivity() {
+    void client.invalidateQueries({ queryKey: ["learning"] });
+  }
   /** Keep independent notes even when their source conversation is deleted. */
   function deleted(id: string) {
+    refreshActivity();
     const removed = threadCache[id];
     // A book discussion also appears beside its source in the reader.
     if (removed?.annotation && removed.annotation.kind !== "answer")
@@ -772,19 +821,21 @@ function WorkspaceContent({
   }
   /** Create a conversation and hand an explicitly submitted prompt to its existing send lifecycle. */
   async function createThread(message: InitialMessage, preserveDraft = false) {
-    if (creatingThread || !projectId) return;
+    if (creatingThread || !selectedProject) return;
     setCreatingThread(true);
     setError("");
     try {
       const t = await api<Thread>("/threads", {
         method: "POST",
-        body: JSON.stringify({ projectId }),
+        body: JSON.stringify({ projectId: selectedProject.id }),
       });
       selectModel(t.id, {
         connectionId: message.connectionId,
         modelId: message.modelId,
       });
-      setInitialMessage(message);
+      setInitialMessage(
+        selectedProject.autoName ? { ...message, nameProject: true } : message,
+      );
       if (message.options?.learningRequest) setSupportVisible(false);
       if (!preserveDraft) setNewPrompt({ text: "" });
       setRoot(t);
@@ -830,6 +881,7 @@ function WorkspaceContent({
         body: JSON.stringify({ projectId }),
       });
       applyMembership(id, updated.projectId);
+      refreshActivity();
       if (view === "chats" && currentRoot?.id === id) {
         router.replace(chatsHref(locationState.thread, updated.projectId), {
           scroll: false,
@@ -859,7 +911,14 @@ function WorkspaceContent({
             .filter((note) => note.projectId === project.id)
             .map((note) => note.id),
         );
-        setProjects((items) => items.filter((item) => item.id !== project.id));
+        if (next) {
+          setProjects((items) =>
+            items.filter((item) => item.id !== project.id),
+          );
+        } else {
+          // Reuse the initial project query when the last live project is deleted.
+          void client.resetQueries({ queryKey: ["projects"] });
+        }
         notes.removeProject(project.id);
         setTabs((items) =>
           items.filter((tab) => {
@@ -873,6 +932,7 @@ function WorkspaceContent({
         setPrompts((current) => {
           const copy = { ...current };
           delete copy[project.id];
+          delete copy["compose:" + project.id];
           return copy;
         });
         setRelated((items) =>
@@ -905,6 +965,7 @@ function WorkspaceContent({
       });
       notes.seed(n);
       openSupportNote(n);
+      refreshActivity();
       refreshNotes();
     } catch (e) {
       setError(errorText(e));
@@ -955,6 +1016,7 @@ function WorkspaceContent({
         );
       }
       await notes.flush(note.id, { projectId: destination });
+      refreshActivity();
       setTabs((current) => current.filter((tab) => tab.id !== note.id));
       if (new URLSearchParams(window.location.search).get("note") === note.id)
         router.replace(notesHref(projectId, search), { scroll: false });
@@ -980,6 +1042,7 @@ function WorkspaceContent({
         });
         notes.remove(n.id);
         closeTab(n.id);
+        refreshActivity();
         refreshNotes();
       },
     });
@@ -1197,7 +1260,7 @@ function WorkspaceContent({
   // An ID in the URL alone cannot distinguish an existing project from an empty account.
   if (waitingForProjects) return null;
 
-  /** Open a section from either support view in the textbook tab. */
+  /** Open a reading link from either the greeting or the support browser in the same tab. */
   function openSupportBook(bookSection: string | null) {
     if (!textbookTabId) return;
     openTab({
@@ -1213,6 +1276,60 @@ function WorkspaceContent({
     });
     addressTab();
   }
+
+  /** Reuse an in-flight or recent read when navigation follows keyboard or pointer intent. */
+  function prepareHome() {
+    if (!isHome && selectedProject)
+      void client.prefetchQuery(resumeQuery(selectedProject.id));
+  }
+
+  /** Keep existing text, attachments and quotes when adding a suggestion. Only submit sends it. */
+  function suggestQuestion({ prompt: question, request }: Suggestion) {
+    const input = newChatInput.current;
+    if (!input || input.disabled || input.readOnly) return;
+    const text = newPrompt.text;
+    if (!text.endsWith(question)) {
+      setNewPrompt({
+        ...newPrompt,
+        text: text ? text + "\n" + question : question,
+        options: {
+          ...newPrompt.options,
+          learningRequest: text ? undefined : request,
+        },
+      });
+    }
+    input.focus();
+  }
+
+  // Both entry points share the same controls but keep separate drafts.
+  const composer = (
+    <ChatComposer
+      key={draftKey}
+      inputRef={newChatInput}
+      quoteRef={mainComposer}
+      draft={newPrompt}
+      onDraftChange={(draft) => {
+        // An edited suggestion is an ordinary question, never a hidden request to revise a plan.
+        if (draft.text !== newPrompt.text && draft.options?.learningRequest) {
+          setNewPrompt({
+            ...draft,
+            options: { ...draft.options, learningRequest: undefined },
+          });
+        } else setNewPrompt(draft);
+      }}
+      onSend={() =>
+        void createThread({
+          ...newPrompt,
+          connectionId: newChatModel.connectionId,
+          modelId: newChatModel.value,
+        })
+      }
+      busy={creatingThread}
+      loading={false}
+      recovering={false}
+      modelSelection={newChatModel}
+    />
+  );
 
   /** Both entry points use the same actions. Only a selection dismisses the floating overview. */
   function renderSupportHome(dismiss?: () => void) {
@@ -1320,12 +1437,6 @@ function WorkspaceContent({
       {supportToggle}
     </ButtonGroup>
   );
-  const isNewChat =
-    view === "chats" &&
-    !!selectedProject &&
-    !locationState.thread &&
-    !missingProject &&
-    !locationState.invalid;
   const notesActive = view === "notes";
   const navigation = (
     <SidebarContent className="nav-content">
@@ -1341,6 +1452,30 @@ function WorkspaceContent({
       ) : (
         selectedProject && (
           <ProjectNavigation
+            createAction={
+              <Button
+                asChild
+                variant="ghost"
+                size="icon-sm"
+                className="icon-button"
+              >
+                <Link
+                  href={newChatHref(selectedProject.id)}
+                  title={tr("Create new chat")}
+                  aria-label={tr("Create new chat")}
+                  scroll={false}
+                  aria-current={locationState.compose ? "page" : undefined}
+                  onNavigate={() => {
+                    focusAfterDrawer.current = drawerOpen;
+                    showPrimary();
+                    if (locationState.compose && !drawerOpen)
+                      newChatInput.current?.focus();
+                  }}
+                >
+                  <IconEdit aria-hidden="true" />
+                </Link>
+              </Button>
+            }
             projects={projects}
             pages={chats}
             threads={threads}
@@ -1360,27 +1495,6 @@ function WorkspaceContent({
         )
       )}
     </SidebarContent>
-  );
-  const projectEmptyState = (
-    <Empty className="min-h-0 flex-1">
-      <IconFolder
-        size={32}
-        className="text-muted-foreground"
-        aria-hidden="true"
-      />
-      <EmptyHeader>
-        <EmptyTitle>{tr("Create your first project")}</EmptyTitle>
-        <EmptyDescription>
-          {tr(
-            "Projects keep your chats, notes, learning plan and private textbook organized by topic.",
-          )}
-        </EmptyDescription>
-      </EmptyHeader>
-      <Button onClick={() => setCreatingProject(true)}>
-        <IconPlus data-icon="inline-start" />
-        {tr("New project")}
-      </Button>
-    </Empty>
   );
   const projectsErrorState = (
     <section className="page-state" role="alert">
@@ -1405,7 +1519,17 @@ function WorkspaceContent({
   );
   const workspace = (
     <main className="workspace">
-      <Sidebar className="workspace-sidebar" aria-label="OpenSwartz">
+      <Sidebar
+        className="workspace-sidebar"
+        aria-label="OpenSwartz"
+        onDrawerCloseAutoFocus={(event) => {
+          // A modal drawer traps focus until its exit animation has finished.
+          if (!focusAfterDrawer.current) return;
+          focusAfterDrawer.current = false;
+          event.preventDefault();
+          newChatInput.current?.focus({ preventScroll: true });
+        }}
+      >
         <nav
           className="primary-navigation"
           aria-label={tr("Primary navigation")}
@@ -1465,18 +1589,20 @@ function WorkspaceContent({
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     asChild
-                    isActive={isNewChat}
-                    tooltip={tr("New chat")}
+                    isActive={isHome}
+                    tooltip={tr("Home")}
                   >
                     <Link
                       href={chatsHref(null, selectedProject.id)}
-                      aria-label={tr("New chat")}
-                      aria-current={isNewChat ? "page" : undefined}
+                      aria-label={tr("Home")}
+                      onPointerEnter={prepareHome}
+                      onFocus={prepareHome}
+                      aria-current={isHome ? "page" : undefined}
                       scroll={false}
                       onNavigate={showPrimary}
                     >
-                      <IconBrandAnthropic />
-                      <span>{tr("New chat")}</span>
+                      <IconBrandAnthropic aria-hidden="true" />
+                      <span>{tr("Home")}</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -1665,10 +1791,8 @@ function WorkspaceContent({
                 </section>
               ) : pendingScope ? (
                 <NoteSkeleton readOnly />
-              ) : projectsQuery.error && !selectedProject ? (
-                projectsErrorState
               ) : !selectedProject ? (
-                projectEmptyState
+                projectsErrorState
               ) : libraryNoteId ? (
                 <NotePane key={libraryNoteId} id={libraryNoteId} readOnly />
               ) : (
@@ -1703,7 +1827,7 @@ function WorkspaceContent({
             <WorkspaceToolbar>
               {!chatProblem && selectedProject && (
                 <h1
-                  className={isNewChat ? "sr-only" : "chat-heading"}
+                  className={!locationState.thread ? "sr-only" : "chat-heading"}
                   title={pageTitle}
                 >
                   {pageTitle}
@@ -1726,11 +1850,15 @@ function WorkspaceContent({
                 </p>
                 <Button asChild>
                   <Link
-                    href={chatsHref(null, fallbackProject?.id)}
+                    href={
+                      fallbackProject
+                        ? newChatHref(fallbackProject.id)
+                        : chatsHref()
+                    }
                     scroll={false}
                   >
                     {fallbackProject
-                      ? tr("New chat")
+                      ? tr("Create new chat")
                       : tr("Back to OpenSwartz")}
                   </Link>
                 </Button>
@@ -1744,10 +1872,8 @@ function WorkspaceContent({
               <div className="messages-content">
                 <ConversationSkeleton />
               </div>
-            ) : projectsQuery.error && !selectedProject ? (
-              projectsErrorState
             ) : !selectedProject ? (
-              projectEmptyState
+              projectsErrorState
             ) : root &&
               !(view === "textbook" && locationState.discussion === root.id) ? (
               <ThreadPane
@@ -1774,24 +1900,36 @@ function WorkspaceContent({
                 }}
               />
             ) : (
-              <section className="new-conversation" aria-label={tr("New chat")}>
-                <ChatComposer
-                  key={selectedProject.id}
-                  quoteRef={mainComposer}
-                  draft={newPrompt}
-                  onDraftChange={setNewPrompt}
-                  onSend={() =>
-                    void createThread({
-                      ...newPrompt,
-                      connectionId: newChatModel.connectionId,
-                      modelId: newChatModel.value,
-                    })
-                  }
-                  busy={creatingThread}
-                  loading={false}
-                  recovering={false}
-                  modelSelection={newChatModel}
-                />
+              <section
+                className={
+                  isHome ? "new-conversation project-home" : "new-conversation"
+                }
+                aria-label={isHome ? tr("Home") : tr("Create new chat")}
+              >
+                {isHome ? (
+                  <SwartzGreeting
+                    project={selectedProject}
+                    model={newChatModel}
+                    notes={projectNotes}
+                    version={bookStatus.data?.version}
+                    sections={sections.data}
+                    busy={creatingThread}
+                    onNavigate={showPrimary}
+                    onNote={openSupportNote}
+                    onSection={openSupportBook}
+                    onSuggest={suggestQuestion}
+                  >
+                    {composer}
+                  </SwartzGreeting>
+                ) : (
+                  composer
+                )}
+                {isHome && selectedProject && (
+                  <StudyOverview
+                    key={"activity:" + selectedProject.id}
+                    projectId={selectedProject.id}
+                  />
+                )}
               </section>
             )}
           </div>

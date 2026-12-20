@@ -224,6 +224,16 @@ small {
   gap: 8px;
 }
 
+.chat-list-heading {
+  justify-content: space-between;
+  margin: 0 0 2px 10px;
+  min-height: var(--control-height);
+}
+.chat-list-heading [aria-current="page"] {
+  color: var(--accent-ink);
+  background: var(--panel);
+}
+
 .main-workspace {
   min-width: 0;
   min-height: 0;
@@ -559,8 +569,207 @@ small {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   overflow: auto;
+  container: new-chat / inline-size;
+}
+/* Align the recap, composer, suggestions and calendar on the same reading line.
+   Reserve the same space until the recent sources arrive, including on first paint. */
+.project-home:not(:has(> .swartz-greeting))::before,
+.swartz-greeting {
+  content: "";
+  flex: none;
+  min-height: 180px;
+  margin-inline: var(--composer-inset);
+}
+[data-blank-chat] .boot-composer::before,
+[data-blank-chat] .boot-composer :is(.swartz-questions, .study-overview) {
+  display: none;
+}
+.swartz-greeting {
+  display: grid;
+  align-content: center;
+  gap: 14px;
+  padding-block: 20px 8px;
+  overflow-wrap: anywhere;
+}
+.swartz-voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+.swartz-voice img {
+  width: 36px;
+  height: 36px;
+  background: white;
+}
+.swartz-bubble {
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--selected) 44%, var(--surface));
+  padding: 18px 24px;
+  font-size: 16px;
+  line-height: 1.8;
+}
+.swartz-bubble p + p {
+  margin-top: 8px;
+}
+.swartz-bubble p {
+  text-wrap: pretty;
+}
+.swartz-bubble a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 4px;
+}
+.swartz-bubble a:hover {
+  text-decoration-color: currentColor;
+}
+.project-home:not([data-blank-chat] .boot-composer) > .composer {
+  margin-bottom: 12px;
+}
+.swartz-questions {
+  display: flex;
+  flex: none;
+  min-height: 35px;
+  margin-inline: var(--composer-inset);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.swartz-questions button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  height: auto;
+  min-height: 34px;
+  padding: 6px 13px;
+  font-size: var(--text-body);
+  font-weight: 400;
+  gap: 8px;
+  line-height: 1.5;
+}
+.swartz-questions svg {
+  color: var(--accent-ink);
+}
+.study-overview {
+  position: relative;
+  flex: none;
+  margin: 42px var(--composer-inset) 24px;
+  min-height: 151px;
+  color: var(--muted);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.study-overview header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  line-height: 22px;
+  margin-bottom: 12px;
+}
+.study-overview h2 {
+  color: var(--ink);
+  font-size: var(--text-section);
+  font-weight: 600;
+}
+.study-overview button {
+  color: var(--action);
+}
+.study-overview .react-activity-calendar__footer {
+  position: absolute;
+  inset: 0 0 auto auto;
+  line-height: 22px;
+}
+/* Keep the latest week in view as the pane narrows, preserving chronological order. */
+.study-overview .react-activity-calendar__scroll-container {
+  direction: rtl;
+  scrollbar-width: thin;
+}
+.study-overview .react-activity-calendar__calendar {
+  direction: ltr;
+}
+.study-overview rect {
+  stroke-width: 0;
+}
+.study-overview rect[data-date] {
+  cursor: pointer;
+}
+.study-overview rect[data-date]:is(:hover, :focus-visible) {
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+}
+@container new-chat (max-width: 620px) {
+  .study-overview:has([data-detail]) h2 {
+    display: none;
+  }
+  .study-overview:has([data-detail]) .react-activity-calendar__footer {
+    visibility: hidden;
+  }
+}
+@container new-chat (max-width: 440px) {
+  .swartz-bubble[data-welcome] {
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .swartz-bubble[data-welcome] p + p {
+    margin-top: 6px;
+  }
+  .study-overview:lang(en) .react-activity-calendar__footer {
+    visibility: hidden;
+  }
+}
+@container new-chat (max-width: 319px) {
+  .study-overview .react-activity-calendar__footer {
+    visibility: hidden;
+  }
+}
+@container new-chat (max-width: 560px) {
+  .project-home:not(:has(> .swartz-greeting))::before,
+  .swartz-greeting {
+    min-height: 226px;
+  }
+  .swartz-greeting {
+    gap: 12px;
+    padding-block: 14px 8px;
+  }
+  .swartz-bubble {
+    padding: 12px 15px;
+    font-size: 15px;
+  }
+  .swartz-questions {
+    min-height: 38px;
+  }
+  .swartz-questions button {
+    font-size: var(--text-ui);
+    min-height: 38px;
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .study-overview {
+    margin-block: 32px 18px;
+  }
+  .study-overview header {
+    gap: 8px;
+    font-size: var(--text-detail);
+  }
+}
+@container new-chat (max-width: 360px) {
+  .swartz-bubble {
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .swartz-questions button svg {
+    display: none;
+  }
+  .swartz-questions button {
+    min-height: 36px;
+    padding-inline: 9px;
+  }
 }
 /* Shared content roles keep loading and empty states aligned with their destination. */
 .skeleton-lines {

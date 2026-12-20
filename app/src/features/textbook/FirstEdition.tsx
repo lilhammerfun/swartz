@@ -11,7 +11,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import LibrarySection from "@/features/workspace/LibrarySection";
-import { chatsHref } from "@/features/workspace/navigation";
+import { newChatHref } from "@/features/workspace/navigation";
 
 /** Match the notes library layout while keeping the primary action tied to available material. */
 export default function FirstEdition({
@@ -47,11 +47,7 @@ export default function FirstEdition({
     </Button>
   ) : (
     <Button variant="default" asChild>
-      <Link
-        href={chatsHref(null, projectId)}
-        scroll={false}
-        onNavigate={onNewChat}
-      >
+      <Link href={newChatHref(projectId)} scroll={false} onNavigate={onNewChat}>
         <IconPlus data-icon="inline-start" />
         {tr("Create new chat")}
       </Link>
