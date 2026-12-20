@@ -1,16 +1,20 @@
 //! Plan snapshots and project-wide learning facts. All revisions share the project lock with deletion.
-use super::{goals, projects};
+use super::goals;
 use crate::models::{
     Error, Result,
     goals::GoalRevision,
     learning::{Coverage, Draft, Learning, Plan, Progress},
 };
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 /// Resolve the latest tree under a project lock held by the caller.
-async fn latest(db: &mut PgConnection, project: Uuid) -> Result<Option<(i64, Json<Plan>)>> {
+pub(super) async fn latest(
+    db: &mut PgConnection,
+    project: Uuid,
+) -> Result<Option<(i64, Json<Plan>)>> {
     Ok(sqlx::query_as("SELECT version,plan FROM swartz.plan_revisions WHERE project_id=$1 ORDER BY version DESC LIMIT 1")
         .bind(project).fetch_optional(db).await?)
 }
@@ -55,8 +59,10 @@ pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<
     } else {
         None
     };
+    let edition = super::textbooks::edition(&mut tx, project).await?;
     tx.commit().await?;
     Ok(Learning {
+        edition,
         goal,
         plan_version,
         plan,
@@ -66,30 +72,15 @@ pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<
     })
 }
 
-/// List whole-plan revisions without transferring every tree.
-pub(crate) async fn history(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Vec<Value>> {
-    let mut tx = pool.begin().await?;
-    projects::destination(&mut tx, user, project).await?;
-    let rows = sqlx::query_scalar(
-        "SELECT jsonb_build_object('version',version,'createdAt',created_at)
-        FROM swartz.plan_revisions WHERE project_id=$1 ORDER BY version DESC",
-    )
-    .bind(project)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(rows)
-}
-
-/// Read a historical tree for inspection or an exact restoration proposal.
+/// Read the original plan and its timestamp together for a restoration proposal.
 pub(crate) async fn revision(
     pool: &PgPool,
     user: Uuid,
     project: Uuid,
     version: i64,
-) -> Result<Plan> {
-    let plan: Json<Plan> = sqlx::query_scalar(
-        "SELECT r.plan FROM swartz.plan_revisions r JOIN swartz.projects p ON p.id=r.project_id
+) -> Result<(Plan, DateTime<Utc>)> {
+    let (plan,created): (Json<Plan>,DateTime<Utc>) = sqlx::query_as(
+        "SELECT r.plan,r.created_at FROM swartz.plan_revisions r JOIN swartz.projects p ON p.id=r.project_id
         WHERE p.owner_id=$1 AND p.id=$2 AND p.deleted_at IS NULL AND r.version=$3",
     )
     .bind(user)
@@ -98,7 +89,7 @@ pub(crate) async fn revision(
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)?;
-    Ok(plan.0)
+    Ok((plan.0, created))
 }
 
 /// Serialize project decisions before reading either head, including concurrent first writes.
@@ -122,6 +113,25 @@ pub(crate) async fn approve(
     sqlx::query_scalar::<_,Uuid>("SELECT root.id FROM swartz.threads t JOIN swartz.threads root ON root.id=t.root_thread_id
         WHERE t.id=$1 AND t.owner_id=$2 AND root.project_id=$3 AND t.deleted_at IS NULL AND root.deleted_at IS NULL FOR SHARE OF root,t")
         .bind(thread).bind(user).bind(project).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
+    if draft.goal.is_some() && sqlx::query_scalar::<_,bool>(
+        "SELECT t.source_thread_id IS NOT NULL OR EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=t.id)
+         FROM swartz.threads t WHERE t.id=$1").bind(thread).fetch_one(&mut *tx).await? {
+        return Err(Error::Invalid("goal_requires_main_chat"));
+    }
+    let saved = save(tx, project, draft).await?;
+    if saved.0.is_some() || saved.1.is_some() {
+        super::textbooks::revise_learning(tx, project, draft, saved.0.is_some(), saved.1.is_some())
+            .await?;
+    }
+    Ok(saved)
+}
+
+/// Commit the documents covered by the chat approval in its existing transaction.
+async fn save(
+    tx: &mut PgConnection,
+    project: Uuid,
+    draft: &Draft,
+) -> Result<(Option<GoalRevision>, Option<i64>)> {
     let mut saved_goal = None;
     let mut saved_plan = None;
     if let Some(markdown) = &draft.goal {
@@ -137,11 +147,24 @@ pub(crate) async fn approve(
             return Err(Error::VersionConflict(json!({"planVersion":version})));
         }
         if previous.as_ref().is_none_or(|(_, p)| &p.0 != plan) {
-            let next = version.unwrap_or_default() + 1;
-            let ids: Vec<_> = plan.nodes.iter().filter_map(|n| n.id).collect();
-            sqlx::query("INSERT INTO swartz.learning_nodes(project_id,id) SELECT $1,unnest($2::uuid[]) ON CONFLICT DO NOTHING")
+            saved_plan = Some(append_plan(tx, project, plan, version).await?);
+        }
+    }
+    Ok((saved_goal, saved_plan))
+}
+
+/// Record one reading order and preserve learning facts by identity across moves.
+pub(super) async fn append_plan(
+    tx: &mut PgConnection,
+    project: Uuid,
+    plan: &Plan,
+    version: Option<i64>,
+) -> Result<i64> {
+    let next = version.unwrap_or_default() + 1;
+    let ids: Vec<_> = plan.nodes.iter().filter_map(|n| n.id).collect();
+    sqlx::query("INSERT INTO swartz.learning_nodes(project_id,id) SELECT $1,unnest($2::uuid[]) ON CONFLICT DO NOTHING")
                 .bind(project).bind(&ids).execute(&mut *tx).await?;
-            sqlx::query(
+    sqlx::query(
                 "WITH cleared AS (UPDATE swartz.projects SET focus_id=NULL WHERE id=$1 AND NOT (focus_id=ANY($2)) RETURNING id)
                  INSERT INTO swartz.study_events(project_id,kind) SELECT id,'focus' FROM cleared",
             )
@@ -149,78 +172,13 @@ pub(crate) async fn approve(
             .bind(&ids)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(
-                "INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES($1,$2,$3)",
-            )
-            .bind(project)
-            .bind(next)
-            .bind(Json(plan))
-            .execute(&mut *tx)
-            .await?;
-            saved_plan = Some(next);
-        }
-    }
-    Ok((saved_goal, saved_plan))
-}
-
-/// Skipping the current subject ends its time slice without choosing a successor.
-/// Keep the selection and its time boundary in this transaction under the project lock.
-pub(crate) async fn select(
-    pool: &PgPool,
-    user: Uuid,
-    project: Uuid,
-    node: Option<Uuid>,
-    skipped: Option<bool>,
-) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    lock(&mut tx, user, project).await?;
-    if let Some(id) = node
-        && !latest(&mut tx, project)
-            .await?
-            .is_some_and(|(_, p)| p.contains(id))
-    {
-        return Err(Error::NotFound);
-    }
-    if let Some(skip) = skipped {
-        sqlx::query("UPDATE swartz.learning_nodes SET skipped=$3 WHERE project_id=$1 AND id=$2")
-            .bind(project)
-            .bind(node)
-            .bind(skip)
-            .execute(&mut *tx)
-            .await?;
-        if skip {
-            sqlx::query(
-                "WITH cleared AS (
-                    UPDATE swartz.projects SET focus_id=NULL WHERE id=$1 AND focus_id=$2 RETURNING id
-                 ) INSERT INTO swartz.study_events(project_id,kind) SELECT id,'focus' FROM cleared",
-            )
-            .bind(project)
-            .bind(node)
-            .execute(&mut *tx)
-            .await?;
-        }
-    } else {
-        // A stale tab may still offer the item after it was skipped in another chat.
-        if let Some(id) = node
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT skipped FROM swartz.learning_nodes WHERE project_id=$1 AND id=$2",
-            )
-            .bind(project)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?
-        {
-            return Err(Error::Conflict("item_skipped"));
-        }
-        sqlx::query("WITH changed AS (UPDATE swartz.projects SET focus_id=$2 WHERE id=$1 AND focus_id IS DISTINCT FROM $2 RETURNING id,focus_id)
-            INSERT INTO swartz.study_events(project_id,kind,focus_id) SELECT id,'focus',focus_id FROM changed")
-            .bind(project)
-            .bind(node)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(())
+    sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES($1,$2,$3)")
+        .bind(project)
+        .bind(next)
+        .bind(Json(plan))
+        .execute(&mut *tx)
+        .await?;
+    Ok(next)
 }
 
 /// Commit links and explanation progress only with an actual saved answer.
@@ -244,26 +202,4 @@ pub(crate) async fn record(
         }
     }
     Ok(())
-}
-
-/// Show original answers and their immediate follow-ups only while their root belongs to this project.
-pub(crate) async fn links(
-    pool: &PgPool,
-    user: Uuid,
-    project: Uuid,
-    node: Uuid,
-) -> Result<Vec<Value>> {
-    let mut tx = pool.begin().await?;
-    projects::destination(&mut tx, user, project).await?;
-    let rows=sqlx::query_scalar("SELECT jsonb_build_object('threadId',t.id,'messageId',r.result_message_id,'title',t.title,
-        'branches',coalesce((SELECT jsonb_agg(jsonb_build_object('id',b.id,'title',b.title) ORDER BY b.created_at)
-          FROM swartz.threads b JOIN swartz.messages m ON m.id=b.source_message_id
-          WHERE b.source_thread_id=t.id AND m.run_id=r.id AND b.deleted_at IS NULL),'[]'))
-        FROM swartz.learning_links l JOIN swartz.runs r ON r.id=l.run_id JOIN swartz.threads t ON t.id=r.thread_id
-        JOIN swartz.threads root ON root.id=t.root_thread_id
-        WHERE l.project_id=$1 AND l.node_id=$2 AND t.owner_id=$3 AND root.project_id=$1
-        AND t.deleted_at IS NULL AND root.deleted_at IS NULL ORDER BY r.finished_at DESC")
-        .bind(project).bind(node).bind(user).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(rows)
 }

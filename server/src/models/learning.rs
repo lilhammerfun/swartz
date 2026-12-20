@@ -16,7 +16,7 @@ pub(crate) enum LearningRequest {
 }
 
 /// One whole proposed or saved plan. Array order fixes the order of siblings.
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Plan {
     /// Markdown describing the overall learning path.
@@ -26,10 +26,11 @@ pub(crate) struct Plan {
 }
 
 /// The same subject keeps its identity through reordering, editing and reparenting.
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Node {
     /// Omitted for a new topic, assigned before the user previews the proposal.
+    #[schemars(skip)]
     pub id: Option<Uuid>,
     /// Zero for a root, otherwise one more than the closest preceding parent.
     pub depth: usize,
@@ -74,10 +75,61 @@ impl Plan {
     }
 }
 
+/// The edition displayed to the reader describes teaching impact, independent of snapshot IDs.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Impact {
+    #[default]
+    Patch,
+    Minor,
+    Major,
+}
+
+impl Impact {
+    /// A single approval advances only the highest changed component, regardless of wording.
+    pub fn of(goal_changed: bool, plan_changed: bool) -> Self {
+        if goal_changed {
+            Self::Major
+        } else if plan_changed {
+            Self::Minor
+        } else {
+            Self::Patch
+        }
+    }
+    /// Apply the same arithmetic to proposals, editorial decisions and saved revisions.
+    pub fn next(self, current: &str) -> Result<String> {
+        let semver::Version {
+            major,
+            minor,
+            patch,
+            ..
+        } = semver::Version::parse(current).map_err(anyhow::Error::from)?;
+        Ok(match self {
+            Self::Major => semver::Version::new(major + 1, 0, 0),
+            Self::Minor => semver::Version::new(major, minor + 1, 0),
+            Self::Patch => semver::Version::new(major, minor, patch + 1),
+        }
+        .to_string())
+    }
+}
+
+/// A server-generated version preview is bound to the same decision as the learning draft.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Release {
+    /// Published edition at the time of the request.
+    pub from: String,
+    /// Edition shown in the confirmation card.
+    pub to: String,
+    /// Highest level affected by this batch.
+    pub impact: Impact,
+}
+
 /// Current project context shared by the project reader and the model.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Learning {
+    /// None before the first published textbook.
+    pub edition: Option<String>,
     /// Latest approved goal or no goal.
     pub goal: Option<GoalRevision>,
     /// Current plan number, absent exactly when the plan is absent.
@@ -96,6 +148,8 @@ pub(crate) struct Learning {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
+    /// Only published textbooks have a public version to advance.
+    pub release: Option<Release>,
     /// Version shown to the agent, absent before first creation.
     pub goal_version: Option<i64>,
     /// Current plan version used to prepare the tree.
@@ -130,6 +184,9 @@ pub(crate) enum Progress {
 pub(crate) struct Reply {
     /// Only an explicit approval authorizes the whole preview.
     pub decision: Decision,
+    /// The goal warning must be acknowledged separately from a normal draft approval.
+    #[serde(default, skip_serializing, rename = "confirmGoal")]
+    pub confirm_goal: bool,
     /// A selected option or free-form guidance to the agent.
     #[serde(default)]
     pub feedback: String,

@@ -3,7 +3,7 @@ use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
     learning::Coverage,
-    textbook::{Change, Manuscript, Proposal, Settings},
+    textbook::{Change, Generation, Manuscript, Proposal, Settings},
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
@@ -23,7 +23,9 @@ pub(crate) struct Job {
     pub project_id: Uuid,
     /// Account authorized to use project resources and model credentials.
     pub owner_id: Uuid,
-    /// Verified text selected by the reader. None asks the editor to evaluate the run automatically.
+    /// Confirmed project-wide work. A single-answer job has no generation snapshot.
+    pub generation: Option<Json<Generation>>,
+    /// Verified text selected by the reader for a single-answer job.
     pub excerpt: Option<String>,
 }
 
@@ -87,7 +89,8 @@ pub(crate) async fn enqueue(
         JOIN swartz.threads root ON root.project_id=p.id AND root.deleted_at IS NULL
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
-        WHERE p.id=$1 AND p.deleted_at IS NULL AND p.auto_systematize)",
+        WHERE p.id=$1 AND p.deleted_at IS NULL AND p.auto_systematize
+        AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))",
         )
         .bind(project)
         .bind(run)
@@ -96,18 +99,30 @@ pub(crate) async fn enqueue(
     {
         return Ok(false);
     }
+    insert(tx, project, run, excerpt, None).await
+}
+
+/// A whole-project job and an individual excerpt share the same serial book queue.
+pub(super) async fn insert(
+    tx: &mut sqlx::PgConnection,
+    project: Uuid,
+    run: Uuid,
+    excerpt: Option<&str>,
+    generation: Option<&Generation>,
+) -> Result<bool> {
     sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1) ON CONFLICT DO NOTHING")
         .bind(project)
         .execute(&mut *tx)
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt) VALUES($1,$2,$3)
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation) VALUES($1,$2,$3,$4)
         ON CONFLICT DO NOTHING",
     )
     .bind(book)
     .bind(run)
     .bind(excerpt)
+    .bind(generation.map(Json))
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -131,7 +146,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
             SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status IN ('writing','proposed','deferred'))
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing'
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,n.project_id,n.owner_id")
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -177,7 +192,7 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     .bind(job.run_id)
     .bind(job.owner_id)
     .bind(job.project_id)
-    .bind(job.excerpt.is_none())
+    .bind(job.excerpt.is_none() && job.generation.is_none())
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)
@@ -185,37 +200,41 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
 
 /// Input snapshot retained until the final compare-and-append.
 pub(crate) struct Base {
+    /// Goal and outline used by the writer, including any pre-book revisions.
+    pub learning: crate::models::learning::Learning,
     /// Model selection and depth as seen by the editor.
     pub settings: Settings,
     /// The exact current version and body, absent for the first draft.
     pub head: Option<(i64, Arc<Manuscript>)>,
-    /// Recent withdrawal and changes, so the editor respects prior decisions.
+    /// Recent changes, so the editor respects prior decisions.
     pub history: Vec<Value>,
 }
 
 /// Freeze the current edition and its history without importing other chat replies.
 pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
+    let learning = learning::current(pool, job.owner_id, job.project_id).await?;
     let mut db = pool.acquire().await?;
     let head = revision(&mut db, job.book_id, None)
         .await?
         .map(|(v, book)| (v, Arc::new(book)));
     let prefs = settings(&mut db, job.project_id).await?;
     let history = sqlx::query_scalar(
-        "SELECT jsonb_build_object('version',version,'reason',reason,'undoOf',undo_of)
+        "SELECT jsonb_build_object('edition',edition,'reason',reason)
         FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC LIMIT 5",
     )
     .bind(job.book_id)
     .fetch_all(&mut *db)
     .await?;
     Ok(Base {
+        learning,
         settings: prefs,
         head,
         history,
     })
 }
 
-/// Apply references derived from source attribution only to a saved exchange.
-/// This never advances progress, selects a focus or changes either learning document.
+/// Publish a first edition atomically or save the proposed edit for the reader.
+/// Only the first edition may create a missing goal without an explicit decision.
 pub(crate) async fn finish(
     pool: &PgPool,
     job: &Job,
@@ -226,6 +245,9 @@ pub(crate) async fn finish(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, job.owner_id, job.project_id).await?;
+    if let Some(generation) = &job.generation {
+        super::generation::check(&mut tx, job.project_id, job.owner_id, generation).await?;
+    }
     let succeeded:bool=sqlx::query_scalar("SELECT r.status='succeeded' FROM swartz.runs r
         JOIN swartz.threads t ON t.id=r.thread_id JOIN swartz.threads root ON root.id=t.root_thread_id
         WHERE r.id=$1 AND root.project_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL
@@ -249,14 +271,33 @@ pub(crate) async fn finish(
     }
     super::images::save(&mut tx, job.book_id, originals).await?;
     let proposal = match change {
-        Change::Local(p) => {
+        Change::Initial(p) => {
+            let goal_version = super::goals::latest(&mut tx, job.project_id)
+                .await?
+                .map(|g| g.version);
+            if version != 0
+                || goal_version != base.learning.goal.as_ref().map(|g| g.version)
+                || learning::latest(&mut tx, job.project_id)
+                    .await?
+                    .map(|(v, _)| v)
+                    != base.learning.plan_version
+            {
+                return Err(Error::Conflict("book_changed"));
+            }
+            if goal_version.is_none() {
+                let goal = p
+                    .initial_goal
+                    .as_deref()
+                    .ok_or(Error::Invalid("invalid_book_edit"))?;
+                super::goals::append(&mut tx, job.project_id, None, goal).await?;
+            }
             append(
                 &mut tx,
                 job.book_id,
                 version + 1,
                 &p.manuscript,
                 &p.reason,
-                None,
+                p.bump,
             )
             .await?;
             None
@@ -331,7 +372,7 @@ pub(crate) async fn apply(db: &mut sqlx::PgConnection, project: Uuid, job: Pendi
     }
     p.manuscript
         .validate(settings(db, project).await?.outline_depth)?;
-    append(db, job.book_id, head + 1, &p.manuscript, &p.reason, None).await
+    append(db, job.book_id, head + 1, &p.manuscript, &p.reason, p.bump).await
 }
 
 /// Retain a postponed preview for a later decision. A closed job has no pending content.

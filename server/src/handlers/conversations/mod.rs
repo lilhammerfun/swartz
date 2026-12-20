@@ -248,6 +248,16 @@ async fn branches(
     page.load(&s, u, ThreadList::Children(id, page.source_message_id))
         .await
 }
+/// Record an explicit visit without treating metadata fetches as visits.
+async fn open_branch(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    store::open_branch(&s.pool, user, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// List all subthreads flat, regardless of their provenance depth.
 async fn related(
     State(s): State<AppState>,
@@ -266,6 +276,7 @@ async fn related(
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/threads", axum::routing::get(list).post(create))
+        .route("/threads/{id}/open", axum::routing::post(open_branch))
         .route("/threads/{id}/project", axum::routing::put(move_project))
         .route(
             "/threads/{id}",

@@ -3,9 +3,9 @@ mod connections;
 mod conversations;
 mod goals;
 mod health;
-mod learning;
 mod notes;
 mod projects;
+mod study;
 mod textbooks;
 use crate::models::Error;
 use axum::{
@@ -48,7 +48,7 @@ pub(crate) fn router() -> axum::Router<crate::AppState> {
         .merge(connections::router())
         .merge(projects::router())
         .merge(goals::router())
-        .merge(learning::router())
+        .merge(study::router())
         .merge(textbooks::router())
         .merge(conversations::router())
         .merge(notes::router())

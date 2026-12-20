@@ -24,6 +24,7 @@ rig = { version = "=0.47.2", default-features = false, features = ["reqwest", "a
 rig-memory = "=0.47.2"
 serde = { version = "1", features = ["derive"] }
 schemars = "1"
+semver = "1"
 serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }

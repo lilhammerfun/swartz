@@ -5,11 +5,12 @@ use crate::{
         Error, Result as BusinessResult,
         approval::{Decision as Approval, Review, Subject},
         conversation::{Checkpoint, RunKey},
-        learning::{Coverage, Decision, Draft, Learning, Plan, Reply},
+        learning::{Coverage, Decision, Draft, Impact, Learning, Plan, Release, Reply},
         nonempty,
     },
     storage::{goals, learning, study},
 };
+use chrono::{DateTime, Utc};
 use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,6 +47,10 @@ pub(super) struct Question {
     restore_goal: Option<i64>,
     /// Historical plan shown when restoring an earlier revision.
     restore_plan: Option<i64>,
+    /// Original timestamp resolved with the goal, without a client history lookup.
+    restore_goal_at: Option<DateTime<Utc>>,
+    /// Original timestamp of the exact plan selected for restoration.
+    restore_plan_at: Option<DateTime<Utc>>,
     /// Names used to show moves and renames against the model's original tree.
     previous_titles: std::collections::HashMap<Uuid, String>,
 }
@@ -83,18 +88,16 @@ struct Proposal {
 
 impl AskUser {
     /// Resolve immutable history on the server and bind the preview to the model's input versions.
-    async fn draft(&self, args: &mut Proposal) -> BusinessResult<Draft> {
+    async fn draft(&self, args: &mut Proposal, question: &mut Question) -> BusinessResult<Draft> {
         if args.goal.is_some() && args.restore_goal.is_some()
             || args.plan.is_some() && args.restore_plan.is_some()
         {
             return Err(Error::Invalid("choose_draft_or_restoration"));
         }
         let goal = if let Some(v) = args.restore_goal {
-            Some(
-                goals::revision(&self.pool, self.user, self.project, v)
-                    .await?
-                    .markdown,
-            )
+            let goal = goals::revision(&self.pool, self.user, self.project, v).await?;
+            question.restore_goal_at = Some(goal.created_at);
+            Some(goal.markdown)
         } else {
             args.goal.take()
         };
@@ -102,7 +105,10 @@ impl AskUser {
             nonempty(text)?;
         }
         let mut plan = if let Some(v) = args.restore_plan {
-            Some(learning::revision(&self.pool, self.user, self.project, v).await?)
+            let (plan, created) =
+                learning::revision(&self.pool, self.user, self.project, v).await?;
+            question.restore_plan_at = Some(created);
+            Some(plan)
         } else {
             args.plan.take()
         };
@@ -115,7 +121,26 @@ impl AskUser {
         {
             p.prepare(context.plan.as_ref())?;
         }
+        let goal_changed = goal
+            .as_deref()
+            .is_some_and(|text| context.goal.as_ref().is_none_or(|g| g.markdown != text));
+        let plan_changed = plan
+            .as_ref()
+            .is_some_and(|p| context.plan.as_ref() != Some(p));
+        let release = if let Some(from) = &context.edition
+            && (goal_changed || plan_changed)
+        {
+            let impact = Impact::of(goal_changed, plan_changed);
+            Some(Release {
+                from: from.clone(),
+                to: impact.next(from)?,
+                impact,
+            })
+        } else {
+            None
+        };
         Ok(Draft {
+            release,
             goal_version: context.goal.as_ref().map(|g| g.version),
             plan_version: context.plan_version,
             goal,
@@ -164,41 +189,40 @@ impl Tool for AskUser {
     /// Publish the frozen request to the driver, leaving the Rig call unanswered.
     async fn call(&self, ctx: &mut ToolContext, mut args: Ask) -> Result<Value, Self::Error> {
         nonempty(&args.question).map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
-        let draft = if let Some(proposal) = &mut args.draft {
-            if !args.options.is_empty() {
+        let mut question = Question {
+            question: args.question,
+            options: args.options,
+            project_id: self.project,
+            draft: None,
+            restore_goal: args.draft.as_ref().and_then(|d| d.restore_goal),
+            restore_plan: args.draft.as_ref().and_then(|d| d.restore_plan),
+            restore_goal_at: None,
+            restore_plan_at: None,
+            previous_titles: Default::default(),
+        };
+        if let Some(proposal) = &mut args.draft {
+            if !question.options.is_empty() {
                 return Err(ToolExecutionError::invalid_args(
                     "Omit options when submitting a draft. The app provides approval controls.",
                 ));
             }
-            Some(
-                self.draft(proposal)
-                    .await
-                    .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?,
-            )
-        } else {
-            None
-        };
-        let previous_titles = if draft.as_ref().is_some_and(|d| d.plan.is_some()) {
-            let context = &self.context;
-            context
-                .plan
-                .iter()
-                .flat_map(|p| &p.nodes)
-                .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
-                .collect::<std::collections::HashMap<_, _>>()
-        } else {
-            Default::default()
-        };
-        ctx.insert_result(Question {
-            question: args.question,
-            options: args.options,
-            project_id: self.project,
-            draft,
-            restore_goal: args.draft.as_ref().and_then(|d| d.restore_goal),
-            restore_plan: args.draft.as_ref().and_then(|d| d.restore_plan),
-            previous_titles,
-        })
-        .map_err(|e| ToolExecutionError::other(e.to_string()))?;
+            let draft = self
+                .draft(proposal, &mut question)
+                .await
+                .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
+            if draft.plan.is_some() {
+                question.previous_titles = self
+                    .context
+                    .plan
+                    .iter()
+                    .flat_map(|p| &p.nodes)
+                    .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
+                    .collect();
+            }
+            question.draft = Some(draft);
+        }
+        ctx.insert_result(question)
+            .map_err(|e| ToolExecutionError::other(e.to_string()))?;
         Ok(Value::Null)
     }
 }
@@ -317,6 +341,17 @@ pub(super) async fn respond(
             Err(Error::Invalid("no_draft"))
         };
     };
+    if decision == Approval::Approve
+        && draft.goal.is_some()
+        && (draft.goal_version.is_some()
+            || draft
+                .release
+                .as_ref()
+                .is_some_and(|r| r.impact == Impact::Major))
+        && !reply.confirm_goal
+    {
+        return Err(Error::Invalid("confirm_goal_change"));
+    }
     let review = Review {
         id,
         run: key.id,
@@ -349,6 +384,10 @@ pub(super) async fn respond(
         );
         context.plan = Some(plan);
         context.plan_version = version;
+    }
+    if let Some(release) = draft.release {
+        result["edition"] = json!(release.to);
+        context.edition = Some(release.to);
     }
     result["status"] = json!("saved");
     result["saved"] = json!({"projectId":project,"goalVersion":goal.as_ref().map(|g|g.version),"planVersion":version});

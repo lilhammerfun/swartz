@@ -1,10 +1,13 @@
 //! Owner-scoped book reading, preferences, version switches and anchored discussions.
 //! A project lock serializes writes. No model call holds a transaction open.
+pub(crate) mod generation;
 pub(crate) mod images;
 pub(crate) mod jobs;
-use super::{connections, conversations, learning, projects};
+use super::{connections, conversations, goals, learning, projects};
 use crate::models::{
-    Error, Result, nonempty,
+    Error, Result,
+    learning::{Draft, Impact},
+    nonempty,
     textbook::{Manuscript, Proposal, Selection, Settings},
 };
 use serde_json::{Value, json};
@@ -48,6 +51,48 @@ async fn revision(
     Ok(row.map(|(v, m)| (v, m.0)))
 }
 
+/// Resolve the public version under the same project lock as the learning documents.
+pub(super) async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT r.edition FROM swartz.textbooks b
+        JOIN swartz.textbook_revisions r ON r.book_id=b.id WHERE b.project_id=$1
+        ORDER BY r.version DESC LIMIT 1",
+    )
+    .bind(project)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// An approved batch produces one edition. The goal, plan, and existing prose advance atomically.
+pub(super) async fn revise_learning(
+    db: &mut PgConnection,
+    project: Uuid,
+    draft: &Draft,
+    goal: bool,
+    plan: bool,
+) -> Result<()> {
+    let Some(current) = edition(db, project).await? else {
+        return Ok(());
+    };
+    let release = draft
+        .release
+        .as_ref()
+        .filter(|r| r.from == current)
+        .ok_or(Error::Conflict("book_changed"))?;
+    let book = first(db, project).await?.ok_or(Error::NotFound)?;
+    let (version, mut manuscript) = revision(db, book, None).await?.ok_or(Error::NotFound)?;
+    if plan && let Some(outline) = &draft.plan {
+        manuscript.follow_plan(outline)?;
+        manuscript.validate(settings(db, project).await?.outline_depth)?;
+    }
+    let reason = match (goal, plan) {
+        (true, true) => "Updated the learning goal and contents",
+        (true, false) => "Updated the learning goal",
+        _ => "Updated the learning plan",
+    };
+    append(db, book, version + 1, &manuscript, reason, release.impact).await
+}
+
 /// Only a caller holding the project lock may advance the visible revision.
 async fn append(
     db: &mut PgConnection,
@@ -55,20 +100,56 @@ async fn append(
     version: i64,
     manuscript: &Manuscript,
     reason: &str,
-    undo: Option<i64>,
+    impact: Impact,
 ) -> Result<()> {
+    // Keep immutable editions readable after the active plan changes. Only an
+    // actual change of headings advances the learning plan, never a prose edit.
+    let project: Uuid = sqlx::query_scalar("SELECT project_id FROM swartz.textbooks WHERE id=$1")
+        .bind(book)
+        .fetch_one(&mut *db)
+        .await?;
+    let previous = learning::latest(db, project).await?;
+    let plan = manuscript.plan(previous.as_ref().map(|(_, p)| &p.0));
+    let plan_version = match previous {
+        Some((v, p)) if p.0 == plan => v,
+        other => learning::append_plan(db, project, &plan, other.map(|(v, _)| v)).await?,
+    };
+    let goal_version = goals::latest(db, project).await?.map(|g| g.version);
+    let label = match edition(db, project).await? {
+        Some(label) => impact.next(&label)?,
+        None => "0.1.0".to_string(),
+    };
     sqlx::query(
-        "INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,undo_of)
-        VALUES ($1,$2,$3,$4,$5)",
+        "INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition,goal_version,plan_version)
+        VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(book)
     .bind(version)
     .bind(Json(manuscript))
     .bind(reason)
-    .bind(undo)
+    .bind(label)
+    .bind(goal_version)
+    .bind(plan_version)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Read preferences and published changes without loading bodies, proposals or discussions.
+pub(crate) async fn preferences(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Value> {
+    let mut tx = pool.begin().await?;
+    projects::destination(&mut tx, user, project).await?;
+    let prefs = settings(&mut tx, project).await?;
+    let changes: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('edition',r.edition,'createdAt',r.created_at,'reason',r.reason)
+         FROM swartz.textbooks b JOIN swartz.textbook_revisions r ON r.book_id=b.id
+         WHERE b.project_id=$1 ORDER BY r.version DESC",
+    )
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(json!({"settings":prefs,"changes":changes}))
 }
 
 /// Keep the project sidebar current without sending an entire manuscript or a
@@ -77,10 +158,14 @@ async fn append(
 pub(crate) async fn status(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Value> {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
-           'version',(SELECT max(version) FROM swartz.textbook_revisions WHERE book_id=b.id),
+           'version',r.version,'title',r.title,'edition',r.edition,
            'jobs',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'status',status) ORDER BY created_at,id)
               FROM swartz.textbook_jobs WHERE book_id=b.id AND status NOT IN ('done','declined')), '[]'))
          FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
+         LEFT JOIN LATERAL (
+           SELECT version,manuscript->>'title' AS title,edition FROM swartz.textbook_revisions
+           WHERE book_id=b.id ORDER BY version DESC LIMIT 1
+         ) r ON true
          WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL",
     )
     .bind(project)
@@ -88,6 +173,43 @@ pub(crate) async fn status(pool: &PgPool, user: Uuid, project: Uuid) -> Result<V
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)
+}
+
+/// List only current headings and their visits. Old identities cannot leak into a new outline.
+pub(crate) async fn sections(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Value> {
+    sqlx::query_scalar(
+        "SELECT coalesce((SELECT jsonb_agg(jsonb_build_object(
+             'id',s->>'id','depth',(s->>'level')::int-1,'title',s->>'title',
+             'lastOpenedAt',v.last_opened_at) ORDER BY pos)
+           FROM jsonb_array_elements(r.manuscript->'sections') WITH ORDINALITY AS items(s,pos)
+           LEFT JOIN swartz.textbook_section_visits v ON v.book_id=b.id AND v.section_id=(s->>'id')::uuid
+         ),'[]'::jsonb)
+         FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
+         LEFT JOIN LATERAL (SELECT manuscript FROM swartz.textbook_revisions
+             WHERE book_id=b.id ORDER BY version DESC LIMIT 1) r ON true
+         WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL")
+        .bind(project).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)
+}
+
+/// A stable heading may be read from any edition. Only the current outline lists it.
+pub(crate) async fn open_section(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+    section: Uuid,
+    version: i64,
+) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO swartz.textbook_section_visits(book_id,section_id,last_opened_at)
+         SELECT b.id,$3,statement_timestamp() FROM swartz.projects p JOIN swartz.textbooks b ON b.project_id=p.id
+         JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=$4
+         WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
+         AND r.manuscript->'sections' @> jsonb_build_array(jsonb_build_object('id',$3::uuid))
+         ON CONFLICT(book_id,section_id) DO UPDATE SET last_opened_at=excluded.last_opened_at
+         RETURNING section_id")
+        .bind(project).bind(user).bind(section).bind(version)
+        .fetch_optional(pool).await?.ok_or(Error::NotFound)?;
+    Ok(())
 }
 
 /// Read one complete edition, its live links and any outstanding request for consent.
@@ -101,14 +223,18 @@ pub(crate) async fn read(
     let mut tx = pool.begin().await?;
     projects::destination(&mut tx, user, project).await?;
     let book = first(&mut tx, project).await?;
-    let has_plan: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM swartz.plan_revisions WHERE project_id=$1)",
-    )
-    .bind(project)
-    .fetch_one(&mut *tx)
-    .await?;
-    let mut view = json!({"id":book,"settings":settings(&mut tx,project).await?,"hasPlan":has_plan,
+    let mut view = json!({"id":book,"settings":settings(&mut tx,project).await?,
         "history":[],"sources":{},"discussions":[],"jobs":[]});
+    view["description"] = json!(goals::latest(&mut tx, project).await?);
+    let edition = match book {
+        Some(id) => revision(&mut tx, id, version).await?,
+        None => None,
+    };
+    if edition.is_none() && version.is_none() {
+        view["hasMaterial"]=json!(sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM swartz.textbook_material WHERE project_id=$1 AND owner_id=$2)")
+            .bind(project).bind(user).fetch_one(&mut *tx).await?);
+    }
     let Some(book) = book else {
         if version.is_some() {
             return Err(Error::NotFound);
@@ -116,14 +242,43 @@ pub(crate) async fn read(
         tx.commit().await?;
         return Ok(view);
     };
-    let history:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('version',version,'createdAt',created_at,
-        'reason',reason,'undoOf',undo_of) FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC")
-        .bind(book).fetch_all(&mut *tx).await?;
+    // The reader switches snapshots by edition. Revision notes are available in project settings.
+    let history: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('version',version,'createdAt',created_at,'edition',edition)
+        FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC",
+    )
+    .bind(book)
+    .fetch_all(&mut *tx)
+    .await?;
     view["history"] = json!(history);
     let mut runs = Vec::new();
     let mut pictures = std::collections::HashSet::new();
-    if let Some((v, content)) = revision(&mut tx, book, version).await? {
+    if let Some((v, content)) = edition {
+        // A project-wide edition has one shared set of inputs. Assigning all chats
+        // to every section would imply a section-level attribution we don't have.
+        runs = sqlx::query_scalar(
+            "SELECT source::uuid FROM swartz.textbook_jobs j,
+            LATERAL jsonb_array_elements_text(j.generation->'runs') source
+            WHERE j.book_id=$1 AND j.status='done' AND j.generation IS NOT NULL",
+        )
+        .bind(book)
+        .fetch_all(&mut *tx)
+        .await?;
         view["version"] = json!(v);
+        if version.is_some() {
+            view["description"] = json!(
+                sqlx::query_as::<_, crate::models::goals::GoalRevision>(
+                    "SELECT g.version,g.markdown,g.created_at FROM swartz.textbook_revisions r
+                JOIN swartz.goal_revisions g ON g.project_id=$1 AND g.version=r.goal_version
+                WHERE r.book_id=$2 AND r.version=$3"
+                )
+                .bind(project)
+                .bind(book)
+                .bind(v)
+                .fetch_optional(&mut *tx)
+                .await?
+            );
+        }
         runs.extend(
             content
                 .sections
@@ -140,14 +295,29 @@ pub(crate) async fn read(
          FROM swartz.textbook_jobs WHERE book_id=$1 AND status IN ('writing','queued','failed','proposed','deferred')
          ORDER BY created_at,id")
         .bind(book).fetch_all(&mut *tx).await?;
-    view["jobs"]=Value::Array(jobs.into_iter().map(|(mut job,proposal)|{
-        if let Some(Json(p))=proposal{
-            runs.extend(p.manuscript.sections.iter().flat_map(|s|s.sources.iter().copied()));
+    let mut items = Vec::new();
+    for (mut job, proposal) in jobs {
+        if let Some(Json(p)) = proposal {
+            runs.extend(
+                p.manuscript
+                    .sections
+                    .iter()
+                    .flat_map(|s| s.sources.iter().copied()),
+            );
             pictures.extend(p.manuscript.image_urls());
-            job["proposal"]=json!({"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
+            job["proposal"] =
+                json!({"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
+            if let Some(from) = history
+                .iter()
+                .find(|r| r["version"] == job["baseVersion"])
+                .and_then(|r| r["edition"].as_str())
+            {
+                job["proposal"]["release"] = json!({"from":from,"to":p.bump.next(from)?});
+            }
         }
-        job
-    }).collect());
+        items.push(job);
+    }
+    view["jobs"] = Value::Array(items);
     if !pictures.is_empty() {
         view["images"] = images::references(&mut tx, book, pictures.into_iter().collect()).await?;
     }
@@ -211,61 +381,6 @@ pub(crate) async fn configure(
     Ok(())
 }
 
-/// Undo a selected change against the version the reader saw. An outstanding
-/// reorganization must be decided first so an approval cannot overwrite an undo.
-pub(crate) async fn undo(
-    pool: &PgPool,
-    user: Uuid,
-    project: Uuid,
-    version: i64,
-    head: i64,
-) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    learning::lock(&mut tx, user, project).await?;
-    let book = first(&mut tx, project).await?.ok_or(Error::NotFound)?;
-    if version <= 1 {
-        return Err(Error::Invalid("no_earlier_revision"));
-    }
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM swartz.textbook_jobs WHERE book_id=$1 AND status IN ('proposed','deferred'))",
-    )
-    .bind(book)
-    .fetch_one(&mut *tx)
-    .await?
-    {
-        return Err(Error::Conflict("review_pending"));
-    }
-    let (latest, current) = revision(&mut tx, book, None)
-        .await?
-        .ok_or(Error::NotFound)?;
-    if latest != head {
-        return Err(Error::VersionConflict(json!({"version":latest})));
-    }
-    let (_, before) = revision(&mut tx, book, Some(version - 1))
-        .await?
-        .ok_or(Error::NotFound)?;
-    let (_, after) = revision(&mut tx, book, Some(version))
-        .await?
-        .ok_or(Error::NotFound)?;
-    let restored = Manuscript::undo(
-        &before,
-        &after,
-        &current,
-        settings(&mut tx, project).await?.outline_depth,
-    )?;
-    append(
-        &mut tx,
-        book,
-        latest + 1,
-        &restored,
-        "Undid an earlier edit",
-        Some(version),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
-}
-
 /// The current chat authorizes an edition through its live root project.
 /// Neither the client nor the model chooses a project or another account's book.
 pub(crate) async fn chat_edition<'e>(
@@ -298,37 +413,48 @@ pub(crate) async fn discuss(
     pool: &PgPool,
     user: Uuid,
     project: Uuid,
-    input: Selection,
+    version: i64,
+    input: Option<Selection>,
 ) -> Result<Uuid> {
     let mut tx = pool.begin().await?;
     projects::destination(&mut tx, user, project).await?;
     let book = first(&mut tx, project).await?.ok_or(Error::NotFound)?;
-    let (_, m) = revision(&mut tx, book, Some(input.version))
+    let (_, m) = revision(&mut tx, book, Some(version))
         .await?
         .ok_or(Error::NotFound)?;
-    let (section, _) = input.resolve(&m)?;
+    let (section, title, quote, occurrence, heading) = if let Some(input) = input {
+        let (section, _) = input.resolve(&m)?;
+        (
+            Some(section.id),
+            &section.title,
+            input.quote,
+            input.occurrence,
+            input.heading,
+        )
+    } else {
+        // The annotation describes the edition the learner was looking at. Live
+        // learning context is supplied separately on every subsequent turn.
+        let outline = m
+            .sections
+            .iter()
+            .map(|s| format!("{}{}", "  ".repeat((s.level - 1) as usize), s.title))
+            .collect::<Vec<_>>()
+            .join("\n");
+        (None, &m.title, outline, 0, false)
+    };
     let thread = Uuid::new_v4();
-    conversations::insert(
-        &mut tx,
-        user,
-        thread,
-        &section.title,
-        Some(project),
-        None,
-        json!([]),
-    )
-    .await?;
+    conversations::insert(&mut tx, user, thread, title, Some(project), None, json!([])).await?;
     sqlx::query(
         "INSERT INTO swartz.textbook_quotes(thread_id,book_id,version,section_id,quote,occurrence,heading)
         VALUES ($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(thread)
     .bind(book)
-    .bind(input.version)
-    .bind(section.id)
-    .bind(input.quote)
-    .bind(input.occurrence)
-    .bind(input.heading)
+    .bind(version)
+    .bind(section)
+    .bind(quote)
+    .bind(occurrence)
+    .bind(heading)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -343,13 +469,13 @@ pub(crate) async fn reading_context(
     project: Uuid,
     thread: Uuid,
 ) -> Result<Option<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('quotedVersion',q.version,'quote',q.quote,'heading',q.heading,
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('contents',q.section_id IS NULL,'quotedVersion',q.version,'quote',q.quote,'heading',q.heading,
             'originalTitle',original->>'title','originalText',original->>'markdown',
             'currentVersion',r.version,'currentText',s->>'markdown','currentTitle',s->>'title')
         FROM swartz.threads t JOIN swartz.textbook_quotes q ON q.thread_id=t.root_thread_id
         JOIN swartz.textbooks b ON b.id=q.book_id AND b.project_id=$1
         JOIN swartz.textbook_revisions prior ON prior.book_id=q.book_id AND prior.version=q.version
-        JOIN LATERAL jsonb_array_elements(prior.manuscript->'sections') original ON (original->>'id')::uuid=q.section_id
+        LEFT JOIN LATERAL jsonb_array_elements(prior.manuscript->'sections') original ON (original->>'id')::uuid=q.section_id
         JOIN LATERAL (SELECT version,manuscript FROM swartz.textbook_revisions WHERE book_id=b.id
                       ORDER BY version DESC LIMIT 1) r ON true
         LEFT JOIN LATERAL jsonb_array_elements(r.manuscript->'sections') s ON (s->>'id')::uuid=q.section_id

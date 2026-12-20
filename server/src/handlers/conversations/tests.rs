@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 /// A private session pointing at the test's loopback listener.
 struct Account {
+    /// Identity used to inspect the same internal context supplied to the chat model.
+    id: Uuid,
     /// Requests carry this account's session and the application's origin.
     client: Client,
     /// Versioned base URL of the test server.
@@ -51,6 +53,7 @@ impl Account {
             .build()
             .unwrap();
         Self {
+            id: owner,
             client,
             api: format!("{origin}/api/v1"),
         }
@@ -77,6 +80,15 @@ impl Account {
         } else {
             serde_json::from_str(&text).unwrap()
         }
+    }
+
+    /// Observe the agent context after driving user actions through the normal HTTP routes.
+    async fn context(&self, pool: &PgPool, project: &str) -> Value {
+        json!(
+            storage::learning::current(pool, self.id, project.parse().unwrap())
+                .await
+                .unwrap()
+        )
     }
 
     /// Read a persisted resource or one of its projections.
@@ -968,6 +980,15 @@ async fn subthread_lifecycle(pool: PgPool) {
             json!({"projectId":project,"markdown":"Independent note"}),
         )
         .await;
+    assert!(user.get("/notes").await["items"][0]["lastOpenedAt"].is_null());
+    user.request(
+        Method::POST,
+        &format!("/notes/{note}/open"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(user.get("/notes").await["items"][0]["lastOpenedAt"].is_string());
     let first = user.ask(&root, &connection, "Describe a circle.").await;
     let later = user.ask(&root, &connection, "Later root question").await;
     let branch_path = format!("/threads/{root}/branches");
@@ -1033,6 +1054,17 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert!(quoted["questionPreview"].is_null());
     let child_path = format!("/threads/{child}");
     other.assert_missing(&child_path).await;
+    let visit = format!("{child_path}/open");
+    let before = user.get(&child_path).await;
+    assert!(before["lastOpenedAt"].is_null());
+    other
+        .request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
+        .await;
+    user.request(Method::POST, &visit, json!({}), StatusCode::NO_CONTENT)
+        .await;
+    let opened = user.get(&child_path).await;
+    assert!(opened["lastOpenedAt"].is_string());
+    assert_eq!(opened["updatedAt"], before["updatedAt"]);
     let empty = user.get(&format!("{child_path}/messages")).await;
     assert_eq!(empty["items"], json!([]));
     assert_eq!(empty["runs"], json!([]));
@@ -1535,7 +1567,6 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
         .await;
     let project = user.create("/projects", json!({"title":"CLI"})).await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
-    let path = format!("/projects/{project}/learning");
     let submit = async |text: &str| {
         let runs = format!("/threads/{thread}/runs");
         let request = json!({"requestKey":Uuid::new_v4(),"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"text":text});
@@ -1548,7 +1579,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
         user.request(
             Method::POST,
             question,
-            json!({"decision":"approve"}),
+            json!({"decision":"approve","confirmGoal":true}),
             StatusCode::NO_CONTENT,
         )
         .await;
@@ -1556,7 +1587,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     let run = submit("Start with grep").await;
     approve(&pending_question(&user, &run).await.0).await;
     user.completed(&run).await;
-    let before = user.get(&path).await;
+    let before = user.context(&pool, &project).await;
     assert_eq!(before["goal"]["markdown"], "Build a grep CLI");
 
     let run = submit("Change the goal to a line-counting CLI. Keep the plan.").await;
@@ -1570,7 +1601,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     )
     .await;
     let (edit, preview) = pending_question(&user, &run).await;
-    assert_eq!(user.get(&path).await, before);
+    assert_eq!(user.context(&pool, &project).await, before);
     assert_eq!(preview["draft"]["goal"], goal);
     assert!(preview["draft"]["plan"].is_null());
     assert_eq!(preview["options"], json!([]));
@@ -1584,6 +1615,14 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     assert_eq!(feedback["feedback"], "确认");
     assert_eq!(feedback["status"], "not_saved");
     assert!(feedback.get("saved").is_none());
+    user.request(
+        Method::POST,
+        &edit,
+        json!({"decision":"approve"}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(user.context(&pool, &project).await, before);
     approve(&edit).await;
     let saved = user.completed(&run).await;
     let result: Value =
@@ -1591,7 +1630,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     assert_eq!(result["status"], "saved");
     assert_eq!(result["saved"]["goalVersion"], 2);
     assert!(result["saved"]["planVersion"].is_null());
-    let after = user.get(&path).await;
+    let after = user.context(&pool, &project).await;
     assert_eq!(after["goal"]["markdown"], goal);
     assert_eq!(after["plan"], before["plan"]);
     assert_eq!(after["planVersion"], before["planVersion"]);
@@ -1602,7 +1641,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     let result: Value = serde_json::from_str(same["tools"][0]["output"].as_str().unwrap()).unwrap();
     assert_eq!(result["status"], "unchanged");
     assert!(result.get("saved").is_none());
-    assert_eq!(user.get(&path).await, after);
+    assert_eq!(user.context(&pool, &project).await, after);
     server.abort();
 }
 
@@ -1647,10 +1686,9 @@ async fn learning_collaboration(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let root = format!("/projects/{project}");
     let study = format!("{root}/study");
-    let learning = format!("{root}/learning");
     let runs = format!("/threads/{thread}/runs");
     let request = || json!({"requestKey":Uuid::new_v4(),"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"text":"Teach me."});
-    other.assert_missing(&learning).await;
+    other.assert_missing(&study).await;
     assert_eq!(user.get(&study).await["active"], false);
     let input = request();
     let run = user
@@ -1683,7 +1721,7 @@ async fn learning_collaboration(pool: PgPool) {
     assert_eq!(exchanges, 2);
     let node = preview["draft"]["plan"]["nodes"][1]["id"].as_str().unwrap();
     assert_eq!(preview["draft"]["goal"], "# Area");
-    assert!(user.get(&learning).await["goal"].is_null());
+    assert!(user.context(&pool, &project).await["goal"].is_null());
     other
         .request(Method::POST, &batch, approve.clone(), StatusCode::NOT_FOUND)
         .await;
@@ -1702,75 +1740,18 @@ async fn learning_collaboration(pool: PgPool) {
     assert_eq!(decision["saved"]["planVersion"], 1);
     user.request(Method::POST, &batch, approve, StatusCode::CONFLICT)
         .await;
-    let current = user.get(&learning).await;
+    let current = user.context(&pool, &project).await;
     assert_eq!(current["plan"], preview["draft"]["plan"]);
     assert_eq!(current["goal"]["version"], 1);
-    assert_eq!(
-        user.get(&format!("{root}/plan/revisions/1")).await,
-        current["plan"]
-    );
     let sent = model.requests();
     assert!(String::from_utf8_lossy(&sent[1].body).contains("Area with examples"));
-    user.request(
-        Method::PUT,
-        &format!("{root}/focus"),
-        json!(node),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    let skipped = format!("{root}/nodes/{node}/skipped");
-    let parent = current["plan"]["nodes"][0]["id"].as_str().unwrap();
-    let skip_parent = format!("{root}/nodes/{parent}/skipped");
-    user.request(
-        Method::PUT,
-        &skip_parent,
-        json!(true),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    assert_eq!(user.get(&learning).await["focus"], node);
-    user.request(
-        Method::PUT,
-        &skip_parent,
-        json!(false),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    user.request(Method::PUT, &skipped, json!(true), StatusCode::NO_CONTENT)
-        .await;
-    let after_skip = user.get(&learning).await;
-    assert_eq!(after_skip["states"][node]["skipped"], true);
-    assert!(after_skip["focus"].is_null());
-    assert_eq!(after_skip["planVersion"], 1);
-    user.request(Method::PUT, &skipped, json!(true), StatusCode::NO_CONTENT)
-        .await;
-    user.request(
-        Method::PUT,
-        &format!("{root}/focus"),
-        json!(node),
-        StatusCode::CONFLICT,
-    )
-    .await;
-    user.request(Method::PUT, &skipped, json!(false), StatusCode::NO_CONTENT)
-        .await;
-    let included = user.get(&learning).await;
-    assert!(included["focus"].is_null());
-    assert_eq!(included["states"][node]["skipped"], false);
-    let selections: Vec<Option<Uuid>> = sqlx::query_scalar(
-        "SELECT focus_id FROM swartz.study_events WHERE project_id=$1 AND kind='focus' ORDER BY id",
-    )
-    .bind(project.parse::<Uuid>().unwrap())
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(selections, [Some(node.parse().unwrap()), None]);
-    user.request(
-        Method::PUT,
-        &format!("{root}/focus"),
-        json!(node),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    // Existing projects can still have a saved focus and linked explanations.
+    sqlx::query("UPDATE swartz.projects SET focus_id=$2 WHERE id=$1")
+        .bind(project.parse::<Uuid>().unwrap())
+        .bind(node.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
     user.request(
         Method::PUT,
         &study,
@@ -1788,7 +1769,7 @@ async fn learning_collaboration(pool: PgPool) {
     user.request(Method::POST, &runs, input, StatusCode::ACCEPTED)
         .await;
     assert_eq!(user.get(&study).await["active"], false);
-    assert_eq!(user.get(&learning).await["focus"], node);
+    assert_eq!(user.context(&pool, &project).await["focus"], node);
     let settings = user.get(&study).await;
     assert_eq!(
         settings["settings"],
@@ -1808,7 +1789,7 @@ async fn learning_collaboration(pool: PgPool) {
     )
     .await;
     user.completed(&path).await;
-    assert_eq!(user.get(&learning).await["goal"]["version"], 1);
+    assert_eq!(user.context(&pool, &project).await["goal"]["version"], 1);
     assert_eq!(user.get(&study).await["active"], true);
     server.abort();
 
@@ -1863,7 +1844,7 @@ async fn learning_collaboration(pool: PgPool) {
         saved["tools"][0]["output"],
         json!({"status":"linked"}).to_string()
     );
-    let state = user.get(&learning).await;
+    let state = user.context(&pool, &project).await;
     assert_eq!(state["states"][node]["progress"], "explained");
     assert!(
         state["lastDiscussion"]["answer"]
@@ -1878,19 +1859,6 @@ async fn learning_collaboration(pool: PgPool) {
             .contains("radius squared")
     );
     assert_eq!(state["planVersion"], 1);
-    let links = user.get(&format!("{root}/nodes/{node}/links")).await;
-    assert_eq!(links[0]["threadId"], second);
-    assert_eq!(links[0]["messageId"], saved["resultMessageId"]);
-    let child = user
-        .create(
-            &format!("/threads/{second}/branches"),
-            json!({"sourceMessageId":saved["resultMessageId"],"selectedText":"radius squared"}),
-        )
-        .await;
-    assert_eq!(
-        user.get(&format!("{root}/nodes/{node}/links")).await[0]["branches"][0]["id"],
-        child
-    );
     let messages = String::from_utf8_lossy(&model.requests()[0].body).into_owned();
     assert!(messages.contains("Kept the goal."));
     assert!(
@@ -1930,19 +1898,21 @@ async fn learning_collaboration(pool: PgPool) {
                 let prompt = String::from_utf8_lossy(&requests.last().unwrap().body);
                 assert!(prompt.contains("selected revision 1 for restoration"));
                 assert_eq!(preview["restorePlan"], 1);
+                assert!(preview["restorePlanAt"].is_string());
+                assert_eq!(preview["restoreGoalAt"], current["goal"]["createdAt"]);
                 assert_eq!(preview["draft"]["plan"], current["plan"]);
                 assert_eq!(preview["draft"]["goal"], "# Area");
             }
             user.request(
                 Method::POST,
                 &question,
-                json!({"decision":decision}),
+                json!({"decision":decision,"confirmGoal":true}),
                 StatusCode::NO_CONTENT,
             )
             .await;
             user.completed(&path).await;
         }
-        let updated = user.get(&learning).await;
+        let updated = user.context(&pool, &project).await;
         assert_eq!(updated["goal"]["version"], version);
         assert_eq!(updated["planVersion"], version);
         assert_eq!(updated["focus"], node);
@@ -1962,6 +1932,7 @@ async fn learning_collaboration(pool: PgPool) {
         .await
         .unwrap();
     let stale = crate::models::learning::Draft {
+        release: None,
         goal: Some("Stale".into()),
         goal_version: Some(3),
         plan_version: Some(2),
@@ -1980,6 +1951,6 @@ async fn learning_collaboration(pool: PgPool) {
         Err(crate::models::Error::VersionConflict(_))
     ));
     tx.rollback().await.unwrap();
-    assert_eq!(user.get(&learning).await["goal"]["version"], 3);
+    assert_eq!(user.context(&pool, &project).await["goal"]["version"], 3);
     server.abort();
 }

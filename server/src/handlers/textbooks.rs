@@ -1,5 +1,4 @@
-//! Authenticated private textbook routes. Readers can decide a restructuring,
-//! reverse one revision and start discussions, but cannot submit replacement prose.
+//! Authenticated textbook reading, settings, editorial decisions and discussions.
 use crate::{
     AppState,
     middleware::User,
@@ -14,7 +13,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use uuid::Uuid;
 
 /// Opening history never switches the current manuscript.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Edition {
     /// Latest when omitted.
     version: Option<i64>,
@@ -37,6 +37,25 @@ async fn read(
     Ok(Json(
         textbooks::read(&s.pool, user, project, q.version).await?,
     ))
+}
+
+/// Return a compact, ordered list without transferring the manuscript.
+async fn sections(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(project): Path<Uuid>,
+) -> Result<Json<Value>> {
+    Ok(Json(textbooks::sections(&s.pool, user, project).await?))
+}
+
+/// Record the visible heading against the snapshot the reader opened.
+async fn open_section(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((project, version, section)): Path<(Uuid, i64, Uuid)>,
+) -> Result<StatusCode> {
+    textbooks::open_section(&s.pool, user, project, section, version).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A lightweight progress view for chat and the reader, without any book text.
@@ -79,6 +98,26 @@ async fn systematize(
     Ok((StatusCode::ACCEPTED, Json(json!({"queued":queued}))))
 }
 
+/// The whole project is the source. No client-authored goal or outline is accepted.
+async fn generate(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(project): Path<Uuid>,
+) -> Result<StatusCode> {
+    textbooks::generation::start(&s.pool, user, project).await?;
+    s.editor.notify_one();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Return the project settings page including read-only notes for published editions.
+async fn preferences(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(project): Path<Uuid>,
+) -> Result<Json<Value>> {
+    Ok(Json(textbooks::preferences(&s.pool, user, project).await?))
+}
+
 /// Store automatic admission, the optional editor model and outline depth.
 async fn configure(
     State(s): State<AppState>,
@@ -103,15 +142,20 @@ async fn decide(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Reverse an edit against the head visible when the reader confirmed.
-async fn undo(
-    State(s): State<AppState>,
-    User(user): User,
-    Path((project, version)): Path<(Uuid, i64)>,
-    Json(head): Json<i64>,
-) -> Result<StatusCode> {
-    textbooks::undo(&s.pool, user, project, version, head).await?;
-    Ok(StatusCode::NO_CONTENT)
+/// A contents discussion refers to a whole snapshot, a passage has a validated selection.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Target {
+    Passage(Selection),
+    Contents(Contents),
+}
+
+/// The client cannot replace a contents annotation with arbitrary text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Contents {
+    /// Internal snapshot key visible at the time of the click.
+    version: i64,
 }
 
 /// Return the same thread projection used by ordinary chat navigation.
@@ -119,9 +163,13 @@ async fn discuss(
     State(s): State<AppState>,
     User(user): User,
     Path(project): Path<Uuid>,
-    Json(selection): Json<Selection>,
+    Json(target): Json<Target>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let id = textbooks::discuss(&s.pool, user, project, selection).await?;
+    let (version, selection) = match target {
+        Target::Contents(input) => (input.version, None),
+        Target::Passage(input) => (input.version, Some(input)),
+    };
+    let id = textbooks::discuss(&s.pool, user, project, version, selection).await?;
     Ok((StatusCode::CREATED, Json(json!({"id":id}))))
 }
 
@@ -129,13 +177,18 @@ async fn discuss(
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/projects/{id}/textbook", get(read))
+        .route("/projects/{id}/textbook/sections", get(sections))
+        .route(
+            "/projects/{id}/textbook/revisions/{version}/sections/{section}/open",
+            post(open_section),
+        )
         .route("/projects/{id}/textbook/status", get(status))
-        .route("/projects/{id}/textbook/settings", put(configure))
+        .route(
+            "/projects/{id}/textbook/settings",
+            get(preferences).put(configure),
+        )
+        .route("/projects/{id}/textbook/generate", post(generate))
         .route("/projects/{id}/textbook/systematize", post(systematize))
         .route("/projects/{id}/textbook/jobs/{job}", post(decide))
-        .route(
-            "/projects/{id}/textbook/revisions/{version}/undo",
-            post(undo),
-        )
         .route("/projects/{id}/textbook/discussions", post(discuss))
 }

@@ -343,7 +343,7 @@ async fn approval_is_atomic(pool: PgPool) {
         .unwrap();
         assert!(before == stored(&pool, &thread).await, "{table}");
         assert_eq!(pending, pending_question(&user, &run).await);
-        let state = user.get(&format!("/projects/{project}/learning")).await;
+        let state = user.context(&pool, &project).await;
         assert!(state["goal"].is_null() && state["plan"].is_null());
         let counts: (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM swartz.approval_decisions),
@@ -367,7 +367,7 @@ async fn approval_is_atomic(pool: PgPool) {
     statuses.sort();
     assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
     user.completed(&run).await;
-    let state = user.get(&format!("/projects/{project}/learning")).await;
+    let state = user.context(&pool, &project).await;
     assert_eq!(state["plan"], pending.1["draft"]["plan"]);
     assert_eq!(state["goal"]["version"], 1);
     let counts: (i64,i64,bool) = sqlx::query_as(
@@ -480,7 +480,7 @@ async fn resume_partial_batch(pool: PgPool) {
             .all(|t| t["status"] == "completed")
     );
     assert_eq!(
-        user.get(&format!("/projects/{project}/learning")).await["goal"]["markdown"],
+        user.context(&pool, &project).await["goal"]["markdown"],
         "Geometry"
     );
     let log = storage::sessions::load(&mut pool.acquire().await.unwrap(), thread.parse().unwrap())

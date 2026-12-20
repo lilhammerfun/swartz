@@ -86,7 +86,7 @@ pub async fn note(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<Value> 
 /// A passive GET or list must never count as opening; concurrent editors keep their versions.
 pub async fn open(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Value> {
     sqlx::query_scalar(&format!(
-        "UPDATE swartz.notes SET last_used_at=clock_timestamp() WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING {NOTE}"
+        "UPDATE swartz.notes SET last_used_at=statement_timestamp(),last_opened_at=statement_timestamp() WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING {NOTE}"
     ))
     .bind(user)
     .bind(id)
@@ -103,7 +103,7 @@ pub async fn list(pool: &PgPool, user: Uuid, project: Option<Uuid>, q: &str) -> 
             .replace('%', "\\%")
             .replace('_', "\\_")
     );
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',title,'preview',left(markdown,240),'projectId',project_id,'version',version,'updatedAt',updated_at,'lastUsedAt',last_used_at) FROM swartz.notes WHERE owner_id=$1 AND deleted_at IS NULL AND ($2::uuid IS NULL OR project_id=$2) AND (title ILIKE $3 OR markdown ILIKE $3) ORDER BY updated_at DESC,id DESC")
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',title,'preview',left(markdown,240),'projectId',project_id,'version',version,'updatedAt',updated_at,'lastUsedAt',last_used_at,'lastOpenedAt',last_opened_at) FROM swartz.notes WHERE owner_id=$1 AND deleted_at IS NULL AND ($2::uuid IS NULL OR project_id=$2) AND (title ILIKE $3 OR markdown ILIKE $3) ORDER BY updated_at DESC,id DESC")
         .bind(user).bind(project).bind(pattern).fetch_all(pool).await?)
 }
 /// Persist a newly composed note in the validated destination project.

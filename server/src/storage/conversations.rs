@@ -124,13 +124,30 @@ impl ThreadView {
     }
 }
 
+/// Opening a branch changes neither its activity order nor its parent conversation.
+pub(crate) async fn open_branch(pool: &PgPool, user: Uuid, id: Uuid) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "UPDATE swartz.threads t SET last_opened_at=statement_timestamp()
+         FROM swartz.threads root WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
+         AND t.source_thread_id IS NOT NULL AND root.id=t.root_thread_id AND root.deleted_at IS NULL
+         RETURNING t.id",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::NotFound)?;
+    Ok(())
+}
+
 /// Keep the sidebar and subthread contract independent of the reader's quotation metadata.
 const THREAD_IDENTITY: &str = "jsonb_build_object(
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
-        'sourceBlockStart', t.source_block_start,
+        'sourceBlockStart', t.source_block_start, 'lastOpenedAt',t.last_opened_at,
         'selectedText', coalesce(t.selected_text,bq.quote),
-        'bookOrigin', CASE WHEN b.id IS NOT NULL THEN jsonb_build_object('bookId',b.id,
+        'annotation', CASE WHEN t.source_thread_id IS NOT NULL THEN jsonb_build_object('kind','answer')
+            WHEN b.id IS NOT NULL THEN jsonb_build_object('kind',CASE WHEN bq.section_id IS NULL THEN 'contents' ELSE 'section' END,'bookId',b.id,
             'sectionId',bq.section_id,'version',bq.version,'occurrence',bq.occurrence) END,
         'createdAt', t.created_at, 'updatedAt', t.updated_at,
         'projectId', root.project_id, 'activeRunId', active.id, 'activeRunStatus',

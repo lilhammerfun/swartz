@@ -3,6 +3,26 @@
 use super::*;
 use crate::{services::authoring, storage::textbooks::jobs};
 
+/// A proposed correction must leave the published text intact until the owner approves it.
+async fn approve_edit(user: &Account, book: &str, expected: &str) {
+    let pending = user.get(book).await;
+    let job = &pending["jobs"][0];
+    assert_eq!(job["status"], "proposed");
+    assert_eq!(job["baseVersion"], pending["version"]);
+    assert_eq!(
+        job["proposal"]["release"]["from"],
+        pending["history"][0]["edition"]
+    );
+    assert_eq!(job["proposal"]["release"]["to"], expected);
+    user.request(
+        Method::POST,
+        &format!("{book}/jobs/{}", job["id"].as_str().unwrap()),
+        json!("approve"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
 /// Only the extractor sees the exchange. Only the writer reads the current edition.
 async fn edit(pool: &PgPool, response: Value) {
     let job = jobs::claim(pool).await.unwrap().unwrap();
@@ -13,7 +33,7 @@ async fn edit(pool: &PgPool, response: Value) {
     let model = if head.is_some() {
         SequencedHttpClient::new([
             extraction,
-            learning_call("inspect", "read_sections", json!({"keys":["a"]})),
+            learning_call("inspect", "read_sections", json!({"keys":["n1"]})),
             result,
         ])
     } else {
@@ -37,6 +57,7 @@ async fn edit(pool: &PgPool, response: Value) {
     assert!(tool_names(&reader).is_empty());
     assert_eq!(material["automatic"], job.excerpt.is_none());
     assert_eq!(material["subjectNotes"], notes);
+    assert_eq!(material["goal"], "Build a Rust CLI");
     assert_eq!(material["plan"]["overview"], "Read Rust");
     assert_eq!(material["background"], "I know Python.");
     assert!(records["answer"].is_string());
@@ -89,8 +110,9 @@ async fn textbook_lifecycle(pool: PgPool) {
         learning_call(
             "plan",
             "ask_user",
-            json!({"question":"Start?","draft":{"plan":{"overview":"Read Rust",
-            "nodes":[{"depth":0,"title":"Borrowing","markdown":"Study access rules"}]}}}),
+            json!({"question":"Start?","draft":{"goal":"Build a Rust CLI","plan":{"overview":"Read Rust",
+            "nodes":[{"depth":0,"title":"Ownership","markdown":"Study access rules"},
+                        {"depth":1,"title":"Borrowing","markdown":""},{"depth":0,"title":"Strings","markdown":""}]}}}),
         ),
         answer("Plan saved"),
         answer("A borrow allows access without moving."),
@@ -117,17 +139,26 @@ async fn textbook_lifecycle(pool: PgPool) {
     let root = format!("/projects/{project}");
     let book = format!("{root}/textbook");
     let status = format!("{book}/status");
+    let sections = format!("{book}/sections");
+    other.assert_missing(&sections).await;
+    assert_eq!(user.get(&sections).await, json!([]));
+    let prefs = format!("{book}/settings");
+    other.assert_missing(&prefs).await;
+    assert_eq!(user.get(&prefs).await["changes"], json!([]));
     other.assert_missing(&book).await;
     other.assert_missing(&status).await;
-    assert_eq!(user.get(&status).await, json!({"version":null,"jobs":[]}));
-    assert_eq!(user.get(&book).await["hasPlan"], false);
+    assert_eq!(
+        user.get(&status).await,
+        json!({"version":null,"title":null,"edition":null,"jobs":[]})
+    );
+    assert!(user.get(&book).await["manuscript"].is_null());
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
     let turn = user
         .request(
             Method::POST,
             &runs,
-            json!({"text":"Make a plan","connectionId":connection,
+            json!({"text":"Set a goal and make a plan","connectionId":connection,
         "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),
         "options":{"learningRequest":"plan"}}),
             StatusCode::ACCEPTED,
@@ -163,24 +194,52 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
     assert_eq!(
         user.get(&status).await,
-        json!({"version":null,"jobs":[{"id":pending["jobs"][0]["id"], "status":"queued"}]})
+        json!({"version":null,"title":null,"edition":null,"jobs":[{"id":pending["jobs"][0]["id"], "status":"queued"}]})
     );
-    let initial = json!({"action":"revise","title":"Using Rust","principle":"Access first","guide":"Private notes",
-        "reason":"Opening","topics":[1],"outline":[{"key":"a","level":1,"title":"Ownership"},
-        {"key":"b","level":2,"title":"Borrowing"},{"key":"c","level":1,"title":"Strings"}],
-        "changes":[{"key":"a","markdown":"Borrow **without** moving.","evidence":"Run the example.","seeAlso":["b"]}]});
+    let initial = json!({"action":"revise","title":"Using Rust","guide":"Private notes",
+        "reason":"Opening","topics":[1],"outline":[{"key":"n1","level":1,"title":"Ownership"},
+        {"key":"n2","level":2,"title":"Borrowing"},{"key":"n3","level":1,"title":"Strings"}],
+        "changes":[{"key":"n1","markdown":"Borrow **without** moving.","evidence":"Run the example.","seeAlso":["n2"]}]});
     edit(&pool, initial).await;
     let v1 = user.get(&book).await;
     assert_eq!(v1["version"], 1);
-    assert_eq!(user.get(&status).await, json!({"version":1,"jobs":[]}));
-    let initial_node = user.get(&format!("{root}/learning")).await["plan"]["nodes"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let headings = user.get(&sections).await;
+    assert_eq!(headings[1]["title"], "Borrowing");
+    assert!(headings[1]["lastOpenedAt"].is_null());
+    let visit = format!(
+        "{book}/revisions/1/sections/{}/open",
+        headings[1]["id"].as_str().unwrap()
+    );
+    other
+        .request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
+        .await;
+    for _ in 0..2 {
+        user.request(Method::POST, &visit, json!({}), StatusCode::NO_CONTENT)
+            .await;
+    }
+    let opened = user.get(&sections).await;
+    assert_eq!(opened.as_array().unwrap().len(), 3);
+    assert!(opened[1]["lastOpenedAt"].is_string());
+    assert!(opened[0]["lastOpenedAt"].is_null());
+    let learning = user.context(&pool, &project).await;
+    assert_eq!(learning["goal"]["markdown"], "Build a Rust CLI");
+    assert_eq!(v1["description"], learning["goal"]);
     assert_eq!(
-        user.get(&format!("{root}/nodes/{initial_node}/links"))
-            .await[0]["messageId"],
-        *id
+        v1["manuscript"]["sections"][0]["id"],
+        learning["plan"]["nodes"][0]["id"]
+    );
+    assert_eq!(v1["manuscript"]["title"], "Using Rust");
+    assert!(!v1["manuscript"].to_string().contains("Build a Rust CLI"));
+    assert_eq!(
+        user.get(&status).await,
+        json!({"version":1,"title":"Using Rust","edition":"0.1.0","jobs":[]})
+    );
+    assert_eq!(
+        v1["manuscript"]["sections"][0]["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
     assert!(!v1.to_string().contains("Private notes"));
     assert!(v1["manuscript"]["sections"][1]["markdown"] == "");
@@ -189,7 +248,6 @@ async fn textbook_lifecycle(pool: PgPool) {
         v1["manuscript"]["sections"][1]["id"]
     );
     assert!(jobs::claim(&pool).await.unwrap().is_none());
-    let prefs = format!("{book}/settings");
     user.request(
         Method::PUT,
         &prefs,
@@ -235,7 +293,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     let draft = user.get(&book).await;
     assert_eq!(draft["discussions"][0]["threadId"], discussion);
     assert!(draft["discussions"][0].get("questionPreview").is_none());
-    assert_eq!(user.get(&chat).await["bookOrigin"]["version"], 1);
+    assert_eq!(user.get(&chat).await["annotation"]["version"], 1);
     assert_eq!(user.get(&chat).await["selectedText"], "without moving");
     let run = start_turn(&user, &discussion, &connection, "What about exclusivity?").await;
     user.completed(&run).await;
@@ -243,8 +301,9 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert_eq!(messages["items"].as_array().unwrap().len(), 2);
     assert_eq!(messages["items"][0]["text"], "What about exclusivity?");
     let change = json!({"action":"revise","reason":"Explain exclusivity","topics":[1],
-        "changes":[{"key":"b","markdown":"One exclusive reference."}]});
+        "changes":[{"key":"n2","markdown":"One exclusive reference."}]});
     edit(&pool, change).await;
+    approve_edit(&user, &book, "0.1.1").await;
     let v2 = user.get(&book).await;
     assert_eq!(v2["version"], 2);
     let preview = &v2["discussions"][0];
@@ -253,47 +312,46 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert_eq!(preview["quote"], "without moving");
     assert!(preview["createdAt"].is_string());
     assert_eq!(user.get(&project_chats).await["items"][0]["id"], thread);
-    let learning = user.get(&format!("{root}/learning")).await;
+    let learning = user.context(&pool, &project).await;
     let node = learning["plan"]["nodes"][0]["id"].as_str().unwrap();
     assert_eq!(learning["states"][node]["progress"], "not_started");
     assert_eq!(
-        user.get(&format!("{root}/nodes/{node}/links")).await[0]["threadId"],
+        v2["sources"][run.rsplit('/').next().unwrap()]["threadId"],
         discussion
     );
     let run = start_turn(&user, &thread, &connection, "Explain slices").await;
     user.completed(&run).await;
-    edit(&pool,json!({"action":"revise","reason":"Strings","changes":[{"key":"c","markdown":"A **slice** refers to a range."}]})).await;
-    user.request(
-        Method::POST,
-        &format!("{book}/revisions/2/undo"),
-        json!(2),
-        StatusCode::CONFLICT,
-    )
-    .await;
-    user.request(
-        Method::POST,
-        &format!("{book}/revisions/2/undo"),
-        json!(3),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    let v4 = user.get(&book).await;
-    assert_eq!(v4["version"], 4);
-    assert_eq!(v4["manuscript"]["sections"][1]["markdown"], "");
+    edit(&pool,json!({"action":"revise","reason":"Strings","changes":[{"key":"n3","markdown":"A **slice** refers to a range."}]})).await;
+    approve_edit(&user, &book, "0.1.2").await;
+    // Browsing an earlier edition never moves the head or creates a new revision.
+    let earlier = user.get(&format!("{book}?version=1")).await;
+    assert_eq!(earlier["manuscript"], v1["manuscript"]);
+    let latest = user.get(&book).await;
+    assert_eq!(latest["version"], 3);
+    assert_eq!(latest["history"][0]["edition"], "0.1.2");
+    assert_eq!(user.get(&status).await["edition"], "0.1.2");
+    let page = user.get(&prefs).await;
+    assert_eq!(page["settings"], latest["settings"]);
+    assert_eq!(page["changes"][0]["edition"], "0.1.2");
+    assert_eq!(page["changes"][0]["reason"], "Strings");
+    assert_eq!(page["changes"][2]["reason"], "Opening");
     assert_eq!(
-        v4["manuscript"]["sections"][2]["markdown"],
+        page["changes"][0]["createdAt"],
+        latest["history"][0]["createdAt"]
+    );
+    assert!(latest["history"][0].get("reason").is_none());
+    assert!(page.get("manuscript").is_none());
+    assert_eq!(
+        latest["manuscript"]["sections"][1]["markdown"],
+        "One exclusive reference."
+    );
+    assert_eq!(
+        latest["manuscript"]["sections"][2]["markdown"],
         "A **slice** refers to a range."
     );
-    user.request(
-        Method::POST,
-        &format!("{book}/revisions/2/undo"),
-        json!(4),
-        StatusCode::CONFLICT,
-    )
-    .await;
     let restructure = json!({"action":"revise","reason":"Change route","impact":"Move strings before ownership",
-        "outline":[{"key":"c","level":1,"title":"Strings"},{"key":"a","level":1,"title":"Ownership"},
-        {"key":"b","level":2,"title":"Borrowing"}]});
+        "outline":[{"key":"n3","level":1,"title":"Strings"},{"key":"n1","level":1,"title":"Ownership"},
+        {"key":"n2","level":2,"title":"Borrowing"}]});
     for decision in ["decline", "approve"] {
         let run = start_turn(
             &user,
@@ -305,7 +363,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         user.completed(&run).await;
         edit(&pool, restructure.clone()).await;
         let request = user.get(&book).await;
-        assert_eq!(request["version"], 4);
+        assert_eq!(request["version"], 3);
         let job = &request["jobs"][0];
         assert_eq!(job["status"], "proposed");
         let path = format!("{book}/jobs/{}", job["id"].as_str().unwrap());
@@ -315,7 +373,7 @@ async fn textbook_lifecycle(pool: PgPool) {
             let deferred = user.get(&book).await;
             assert_eq!(deferred["jobs"][0]["status"], "deferred");
             assert_eq!(deferred["jobs"][0]["proposal"], job["proposal"]);
-            assert_eq!(deferred["version"], 4);
+            assert_eq!(deferred["version"], 3);
             // Reject the final job transition after both the shared decision
             // and the edition have been written inside the transaction.
             sqlx::query("ALTER TABLE swartz.textbook_jobs ADD CONSTRAINT reject_done CHECK(status <> 'done') NOT VALID")
@@ -332,7 +390,7 @@ async fn textbook_lifecycle(pool: PgPool) {
                 .await
                 .unwrap();
             let unchanged = user.get(&book).await;
-            assert_eq!(unchanged["version"], 4);
+            assert_eq!(unchanged["version"], 3);
             assert_eq!(unchanged["jobs"], deferred["jobs"]);
         }
         other
@@ -354,12 +412,24 @@ async fn textbook_lifecycle(pool: PgPool) {
         [
             ("learning".to_owned(), "approve".to_owned()),
             ("textbook".to_owned(), "approve".to_owned()),
+            ("textbook".to_owned(), "approve".to_owned()),
+            ("textbook".to_owned(), "approve".to_owned()),
             ("textbook".to_owned(), "decline".to_owned()),
             ("textbook".to_owned(), "defer".to_owned()),
         ]
     );
     let latest = user.get(&book).await;
-    assert_eq!(latest["version"], 5);
+    assert_eq!(latest["version"], 4);
+    assert_eq!(latest["history"][0]["edition"], "0.2.0");
+    let reordered = user.context(&pool, &project).await;
+    assert_eq!(
+        reordered["plan"]["nodes"][1]["id"],
+        latest["manuscript"]["sections"][1]["id"]
+    );
+    assert_eq!(
+        reordered["plan"]["nodes"][1]["markdown"],
+        "Study access rules"
+    );
     assert_eq!(
         latest["manuscript"]["sections"][1]["id"],
         v1["manuscript"]["sections"][0]["id"]
@@ -383,12 +453,12 @@ async fn textbook_lifecycle(pool: PgPool) {
         passage["originalText"],
         v1["manuscript"]["sections"][0]["markdown"]
     );
-    assert_eq!(passage["currentVersion"], 5);
+    assert_eq!(passage["currentVersion"], 4);
     assert_eq!(
         passage["currentText"],
         latest["manuscript"]["sections"][1]["markdown"]
     );
-    let mut heading = json!({"version":5,"sectionId":latest["manuscript"]["sections"][2]["id"],"quote":"Forged title","heading":true,"occurrence":0});
+    let mut heading = json!({"version":4,"sectionId":latest["manuscript"]["sections"][2]["id"],"quote":"Forged title","heading":true,"occurrence":0});
     user.request(
         Method::POST,
         &discussions,
@@ -419,7 +489,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     )
     .await;
     edit(&pool, json!({"action":"unchanged"})).await;
-    assert_eq!(user.get(&book).await["version"], 5);
+    assert_eq!(user.get(&book).await["version"], 4);
     let other_project = user
         .create("/projects", json!({"title":"Archive","background":""}))
         .await;
@@ -430,7 +500,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         StatusCode::OK,
     )
     .await;
-    assert!(user.get(&chat).await["bookOrigin"].is_null());
+    assert!(user.get(&chat).await["annotation"].is_null());
     assert_eq!(
         user.get(&format!("/threads?projectId={other_project}"))
             .await["items"][0]["id"],
@@ -503,13 +573,13 @@ async fn quote_in_chat(pool: PgPool) {
         ),
         (2, "New edition only."),
     ] {
-        let manuscript = json!({"title":"Performance","guide":"Private guide","principle":"Start here",
+        let manuscript = json!({"title":"Performance","guide":"Private guide",
             "sections":[{"id":section,"key":"a","level":1,"title":"Caching","markdown":text,
             "evidence":"Private evidence","seeAlso":[],"incompleteLinks":false,"sources":[]},
             {"id":Uuid::new_v4(),"key":"b","level":1,"title":"Time limits","markdown":"Another section body.",
             "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]}]});
-        sqlx::query("INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason) VALUES ($1,$2,$3,'Draft')")
-            .bind(book).bind(version).bind(manuscript).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition) VALUES ($1,$2,$3,'Draft',$4)")
+            .bind(book).bind(version).bind(manuscript).bind(format!("0.{version}.0")).execute(&pool).await.unwrap();
     }
     let mut body = json!({"text":"What does this mean?","connectionId":connection,
         "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),
@@ -637,14 +707,14 @@ async fn illustrated_edition(pool: PgPool) {
     let base = jobs::base(&pool, &job).await.unwrap();
     let url = "https://images.example.org/data.gif";
     let page = "https://docs.example.org/architecture";
-    let draft = json!({"action":"revise","title":"Architecture","principle":"Data first",
+    let draft = json!({"action":"revise","title":"Architecture","initialGoal":"Explain storage.",
         "guide":"Private notes","reason":"Add diagram",
         "outline":[{"key":"a","level":1,"title":"Storage"}],
         "changes":[{"key":"a","markdown":format!("[![Flow]({url})]({page})")} ]});
     let change = Manuscript::edit(
         None,
         serde_json::from_value(draft).unwrap(),
-        job.run_id,
+        Some(job.run_id),
         base.settings.outline_depth,
     )
     .unwrap();
@@ -706,8 +776,14 @@ async fn systematize_answers(pool: PgPool) {
     let book = format!("/projects/{project}/textbook");
     let action = format!("{book}/systematize");
     let settings = format!("{book}/settings");
+    assert_eq!(user.get(&book).await["hasMaterial"], false);
     let run = start_turn(&user, &thread, &connection, "Question outside selection").await;
     user.completed(&run).await;
+    assert_eq!(user.get(&book).await["hasMaterial"], true);
+    assert_eq!(
+        user.get(&format!("/projects/{second}/textbook")).await["hasMaterial"],
+        false
+    );
     let messages = user.get(&format!("/threads/{thread}/messages")).await;
     let id = &messages["items"][1]["id"];
     let view = user.get(&book).await;
@@ -762,7 +838,7 @@ async fn systematize_answers(pool: PgPool) {
         learning_call(
             "draft",
             "final_result",
-            json!({"action":"revise","title":"Concepts","principle":"By subject","reason":"Opening","outline":[{"key":"a","level":1,"title":"First"}],"changes":[{"key":"a","markdown":"Two concepts."}]}),
+            json!({"action":"revise","title":"Concepts","initialGoal":"Explain two concepts.","reason":"Opening","outline":[{"key":"a","level":1,"title":"First"}],"changes":[{"key":"a","markdown":"Two concepts."}]}),
         ),
     ]);
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
@@ -793,7 +869,12 @@ async fn systematize_answers(pool: PgPool) {
             && !extraction.contains("Question outside selection")
     );
     let view = user.get(&book).await;
-    assert_eq!(view["hasPlan"], false);
+    assert_eq!(view["description"]["markdown"], "Explain two concepts.");
+    assert_eq!(view["history"][0]["edition"], "0.1.0");
+    assert_eq!(
+        user.context(&pool, &project).await["plan"]["nodes"][0]["id"],
+        view["manuscript"]["sections"][0]["id"]
+    );
     assert_eq!(view["version"], 1);
     let whole = user
         .request(
@@ -813,5 +894,244 @@ async fn systematize_answers(pool: PgPool) {
             .as_deref(),
         messages["items"][1]["text"].as_str()
     );
+    server.abort();
+}
+
+/// Publish the goal, plan and prose together and confirm every subsequent revision.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn first_edition_from_project(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("A stack uses LIFO."),
+        answer("A queue uses FIFO."),
+        answer("Private unrelated answer"),
+        learning_call(
+            "wording",
+            "ask_user",
+            json!({"question":"Rephrase?","draft":{"goal":"Compare the structures."}}),
+        ),
+        answer("Reworded."),
+        learning_call(
+            "goal",
+            "ask_user",
+            json!({"question":"Change the objective?","draft":{"goal":"Design a graph index."}}),
+        ),
+        answer("Goal changed."),
+        learning_call(
+            "contents",
+            "ask_user",
+            json!({"question":"Replace the path?","draft":{"plan":{"overview":"Indexes","nodes":[{"depth":0,"title":"Graph traversal","markdown":"Search."}]}}}),
+        ),
+        answer("New path."),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Data structures"}))
+        .await;
+    let second = user.create("/projects", json!({"title":"Other"})).await;
+    let book = format!("/projects/{project}/textbook");
+    let generate = format!("{book}/generate");
+    for (p, text) in [
+        (&project, "Explain stacks"),
+        (&project, "Explain queues"),
+        (&second, "Elsewhere"),
+    ] {
+        let thread = user.create("/threads", json!({"projectId":p})).await;
+        let run = start_turn(&user, &thread, &connection, text).await;
+        user.completed(&run).await;
+    }
+    other
+        .request(Method::POST, &generate, json!({}), StatusCode::NOT_FOUND)
+        .await;
+    user.request(Method::POST, &generate, json!({}), StatusCode::NO_CONTENT)
+        .await;
+    user.request(Method::POST, &generate, json!({}), StatusCode::CONFLICT)
+        .await;
+    let queued = user.context(&pool, &project).await;
+    assert!(queued["goal"].is_null() && queued["plan"].is_null());
+    assert_eq!(model.requests().len(), 3);
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let writer = SequencedHttpClient::new([
+        answer("LIFO and FIFO"),
+        learning_call(
+            "book",
+            "final_result",
+            json!({"action":"revise","title":"Containers","initialGoal":"Compare data structures",
+            "outline":[{"key":"n1","level":1,"title":"Ordering"},{"key":"n2","level":2,"title":"Stacks and queues"}],
+            "reason":"Opening","changes":[{"key":"n2","markdown":"A stack removes its newest entry."}]}),
+        ),
+    ]);
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(writer.clone());
+    authoring::write(&state, &job).await.unwrap();
+    let extraction = String::from_utf8_lossy(&writer.requests()[0].body).into_owned();
+    assert!(
+        extraction.contains("LIFO")
+            && extraction.contains("FIFO")
+            && !extraction.contains("Private unrelated")
+    );
+    let published = user.get(&book).await;
+    let saved = user.context(&pool, &project).await;
+    assert_eq!(saved["goal"]["markdown"], "Compare data structures");
+    assert_eq!(published["history"][0]["edition"], "0.1.0");
+    assert_eq!(
+        published["description"]["markdown"],
+        "Compare data structures"
+    );
+    assert_eq!(
+        published["manuscript"]["sections"][1]["title"],
+        "Stacks and queues"
+    );
+    assert_eq!(
+        published["manuscript"]["sections"][1]["id"],
+        saved["plan"]["nodes"][1]["id"]
+    );
+    assert_eq!(published["sources"].as_object().unwrap().len(), 2);
+    assert_eq!(user.context(&pool, &project).await["planVersion"], 1);
+
+    // Revisions made from the learning workflow must move prose with its subject.
+    let mut plan: crate::models::learning::Plan =
+        serde_json::from_value(saved["plan"].clone()).unwrap();
+    plan.nodes[1].title = "Removal order".into();
+    plan.nodes[1].depth = 0;
+    plan.nodes.swap(0, 1);
+    let draft = crate::models::learning::Draft {
+        release: Some(crate::models::learning::Release {
+            from: "0.1.0".into(),
+            to: "0.2.0".into(),
+            impact: crate::models::learning::Impact::Minor,
+        }),
+        goal: None,
+        goal_version: Some(1),
+        plan: Some(plan),
+        plan_version: Some(1),
+    };
+    let thread = jobs::source(&pool, &job).await.unwrap().thread;
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::approve(&mut tx, job.owner_id, job.project_id, thread, &draft)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let changed = user.get(&book).await;
+    assert_eq!(changed["version"], 2);
+    assert_eq!(
+        changed["manuscript"]["sections"][0]["id"],
+        saved["plan"]["nodes"][1]["id"]
+    );
+    assert_eq!(
+        changed["manuscript"]["sections"][0]["title"],
+        "Removal order"
+    );
+    assert_eq!(
+        changed["manuscript"]["sections"][0]["markdown"],
+        published["manuscript"]["sections"][1]["markdown"]
+    );
+    assert_eq!(user.context(&pool, &project).await["planVersion"], 2);
+    assert_eq!(
+        user.get(&format!("{book}?version=1")).await["manuscript"],
+        published["manuscript"]
+    );
+    assert_eq!(changed["history"][0]["edition"], "0.2.0");
+    let chat = thread.to_string();
+    for (prompt, from, to) in [
+        ("Reword this goal", "0.2.0", "1.0.0"),
+        ("Change my goal", "1.0.0", "2.0.0"),
+    ] {
+        let run = start_turn(&user, &chat, &connection, prompt).await;
+        let (url, preview) = pending_question(&user, &run).await;
+        assert_eq!(preview["draft"]["release"]["from"], from);
+        assert_eq!(preview["draft"]["release"]["to"], to);
+        user.request(
+            Method::POST,
+            &url,
+            json!({"decision":"approve"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+        assert_eq!(user.get(&book).await["history"][0]["edition"], from);
+        user.request(
+            Method::POST,
+            &url,
+            json!({"decision":"approve","confirmGoal":true}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        user.completed(&run).await;
+        let updated = user.get(&book).await;
+        assert_eq!(updated["history"][0]["edition"], to);
+        assert_eq!(updated["manuscript"], changed["manuscript"]);
+    }
+    let earlier = user.get(&format!("{book}?version=2")).await;
+    assert_eq!(
+        earlier["description"]["markdown"],
+        "Compare data structures"
+    );
+    let discussion = user
+        .create(&format!("{book}/discussions"), json!({"version":4}))
+        .await;
+    let reference = user.get(&format!("/threads/{discussion}")).await;
+    assert_eq!(reference["annotation"]["kind"], "contents");
+    assert_eq!(reference["annotation"]["version"], 4);
+    assert!(
+        reference["selectedText"]
+            .as_str()
+            .unwrap()
+            .contains("Removal order")
+    );
+    user.request(
+        Method::PUT,
+        &format!("{book}/settings"),
+        json!({"outlineDepth":3,"autoSystematize":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let run = start_turn(&user, &discussion, &connection, "Change the path").await;
+    let (url, preview) = pending_question(&user, &run).await;
+    assert_eq!(preview["draft"]["release"]["to"], "2.1.0");
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    let updated = user.get(&book).await;
+    assert_eq!(updated["history"][0]["edition"], "2.1.0");
+    assert_eq!(
+        updated["manuscript"]["sections"][0]["title"],
+        "Graph traversal"
+    );
+    assert_eq!(updated["discussions"][0]["version"], 4);
+    // A plan description can change without any change to the printed headings or prose.
+    let current = user.context(&pool, &project).await;
+    let mut notes: crate::models::learning::Plan =
+        serde_json::from_value(current["plan"].clone()).unwrap();
+    notes.overview = "Study traversal first".into();
+    let update = crate::models::learning::Draft {
+        goal: None,
+        goal_version: Some(3),
+        plan: Some(notes),
+        plan_version: current["planVersion"].as_i64(),
+        release: Some(crate::models::learning::Release {
+            from: "2.1.0".into(),
+            to: "2.2.0".into(),
+            impact: crate::models::learning::Impact::Minor,
+        }),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::approve(&mut tx, job.owner_id, job.project_id, thread, &update)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(user.get(&book).await["history"][0]["edition"], "2.2.0");
+    assert_eq!(user.get(&book).await["manuscript"], updated["manuscript"]);
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
     server.abort();
 }

@@ -1,7 +1,12 @@
 //! Private book revisions. The editor uses stable keys shared with its knowledge map.
 //! The application assigns enduring IDs, checks the outline and decides whether
 //! a proposed revision requires the reader's consent before it can take effect.
-use super::{Error, Result, conversation::visible_blocks, nonempty};
+use super::{
+    Error, Result,
+    conversation::visible_blocks,
+    learning::{Impact, Node, Plan},
+    nonempty,
+};
 use pulldown_cmark::TagEnd;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -113,13 +118,19 @@ pub(crate) struct Settings {
     pub author_model: Option<String>,
 }
 
-/// A version includes the entire reading order, including planned, empty sections.
+/// All completed sources included when the reader chose to generate a textbook.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Generation {
+    /// Completed exchanges in chronological order, including follow-ups.
+    pub runs: Vec<Uuid>,
+}
+
+/// An edition owns the title and reading order, including planned, empty sections.
+/// Its description comes from the goal revision pinned at publication.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Manuscript {
     /// Display title in the reader's language.
     pub title: String,
-    /// The organizing principle whose replacement requires approval.
-    pub principle: String,
     /// Provisional internal map of terms, prerequisites, contrast and section
     /// responsibilities. This free-form document helps maintain a coherent
     /// explanation but cannot enforce consistency across renames like a graph.
@@ -132,7 +143,7 @@ pub(crate) struct Manuscript {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Section {
-    /// Stable across moves and renames, independent of plan node IDs.
+    /// The same identity tracks reading, learning progress and discussions across moves.
     pub id: Uuid,
     /// Book-local shorthand used by the editorial map. Renumbering it on each
     /// read would silently redirect later corrections after a chapter move.
@@ -153,10 +164,16 @@ pub(crate) struct Section {
     pub sources: Vec<Uuid>,
 }
 
-/// A proposed switch of reading paths. The exact version is kept for the decision.
+/// A proposed revision to a published book. The exact version is kept for the decision.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Proposal {
+    /// Initial objective for an answer-driven book. Never used to revise an existing goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_goal: Option<String>,
+    /// The version component for this exact proposal, based on the changed fields.
+    #[serde(default)]
+    pub bump: Impact,
     /// Candidate manuscript that the user can inspect before approval.
     pub manuscript: Manuscript,
     /// Editorial motive, preserved in revision history.
@@ -169,9 +186,12 @@ pub(crate) struct Proposal {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Edit {
-    /// Use restructure if the organizing principle or primary reading path changes.
+    /// State what the reader will learn only on first publication without an existing goal.
+    #[serde(default)]
+    initial_goal: Option<String>,
+    /// Choose whether a revision would add value.
     pub action: Action,
-    /// Required for revise and restructure. Summarize the change and its
+    /// Required for revise. Summarize the change and its
     /// benefit for version history, separately from the book's prose.
     #[serde(default)]
     pub reason: String,
@@ -181,9 +201,6 @@ pub(crate) struct Edit {
     /// Supply for a new book or a changed title.
     #[serde(default)]
     title: String,
-    /// Supply for a new book or a changed organizing principle only.
-    #[serde(default)]
-    principle: String,
     /// Replacement internal organization notes, if changed.
     #[serde(default)]
     guide: String,
@@ -198,13 +215,12 @@ pub(crate) struct Edit {
     pub topics: Vec<usize>,
 }
 
-/// The agent can decline a redundant edit or explicitly request structural approval.
+/// The agent can decline a redundant edit but cannot decide whether to publish it.
 #[derive(Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Action {
     Unchanged,
     Revise,
-    Restructure,
 }
 
 /// A complete heading in a proposed reading order.
@@ -234,15 +250,82 @@ struct Body {
     see_also: Vec<String>,
 }
 
-/// A local edit can be committed immediately. An unchanged exchange can still
+/// A first edition is committed immediately. An unchanged exchange can still
 /// be a useful reference for an existing plan item.
 pub(crate) enum Change {
     Unchanged,
-    Local(Proposal),
+    Initial(Proposal),
     Review(Proposal),
 }
 
 impl Manuscript {
+    /// Place existing prose under its approved heading. New topics start without a body.
+    pub fn follow_plan(&mut self, plan: &Plan) -> Result<()> {
+        let mut existing: HashMap<_, _> = self.sections.drain(..).map(|s| (s.id, s)).collect();
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let id = node.id.ok_or(Error::Invalid("invalid_node_identity"))?;
+            let mut section = existing.remove(&id).unwrap_or_else(|| Section {
+                id,
+                key: if self.title.is_empty() {
+                    format!("n{}", index + 1)
+                } else {
+                    id.to_string()
+                },
+                level: 1,
+                title: String::new(),
+                markdown: String::new(),
+                evidence: String::new(),
+                see_also: vec![],
+                incomplete_links: false,
+                sources: vec![],
+            });
+            section.level = i32::try_from(node.depth + 1)
+                .map_err(|_| Error::Invalid("invalid_outline_depth"))?;
+            section.title.clone_from(&node.title);
+            self.sections.push(section);
+        }
+        for s in &mut self.sections {
+            let count = s.see_also.len();
+            s.see_also.retain(|id| !existing.contains_key(id));
+            s.incomplete_links |= count != s.see_also.len();
+        }
+        Ok(())
+    }
+
+    /// Materialize the shared learning order from the current manuscript.
+    /// Teaching notes stay with the subject, independent of chapter prose.
+    pub fn plan(&self, previous: Option<&Plan>) -> Plan {
+        let notes: HashMap<_, _> = previous
+            .into_iter()
+            .flat_map(|p| &p.nodes)
+            .filter_map(|node| Some((node.id?, &node.markdown)))
+            .collect();
+        Plan {
+            overview: previous.map(|p| p.overview.clone()).unwrap_or_default(),
+            nodes: self
+                .sections
+                .iter()
+                .map(|s| Node {
+                    id: Some(s.id),
+                    depth: (s.level - 1) as usize,
+                    title: s.title.clone(),
+                    markdown: notes.get(&s.id).copied().cloned().unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Seed the author's section keys from the approved plan before requesting any prose.
+    pub fn planned(plan: &Plan) -> Result<Self> {
+        let mut book = Self {
+            title: String::new(),
+            guide: String::new(),
+            sections: vec![],
+        };
+        book.follow_plan(plan)?;
+        Ok(book)
+    }
+
     /// Use the Markdown parser to exclude links, code samples and prose that
     /// mentions a URL without actually embedding an illustration.
     pub fn image_urls(&self) -> HashSet<String> {
@@ -277,19 +360,18 @@ impl Manuscript {
                 heading
             })
             .collect();
-        json!({"title":self.title,"principle":self.principle,"sections":sections})
+        json!({"title":self.title,"sections":sections})
     }
 
     /// A reader sees no private editorial notes. Source destinations are resolved
     /// independently so a moved or deleted discussion cannot leak via a snapshot.
     pub fn for_reader(&self) -> Value {
-        json!({"title":self.title,"principle":self.principle,"sections":self.sections})
+        json!({"title":self.title,"sections":self.sections})
     }
 
     /// Check hierarchy, depth and link integrity for proposed and restored versions.
     pub fn validate(&self, depth: i32) -> Result<()> {
         nonempty(&self.title)?;
-        nonempty(&self.principle)?;
         if self.sections.is_empty() {
             return Err(Error::Invalid("empty_outline"));
         }
@@ -308,59 +390,30 @@ impl Manuscript {
         Ok(())
     }
 
-    /// Follow a single enclosing part down to the primary grouping. New local
-    /// subdivisions may fit between existing sections. A different chapter
-    /// spine or a move that disrupts that grouping needs explicit review.
-    fn changes_path(&self, next: &Self) -> bool {
-        let mut level = 1;
-        let mut parent = None;
-        loop {
-            let group = |book: &Self| {
-                book.sections
-                    .iter()
-                    .skip_while(|s| parent.is_some_and(|id| s.id != id))
-                    .skip(usize::from(parent.is_some()))
-                    .take_while(|s| s.level >= level)
-                    .filter(|s| s.level == level)
-                    .map(|s| s.id)
-                    .collect::<Vec<_>>()
-            };
-            let previous = group(self);
-            let incoming = group(next);
-            if level == 1 && previous != incoming {
-                return true;
-            }
-            // A subsequence check keeps the relative order of the old siblings.
-            let mut order = incoming.iter();
-            if !previous.iter().all(|id| order.any(|other| id == other)) {
-                return true;
-            }
-            let [only] = previous.as_slice() else {
-                return false;
-            };
-            parent = Some(*only);
-            level += 1
-        }
-    }
-
     /// Apply a sparse body edit to the exact snapshot the editor saw. Persisted
     /// identifiers and exchange provenance are never chosen by the model.
-    pub fn edit(previous: Option<&Self>, edit: Edit, source: Uuid, depth: i32) -> Result<Change> {
+    pub fn edit(
+        previous: Option<&Self>,
+        mut edit: Edit,
+        source: Option<Uuid>,
+        depth: i32,
+    ) -> Result<Change> {
+        let first = previous.is_none_or(|book| book.title.is_empty());
+        if first && previous.is_some() {
+            // The approved tree already supplies every heading. Only fill in the bodies.
+            edit.outline.clear();
+        }
         if edit.action == Action::Unchanged {
             // A casual first exchange need not create an empty edition.
             return Ok(Change::Unchanged);
         }
         let mut book = previous.cloned().unwrap_or_else(|| Self {
             title: String::new(),
-            principle: String::new(),
             guide: String::new(),
             sections: vec![],
         });
         if !edit.title.trim().is_empty() {
             book.title = edit.title;
-        }
-        if !edit.principle.trim().is_empty() {
-            book.principle = edit.principle;
         }
         if !edit.guide.trim().is_empty() {
             book.guide = edit.guide;
@@ -429,7 +482,9 @@ impl Manuscript {
                 section.evidence = change.evidence;
                 section.see_also = links;
                 section.incomplete_links = missing;
-                if !section.sources.contains(&source) {
+                if let Some(source) = source
+                    && !section.sources.contains(&source)
+                {
                     section.sources.push(source);
                 }
             }
@@ -440,98 +495,27 @@ impl Manuscript {
             section.incomplete_links |= count != section.see_also.len();
         }
         book.validate(depth)?;
-        if previous.is_none() && book.sections.iter().all(|s| s.markdown.trim().is_empty()) {
+        if first && book.sections.iter().all(|s| s.markdown.trim().is_empty()) {
             return Err(Error::Invalid("missing_opening"));
         }
-        if previous.is_some_and(|p| {
-            p.sections == book.sections && p.title == book.title && p.principle == book.principle
-        }) {
+        if previous.is_some_and(|p| p.sections == book.sections && p.title == book.title) {
             return Ok(Change::Unchanged);
         }
-        // A model cannot label a replacement of the chapter spine or loss of an
-        // existing explanation as a local correction to bypass the reader's decision.
-        let review = previous.is_some_and(|p| {
-            edit.action == Action::Restructure
-                || p.principle != book.principle
-                || p.changes_path(&book)
-                || p.sections.iter().any(|old| {
-                    !old.markdown.trim().is_empty()
-                        && !book
-                            .sections
-                            .iter()
-                            .any(|s| s.id == old.id && !s.markdown.trim().is_empty())
-                })
-        });
-        // The missing summary belongs to the model's edit, not the learner's input.
+        // Only first publication is implicit. The model cannot exempt any later edit from approval.
         nonempty(&edit.reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
+        let plan_changed = previous.is_some_and(|p| p.plan(None) != book.plan(None));
         let proposal = Proposal {
+            initial_goal: if first { edit.initial_goal } else { None },
+            bump: Impact::of(false, plan_changed),
             manuscript: book,
             reason: edit.reason,
             impact: edit.impact,
         };
-        Ok(if review {
+        Ok(if !first {
             Change::Review(proposal)
         } else {
-            Change::Local(proposal)
+            Change::Initial(proposal)
         })
-    }
-
-    /// Reverse just the selected edit. Preserve later edits to other sections,
-    /// refusing to replace a newer body or a concurrently reorganized outline.
-    pub fn undo(before: &Self, after: &Self, current: &Self, depth: i32) -> Result<Self> {
-        let mut result = current.clone();
-        let conflict = || Error::Conflict("overlapping_revision");
-        for (old, new, value) in [
-            (&before.title, &after.title, &mut result.title),
-            (&before.principle, &after.principle, &mut result.principle),
-        ] {
-            if old != new {
-                if new != value {
-                    return Err(conflict());
-                }
-                *value = old.clone();
-            }
-        }
-        if after.guide == current.guide {
-            result.guide = before.guide.clone();
-        }
-        let order = |book: &Self| {
-            book.sections
-                .iter()
-                .map(|s| (s.id, s.level))
-                .collect::<Vec<_>>()
-        };
-        let structural = order(before) != order(after);
-        if structural && order(current) != order(after) {
-            return Err(conflict());
-        }
-        for updated in &after.sections {
-            let old = before.sections.iter().find(|s| s.id == updated.id);
-            if old == Some(updated) {
-                continue;
-            }
-            let existing = result
-                .sections
-                .iter_mut()
-                .find(|s| s.id == updated.id)
-                .ok_or_else(conflict)?;
-            if existing != updated {
-                return Err(conflict());
-            }
-            if let Some(original) = old {
-                *existing = original.clone();
-            }
-        }
-        if structural {
-            let mut kept: HashMap<_, _> = result.sections.drain(..).map(|s| (s.id, s)).collect();
-            result.sections = before
-                .sections
-                .iter()
-                .map(|s| kept.remove(&s.id).unwrap_or_else(|| s.clone()))
-                .collect();
-        }
-        result.validate(depth).map_err(|_| conflict())?;
-        Ok(result)
     }
 }
 
@@ -546,7 +530,7 @@ mod tests {
         Manuscript::edit(
             previous,
             serde_json::from_value(edit).unwrap(),
-            Uuid::new_v4(),
+            Some(Uuid::new_v4()),
             3,
         )
         .unwrap()
@@ -554,10 +538,10 @@ mod tests {
 
     /// A single chapter can contain several groups that define the main reading order.
     fn opening() -> Manuscript {
-        let Change::Local(p) = apply(
+        let Change::Initial(p) = apply(
             None,
             json!({
-                "action":"revise","title":"References","reason":"Start","principle":"Access before duration",
+                "action":"revise","title":"References","reason":"Start",
                 "outline":[{"key":"root","level":1,"title":"Borrowing"},{"key":"rules","level":2,"title":"Access"},
                            {"key":"scope","level":2,"title":"Duration"}],
                 "changes":[{"key":"root","markdown":"Borrow without transferring ownership.","seeAlso":["rules"]}]
@@ -610,7 +594,7 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(
-            Manuscript::edit(Some(&book), edit, Uuid::new_v4(), 3),
+            Manuscript::edit(Some(&book), edit, Some(Uuid::new_v4()), 3),
             Err(Error::Invalid("invalid_book_edit"))
         ));
         assert!(matches!(
@@ -619,8 +603,7 @@ mod tests {
         ));
     }
 
-    /// A new subdivision is local. Moving an established primary group ahead
-    /// of another still requires consent even under a single enclosing title.
+    /// Both adding a subsection and moving a group change the plan and require review.
     #[test]
     fn primary_order_inside_one_chapter() {
         let original = opening();
@@ -629,9 +612,10 @@ mod tests {
             "outline":[{"key":"root","level":1,"title":"Borrowing"},{"key":"rules","level":2,"title":"Shared access"},
                        {"key":"exclusive","level":2,"title":"Exclusive access"},{"key":"scope","level":2,"title":"Duration"}]
         });
-        let Change::Local(split) = apply(Some(&original), rearranged.clone()) else {
-            panic!("A subdivision is local")
+        let Change::Review(split) = apply(Some(&original), rearranged.clone()) else {
+            panic!("A subdivision needs approval")
         };
+        assert_eq!(split.bump, Impact::Minor);
         assert_eq!(split.manuscript.sections[1].id, original.sections[1].id);
         assert_eq!(
             split.manuscript.sections[0].see_also,
@@ -642,13 +626,6 @@ mod tests {
             apply(Some(&original), rearranged),
             Change::Review(_)
         ));
-        assert!(matches!(
-            apply(
-                Some(&original),
-                json!({"action":"revise","reason":"New perspective","principle":"Development milestones"})
-            ),
-            Change::Review(_)
-        ));
     }
 
     /// Missing optional links are visible but never discard the prose. A model
@@ -656,13 +633,14 @@ mod tests {
     #[test]
     fn partial_reference_and_body_loss() {
         let original = opening();
-        let Change::Local(p) = apply(
+        let Change::Review(p) = apply(
             Some(&original),
             json!({"action":"revise","reason":"Add a contrast",
             "changes":[{"key":"rules","markdown":"Only overlapping locations conflict.","seeAlso":["unknown","scope"]}]}),
         ) else {
             panic!("A missing link must not erase a useful correction")
         };
+        assert_eq!(p.bump, Impact::Patch);
         let rules = &p.manuscript.sections[1];
         assert!(rules.incomplete_links);
         assert_eq!(rules.see_also, vec![original.sections[2].id]);
