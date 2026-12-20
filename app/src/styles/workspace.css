@@ -780,9 +780,6 @@ small {
 .support-pane .thread-pane {
   --composer-inset: 16px;
 }
-.support-pane .composer {
-  margin-block: 8px 16px;
-}
 .note-pane {
   height: 100%;
   display: flex;
