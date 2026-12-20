@@ -442,6 +442,69 @@ mod tests {
                 .query_pairs()
                 .any(|(k, v)| k == "scope" && v == query["scope"])
         );
+        // Verifying an existing email from settings can only offer a merge.
+        let other = crate::storage::auth::upsert(&pool, &Identity::Email(link_email.into()))
+            .await
+            .unwrap();
+        let hash = auth::digest(session.strip_prefix("swartz_session=").unwrap());
+        state.codes.lock().await.issue(
+            auth::digest(link_email),
+            "second-proof",
+            "000123",
+            Some(hash.clone()),
+            Instant::now(),
+        );
+        let existing = client
+            .post(format!("{base}/auth/email/verify"))
+            .header(header::ORIGIN, &origin)
+            .header(
+                header::COOKIE,
+                format!("{session}; swartz_code=second-proof"),
+            )
+            .json(&json!({"email":link_email,"code":"000123","linking":true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(existing.status(), StatusCode::OK);
+        assert!(
+            !existing.headers()["set-cookie"]
+                .to_str()
+                .unwrap()
+                .contains("swartz_session")
+        );
+        assert_eq!(
+            existing.json::<Value>().await.unwrap(),
+            json!({"linked":false,"merge":true})
+        );
+        assert_eq!(
+            get_session()
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap(),
+            account
+        );
+        let review = crate::storage::account_merge::preview(&pool, &hash)
+            .await
+            .unwrap();
+        assert_eq!(review["other"]["identities"][0]["label"], link_email);
+        let confirm = |caller: &str| {
+            client
+                .post(format!("{base}/auth/merge"))
+                .header(header::ORIGIN, caller)
+                .header(header::COOKIE, &session)
+                .json(&json!({"id":review["id"]}))
+        };
+        assert_eq!(
+            confirm("https://example.net")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
         sqlx::query("UPDATE swartz.auth_sessions SET created_at=now()-interval '16 minutes'")
             .execute(&pool)
             .await
@@ -451,6 +514,16 @@ mod tests {
             StatusCode::UNPROCESSABLE_ENTITY
         );
         assert_eq!(get_session().send().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            confirm(&origin).send().await.unwrap().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            crate::storage::auth::upsert(&pool, &Identity::Email(link_email.into()))
+                .await
+                .unwrap(),
+            other
+        );
         client
             .post(format!("{base}/auth/logout"))
             .header(header::ORIGIN, &origin)
@@ -463,6 +536,11 @@ mod tests {
         assert_eq!(
             get_session().send().await.unwrap().status(),
             StatusCode::UNAUTHORIZED
+        );
+        assert!(
+            crate::storage::account_merge::preview(&pool, &hash)
+                .await
+                .is_err()
         );
         server.abort();
     }

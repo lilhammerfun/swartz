@@ -35,6 +35,8 @@ pub type Attempts = HashMap<String, Attempt>;
 pub(crate) enum Completion {
     SignedIn(String),
     Linked,
+    /// Both logins have been verified. Ownership stays separate until explicit consent.
+    MergeRequired,
 }
 
 /// Generate independent cryptographic tokens for sessions, state, browser bindings and PKCE.
@@ -53,20 +55,38 @@ pub fn digest(value: &str) -> Vec<u8> {
 pub(crate) async fn complete(
     state: &AppState,
     identity: Identity,
-    link: Option<Vec<u8>>,
+    initiating_session: Option<Vec<u8>>,
     current: Option<Vec<u8>>,
 ) -> Result<Completion> {
-    if let Some(hash) = link {
+    if let Some(hash) = initiating_session {
         if current.as_ref() != Some(&hash) {
             return Err(Error::Unauthorized);
         }
-        storage::auth::link(&state.pool, &hash, &identity).await?;
-        return Ok(Completion::Linked);
+        return link(&state.pool, &hash, &identity).await;
     }
     let user = storage::auth::upsert(&state.pool, &identity).await?;
     let token = token();
     storage::auth::create_session(&state.pool, user, &digest(&token)).await?;
     Ok(Completion::SignedIn(token))
+}
+
+/// Only an explicit link may prepare a merge. Never switch the initiating browser's account.
+pub(crate) async fn link(
+    pool: &sqlx::PgPool,
+    hash: &[u8],
+    identity: &Identity,
+) -> Result<Completion> {
+    let mut tx = pool.begin().await?;
+    let current = storage::auth::link_owner(&mut tx, hash).await?;
+    let owner = storage::auth::save_identity(&mut tx, identity, Some(current)).await?;
+    let result = if current == owner {
+        Completion::Linked
+    } else {
+        storage::account_merge::propose(&mut tx, hash, current, owner).await?;
+        Completion::MergeRequired
+    };
+    tx.commit().await?;
+    Ok(result)
 }
 
 /// Register a ten-minute attempt and create a redirect with issuer-specific minimal scopes.

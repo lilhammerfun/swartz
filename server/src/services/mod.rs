@@ -1,4 +1,5 @@
 //! Business operations own transactions, lifecycle conditions and coordination.
+pub(crate) mod account_merge;
 pub(crate) mod approvals;
 pub mod auth;
 pub(crate) mod authoring;

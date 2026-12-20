@@ -5,6 +5,7 @@ use crate::{
     middleware::{User, cookie},
     models::{Error, Result, identity::Provider},
     services::{
+        account_merge,
         auth::{self, Completion},
         email,
     },
@@ -19,6 +20,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 /// Set a host-only HttpOnly cookie; local HTTP development deliberately omits Secure.
 fn set_cookie(state: &AppState, name: &str, value: &str, age: u32) -> String {
@@ -128,9 +130,7 @@ async fn callback(
         )
             .into_response(),
         Ok(Completion::Linked) => Redirect::to("/settings/?link=success").into_response(),
-        Err(Error::Conflict("identity_in_use")) => {
-            Redirect::to("/settings/?link=in_use").into_response()
-        }
+        Ok(Completion::MergeRequired) => Redirect::to("/settings/?link=merge").into_response(),
         Err(_) if linking => Redirect::to("/settings/?link=failed").into_response(),
         Err(_) => Redirect::to("/?error=login_failed").into_response(),
     };
@@ -215,9 +215,48 @@ async fn verify(
         )
             .into_response(),
         Completion::Linked => Json(json!({"linked":true})).into_response(),
+        Completion::MergeRequired => Json(json!({"linked":false,"merge":true})).into_response(),
     };
     clear_cookie(&state, &mut response, "swartz_code");
     Ok(response)
+}
+
+/// The redirect carries no account, grant or decision. Fetch the review from the live session.
+async fn merge_preview(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
+    let hash = link_session(&state, &headers).await?;
+    Ok(Json(
+        storage::account_merge::preview(&state.pool, &hash).await?,
+    ))
+}
+
+/// A browser can only act on the exact review it saw, never name either user.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MergeDecision {
+    /// An opaque, single-use ID scoped to the initiating session.
+    id: Uuid,
+}
+
+/// Only an explicit same-origin POST commits the reviewed transfer.
+async fn merge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<MergeDecision>,
+) -> Result<Json<Value>> {
+    let hash = session_hash(&headers).ok_or(Error::Unauthorized)?;
+    account_merge::confirm(&state.pool, &state.config.encryption_key, &hash, body.id).await?;
+    Ok(Json(json!({"merged":true})))
+}
+
+/// Dismiss the pending transfer without changing either account or its login methods.
+async fn cancel_merge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<MergeDecision>,
+) -> Result<axum::http::StatusCode> {
+    let hash = session_hash(&headers).ok_or(Error::Unauthorized)?;
+    storage::account_merge::cancel(&state.pool, &hash, body.id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// Return the current account for hydration after the static shell loads.
@@ -248,6 +287,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/auth/email/start", post(request_code))
         .route("/auth/email/link", post(link_email))
         .route("/auth/email/verify", post(verify))
+        .route(
+            "/auth/merge",
+            get(merge_preview).post(merge).delete(cancel_merge),
+        )
         .route("/auth/{provider}/start", get(start))
         .route("/auth/{provider}/link", post(link))
         .route("/auth/{provider}/callback", get(callback))

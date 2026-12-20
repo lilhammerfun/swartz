@@ -1,4 +1,5 @@
 //! PostgreSQL queries and row projections, isolated from HTTP and provider protocols.
+pub(crate) mod account_merge;
 pub(crate) mod approvals;
 pub mod auth;
 pub mod connections;

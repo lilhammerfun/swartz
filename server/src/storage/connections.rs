@@ -16,12 +16,12 @@ pub struct Credential {
     /// Versioned ciphertext containing the nonce and authentication tag.
     pub encrypted_api_key: Vec<u8>,
 }
-/// List masked connection metadata for one account.
+/// Keep the owner's original default before connections imported from another account.
 pub async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,'providerId',provider_id,'label',label,
         'baseUrl',base_url,'keySuffix',key_suffix,'updatedAt',updated_at)
-        FROM swartz.model_connections WHERE owner_id=$1 ORDER BY created_at,id",
+        FROM swartz.model_connections WHERE owner_id=$1 ORDER BY coalesce(transferred_at,created_at),created_at,id",
     )
     .bind(user)
     .fetch_all(pool)

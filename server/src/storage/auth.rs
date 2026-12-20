@@ -14,7 +14,8 @@ pub async fn upsert(pool: &PgPool, identity: &Identity) -> Result<Uuid> {
 
 /// Serialize concurrent sign-ins and links on the provider's immutable key. The deferred
 /// foreign key lets the winning registration create its user without orphaning losers.
-async fn save_identity(
+/// A conflicting link returns the existing owner without changing that account.
+pub(crate) async fn save_identity(
     db: &mut PgConnection,
     identity: &Identity,
     owner: Option<Uuid>,
@@ -43,13 +44,23 @@ async fn save_identity(
         Identity::Email(email) => ("email", email.clone(), email, None, email.as_str()),
     };
     let candidate = owner.unwrap_or_else(Uuid::new_v4);
-    let (user, id): (Uuid,i64) = sqlx::query_as(
+    let saved: Option<(Uuid,i64)> = sqlx::query_as(
         "INSERT INTO swartz.sign_in_identities AS i (user_id,provider,subject,label,avatar_url)
          VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT(provider,subject) DO UPDATE SET label=excluded.label,avatar_url=excluded.avatar_url
          WHERE $6::uuid IS NULL OR i.user_id=$6 RETURNING user_id,id")
-        .bind(candidate).bind(provider).bind(subject).bind(label).bind(avatar).bind(owner)
-        .fetch_optional(&mut *db).await?.ok_or(Error::Conflict("identity_in_use"))?;
+        .bind(candidate).bind(provider).bind(&subject).bind(label).bind(avatar).bind(owner)
+        .fetch_optional(&mut *db).await?;
+    let Some((user, id)) = saved else {
+        // ON CONFLICT locked the conflicting row even though its WHERE rejected the edit.
+        return Ok(sqlx::query_scalar(
+            "SELECT user_id FROM swartz.sign_in_identities WHERE provider=$1 AND subject=$2",
+        )
+        .bind(provider)
+        .bind(subject)
+        .fetch_one(db)
+        .await?);
+    };
     if owner.is_none() && candidate == user {
         sqlx::query("INSERT INTO swartz.users(id,display_name) VALUES($1,$2)")
             .bind(user)
@@ -72,7 +83,7 @@ async fn save_identity(
 }
 
 /// Only the initiating recent session may add another verified identity.
-async fn link_owner(db: &mut PgConnection, hash: &[u8]) -> Result<Uuid> {
+pub(crate) async fn link_owner(db: &mut PgConnection, hash: &[u8]) -> Result<Uuid> {
     let (user, recent): (Uuid, bool) = sqlx::query_as(
         "SELECT user_id,created_at > now() - interval '15 minutes'
          FROM swartz.auth_sessions WHERE token_hash=$1 AND expires_at>now() FOR UPDATE",
@@ -91,15 +102,6 @@ async fn link_owner(db: &mut PgConnection, hash: &[u8]) -> Result<Uuid> {
 pub(crate) async fn authorize_link(pool: &PgPool, hash: &[u8]) -> Result<()> {
     let mut db = pool.acquire().await?;
     link_owner(&mut db, hash).await?;
-    Ok(())
-}
-
-/// Recheck and lock the initiating session so revocation cannot race completion.
-pub(crate) async fn link(pool: &PgPool, hash: &[u8], identity: &Identity) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    let user = link_owner(&mut tx, hash).await?;
-    save_identity(&mut tx, identity, Some(user)).await?;
-    tx.commit().await?;
     Ok(())
 }
 
@@ -146,7 +148,7 @@ pub async fn user(pool: &PgPool, user: Uuid) -> Result<Value> {
 mod tests {
     //! Exercise account ownership, identity conflicts and explicit linking in PostgreSQL.
     use super::*;
-    use crate::services::auth::{self, Completion};
+    use crate::services::auth::{self, Completion, link};
 
     /// A matching mailbox does not merge logins. Only the original session may link an unused method.
     #[sqlx::test]
@@ -178,11 +180,11 @@ mod tests {
         create_session(&pool, original, &session).await.unwrap();
         assert!(matches!(
             link(&pool, &session, &mailbox()).await,
-            Err(Error::Conflict("identity_in_use"))
+            Ok(Completion::MergeRequired)
         ));
         assert!(matches!(
             link(&pool, &session, &google("alpha")).await,
-            Err(Error::Conflict("identity_in_use"))
+            Ok(Completion::MergeRequired)
         ));
         assert!(user(&pool, original).await.unwrap()["googleAvatarUrl"].is_null());
         let other = || Identity::Email("owner@example.org".into());
