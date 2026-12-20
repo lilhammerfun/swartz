@@ -133,30 +133,6 @@ small {
   width: 16px;
   height: 16px;
 }
-.library-search {
-  display: flex;
-  align-items: center;
-  position: relative;
-  width: 100%;
-  min-width: 0;
-}
-.library-search svg {
-  position: absolute;
-  left: var(--nav-inset, 10px);
-  color: var(--muted);
-  pointer-events: none;
-}
-.library-search input {
-  /* Include the input border in the same text inset as the navigation links. */
-  padding-left: calc(2 * var(--nav-inset, 10px) + var(--nav-icon, 20px) - 1px);
-  background: var(--panel);
-}
-.library-search input:not(:focus) {
-  border-color: transparent;
-}
-.primary-navigation .library-search:hover input:not(:focus) {
-  background: var(--control);
-}
 .workspace-utilities {
   flex: none;
   margin-top: auto;

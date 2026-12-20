@@ -62,7 +62,7 @@ import {
   useRouter,
   useSearchParams,
 } from "next/navigation";
-import { NoteSearchInput } from "@/features/notes/NoteSearchInput";
+import ProjectSearch, { type SearchHit } from "./ProjectSearch";
 import {
   useChatPages,
   useProjects,
@@ -83,7 +83,6 @@ import {
   IconBrandCodesandbox,
   IconFolder,
   IconPlus,
-  IconSearch,
   IconArrowLeft,
   IconRefresh,
   IconBrandWikipedia,
@@ -359,6 +358,12 @@ function WorkspaceContent({
     thread: string;
     target: ThreadFocus;
   } | null>(null);
+  // Searching a follow-up can reveal the original passage and a matching reply independently.
+  const [searchBranch, setSearchBranch] = useState<string>();
+  const sourceThread =
+    searchBranch && locationState.thread === searchBranch
+      ? threadCache[searchBranch]
+      : undefined;
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<string>();
   const [excerpt, setExcerpt] = useState<Excerpt | null>(null);
@@ -1059,22 +1064,29 @@ function WorkspaceContent({
   useEffect(() => {
     if (mainNoteId) visitNote(mainNoteId);
   }, [mainNoteId]);
-  const branchId =
-    visibleTab?.kind === "thread" && threadCache[visibleTab.id]?.sourceThreadId
-      ? visibleTab.id
-      : undefined;
+  const activeThread =
+    visibleTab?.kind === "thread" ? visibleTab.id : undefined;
+  const mainThread = view === "chats" ? currentRoot?.id : undefined;
   const tabNoteId = visibleTab?.kind === "note" ? visibleTab.id : undefined;
-  const refreshVisits = useEffectEvent((id: string) => {
-    if (currentRoot && threadCache[id]?.rootThreadId === currentRoot.id)
-      refreshRelated();
+  const visitThread = useEffectEvent((id: string, related: boolean) => {
+    void api<void>("/threads/" + id + "/open", { method: "POST" })
+      .then(() => {
+        if (
+          related &&
+          currentRoot &&
+          threadCache[id]?.rootThreadId === currentRoot.id
+        )
+          refreshRelated();
+      })
+      .catch((error) => setError(errorText(error)));
   });
   useEffect(() => {
+    if (mainThread) visitThread(mainThread, false);
+  }, [mainThread]);
+  useEffect(() => {
     if (tabNoteId) visitNote(tabNoteId);
-    if (branchId)
-      void api<void>("/threads/" + branchId + "/open", { method: "POST" })
-        .then(() => refreshVisits(branchId))
-        .catch((error) => setError(errorText(error)));
-  }, [branchId, tabNoteId]);
+    if (activeThread) visitThread(activeThread, true);
+  }, [activeThread, tabNoteId]);
   /** Restore only tabs in the current project and keep note search and chat URLs independent. */
   function toggleSupport() {
     if (supportVisible) return collapseSupport();
@@ -1261,8 +1273,45 @@ function WorkspaceContent({
       />
     );
   }
+  /** Select a real destination. A note opens alongside the current page, and
+   * the normal thread resolver follows book annotations to their edition. */
+  function openSearchHit(hit: SearchHit) {
+    if (!selectedProject) return;
+    setSearchBranch(hit.kind === "annotation" ? hit.id : undefined);
+    setFocus(
+      hit.messageId
+        ? { thread: hit.id, target: { message: hit.messageId } }
+        : null,
+    );
+    if (hit.kind === "note") {
+      refreshNotes();
+      openSupportNote(hit);
+      return;
+    }
+    if (
+      hit.kind === "annotation" &&
+      hit.id === locationState.thread &&
+      threadCache[hit.id]
+    ) {
+      openTab({ kind: "thread", id: hit.id, title: hit.title });
+      return;
+    }
+    showPrimary();
+    const href =
+      hit.kind === "textbook"
+        ? textbookHref(selectedProject.id, hit.sectionId)
+        : chatsHref(hit.id, selectedProject.id);
+    router.push(href, { scroll: false });
+  }
   const supportTools = (
-    <ButtonGroup className="ml-auto gap-0" aria-label={tr("Support pane")}>
+    <ButtonGroup className="ml-auto gap-0" aria-label={tr("Workspace tools")}>
+      {selectedProject && (
+        <ProjectSearch
+          key={selectedProject.id}
+          project={selectedProject}
+          onSelect={openSearchHit}
+        />
+      )}
       {selectedProject && !chatProblem && !chatLoading && (
         <ChatOverview hasChat={view === "chats"}>
           {renderSupportHome}
@@ -1278,19 +1327,6 @@ function WorkspaceContent({
     !missingProject &&
     !locationState.invalid;
   const notesActive = view === "notes";
-  const noteSearch = (
-    <label className="library-search">
-      <IconSearch size={20} aria-hidden="true" />
-      <NoteSearchInput
-        type="search"
-        aria-label={tr("Search notes")}
-        placeholder={tr("Search notes")}
-        query={search}
-        onSearch={searchLibrary}
-        onSubmitSearch={finishNavigation}
-      />
-    </label>
-  );
   const navigation = (
     <SidebarContent className="nav-content">
       {view === "settings" ? (
@@ -1426,7 +1462,6 @@ function WorkspaceContent({
             </SidebarMenuItem>
             {view !== "settings" && !pendingScope && selectedProject && (
               <>
-                <SidebarMenuItem>{noteSearch}</SidebarMenuItem>
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     asChild
@@ -1721,8 +1756,22 @@ function WorkspaceContent({
                 quoteRef={mainComposer}
                 initialMessage={initialMessage}
                 onInitialMessageConsumed={() => setInitialMessage(undefined)}
-                focus={focus?.thread === root.id ? focus.target : undefined}
                 {...shared}
+                focus={
+                  focus?.thread === root.id
+                    ? focus.target
+                    : sourceThread?.sourceThreadId === root.id &&
+                        sourceThread.sourceMessageId
+                      ? {
+                          message: sourceThread.sourceMessageId,
+                          branch: sourceThread.id,
+                        }
+                      : undefined
+                }
+                onFocused={() => {
+                  if (focus?.thread === root.id) setFocus(null);
+                  else setSearchBranch(undefined);
+                }}
               />
             ) : (
               <section className="new-conversation" aria-label={tr("New chat")}>

@@ -249,12 +249,12 @@ async fn branches(
         .await
 }
 /// Record an explicit visit without treating metadata fetches as visits.
-async fn open_branch(
+async fn open_thread(
     State(s): State<AppState>,
     User(user): User,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    store::open_branch(&s.pool, user, id).await?;
+    store::open_thread(&s.pool, user, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -276,7 +276,7 @@ async fn related(
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/threads", axum::routing::get(list).post(create))
-        .route("/threads/{id}/open", axum::routing::post(open_branch))
+        .route("/threads/{id}/open", axum::routing::post(open_thread))
         .route("/threads/{id}/project", axum::routing::put(move_project))
         .route(
             "/threads/{id}",

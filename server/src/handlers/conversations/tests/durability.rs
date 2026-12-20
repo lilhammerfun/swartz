@@ -105,7 +105,7 @@ async fn pause_and_resume_stream(pool: PgPool) {
 async fn steer_running_and_paused_stream(pool: PgPool) {
     let model = open_stream();
     let (server, user, _) = test_server(&pool, &model, None).await;
-    let (connection, _, thread) = course(&user).await;
+    let (connection, project, thread) = course(&user).await;
     let run = start_turn(&user, &thread, &connection, "Explain shapes").await;
     let control = format!("{run}/control");
     wait_for_text(&user, &run, "A circle").await;
@@ -148,6 +148,14 @@ async fn steer_running_and_paused_stream(pool: PgPool) {
     .await;
     let done = user.completed(&run).await;
     assert_eq!(done["steers"][1]["text"], "Draw it");
+    let results = user
+        .get(&format!("/projects/{project}/search?q=Draw%20it"))
+        .await;
+    assert_eq!(results["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        results["items"][0]["messageId"],
+        format!("{}:steer:1:reply", done["id"].as_str().unwrap())
+    );
     let timeline = user.get(&format!("/threads/{thread}/messages")).await;
     assert_eq!(timeline["items"].as_array().unwrap().len(), 2);
     assert_eq!(timeline["runs"].as_array().unwrap().len(), 1);

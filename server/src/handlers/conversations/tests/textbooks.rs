@@ -204,6 +204,15 @@ async fn textbook_lifecycle(pool: PgPool) {
     let v1 = user.get(&book).await;
     assert_eq!(v1["version"], 1);
     let headings = user.get(&sections).await;
+    let hits = user
+        .get(&format!("{root}/search?q=MOVING&kind=textbook"))
+        .await;
+    assert_eq!(hits["items"].as_array().unwrap().len(), 1);
+    assert_eq!(hits["items"][0]["sectionId"], headings[0]["id"]);
+    let private = user
+        .get(&format!("{root}/search?q=Private%20notes&kind=textbook"))
+        .await;
+    assert_eq!(private["items"], json!([]));
     assert_eq!(headings[1]["title"], "Borrowing");
     assert!(headings[1]["lastOpenedAt"].is_null());
     let visit = format!(

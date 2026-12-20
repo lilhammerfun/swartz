@@ -68,6 +68,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 pub fn router(state: AppState) -> Router {
     let v1 = handlers::router()
         .merge(controllers::web::router())
+        .merge(controllers::search::router())
         .merge(controllers::textbook_images::router())
         .merge(controllers::auth::router());
     let api = Router::new()

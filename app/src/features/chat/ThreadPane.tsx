@@ -70,7 +70,7 @@ const drafts = new Map<string, ChatDraft>();
 const scrolls = new Map<string, number>();
 
 /** Opening a follow-up targets the prompt. View source reveals the quoted passage. */
-export type ThreadFocus = "composer" | { message: string; branch: string };
+export type ThreadFocus = "composer" | { message: string; branch?: string };
 
 /** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
 type ThreadPaneProps = {
@@ -341,7 +341,8 @@ function ThreadContent({
           )),
     );
     if (!target) return;
-    const row = document.getElementById(`branch-${focus.branch}`);
+    const row =
+      focus.branch && document.getElementById(`branch-${focus.branch}`);
     if (row && viewport.current?.contains(row)) {
       revealBranch(row, viewport.current);
     } else {

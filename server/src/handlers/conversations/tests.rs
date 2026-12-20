@@ -1,6 +1,7 @@
 //! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
 //! together. Only GitHub login and the external provider are replaced with fixtures.
 mod durability;
+mod search;
 mod textbooks;
 use crate::{clients::llm, config::Config, models::identity::Identity, services::auth, storage};
 use reqwest::{Client, Method, StatusCode, header};
