@@ -1,24 +1,16 @@
 "use client";
 /** CodeMirror keeps Markdown as the document; inactive syntax is styled in place for reading. */
 import { useTranslation } from "react-i18next";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type MouseEvent,
-} from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { IconX } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
-import type { Note } from "@/lib/types";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { ImageDialog } from "./editor/ImageDialog";
 import {
   imageData,
   imageEditor,
   imageMarkup,
-  checkImageSize,
   placeImage,
   type SelectedImage,
   type NoteImage,
@@ -56,25 +48,29 @@ const externalReplacement = Annotation.define<boolean>();
 
 /** Mount one editor per note view and update content only when an external replacement is requested. */
 export default function MarkdownEditor({
-  note,
+  value,
   onChange,
   onSave,
-  documentHeading,
+  onDownload,
+  validateImage,
   focus,
   onFocused,
 }: {
-  note: Note;
+  /** Only the authored Markdown belongs to the editing surface. */
+  value: string;
   onChange: (value: string) => void;
   onSave: () => void;
-  documentHeading?: ReactNode;
+  /** The host owns file naming and export. */
+  onDownload: (type: "md" | "docx") => Promise<void>;
+  /** Check the proposed text against the host's upload limit before insertion. */
+  validateImage: (markdown: string) => void;
   focus?: Insertion;
   onFocused?: () => void;
 }) {
   const { t: tr } = useTranslation();
 
-  const value = note.markdown;
-  const latestNote = useRef(note);
-  latestNote.current = note;
+  const checkImage = useRef(validateImage);
+  checkImage.current = validateImage;
   const [expanded, setExpanded] = useState(false);
   const [diagram, setDiagram] = useState<DiagramPreview>();
   const [navigation, setNavigation] = useState<{
@@ -139,10 +135,10 @@ export default function MarkdownEditor({
         throw new Error(tr("The note changed. Insert the image again."));
       const next = { src, alt: file.name.replace(/\.[^.]+$/, "") };
       if (target === view) {
-        placeImage(view, latestNote.current, next, selection.main);
+        placeImage(view, checkImage.current, next, selection.main);
       } else {
         const insert = imageMarkup(next);
-        checkImageSize(latestNote.current, view.state.doc.toString() + insert);
+        checkImage.current(view.state.doc.toString() + insert);
         const { from, to } = selection.main;
         target.dispatch({
           changes: { from, to, insert },
@@ -185,7 +181,7 @@ export default function MarkdownEditor({
             try {
               placeImage(
                 view,
-                latestNote.current,
+                checkImage.current,
                 { ...selected, ...change },
                 selected,
                 true,
@@ -303,7 +299,13 @@ export default function MarkdownEditor({
     if (!view) return;
     if (image && image.doc !== view.state.doc)
       throw new Error(tr("The note changed. Reopen the image to edit it."));
-    placeImage(view, note, next, image ?? view.state.selection.main, !!image);
+    placeImage(
+      view,
+      checkImage.current,
+      next,
+      image ?? view.state.selection.main,
+      !!image,
+    );
     setDrawing(false);
     setImage(undefined);
     setError("");
@@ -311,24 +313,7 @@ export default function MarkdownEditor({
   /** Export the current unsaved draft on the device, without changing its saved revision. */
   async function download(type: "md" | "docx") {
     try {
-      const blob =
-        type === "md"
-          ? new Blob([value], { type: "text/markdown;charset=utf-8" })
-          : await (
-              await import("./editor/word")
-            ).wordDocument(value, note.title);
-      const anchor = document.createElement("a");
-      const url = URL.createObjectURL(blob);
-      anchor.href = url;
-      anchor.download =
-        (note.title.trim() || tr("Untitled note")).replace(
-          /[\\/:*?"<>|]/g,
-          "_",
-        ) +
-        "." +
-        type;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await onDownload(type);
       setError("");
     } catch {
       setError(tr("Unable to download this note. Try again."));
@@ -388,7 +373,6 @@ export default function MarkdownEditor({
             }
           }}
         >
-          {documentHeading}
           <div
             className="markdown-body"
             ref={container}

@@ -386,7 +386,11 @@ function ThreadContent({
       const accepted = await sendQuestion(thread.id, request);
       if (drafts.get(thread.id)?.request === request) updateDraft({ text: "" });
       // Publish the first question even if the reader closes the pane before the reply.
-      if (thread.bookOrigin && !thread.questionPreview)
+      if (
+        thread.annotation &&
+        thread.annotation.kind !== "answer" &&
+        !thread.questionPreview
+      )
         void client.invalidateQueries({
           queryKey: ["textbook", thread.projectId],
         });
@@ -586,6 +590,11 @@ function ThreadContent({
           }
         >
           <div className="min-w-0 flex-1">
+            {thread.annotation?.kind === "contents" && (
+              <div className="text-sm font-medium">
+                {tr("Original contents")}
+              </div>
+            )}
             {thread.selectedText && (
               <blockquote className="origin-quote">
                 {thread.selectedText}
@@ -897,7 +906,7 @@ function ThreadContent({
         loading={loading || !!loadError}
         runStatus={run?.status}
         recovering={!!draft.request}
-        isBranch={!!thread.sourceThreadId || !!thread.bookOrigin}
+        annotation={thread.annotation}
         modelSelection={modelSelection}
       />
     </section>

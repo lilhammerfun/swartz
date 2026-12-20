@@ -1,11 +1,19 @@
 "use client";
 /** Project preferences and explicit reader decisions over immutable book versions. */
 import { useTranslation } from "react-i18next";
+import { IconChevronDown } from "@tabler/icons-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/controls";
-import { RevisionStamp, savedAt } from "@/components/RevisionStamp";
+import { savedAt } from "@/components/RevisionStamp";
 import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/chat/ModelPicker";
@@ -164,7 +172,7 @@ export function BookSettings({
         )}
         <p className="text-muted-foreground">
           {tr(
-            "The editor organizes selected knowledge into chapters, using your learning plan if available. Your provider may charge for these background requests.",
+            "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.",
           )}
         </p>
       </fieldset>
@@ -179,150 +187,77 @@ export function BookSettings({
   );
 }
 
-/** Reversals are new editions. Opening an older one is read-only. */
-export function History({
-  book,
-  reading,
-  open,
-  undo,
-  busy,
-  error,
-  close,
-}: Actions & {
-  book: BookView;
-  /** Edition visible behind the dialog, which may be pinned to an earlier save. */
-  reading?: number;
-  open: (version: number) => void;
-  undo: (version: number) => void;
+/** Switch the reader directly. Older snapshots use their original number and date. */
+export function EditionPicker({
+  history,
+  selected,
+  onSelect,
+}: {
+  history: BookView["history"];
+  selected: BookView["history"][number];
+  onSelect: (version: number) => void;
 }) {
   const { t: tr } = useTranslation();
-
-  const [selected, setSelected] = useState<number>();
-  const dates = new Map(
-    book.history.map((entry) => [entry.version, entry.createdAt]),
-  );
   return (
-    <Dialog
-      title={tr("Edition history")}
-      onClose={close}
-      busy={busy}
-      className="!w-[min(42rem,calc(100vw-2rem))] !max-w-none"
-    >
-      <ol className="min-w-0 divide-y text-sm wrap-anywhere">
-        {book.history.map((entry) => {
-          const active = entry.version === reading;
-          const source = entry.undoOf ? dates.get(entry.undoOf) : null;
-          return (
-            <li
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          aria-label={tr("Switch edition, reading {{edition}}", {
+            edition: selected.edition,
+          })}
+        >
+          {selected.edition}
+          <IconChevronDown data-icon="inline-end" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup
+          value={String(selected.version)}
+          onValueChange={(value) => {
+            if (Number(value) !== selected.version) onSelect(Number(value));
+          }}
+        >
+          {history.map((entry, index) => (
+            <DropdownMenuRadioItem
               key={entry.version}
-              className="grid min-w-0 gap-2 py-4"
-              aria-current={active || undefined}
+              value={String(entry.version)}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <RevisionStamp
-                  createdAt={entry.createdAt}
-                  current={entry.version === book.version}
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  {active ? (
-                    <span className="px-2 text-xs text-muted-foreground">
-                      {tr("Reading")}
-                    </span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => open(entry.version)}
-                    >
-                      {tr("Read")}
-                    </Button>
-                  )}
-                  {entry.version > 1 && (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      aria-expanded={selected === entry.version}
-                      onClick={() =>
-                        setSelected(
-                          selected === entry.version
-                            ? undefined
-                            : entry.version,
-                        )
-                      }
-                    >
-                      {tr("Undo edit")}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              {entry.undoOf ? (
-                <p className="text-muted-foreground">
-                  {source ? (
-                    <>
-                      {tr("Undid the edit from")}{" "}
-                      <time dateTime={source}>{savedAt(source)}</time>
-                    </>
-                  ) : (
-                    tr("Undid an earlier edit")
-                  )}
-                </p>
-              ) : (
-                <MessageText>{entry.reason}</MessageText>
-              )}
-              {selected === entry.version && (
-                <div className="grid gap-3 bg-muted p-3">
-                  <p>
-                    {tr(
-                      "Undo this edit? Later edits will stay in place. If they overlap, nothing will change.",
-                    )}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      disabled={busy}
-                      onClick={() => setSelected(undefined)}
-                    >
-                      {tr("Cancel")}
-                    </Button>
-                    <Button
-                      disabled={busy}
-                      variant="default"
-                      onClick={() => undo(entry.version)}
-                    >
-                      {tr("Confirm undo")}
-                    </Button>
-                  </div>
-                  {error && <p role="alert">{error}</p>}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </Dialog>
+              <span className="tabular-nums">{entry.edition}</span>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {index === 0 ? tr("Current edition") : savedAt(entry.createdAt)}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
 /** Compare the same chapter order and prose the reader will see after approval. */
 function Preview({
   book,
+  other,
   label,
   images,
 }: {
   book: Manuscript;
+  other: Manuscript;
   label: string;
   images: BookView["images"];
 }) {
   const { t: tr } = useTranslation();
 
   const sections = numbered(book);
+  const bodies = new Map(other.sections.map((s) => [s.id, s.markdown]));
   return (
     <section className="min-w-0 wrap-anywhere">
       <h3 className="mb-2 text-sm font-semibold text-primary">{label}</h3>
-      <h4 className="font-semibold">{book.title}</h4>
-      <p className="my-2 text-sm text-muted-foreground">{book.principle}</p>
+      <h4 className="mb-2 font-semibold">{book.title}</h4>
       {sections.map((s) => (
         <details
+          open={bodies.get(s.id) !== s.markdown}
           key={s.id}
           className="border-t py-1.5 text-sm"
           style={{ marginInlineStart: Math.min(40, (s.level - 1) * 12) }}
@@ -362,7 +297,7 @@ export function Review({
   if (!proposal || !book.manuscript) return null;
   return (
     <Dialog
-      title={tr("Review textbook reorganization")}
+      title={tr("Review textbook changes")}
       onClose={close}
       busy={busy}
       className="!w-[min(70rem,calc(100vw-2rem))] !max-w-none grid-rows-[auto_minmax(0,1fr)_auto]"
@@ -371,28 +306,25 @@ export function Review({
         className="min-h-0 min-w-0 space-y-4 overflow-auto overscroll-contain text-sm wrap-anywhere"
         tabIndex={0}
       >
+        {proposal.release && (
+          <p className="font-semibold">
+            {tr("Textbook {{from}} → {{to}}", proposal.release)}
+          </p>
+        )}
         <MessageText>{proposal.reason}</MessageText>
-        <details open className="text-muted-foreground">
-          <summary className="mb-2 cursor-pointer font-semibold text-foreground">
-            {tr("How the material moves and what may change")}
-          </summary>
-          <MessageText>
-            {proposal.impact ||
-              tr(
-                "The current reading path or existing explanations would change. Compare both outlines before approving.",
-              )}
-          </MessageText>
-        </details>
+        {proposal.impact && <MessageText>{proposal.impact}</MessageText>}
         <div className="grid min-w-0 gap-6 md:grid-cols-2">
           <Preview
             images={book.images}
             book={book.manuscript}
-            label={tr("Current outline")}
+            other={proposal.manuscript}
+            label={tr("Current textbook")}
           />
           <Preview
             images={book.images}
             book={proposal.manuscript}
-            label={tr("Proposed outline")}
+            other={book.manuscript}
+            label={tr("Proposed textbook")}
           />
         </div>
       </div>
@@ -412,7 +344,7 @@ export function Review({
             variant="default"
             onClick={() => decide("approve")}
           >
-            {tr("Approve reorganization")}
+            {tr("Approve changes")}
           </Button>
         </div>
       </div>

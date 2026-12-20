@@ -111,25 +111,6 @@
   font-synthesis: style;
   scrollbar-width: thin;
 }
-.markdown-editor > [role="heading"] {
-  flex: none;
-  margin-inline: var(--note-inset);
-}
-/* The editable note name is independent of any level-one heading in the body. */
-.note-document-title {
-  height: 48px;
-  border-color: transparent;
-  padding: 0;
-  font-family: inherit;
-  font-size: 28px;
-  font-weight: 650;
-  letter-spacing: -0.018em;
-  margin-bottom: 16px;
-  box-shadow: none;
-}
-.note-document-title:hover {
-  border-bottom-color: var(--line);
-}
 .markdown-body {
   flex: 1 0 auto;
   display: flex;

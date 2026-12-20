@@ -18,8 +18,6 @@ export default {
   "Enter a name or question.": "请输入名称或问题。",
   "This question is no longer open. Check the latest response.":
     "此问题已经结束，请查看最新回复。",
-  "This item was skipped. Include it again before making it current.":
-    "此项已跳过，重新加入后才能设为当前学习内容。",
   "Enter positive whole numbers for daily minutes and days.":
     "每天学习的分钟数和天数必须是正整数。",
   "This provider does not support API keys yet.": "该服务商暂不支持 API 密钥。",
@@ -29,7 +27,7 @@ export default {
     "请求失败，请先确认处理状态再重试。",
   "Choose a project first.": "请先选择一个项目。",
   "Move the main chat to change its subthreads’ project.":
-    "请移动主对话，子对话会一同移到新项目。",
+    "请移动主对话，引用对话会一同移到新项目。",
   "Only a completed answer can start a subthread. Refresh the chat and try again.":
     "回答完成后才能发起追问。请刷新对话后重试。",
   "Select part of a single answer to follow up. Use the main chat for the whole answer.":
@@ -147,6 +145,7 @@ export default {
   "Enter a positive whole number of lines.": "请输入大于零的整数行数。",
   Auto: "自动",
   "Unable to read this file.": "无法读取此文件。",
+  "How would you like to change the contents?": "你想如何调整目录？",
   "Ask about this passage": "针对这段内容提问",
   "Attach files": "添加附件",
   "Attach UTF-8 text files (up to 8 files, 256 KB total)":
@@ -224,12 +223,11 @@ export default {
   Title: "标题",
   From: "来源",
   Ask: "提问",
-  Questions: "问题",
-  Drafts: "草稿",
-  "Subthreads in this chat": "本次对话中的子对话",
-  Subthreads: "子对话",
-  "Loading subthreads": "正在加载子对话",
-  "No subthreads yet": "暂无子对话",
+  Draft: "草稿",
+  "Subthreads in this chat": "本次对话中的引用对话",
+  Subthreads: "引用对话",
+  "Loading subthreads": "正在加载引用对话",
+  "No subthreads yet": "暂无引用对话",
   "No chat selected": "尚未选择对话",
   "Select text or blocks in an answer and choose":
     "选中回答中的文字或内容块，点击",
@@ -237,9 +235,9 @@ export default {
   "to ask about a passage.": "即可继续提问。",
   "Start a chat or open one to see its follow-ups here.":
     "新建或打开对话后，可在这里查看追问。",
-  "Rename subthread": "重命名子对话",
+  "Rename subthread": "重命名引用对话",
   "Rename chat": "重命名对话",
-  "Subthread name": "子对话名称",
+  "Subthread name": "引用对话名称",
   "Chat name": "对话名称",
   "Save name": "保存名称",
   "Response details": "回答详情",
@@ -287,12 +285,14 @@ export default {
   goal: "学习目标",
   plan: "学习计划",
   "Your answer won’t change the goal or plan.": "回答不会更改学习目标或计划。",
-  "The approved plan will guide future textbook edits. Approval alone won’t create a textbook.":
-    "批准后，编写教材时会参考这份计划。批准计划不会自动建书。",
-  "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.":
-    "批准后将替换整个计划。若移除当前主题，系统会清除当前选择，保留学习记录。",
-  "Your current plan will stay in place.": "现有计划将保持不变。",
-  "Only approval saves the goal.": "批准后才会保存目标。",
+  "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.":
+    "批准后，学习计划将作为教材目录。此操作不会编写正文。",
+  "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.":
+    "批准后，教材目录将同步更新。移除的章节仍可在旧版中查看。移除当前主题会清除当前选择，保留学习记录。",
+  "The new goal becomes the textbook description. The contents stay the same.":
+    "新目标将作为教材描述，目录保持不变。",
+  "The approved goal becomes the textbook description.":
+    "批准后，学习目标将作为教材描述。",
   "Your feedback": "你的反馈",
   "Suggest changes without approving…": "提出修改意见，暂不批准…",
   "Write your answer…": "输入回答…",
@@ -303,22 +303,7 @@ export default {
   "Approve and save": "批准并保存",
   "Send feedback": "发送反馈",
   "Send answer": "发送回答",
-  "Loading discussions…": "正在加载讨论…",
-  "No linked discussions yet.": "暂无关联讨论。",
-  "Not started": "未开始",
-  Explaining: "讲解中",
-  Explained: "已讲解",
-  Skipped: "已跳过",
-  "Est.": "预计",
-  Deselect: "取消选择",
-  "Make current": "设为当前",
-  "Include again": "重新加入",
-  Skip: "跳过",
   Discussions: "讨论",
-  "Saved revisions": "历史版本",
-  "Show me the learning {{kind}} saved on {{time}} for approval before restoring it.":
-    "请先展示 {{time}} 保存的{{kind}}，经我确认后再恢复。",
-  "Review before restoring": "恢复前确认",
   "Project settings": "项目设置",
   General: "常规",
   "Study time": "学习时间",
@@ -332,33 +317,15 @@ export default {
   Updated: "已更新",
   "This estimate doesn’t measure time online or how much you’ve learned.":
     "估算值仅供参考，无法反映实际在线时长或知识掌握程度。",
-  "Each day follows UTC. Topics share the daily minutes in proportion to how long each was selected.":
-    "每天按世界协调时（UTC）统计。各主题按选中时长的比例分配当天的学习时间。",
+  "Daily study time is estimated in UTC.": "每天按世界协调时（UTC）统计。",
   "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.":
     "超过设定天数未发消息，学习时间只计到上次对话当天。再次发消息后恢复估算。",
   "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.":
     "请帮我为「{{project}}」制定{{kind}}。请结合项目背景和以往讨论，只询问缺失的信息，然后提供完整草稿供我确认。",
-  "Start or continue my learning using my current item, what we have covered and my goal. Exclude skipped items. If no item is selected, suggest a next step and leave the selection to me.":
-    "请根据我当前选中的主题、已学内容和学习目标开始或继续教学。跳过已标为跳过的内容。若我还没有选定主题，请给出下一步建议，由我来选择。",
-  "Continue learning": "继续学习",
   "In New chat, choose a model that supports tools to start a learning chat.":
     "请在「新建对话」中选择支持工具调用的模型，再开始学习对话。",
-  "Plan history": "计划历史",
-  "Goal history": "目标历史",
-  "Back to current": "返回当前版本",
-  Plan: "计划",
   Outline: "大纲",
-  "Adjust plan": "调整计划",
-  "Adjust goal": "调整目标",
-  "What would you change in the plan?": "你想如何调整学习计划？",
-  "What would you change about your goal?": "你想如何调整学习目标？",
-  "Please revise my {{kind}} based on these changes and show me a draft for approval.\n\n{{changes}}":
-    "请按以下要求调整我的{{kind}}，并给出草稿供我确认。\n\n{{changes}}",
-  "No plan yet": "暂无计划",
-  "Review the draft before saving your plan.": "学习计划经你确认后才会保存。",
-  "Create learning plan": "制定学习计划",
   "Learning goal": "学习目标",
-  "What do you want to be able to do?": "你希望学会什么？",
   "Set learning goal": "设定学习目标",
   "Goal and plan": "目标与计划",
   Feedback: "反馈",
@@ -374,7 +341,8 @@ export default {
   "Insert at": "插入位置",
   "Beginning of note": "笔记开头",
   "End of note": "笔记末尾",
-  "Note title": "笔记标题",
+  "Rename note": "重命名笔记",
+  "Note name": "笔记名称",
   "Include question": "包含问题",
   "Insertion preview": "插入预览",
   "Retry notes": "重新加载笔记",
@@ -433,10 +401,8 @@ export default {
   "The note changed. Choose it again to review the new text.":
     "笔记已更改，请重新选择并查看最新内容。",
   "This note is no longer available.": "这篇笔记已不可用。",
-  "Resolve the note’s version conflict before moving it.":
-    "移动前请先解决笔记的版本冲突。",
-  "This note is saving. Try moving it again in a moment.":
-    "笔记正在保存，请稍后再试。",
+  "Resolve the note’s version conflict first.": "请先解决笔记的版本冲突。",
+  "This note is saving. Try again in a moment.": "笔记正在保存，请稍后再试。",
   "This note moved. Choose another note in this project.":
     "笔记已移走，请选择本项目中的其他笔记。",
   "New project": "新建项目",
@@ -444,7 +410,7 @@ export default {
   Background: "背景",
   "(optional)": "（可选）",
   "Used for future responses in this project’s chats and subthreads, including existing chats.":
-    "本项目所有对话和子对话的后续回答都会参考此背景，包括已有对话。",
+    "本项目所有对话和引用对话的后续回答都会参考此背景，包括已有对话。",
   "Save project": "保存项目",
   Chats: "对话",
   "Retry chats": "重新加载对话",
@@ -547,29 +513,17 @@ export default {
     "点击回答下方的书本图标，或选中段落后点击「体系化选段」，把零散知识整理成教材。",
   "AI decides which new answers to include. It may include unrelated material or miss something you value.":
     "AI 会判断每条新回答是否值得写入教材，可能收录无关内容，也可能漏掉你看重的知识。",
-  "The editor organizes selected knowledge into chapters, using your learning plan if available. Your provider may charge for these background requests.":
-    "编辑模型会将知识整理成章节，已有学习计划时会参考计划。服务商可能会对后台请求收费。",
+  "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.":
+    "首版教材会自动生成学习目标和目录，已有的会沿用。之后的修改都需要你确认。模型服务商可能会对后台请求收费。",
   "Submitted for systematization. Check Textbook for progress.":
     "已提交体系化，可在教材中查看进度。",
   "This selection was already submitted.": "这部分内容已提交过体系化。",
-  "Edition history": "版本历史",
-  Reading: "正在阅读",
-  Read: "阅读",
-  "Undo edit": "撤销修改",
-  "Undid the edit from": "已撤销以下时间的修改",
-  "Undid an earlier edit": "已撤销先前的修改",
-  "Undo this edit? Later edits will stay in place. If they overlap, nothing will change.":
-    "撤销此次修改？后续修改会保留。若内容冲突，则不做更改。",
-  "Confirm undo": "确认撤销",
   "Planned section": "计划中的章节",
-  "Review textbook reorganization": "审阅教材结构调整",
-  "How the material moves and what may change": "内容将如何调整及可能的影响",
-  "The current reading path or existing explanations would change. Compare both outlines before approving.":
-    "当前阅读顺序或已有讲解将发生变化，请对比两份大纲后再批准。",
-  "Current outline": "当前大纲",
-  "Proposed outline": "建议大纲",
+  "Review textbook changes": "审阅教材修改",
+  "Current textbook": "修改前",
+  "Proposed textbook": "修改后",
   Defer: "暂缓",
-  "Approve reorganization": "批准结构调整",
+  "Approve changes": "确认修改",
   "Section text": "章节正文",
   "Selected passage actions": "选段操作",
   "Table of contents": "目录",
@@ -593,35 +547,64 @@ export default {
   "Open latest": "查看最新版",
   "Review deferred. Editing will resume after your decision.":
     "审阅已暂缓，待你决定后继续编辑。",
-  "A reorganization needs your approval.": "教材结构调整需要你批准。",
+  "A textbook edit needs your approval.": "教材修改等待你确认。",
   "Resume review": "继续审阅",
   "Review changes": "查看更改",
   "Reviewing recent discussions…": "正在回顾近期讨论…",
   "Retry edit": "重新编辑",
   "Current edition": "当前版本",
+  "Edition changes": "版本变更说明",
+  "Undid an earlier edit": "已撤销先前的修改",
+  "Updated the learning goal and contents": "调整了学习目标和目录",
+  "Updated the learning goal": "调整了学习目标",
+  "Updated the learning plan": "调整了目录",
   "Loading textbook…": "正在加载教材…",
   "Preparing your first edition": "正在准备第一版教材",
   "The first draft couldn’t be completed": "首版教材未能完成",
-  "Build a textbook from your answers": "从对话中挑选知识，开始编写教材",
+  "No textbook yet": "暂无教材",
   "You can keep learning in chat. The outline and opening will appear here when ready.":
     "你可以继续在对话中学习。大纲和开篇完成后会显示在这里。",
-  "Retry the edit above or select another answer in chat.":
-    "请在上方重试，或在对话中选择其他回答。",
-  "AI will evaluate new answers for your textbook. You can also choose Systematize yourself.":
-    "AI 会从新回答中挑选适合写入教材的知识。你也可以手动点击「体系化」。",
+  "Generate textbook": "生成教材",
+  "Generate a textbook from all project conversations. Its goal and contents are created together.":
+    "根据本项目的全部对话生成教材，自动创建学习目标和目录。",
+  "Start a chat to gather material for your textbook.":
+    "从一次对话开始，积累编写教材的素材。",
+  "AI also reviews new answers for your textbook.":
+    "AI 也会自动从新回答中挑选适合写入教材的内容。",
   Refresh: "刷新",
   "Section unavailable in this edition": "此版本中没有该章节",
   "The original passage remains with its discussion.":
     "原文仍保留在对应的讨论中。",
   "Open this edition": "打开此版本",
   Contents: "目录",
-  "Chapters: {{total}}": "{{total}} 章",
-  "Sections: {{total}}": "{{total}} 节",
-  "Edition {{version}}": "第 {{version}} 版",
+  Modify: "修改",
+  "Contents discussion": "目录讨论",
+  "Change your learning goal in a main chat.": "请在主对话中修改学习目标。",
+  "Confirm the change to your learning goal first.": "请先确认修改学习目标。",
+  "The textbook has changed. Ask for an updated proposal.":
+    "教材已更新，请在对话中重新拟定修改方案。",
+  "No learning goal yet": "暂无学习目标",
+  "Describe what you want to learn in chat. Your confirmed goal will appear here.":
+    "在对话中说说你想学会什么，确认后的目标会显示在这里。",
+  "Switch edition, reading {{edition}}": "切换版本，正在阅读 {{edition}}",
+  "Textbook {{from}} → {{to}}": "教材版本 {{from}} → {{to}}。",
+  "Any goal change advances the major version.":
+    "学习目标有改动，教材主版本升级。",
+  "A change to the contents advances the minor version.":
+    "目录有改动，教材次版本升级。",
+  "Only the textbook text changes.": "仅修改正文，教材修订号升级。",
+  "This will replace the current learning goal.":
+    "保存后将替换当前学习目标，原目标保留在历史记录中。",
+  "Change the learning goal?": "确认修改学习目标？",
+  "Confirm goal change": "确认修改目标",
+  "Original contents": "原目录",
+  "Revise contents": "修改目录",
   "Updated {{date}}": "更新于 {{date}}",
   "This note is empty.": "这篇笔记还没有内容。",
+  "View all": "查看全部",
+  "View all {{name}}": "查看全部{{name}}",
+  "Back to overview": "返回摘要",
   "Back to notes": "返回笔记列表",
-  "Edit note": "编辑笔记",
   "Notes and textbook": "笔记和教材",
   "Textbook discussion": "教材讨论",
   "Back to textbook": "返回教材",
@@ -630,10 +613,6 @@ export default {
   "This discussion is unavailable.": "此讨论不可用。",
   "A newer edition is available. Review it before trying again.":
     "已有更新版本，请先查看再重试。",
-  "Later edits overlap this change. The current edition has been kept.":
-    "后续修改与此处重叠，已保留当前版本。",
-  "Decide the proposed reorganization before undoing an edit.":
-    "请先处理待审阅的结构调整，再撤销修改。",
   "This request has already been resolved. Refresh to see the current edition.":
     "此请求已处理，请刷新查看当前版本。",
   "The book already has deeper sections. Choose a larger limit to keep them.":
@@ -661,15 +640,18 @@ export default {
   "Drafting…": "起草中…",
   "Account menu for {{account}}": "{{account}}的账号菜单",
   "Loading {{name}}": "正在加载{{name}}",
-  "Subthreads, notes and textbook": "子对话、笔记和教材",
-  "Subthreads and notes": "子对话和笔记",
+  "Subthreads, notes and textbook": "引用对话、笔记和教材",
   "Creating…": "正在创建…",
-  "Open note": "打开笔记",
-  "Recent notes": "最近的笔记",
+  "Open textbook": "打开教材",
+  "Choose answers in chat or open the textbook to get started.":
+    "从对话中挑选回答，或打开教材开始编写。",
   "Support pane": "辅助面板",
   "Drag to resize the support pane. Double-click to reset.":
     "拖动调整辅助面板宽度，双击恢复默认宽度。",
   "Support pane tabs": "辅助面板标签页",
+  "More actions": "更多操作",
+  "Open full note": "打开完整笔记",
+  "Unstack tabs": "取消上下排列",
   "Stack two tabs": "上下排列两个标签页",
   "Unable to load workspace.": "无法加载工作区。",
   Note: "笔记",
@@ -680,12 +662,12 @@ export default {
   "Unable to update recent notes: {{error}}": "无法更新最近的笔记，{{error}}",
   "Delete “{{title}}”?": "删除“{{title}}”？",
   "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.":
-    "此操作会删除本项目及其全部对话、子对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
+    "此操作会删除本项目及其全部对话、引用对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
   "This chat and all its subthreads will be removed from the list. Any active responses will stop. Notes will be kept.":
-    "此对话及其所有子对话将从列表移除，正在生成的回答会停止。笔记会保留。",
+    "此对话及其所有引用对话将从列表移除，正在生成的回答会停止。笔记会保留。",
   "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.":
-    "此子对话及其下级对话将从列表移除，正在生成的回答会停止。笔记会保留。",
-  "Delete subthread": "删除子对话",
+    "此引用对话及其下级对话将从列表移除，正在生成的回答会停止。笔记会保留。",
+  "Delete subthread": "删除引用对话",
   "Delete chat": "删除对话",
   "This note has already moved. Check its current project.":
     "笔记已移走，请检查所在项目。",
@@ -803,7 +785,7 @@ export default {
   "Toggle task": "切换任务状态",
   project: "项目",
   chat: "对话",
-  subthread: "子对话",
+  subthread: "引用对话",
   Language: "语言",
   "System default": "跟随浏览器",
   "Select language": "选择语言",
@@ -864,7 +846,6 @@ export default {
   "Link {{name}}": "绑定 {{name}}",
   "Chapter {{number}}": "第 {{number}} 章",
   "Section {{number}}": "第 {{number}} 节",
-  "Retry subthreads": "重新加载子对话",
   code: "代码",
   "Unable to display diagram": "无法显示图表",
   "Reset view": "重置视图",

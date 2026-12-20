@@ -299,7 +299,7 @@ export function checkImageSize(note: Note, markdown: string) {
 /** Avoid inserting a binary payload that the note JSON endpoint cannot accept. */
 export function placeImage(
   view: EditorView,
-  note: Note,
+  validateImage: (markdown: string) => void,
   image: NoteImage,
   range: { from: number; to: number },
   replacing = false,
@@ -313,7 +313,7 @@ export function placeImage(
       markup +
       (state.doc.lineAt(to).to === to ? "" : "\n");
   const changes = state.changes({ from, to, insert });
-  checkImageSize(note, changes.apply(state.doc).toString());
+  validateImage(changes.apply(state.doc).toString());
   edit({
     changes,
     selection: { anchor: from + insert.length },

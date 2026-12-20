@@ -2,25 +2,85 @@
 /** Layout for project notes, textbooks and subthreads beside the primary workspace. */
 import { useTranslation } from "react-i18next";
 import {
+  createContext,
+  useContext,
   type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Separator } from "@/components/ui/separator";
 import { dragWidth } from "@/lib/drag-width";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/controls";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import {
   IconBook2,
   IconMessageCircle,
   IconBrandWikipedia,
   IconLayoutRows,
+  IconDots,
   IconX,
 } from "@tabler/icons-react";
 import type { Tab } from "@/lib/types";
+
+/** Only the active tab can contribute commands to the shared header. */
+const HeaderTarget = createContext<{
+  /** Mount the trigger outside the scrolling tab strip. */
+  target: HTMLDivElement;
+  /** Whether two tabs are currently visible. */
+  split: boolean;
+  /** Absent when a second tab is unavailable. */
+  toggleSplit?: () => void;
+} | null>(null);
+
+/** The pane owns layout commands. The active reader or editor supplies its own menu items. */
+export function SupportTabActions({ children }: { children: ReactNode }) {
+  const { t: tr } = useTranslation();
+  const header = useContext(HeaderTarget);
+  if (!header) return null;
+  return createPortal(
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="icon-button"
+          aria-label={tr("More actions")}
+          title={tr("More actions")}
+        >
+          <IconDots />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {header.toggleSplit && (
+          <>
+            <DropdownMenuItem onSelect={header.toggleSplit}>
+              <IconLayoutRows />
+              {header.split ? tr("Unstack tabs") : tr("Stack two tabs")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>,
+    header.target,
+  );
+}
 
 const tabIcons = {
   note: IconBrandWikipedia,
@@ -142,6 +202,7 @@ export default function SupportPane({
   const { t: tr } = useTranslation();
 
   const [split, setSplit] = useState(false);
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
   const selectedTab = useRef<HTMLDivElement>(null);
   // The strip also shrinks when the workspace switches from split to
   // single-pane layout. Keep the active tab visible without scrolling the page.
@@ -176,19 +237,32 @@ export default function SupportPane({
           <TabsList className="tabs" aria-label={tr("Support pane tabs")}>
             {projectTabs.map((tab) => {
               const Icon = tabIcons[tab.kind];
+              const title = titleFor(tab);
               return (
                 <div
                   className={`tab ${active === tab.id ? "selected" : ""}`}
                   key={tab.id}
                   ref={active === tab.id ? selectedTab : undefined}
                 >
-                  <TabsTrigger value={tab.id}>
-                    <Icon size={14} aria-hidden="true" />
-                    <span>{titleFor(tab)} </span>
-                  </TabsTrigger>
+                  <Tooltip delayDuration={400}>
+                    <TabsTrigger value={tab.id} asChild>
+                      <TooltipTrigger>
+                        <Icon size={14} aria-hidden="true" />
+                        <span>{title}</span>
+                      </TooltipTrigger>
+                    </TabsTrigger>
+                    <TooltipContent
+                      side="bottom"
+                      sideOffset={6}
+                      collisionPadding={8}
+                      className="max-w-[min(24rem,calc(100vw-1rem))] wrap-anywhere"
+                    >
+                      {title}
+                    </TooltipContent>
+                  </Tooltip>
                   <Button
                     variant="ghost"
-                    aria-label={tr("Close {{title}}", { title: titleFor(tab) })}
+                    aria-label={tr("Close {{title}}", { title })}
                     onClick={() => closeTab(tab.id)}
                   >
                     <IconX size={12} />
@@ -197,21 +271,20 @@ export default function SupportPane({
               );
             })}
           </TabsList>
-          {projectTabs.length > 1 && (
-            <IconButton
-              label={tr("Stack two tabs")}
-              variant={split ? "default" : "ghost"}
-              aria-pressed={split}
-              onClick={() => setSplit(!split)}
-            >
-              <IconLayoutRows />
-            </IconButton>
-          )}
+          <div
+            className="flex shrink-0 items-center empty:hidden"
+            ref={setHeaderTarget}
+          />
         </div>
       )}
       <div className={`support-content ${second ? "split" : ""}`}>
-        {!projectTabs.length && supportVisible && children && (
-          <div className="tab-content support-home">{children}</div>
+        {supportVisible && children && (
+          <div
+            className="tab-content flex flex-col"
+            hidden={!!projectTabs.length}
+          >
+            {children}
+          </div>
         )}
         {projectTabs.map((tab) => (
           <TabsContent
@@ -222,7 +295,22 @@ export default function SupportPane({
             hidden={tab.id !== active && tab.id !== second?.id}
             style={{ order: tab.id === second?.id ? 0 : 1 }}
           >
-            {renderTab(tab)}
+            <HeaderTarget.Provider
+              value={
+                supportVisible && tab.id === active && headerTarget
+                  ? {
+                      target: headerTarget,
+                      split,
+                      toggleSplit:
+                        projectTabs.length > 1
+                          ? () => setSplit((value) => !value)
+                          : undefined,
+                    }
+                  : null
+              }
+            >
+              {renderTab(tab)}
+            </HeaderTarget.Provider>
           </TabsContent>
         ))}
       </div>

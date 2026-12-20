@@ -10,6 +10,10 @@ import type { BookView, Job } from "./book";
 type Status = {
   /** No published private edition while the first draft is in progress. */
   version: number | null;
+  /** Current reader-facing metadata, absent until the first edition is published. */
+  title: string | null;
+  /** Semantic version paired with the title of the same published snapshot. */
+  edition: string | null;
   /** Live operations, with no contents, credentials or proposals. */
   jobs: Pick<Job, "id" | "status">[];
 };
@@ -27,7 +31,7 @@ export function useTextbookStatus(project?: string) {
   const { t: tr } = useTranslation();
 
   const client = useQueryClient();
-  const { data } = useQuery({
+  const { data, isPending, error, refetch } = useQuery({
     queryKey: ["textbook", project, "status"],
     enabled: !!project,
     queryFn: ({ signal }) =>
@@ -52,7 +56,17 @@ export function useTextbookStatus(project?: string) {
       void client.invalidateQueries({ queryKey, exact: true });
   }, [client, data, project]);
 
-  if (!data) return;
+  return {
+    data,
+    isPending,
+    error,
+    refetch,
+    label: data && editorLabel(data, tr),
+  };
+}
+
+/** Share the editor state between the sidebar and the openable book row. */
+function editorLabel(data: Status, tr: (key: string) => string) {
   if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");
   if (data.jobs.some((j) => j.status === "deferred")) return tr("Deferred");
   if (data.jobs.some((j) => j.status === "failed")) return tr("Edit failed");

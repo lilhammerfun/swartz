@@ -3,14 +3,6 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
-import { Alert } from "@/components/ui/alert";
-import {
-  IconArrowUpRight,
   IconCornerDownRight,
   IconGitBranch,
   IconHighlight,
@@ -18,13 +10,11 @@ import {
   IconQuote,
   IconTag,
 } from "@tabler/icons-react";
-import { Skeleton } from "@/components/ui/skeleton";
 import type { Thread } from "@/lib/types";
-import { branchSummary } from "./BranchPreview";
+import { BranchQuote, branchSummary } from "./BranchPreview";
 import SupportList from "@/features/workspace/SupportList";
-import ThreadActions from "./ThreadActions";
 
-/** Keep the question or draft passage prominent. A distinct tab title and a nested
+/** Keep the question or draft title prominent. A distinct tab title and a nested
  * source are context, so neither displaces the actual words of the follow-up. */
 function RelatedThreadButton({
   thread,
@@ -39,7 +29,7 @@ function RelatedThreadButton({
 
   const { question, quote, activity } = branchSummary(thread);
   const title = thread.title.trim().replace(/\s+/g, " ");
-  const summary = question || quote || title;
+  const summary = question || title;
   return (
     <Button
       variant="ghost"
@@ -54,11 +44,7 @@ function RelatedThreadButton({
       )}
       <span className="related-text">
         <span className="related-title">{summary}</span>
-        {question && quote && (
-          <span className="branch-quote">
-            “<span>{quote}</span>”
-          </span>
-        )}
+        {quote && quote !== summary && <BranchQuote quote={quote} />}
         {!summary.startsWith(title) && (
           <span className="related-detail">
             <IconTag className="size-3.5" aria-hidden="true" />
@@ -76,124 +62,69 @@ function RelatedThreadButton({
       </span>
       {activity && <small>{activity}</small>}
       {!question && !activity && (
-        <span className="draft-action">
-          {tr("Ask")} <IconArrowUpRight aria-hidden="true" />
-        </span>
+        <span className="text-xs text-muted-foreground">{tr("Draft")}</span>
       )}
     </Button>
   );
 }
 
-/** Retain recency within each group. A child with no submitted question opens its existing
- * composer, and a nested entry names its actual parent even when it is in another group. */
+/** Preserve the server's update order across drafts and questions. Resolve nested
+ * references against the whole list so each row can name its immediate parent. */
 export default function RelatedThreads({
   hasChat,
+  onMore,
   items: related,
   loading: relatedLoading,
   error: relatedError,
   onRetry: refreshRelated,
   onOpen: openThread,
-  onRename,
-  onDelete: deleteThread,
 }: {
   hasChat: boolean;
+  onMore?: () => void;
   items: Thread[];
   loading: boolean;
   error: string;
   onRetry: () => void;
   onOpen: (thread: Thread) => void;
-  onRename: (thread: Thread) => void;
-  onDelete: (thread: Thread) => void;
 }) {
   const { t: tr } = useTranslation();
 
   const byId = new Map(related.map((thread) => [thread.id, thread]));
-  const groups = [
-    {
-      label: tr("Questions"),
-      items: related.filter((thread) => thread.questionPreview),
-    },
-    {
-      label: tr("Drafts"),
-      items: related.filter((thread) => !thread.questionPreview),
-    },
-  ];
-
   return (
-    <section aria-label={tr("Subthreads in this chat")}>
-      <h2>{tr("Subthreads")}</h2>
-      {groups.map(({ label, items }) => (
-        <SupportList key={label} title={label} items={items} showCount>
-          {(thread) => (
-            <>
-              <RelatedThreadButton
-                thread={thread}
-                parent={
-                  thread.sourceThreadId
-                    ? byId.get(thread.sourceThreadId)
-                    : undefined
-                }
-                onOpen={openThread}
-              />
-              <ThreadActions
-                thread={thread}
-                onRename={onRename}
-                onDelete={deleteThread}
-              />
-            </>
-          )}
-        </SupportList>
-      ))}
-      {relatedError && (
-        <Alert variant="destructive" className="error-bar">
-          {relatedError}
-          <Button variant="outline" onClick={refreshRelated}>
-            {tr("Retry")}
-          </Button>
-        </Alert>
+    <SupportList
+      title={tr("Subthreads")}
+      label={tr("Subthreads in this chat")}
+      items={related}
+      onMore={onMore}
+      loading={relatedLoading}
+      error={relatedError}
+      onRetry={refreshRelated}
+      empty={{
+        icon: hasChat ? (
+          <IconHighlight aria-hidden="true" />
+        ) : (
+          <IconMessageCircle aria-hidden="true" />
+        ),
+        title: hasChat ? tr("No subthreads yet") : tr("No chat selected"),
+        description: hasChat ? (
+          <>
+            {tr("Select text or blocks in an answer and choose")}{" "}
+            <strong>{tr("Follow up")}</strong> {tr("to ask about a passage.")}
+          </>
+        ) : (
+          tr("Start a chat or open one to see its follow-ups here.")
+        ),
+      }}
+    >
+      {(thread) => (
+        <RelatedThreadButton
+          thread={thread}
+          parent={
+            thread.sourceThreadId ? byId.get(thread.sourceThreadId) : undefined
+          }
+          onOpen={openThread}
+        />
       )}
-      {relatedLoading && !related.length && (
-        <div
-          role="status"
-          aria-label={tr("Loading subthreads")}
-          className="space-y-4"
-        >
-          {[0, 1].map((key) => (
-            <div key={key} className="flex gap-3">
-              <Skeleton className="size-5" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-3 w-5/6" />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {!relatedLoading && !relatedError && !related.length && (
-        <Empty className="page-empty">
-          {hasChat ? (
-            <IconHighlight size={32} aria-hidden="true" />
-          ) : (
-            <IconMessageCircle size={32} aria-hidden="true" />
-          )}
-          <EmptyHeader>
-            <EmptyTitle>
-              {hasChat ? tr("No subthreads yet") : tr("No chat selected")}
-            </EmptyTitle>
-            <EmptyDescription>
-              {hasChat ? (
-                <>
-                  {tr("Select text or blocks in an answer and choose")}{" "}
-                  <strong>{tr("Follow up")}</strong>{" "}
-                  {tr("to ask about a passage.")}
-                </>
-              ) : (
-                tr("Start a chat or open one to see its follow-ups here.")
-              )}
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-    </section>
+    </SupportList>
   );
 }

@@ -5,10 +5,12 @@ import { i18n } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { useLayoutEffect, useRef } from "react";
+import LibrarySection from "@/features/workspace/LibrarySection";
 import { noteHref } from "@/features/workspace/navigation";
 import {
   IconBrandWikipedia,
   IconSearch,
+  IconPlus,
   IconClock,
   IconDots,
   IconTrash,
@@ -47,16 +49,16 @@ type NoteCardGridProps = {
   projects: Project[];
   onMove: (note: NoteSummary, destination: string) => void;
   onDelete: (note: NoteSummary) => void;
-  onVisit: (note: NoteSummary) => void;
+  onOpen: (note: NoteSummary) => void;
 };
 
-/** Keep the menu outside the note link so actions never navigate to the editor. */
+/** Open the support editor on regular activation. Modified clicks keep the full note URL. */
 function NoteCardGrid({
   items,
   projects,
   onMove,
   onDelete,
-  onVisit,
+  onOpen,
 }: NoteCardGridProps) {
   const { t: tr } = useTranslation();
 
@@ -73,7 +75,7 @@ function NoteCardGrid({
                 scroll={false}
                 onNavigate={(event) => {
                   event.preventDefault();
-                  onVisit(note);
+                  onOpen(note);
                 }}
               >
                 <ItemTitle className="note-card-heading w-full text-base">
@@ -132,6 +134,7 @@ function NoteCardGrid({
 /** Keep the same card layout for both collections and restore scrolling per project and query. */
 export default function NotesHome({
   items,
+  onCreate,
   onClearSearch,
   results,
   query,
@@ -142,6 +145,7 @@ export default function NotesHome({
   scrollPositions,
   ...cardActions
 }: NoteCardGridProps & {
+  onCreate: () => void;
   onClearSearch: () => void;
   results: NoteSummary[];
   query: string;
@@ -165,7 +169,7 @@ export default function NotesHome({
   const visible = term ? results : items;
   return (
     <section
-      className="notes-home"
+      className="library-home"
       ref={scrollArea}
       onScroll={(event) =>
         scrollPositions.set(scrollKey, event.currentTarget.scrollTop)
@@ -173,31 +177,29 @@ export default function NotesHome({
       aria-label={term ? tr("Note search results") : tr("Notes")}
     >
       {!term && recent.length > 0 && (
-        <section aria-label={tr("Recently used")} className="library-section">
-          <div className="library-section-heading">
-            <h2>{tr("Recently used")}</h2>
-          </div>
+        <LibrarySection title={tr("Recently used")}>
           <NoteCardGrid items={recent} {...cardActions} />
-        </section>
+        </LibrarySection>
       )}
 
-      <section
-        aria-label={term ? tr("Matching notes") : tr("Note list")}
-        className="library-section"
-      >
-        <div className="library-section-heading">
-          <h2>
-            {term ? tr("Matching notes") : tr("All notes")}
-            {!searching && !error && (
-              <span className="library-count">{visible.length}</span>
+      <LibrarySection
+        label={term ? undefined : tr("Note list")}
+        title={term ? tr("Matching notes") : tr("All notes")}
+        count={!searching && !error ? visible.length : undefined}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {term && (
+              <Button variant="outline" size="sm" onClick={onClearSearch}>
+                {tr("Clear search")}
+              </Button>
             )}
-          </h2>
-          {term && (
-            <Button variant="outline" size="sm" onClick={onClearSearch}>
-              {tr("Clear search")}
+            <Button variant="default" onClick={onCreate}>
+              <IconPlus data-icon="inline-start" />
+              {tr("New note")}
             </Button>
-          )}
-        </div>
+          </div>
+        }
+      >
         {searching ? (
           <NoteCardsSkeleton />
         ) : error ? (
@@ -226,7 +228,7 @@ export default function NotesHome({
             </EmptyHeader>
           </Empty>
         )}
-      </section>
+      </LibrarySection>
     </section>
   );
 }

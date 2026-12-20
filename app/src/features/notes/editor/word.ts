@@ -206,13 +206,11 @@ async function wordTable(
   });
 }
 
-/** Use real Word headings and tables. Preserve code and diagrams as editable source. */
+/** Keep the note name in Word properties. Only Markdown headings appear in the document body. */
 export async function wordDocument(source: string, title: string) {
   const state = EditorState.create({ doc: source });
   source = state.doc.toString();
   const children: (Paragraph | Table)[] = [];
-  if (title)
-    children.push(new Paragraph({ text: title, heading: HeadingLevel.TITLE }));
   const tree = markdownLanguage.parser.parse(source);
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
     const value = source.slice(node.from, node.to);

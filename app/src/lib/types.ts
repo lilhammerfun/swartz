@@ -1,4 +1,17 @@
 /** Public API views deliberately omit native context snapshots and model credentials. */
+/** The reader's support tab can target a complete outline or a passage in an immutable edition. */
+export type BookAnnotation = {
+  /** The target determines whether the main pane opens on the home page or a section. */
+  kind: "contents" | "section";
+  /** Private book originally being read. */
+  bookId: string;
+  /** Null for an annotation of the whole contents. */
+  sectionId: string | null;
+  /** Persistent snapshot number, independent of the public edition label. */
+  version: number;
+  /** Distinguishes repeated passages. */
+  occurrence: number;
+};
 /** Half-open UTF-16 offsets in a rendered answer with layout whitespace removed. */
 export type SourceRange = {
   /** First selected code unit. */
@@ -8,6 +21,8 @@ export type SourceRange = {
 };
 /** A root or subthread identity shared by source links, project navigation and open tabs. */
 export type Thread = {
+  /** Last explicit visit, independent of edits or replies. */
+  lastOpenedAt?: string | null;
   /** Stable identity, also used as the support tab key for a child. */
   id: string;
   /** User-chosen title or the server's current short title. */
@@ -22,17 +37,8 @@ export type Thread = {
   sourceMessageId: string | null;
   /** Quoted source passage from an answer or a private book. */
   selectedText: string | null;
-  /** Book references are edition-specific and have no parent message. */
-  bookOrigin?: {
-    /** Private book originally being read. */
-    bookId: string;
-    /** Stable heading to follow across moves. */
-    sectionId: string;
-    /** The reader's actual edition. */
-    version: number;
-    /** Zero-based occurrence of this passage. */
-    occurrence: number;
-  } | null;
+  /** A reference opens in the support pane. Answer provenance uses the parent IDs above. */
+  annotation?: BookAnnotation | { kind: "answer" } | null;
   /** One range per passage. Unresolvable legacy excerpts have no positions. */
   sourceRanges?: SourceRange[] | null;
   /** A bounded excerpt of the actual first question, independent of the thread title. */
@@ -131,6 +137,8 @@ export type Note = {
 };
 /** List entries contain a bounded source preview, never a complete editable document. */
 export type NoteSummary = Omit<Note, "markdown"> & {
+  /** Last explicit visit, independent of edits or replies. */
+  lastOpenedAt?: string | null;
   /** First 240 source characters; empty when the saved note has no body. */
   preview: string;
 };
@@ -146,17 +154,27 @@ export type Connection = {
   /** Masked identifier. The full credential is write-only. */
   keySuffix: string;
 };
+/** A primary page reads its position from the URL. A support tab owns its position. */
+export type BookRoute = {
+  /** Stable heading ID, or null for the book home. */
+  bookSection: string | null;
+  /** Stored revision number, or null to follow the latest edition. */
+  version: number | null;
+  /** Thread to open alongside its source. */
+  discussion: string | null;
+  /** Source to highlight without opening a thread. */
+  passage: string | null;
+};
+
 /** A project has one textbook, while notes and subthreads have their own identities. */
 export type Tab = {
-  /** Select the appropriate reader, editor or conversation in the support pane. */
-  kind: "thread" | "note" | "textbook";
   /** Note or thread UUID, or a project-scoped textbook key before the first edition exists. */
   id: string;
   /** Discussion location inherited by its replies, independent of the active reader. */
-  origin?: Pick<NonNullable<Thread["bookOrigin"]>, "sectionId" | "version">;
+  origin?: Pick<BookAnnotation, "sectionId" | "version">;
   /** Initial label before live note and thread titles are available. */
   title: string;
-};
+} & ({ kind: "thread" | "note" } | { kind: "textbook"; bookRoute: BookRoute });
 
 /** Shared grouping for chats and notes; background is current shared context, never message history. */
 export type Project = {

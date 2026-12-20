@@ -25,7 +25,6 @@ export function threadSubtree(id: string, threads: Thread[]) {
 export const workspaceAreas = [
   "chat",
   "notes",
-  "learning",
   "textbook",
   "settings",
 ] as const;
@@ -93,11 +92,6 @@ export function chatsHref(thread?: string | null, project?: string | null) {
   return href("chat", params);
 }
 
-/** Learning documents and study preferences belong to the project, not a chat. */
-export function learningHref(project: string) {
-  return href("learning", new URLSearchParams({ project }));
-}
-
 /** A selection never goes in a URL. Section and discussion IDs resolve it on the server. */
 export function textbookHref(
   project: string,
@@ -154,7 +148,7 @@ export function workspaceLocation(
     view === "settings"
       ? !settingsPage && !projectSettingsPage
       : !area ||
-        ((view === "textbook" || view === "learning") && !project) ||
+        (view === "textbook" && !project) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||
         (passage !== null && !isUuid(passage)) ||
@@ -205,9 +199,19 @@ export function supportHref(
       return textbookHref(
         project,
         bookSection,
-        discussion ? origin?.version : version,
+        discussion && bookSection ? origin?.version : version,
         discussion,
       );
   }
   return null;
+}
+
+/** Select actual visits without changing the collection's native order or filling gaps with edits. */
+export function recentlyOpened<T extends { lastOpenedAt?: string | null }>(
+  items: readonly T[],
+) {
+  return items
+    .filter((item) => item.lastOpenedAt)
+    .sort((a, b) => Date.parse(b.lastOpenedAt!) - Date.parse(a.lastOpenedAt!))
+    .slice(0, 3);
 }

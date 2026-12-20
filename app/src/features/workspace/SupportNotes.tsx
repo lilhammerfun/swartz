@@ -2,21 +2,14 @@
 /** Give the chat pane direct access to the current project's notebook without leaving the chat. */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { IconFilePlus, IconFolderOpen } from "@tabler/icons-react";
-import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/controls";
-import { Skeleton } from "@/components/ui/skeleton";
+import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
 import SupportList from "./SupportList";
-import NoteBrowser, {
-  NoteChoice,
-  recentNotes,
-} from "@/features/notes/NoteBrowser";
+import { NoteChoice } from "@/features/notes/NoteBrowser";
 import type { NoteSummary } from "@/lib/types";
 
-/** Browse all project notes in the shared picker. Both shortcuts open a normal support tab. */
+/** Open a saved note or create one in the support editor. */
 export default function SupportNotes({
-  projectId,
+  onMore,
   items,
   loading,
   error,
@@ -24,7 +17,7 @@ export default function SupportNotes({
   onOpen,
   onCreate,
 }: {
-  projectId: string;
+  onMore?: () => void;
   items: NoteSummary[];
   loading: boolean;
   error: string;
@@ -34,13 +27,9 @@ export default function SupportNotes({
 }) {
   const { t: tr } = useTranslation();
 
-  const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
-  const recent = recentNotes(items).slice(0, 3);
-
   /** A single click creates a saved note. Keep the action disabled until its tab opens or it fails. */
   async function create() {
-    setBrowsing(false);
     setCreating(true);
     try {
       await onCreate();
@@ -50,51 +39,28 @@ export default function SupportNotes({
   }
 
   return (
-    <section className="support-notes" aria-label={tr("Notes")}>
-      <h2>{tr("Notes")}</h2>
-      <div className="support-shortcuts">
-        <Button onClick={create} disabled={creating}>
-          <IconFilePlus className="size-5" aria-hidden="true" />
-          {creating ? tr("Creating…") : tr("New note")}
-        </Button>
-        <Button
-          aria-haspopup="dialog"
-          disabled={loading || creating || !!error}
-          onClick={() => setBrowsing(true)}
-        >
-          <IconFolderOpen className="size-5" aria-hidden="true" />
-          {tr("Open note")}
-        </Button>
-      </div>
-      {loading ? (
-        <div role="status" aria-label={tr("Loading notes")}>
-          <Skeleton className="h-5 w-2/3" />
-        </div>
-      ) : error ? (
-        <Alert variant="destructive" className="error-bar">
-          {error}
-          <Button variant="outline" onClick={onRetry}>
-            {tr("Retry notes")}
-          </Button>
-        </Alert>
-      ) : (
-        <SupportList title={tr("Recent notes")} items={recent}>
-          {(note) => (
-            <NoteChoice variant="ghost" note={note} onChoose={onOpen} />
-          )}
-        </SupportList>
-      )}
-      {browsing && (
-        <Dialog title={tr("Open note")} onClose={() => setBrowsing(false)}>
-          <NoteBrowser
-            items={items}
-            projectId={projectId}
-            defaultMode="all"
-            onChoose={onOpen}
-            onCreate={create}
-          />
-        </Dialog>
-      )}
-    </section>
+    <SupportList
+      title={tr("Notes")}
+      onMore={onMore}
+      action={{
+        label: creating ? tr("Creating…") : tr("New note"),
+        icon: IconPlus,
+        onClick: create,
+        disabled: creating,
+      }}
+      items={items}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      empty={{
+        icon: <IconBrandWikipedia aria-hidden="true" />,
+        title: tr("No notes yet"),
+        description: tr(
+          "Create a note or select text in a chat and choose Add to note.",
+        ),
+      }}
+    >
+      {(note) => <NoteChoice variant="ghost" note={note} onChoose={onOpen} />}
+    </SupportList>
   );
 }

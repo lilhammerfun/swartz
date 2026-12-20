@@ -1,13 +1,8 @@
 "use client";
-/** Keep unsaved chat titles and request errors local to the active dialog. */
+/** Save chat and annotation names without changing conversation context. */
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Alert } from "@/components/ui/alert";
-import { Dialog } from "@/components/ui/controls";
-import { api, errorText } from "@/lib/api";
+import RenameDialog from "@/components/RenameDialog";
+import { api } from "@/lib/api";
 import type { Thread } from "@/lib/types";
 
 /** Publish the server's canonical thread only after a successful rename. */
@@ -22,71 +17,19 @@ export default function RenameChatDialog({
 }) {
   const { t: tr } = useTranslation();
 
-  const [title, setTitle] = useState(thread.title);
-  const [formError, setFormError] = useState("");
-  const [formBusy, setFormBusy] = useState(false);
-  /** Save an explicit display name without changing conversation context. */
-  async function renameThread() {
-    if (!title.trim()) return;
-    setFormBusy(true);
-    setFormError("");
-    try {
-      const updated = await api<Thread>(`/threads/${thread.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ title }),
-      });
-      onSaved(updated);
-    } catch (e) {
-      setFormError(errorText(e));
-    } finally {
-      setFormBusy(false);
-    }
-  }
-
   return (
-    <Dialog
-      title={thread.sourceThreadId ? tr("Rename subthread") : tr("Rename chat")}
+    <RenameDialog
+      heading={thread.annotation ? tr("Rename subthread") : tr("Rename chat")}
+      label={thread.annotation ? tr("Subthread name") : tr("Chat name")}
+      initialName={thread.title}
       onClose={onClose}
-      busy={formBusy}
-    >
-      <form
-        className="dialog-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void renameThread();
-        }}
-      >
-        <Label>
-          {thread.sourceThreadId ? tr("Subthread name") : tr("Chat name")}
-          <Input
-            autoFocus
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </Label>
-        {formError && (
-          <Alert variant="destructive" className="error-bar">
-            {formError}
-          </Alert>
-        )}
-        <footer className="dialog-actions">
-          <Button
-            variant="outline"
-            type="button"
-            disabled={formBusy}
-            onClick={onClose}
-          >
-            {tr("Cancel")}
-          </Button>
-          <Button
-            variant="outline"
-            type="submit"
-            disabled={formBusy || !title.trim()}
-          >
-            {formBusy ? tr("Saving…") : tr("Save name")}
-          </Button>
-        </footer>
-      </form>
-    </Dialog>
+      onSave={async (title) => {
+        const updated = await api<Thread>(`/threads/${thread.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ title }),
+        });
+        onSaved(updated);
+      }}
+    />
   );
 }

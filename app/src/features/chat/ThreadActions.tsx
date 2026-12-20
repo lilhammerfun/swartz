@@ -1,5 +1,5 @@
 "use client";
-/** Keep thread actions consistent in Chats and Related subthreads. Only
+/** Share thread actions between chat navigation and the active support tab. Only
  * a root chat can supply a project picker because its children follow it. */
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
@@ -14,23 +14,47 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Thread } from "@/lib/types";
 
-/** Delegate name changes and deletion confirmation to the workspace dialogs. */
-export default function ThreadActions({
+type ThreadCommands = {
+  /** The owner of the menu is fixed for the lifetime of an open tab or sidebar row. */
+  thread: Thread;
+  /** Open the workspace rename dialog. */
+  onRename: (thread: Thread) => void;
+  /** Request confirmation before removing the thread. */
+  onDelete: (thread: Thread) => void;
+  /** Only a root chat offers the project picker. */
+  children?: ReactNode;
+};
+
+/** Both the sidebar and the support menu share the same commands and confirmations. */
+export function ThreadActionItems({
   thread,
   onRename,
   onDelete,
-  disabled,
   children,
-}: {
-  thread: Thread;
-  onRename: (thread: Thread) => void;
-  onDelete: (thread: Thread) => void;
-  disabled?: boolean;
-  children?: ReactNode;
-}) {
+}: ThreadCommands) {
   const { t: tr } = useTranslation();
+  return (
+    <>
+      <DropdownMenuItem onSelect={() => onRename(thread)}>
+        <IconPencil size={15} />
+        {thread.annotation ? tr("Rename subthread") : tr("Rename chat")}
+      </DropdownMenuItem>
+      {children}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onSelect={() => onDelete(thread)}>
+        <IconTrash size={15} />
+        {thread.annotation ? tr("Delete subthread") : tr("Delete chat")}
+      </DropdownMenuItem>
+    </>
+  );
+}
 
-  const kind = thread.sourceThreadId ? tr("subthread") : tr("chat");
+/** A sidebar row owns its trigger, while a support tab uses the pane's shared trigger. */
+export default function ThreadActions({
+  disabled,
+  ...commands
+}: ThreadCommands & { disabled?: boolean }) {
+  const { t: tr } = useTranslation();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -39,8 +63,8 @@ export default function ThreadActions({
           size="icon-sm"
           className="row-action"
           aria-label={tr("Actions for {{kind}} {{title}}", {
-            kind,
-            title: thread.title,
+            kind: tr("chat"),
+            title: commands.thread.title,
           })}
           disabled={disabled}
         >
@@ -48,19 +72,7 @@ export default function ThreadActions({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => onRename(thread)}>
-          <IconPencil size={15} />
-          {thread.sourceThreadId ? tr("Rename subthread") : tr("Rename chat")}
-        </DropdownMenuItem>
-        {children}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          onSelect={() => onDelete(thread)}
-        >
-          <IconTrash size={15} />
-          {thread.sourceThreadId ? tr("Delete subthread") : tr("Delete chat")}
-        </DropdownMenuItem>
+        <ThreadActionItems {...commands} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

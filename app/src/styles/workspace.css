@@ -133,6 +133,30 @@ small {
   width: 16px;
   height: 16px;
 }
+.library-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.library-search svg {
+  position: absolute;
+  left: var(--nav-inset, 10px);
+  color: var(--muted);
+  pointer-events: none;
+}
+.library-search input {
+  /* Include the input border in the same text inset as the navigation links. */
+  padding-left: calc(2 * var(--nav-inset, 10px) + var(--nav-icon, 20px) - 1px);
+  background: var(--panel);
+}
+.library-search input:not(:focus) {
+  border-color: transparent;
+}
+.primary-navigation .library-search:hover input:not(:focus) {
+  background: var(--control);
+}
 .workspace-utilities {
   flex: none;
   margin-top: auto;
@@ -1160,19 +1184,6 @@ small {
     padding: 28px 24px;
   }
 }
-@media (max-width: 440px) {
-  .working-panes:has(> .support-pane:not([hidden]) > .support-header)
-    .new-note-action {
-    width: var(--control-height);
-    padding: 0;
-    > span {
-      display: none;
-    }
-    > svg {
-      margin: 0;
-    }
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1182,85 +1193,84 @@ small {
   }
 }
 
-/* Notes belong to the project. Conversations and drafts belong to this chat. */
+/* Project resources and conversation references share the library heading and row layout. */
 .support-home {
   container: support / inline-size;
   overflow: auto;
   scrollbar-width: thin;
 }
-.support-home > section {
+.support-home > .library-section {
   margin-inline: clamp(16px, 5cqi, 32px);
-  padding-block: clamp(20px, 5cqi, 32px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  padding-block: clamp(16px, 4cqi, 24px);
 }
-.support-home > section + section {
+.support-home > .library-section + .library-section {
   border-top: 1px solid var(--line);
 }
-.support-home h3,
-.related-detail,
-.draft-action {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+.support-summary .support-home {
+  max-height: min(80dvh, var(--radix-popover-content-available-height));
+  overscroll-behavior: contain;
 }
-.support-home h2 {
-  font-size: 18px;
-  line-height: 24px;
+.support-summary .support-home > .library-section {
+  margin-inline: 16px;
+  padding-block: 12px;
 }
-.support-shortcuts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+.support-home .library-section-heading {
+  min-height: var(--control-height);
+  margin-bottom: 10px;
 }
-.support-shortcuts > button {
+.support-summary .library-section-heading:only-child {
+  margin-bottom: 0;
+}
+.support-home .page-empty {
+  min-height: 0;
+  padding: 20px 16px;
   gap: 10px;
-  height: 56px;
+}
+.support-home .page-empty [data-slot="empty-title"] {
   font-size: var(--text-body);
-  border-color: var(--divider);
 }
-.support-shortcuts > button:hover {
-  border-color: var(--accent-ink);
-}
-.support-shortcuts > button > svg,
-.related-open > svg {
-  color: var(--accent-ink);
-}
-.support-home h3 {
-  font-size: var(--text-ui);
-  color: var(--muted);
-  margin-bottom: 8px;
-}
-.support-list ul {
+.support-list {
   list-style: none;
   padding: 0;
   margin: 0;
 }
-.support-list li {
+.support-list .nav-row {
   margin: 0;
 }
-.support-list li:has(.related-open) {
-  padding-inline-end: 4px;
+.support-list .nav-row > button:first-child {
+  width: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  height: auto;
+  padding: 8px;
+  gap: 10px;
+  text-align: start;
+  justify-content: flex-start;
+  font-size: var(--text-body);
+  font-weight: 400;
+}
+.support-list .nav-row > button:first-child:hover {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.support-list .nav-row > button:first-child > svg {
+  color: var(--accent-ink);
 }
 .support-list li + li:has(.related-open) {
   border-top: 1px solid var(--frame-line);
 }
 .related-open {
-  flex: 1;
-  min-width: 0;
-  height: auto;
-  padding: 12px 10px;
   align-items: flex-start;
-  text-align: start;
-  gap: 12px;
   white-space: normal;
-}
-.related-open:hover {
-  background: transparent;
 }
 .related-open > svg {
   margin-top: 3px;
+}
+.related-detail {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 .related-text {
   display: grid;
@@ -1286,31 +1296,10 @@ small {
 .related-open:is(:hover, :focus-visible) .related-title {
   color: var(--accent-ink);
 }
-.draft-action {
-  align-self: center;
-  gap: 2px;
-  font-size: var(--text-detail);
-  color: var(--accent-ink);
-}
 @container support (max-width: 400px) {
-  .support-home h2 {
-    font-size: 16px;
-  }
-  .support-shortcuts {
+  .support-list .nav-row > button:first-child {
+    padding-inline: 4px;
     gap: 8px;
-  }
-  .support-shortcuts > button {
-    height: 44px;
-    font-size: var(--text-ui);
-    gap: 6px;
-    padding-inline: 6px;
-  }
-  .related-open {
-    padding-inline: 0;
-    gap: 8px;
-  }
-  .support-list .row-action {
-    opacity: 1;
   }
 }
 .note-browser {
@@ -1411,58 +1400,38 @@ small {
   white-space: pre-wrap;
 }
 
-/* Recent notes and the project's note cards share the same reading width. */
-.notes-home,
+/* Home layouts follow the available pane, even inside a split workspace. */
 .library-home {
+  container: library / inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 clamp(16px, 4vw, 56px) 48px;
+  overscroll-behavior: contain;
+  padding-block: 28px 48px;
   scrollbar-width: thin;
 }
-.notes-home > *,
 .library-home > * {
-  max-width: 1080px;
+  width: min(1080px, 100% - 2 * clamp(16px, 4cqw, 56px));
   margin-inline: auto;
 }
-.library-search {
-  display: flex;
-  align-items: center;
-  position: relative;
-  width: 100%;
-  min-width: 0;
-}
-.library-search svg {
-  position: absolute;
-  left: var(--nav-inset, 10px);
-  color: var(--muted);
-  pointer-events: none;
-}
-.library-search input {
-  /* Include the input border in the same text inset as the navigation links. */
-  padding-left: calc(2 * var(--nav-inset, 10px) + var(--nav-icon, 20px) - 1px);
-  background: var(--panel);
-}
-.library-search input:not(:focus) {
-  border-color: transparent;
-}
-.primary-navigation .library-search:hover input:not(:focus) {
-  background: var(--control);
-}
-.library-section {
+.library-home > * + * {
   margin-top: 28px;
 }
+.library-section {
+  min-width: 0;
+}
 .library-section-heading,
-.library-section-heading h2 {
+.library-section-heading :is(h2, h3) {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .library-section-heading {
+  flex-wrap: wrap;
   justify-content: space-between;
   margin-bottom: 14px;
 }
-.library-section-heading h2 {
+.library-section-heading :is(h2, h3) {
   font-size: var(--text-section);
 }
 .library-count {

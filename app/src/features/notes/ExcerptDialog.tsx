@@ -189,7 +189,7 @@ export default function ExcerptDialog({
             )
           ) : (
             <label>
-              {tr("Note title")}
+              {tr("Note name")}
               <Input
                 disabled={busy}
                 value={title}

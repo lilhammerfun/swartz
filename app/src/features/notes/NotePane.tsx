@@ -2,10 +2,15 @@
 /** Read and edit one note through the same live, autosaved Markdown draft. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { IconPencil } from "@tabler/icons-react";
+import RenameDialog from "@/components/RenameDialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { SupportTabActions } from "@/features/workspace/SupportPane";
+import { checkImageSize } from "./editor/images";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
 import {
+  type ReactNode,
   useDeferredValue,
   useEffect,
   useSyncExternalStore,
@@ -25,6 +30,8 @@ export default function NotePane(
     | { readOnly: true }
     | {
         readOnly?: false;
+        /** Workspace navigation commands for the active note tab. */
+        children: ReactNode;
         onChanged: () => void;
         onOpen: (note: Note) => void;
         focus?: Insertion;
@@ -49,28 +56,49 @@ export default function NotePane(
       return note.id;
     },
   });
+  const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState("");
   const confirmation = useConfirmation();
   useEffect(() => {
     if (!props.readOnly && draft?.status === "saved") props.onChanged();
-  }, [draft?.savedRevision, id]);
+  }, [draft?.note.version, id]);
+  const actions = !props.readOnly && (
+    <SupportTabActions>
+      {draft && (
+        <DropdownMenuItem onSelect={() => setRenaming(true)}>
+          <IconPencil size={15} />
+          {tr("Rename note")}
+        </DropdownMenuItem>
+      )}
+      {props.children}
+    </SupportTabActions>
+  );
   if (!draft) {
-    if (!read.error) return <NoteSkeleton readOnly={props.readOnly} />;
+    if (!read.error)
+      return (
+        <>
+          {actions}
+          <NoteSkeleton readOnly={props.readOnly} />
+        </>
+      );
     const unavailable =
       read.error instanceof ApiError && read.error.status === 404;
     return (
-      <Alert variant="destructive" className="error-bar">
-        {unavailable
-          ? tr("This note no longer exists or is not accessible.")
-          : tr("Unable to load note: {{error}}", {
-              error: errorText(read.error),
-            })}
-        {!unavailable && (
-          <Button variant="ghost" onClick={() => void read.refetch()}>
-            {tr("Reload")}
-          </Button>
-        )}
-      </Alert>
+      <>
+        {actions}
+        <Alert variant="destructive" className="error-bar">
+          {unavailable
+            ? tr("This note no longer exists or is not accessible.")
+            : tr("Unable to load note: {{error}}", {
+                error: errorText(read.error),
+              })}
+          {!unavailable && (
+            <Button variant="ghost" onClick={() => void read.refetch()}>
+              {tr("Reload")}
+            </Button>
+          )}
+        </Alert>
+      </>
     );
   }
   if (props.readOnly) return <NoteReader note={draft.note} />;
@@ -106,8 +134,40 @@ export default function NotePane(
       setError(errorText(e));
     }
   }
+  const note = draft.note;
+  /** Use the latest local draft for both formats. Its name identifies the download. */
+  async function download(type: "md" | "docx") {
+    const blob =
+      type === "md"
+        ? new Blob([note.markdown], { type: "text/markdown;charset=utf-8" })
+        : await (
+            await import("./editor/word")
+          ).wordDocument(note.markdown, note.title);
+    const anchor = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    anchor.href = url;
+    anchor.download =
+      (note.title.trim() || tr("Untitled note")).replace(/[\\/:*?"<>|]/g, "_") +
+      "." +
+      type;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
   return (
     <section className="note-pane">
+      {actions}
+      {renaming && (
+        <RenameDialog
+          heading={tr("Rename note")}
+          label={tr("Note name")}
+          initialName={note.title}
+          onClose={() => setRenaming(false)}
+          onSave={async (title) => {
+            if (title !== note.title) await notes.flush(id, { title });
+            setRenaming(false);
+          }}
+        />
+      )}
       <span className="sr-only" role="status">
         {
           {
@@ -149,24 +209,9 @@ export default function NotePane(
       <MarkdownEditor
         focus={focus}
         onFocused={onFocused}
-        documentHeading={
-          <div
-            role="heading"
-            aria-level={2}
-            aria-label={draft.note.title || tr("Untitled note")}
-          >
-            <Input
-              className="note-document-title"
-              aria-label={tr("Note title")}
-              value={draft.note.title}
-              placeholder={tr("Untitled note")}
-              onChange={(event) =>
-                notes.edit(id, { title: event.target.value })
-              }
-            />
-          </div>
-        }
-        note={draft.note}
+        value={note.markdown}
+        onDownload={download}
+        validateImage={(markdown) => checkImageSize(note, markdown)}
         onChange={(markdown) => notes.edit(id, { markdown })}
         onSave={() => void notes.flush(id)}
       />

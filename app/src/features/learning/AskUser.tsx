@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import { IconChevronRight, IconRoute, IconTarget } from "@tabler/icons-react";
+import { useConfirmation } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -17,14 +18,12 @@ import type { Run } from "@/lib/types";
 import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
-import { useRead } from "./useRead";
 import {
   learningOutcome,
   planSections,
   type LearningReply,
   type Plan,
   type Question,
-  type Revision,
 } from "./types";
 
 /** Keep the user's words separate from the server's actual save result.
@@ -47,7 +46,8 @@ export function UserReply({ reply }: { reply: LearningReply }) {
       </Bubble>
       {outcome && (
         <div className="self-end text-xs text-muted-foreground">
-          {outcome.title} · {outcome.description}
+          {outcome.title}
+          <span className="ml-2">{outcome.description}</span>
         </div>
       )}
       {reply.studyTimeUpdated === false && (
@@ -61,12 +61,13 @@ export function UserReply({ reply }: { reply: LearningReply }) {
   );
 }
 
-/** Label restored content by its saved time without blocking review on the history request. */
+/** Read restored content and the time of the original snapshot from the same proposal. */
 function DraftDocument({
   previewRef,
   kind,
   restore,
-  projectId,
+  restoredAt,
+  pending,
   count,
   children,
 }: {
@@ -76,8 +77,10 @@ function DraftDocument({
   kind: "goal" | "plan";
   /** Historical source version, when restoring a saved document. */
   restore: number | null;
-  /** Only the live preview carries a project for resolving a restoration date. */
-  projectId?: string;
+  /** Supplied together with the historical snapshot by the server. */
+  restoredAt?: string | null;
+  /** Only a pending request expands the learning goal by default. */
+  pending: boolean;
   /** Total topics at every depth of the proposed plan. */
   count?: number;
   /** The unmodified document preview, mounted only when opened. */
@@ -86,13 +89,11 @@ function DraftDocument({
   const { t: tr } = useTranslation();
 
   const Icon = kind === "goal" ? IconTarget : IconRoute;
-  const history = useRead<{ items: Revision[] }>(
-    `/projects/${projectId}/${kind}/revisions`,
-    restore != null && !!projectId,
-  );
-  const source = history.data?.items.find((entry) => entry.version === restore);
   return (
-    <Collapsible className="min-w-0 border-b">
+    <Collapsible
+      defaultOpen={kind === "goal" && pending}
+      className="min-w-0 border-b"
+    >
       <CollapsibleTrigger asChild>
         <Button
           variant="ghost"
@@ -106,10 +107,8 @@ function DraftDocument({
                 : tr("Proposed {{kind}}", { kind: tr(kind) })}
             </span>
             <span className="flex flex-wrap gap-x-3 text-xs font-normal text-muted-foreground">
-              {source && (
-                <time dateTime={source.createdAt}>
-                  {savedAt(source.createdAt)}
-                </time>
+              {restoredAt && (
+                <time dateTime={restoredAt}>{savedAt(restoredAt)}</time>
               )}
               {count != null && (
                 <span>
@@ -248,13 +247,39 @@ export function AskUser({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hint = useId();
+  const confirmation = useConfirmation();
   const { pending, question, options } = prompt;
   const item = pending?.item;
   const draft = item ? item.draft : prompt.draft;
+  const release = item?.draft?.release;
+  const warning = release
+    ? tr("Textbook {{from}} → {{to}}", release) +
+      " " +
+      {
+        major: tr("Any goal change advances the major version."),
+        minor: tr("A change to the contents advances the minor version."),
+        patch: tr("Only the textbook text changes."),
+      }[release.impact]
+    : tr("This will replace the current learning goal.");
+  /** A second, explicit decision is required for a change to an existing objective. */
+  function approve() {
+    if (
+      item?.draft?.goal != null &&
+      (item.draft.goalVersion != null || release?.impact === "major")
+    ) {
+      confirmation.confirm({
+        title: tr("Change the learning goal?"),
+        description: warning,
+        label: tr("Confirm goal change"),
+        action: () => respond("approve", "", true),
+      });
+    } else void respond("approve");
+  }
   /** The server commits the reply and any approved changes before acknowledging it. */
   async function respond(
     decision: "answer" | "approve" | "decline" | "defer",
     text = feedback,
+    confirmGoal = false,
   ) {
     if (!pending) return;
     setBusy(true);
@@ -264,7 +289,7 @@ export function AskUser({
         `/threads/${run.threadId}/runs/${run.id}/questions/${pending.id}`,
         {
           method: "POST",
-          body: JSON.stringify({ decision, feedback: text }),
+          body: JSON.stringify({ decision, feedback: text, confirmGoal }),
         },
       );
     } catch (e) {
@@ -278,6 +303,7 @@ export function AskUser({
       className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere"
       aria-label={pending ? tr("Your input requested") : tr("Ask user")}
     >
+      {confirmation.dialog}
       {question && <MessageText sources={run.sources}>{question}</MessageText>}
       <Item
         variant="outline"
@@ -288,7 +314,8 @@ export function AskUser({
             previewRef={previewRef}
             kind="goal"
             restore={item?.restoreGoal ?? null}
-            projectId={item?.projectId}
+            restoredAt={item?.restoreGoalAt}
+            pending={!!item}
           >
             <MessageText>{draft.goal}</MessageText>
           </DraftDocument>
@@ -298,7 +325,8 @@ export function AskUser({
             previewRef={previewRef}
             kind="plan"
             restore={item?.restorePlan ?? null}
-            projectId={item?.projectId}
+            restoredAt={item?.restorePlanAt}
+            pending={!!item}
             count={draft.plan.nodes.length}
           >
             <PlanPreview plan={draft.plan} item={item} />
@@ -307,14 +335,14 @@ export function AskUser({
         {/* Archived restoration calls contain a version reference only. */}
         {prompt.draft?.restoreGoal != null && (
           <p className="px-4 py-3">
-            {tr("Restore {{kind}}", { kind: tr("goal") })} · v
-            {prompt.draft.restoreGoal}
+            {tr("Restore {{kind}}", { kind: tr("goal") })}
+            <span className="ml-2">v{prompt.draft.restoreGoal}</span>
           </p>
         )}
         {prompt.draft?.restorePlan != null && (
           <p className="px-4 py-3">
-            {tr("Restore {{kind}}", { kind: tr("plan") })} · v
-            {prompt.draft.restorePlan}
+            {tr("Restore {{kind}}", { kind: tr("plan") })}
+            <span className="ml-2">v{prompt.draft.restorePlan}</span>
           </p>
         )}
         {(pending || !draft) && (
@@ -327,16 +355,21 @@ export function AskUser({
                 ? tr("Your answer won’t change the goal or plan.")
                 : item.draft.plan && !item.draft.planVersion
                   ? tr(
-                      "The approved plan will guide future textbook edits. Approval alone won’t create a textbook.",
+                      "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
                     )
                   : item.draft.plan
                     ? tr(
-                        "Approval replaces the entire plan. Removing your current topic clears its selection but keeps its learning history.",
+                        "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
                       )
                     : item.draft.planVersion
-                      ? tr("Your current plan will stay in place.")
-                      : tr("Only approval saves the goal.")}
+                      ? tr(
+                          "The new goal becomes the textbook description. The contents stay the same.",
+                        )
+                      : tr(
+                          "The approved goal becomes the textbook description.",
+                        )}
             </p>
+            {release && <p className="font-medium">{warning}</p>}
             {!draft && options.length > 0 && (
               <div className="grid min-w-0 grid-cols-1 gap-2">
                 {options.map((text, index) => (
@@ -413,7 +446,7 @@ export function AskUser({
                         aria-describedby={hint}
                         className="h-auto min-h-8 whitespace-normal"
                         disabled={busy}
-                        onClick={() => void respond("approve")}
+                        onClick={approve}
                       >
                         {draft.goal != null && draft.plan
                           ? tr("Approve goal and plan")

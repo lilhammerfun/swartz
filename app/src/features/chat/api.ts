@@ -21,8 +21,6 @@ export type PromptDraft = {
     effort?: string;
     /** Project action explicitly requested by the learner. */
     learningRequest?: "goal" | "plan" | "continue";
-    /** Exact saved goal or plan to preview. The displayed date is never parsed. */
-    restoreVersion?: number;
   };
 };
 

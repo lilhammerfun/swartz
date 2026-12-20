@@ -1,4 +1,5 @@
 /** Reader projections. Stable section IDs are independent of edition-local numbering. */
+import { outline, type Goal } from "../learning/types.ts";
 import { translate } from "../../lib/i18n.ts";
 import type { ImageSources } from "../chat/MessageText";
 import type { Thread } from "../../lib/types.ts";
@@ -20,8 +21,6 @@ export type Section = {
 export type Manuscript = {
   /** Reader-facing title. */
   title: string;
-  /** The organizing principle, shown when comparing proposals. */
-  principle: string;
   /** Ordered chapters and subheadings. */
   sections: Section[];
 };
@@ -37,7 +36,12 @@ export type Job = {
   /** Edition the submitted changes apply to. */
   baseVersion: number | null;
   /** Full candidate for reader review. */
-  proposal?: { reason: string; impact: string; manuscript: Manuscript };
+  proposal?: {
+    release?: { from: string; to: string };
+    reason: string;
+    impact: string;
+    manuscript: Manuscript;
+  };
 };
 
 export type Preferences = {
@@ -59,7 +63,7 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
   /** Quoted edition, independent of the latest edition. */
   version: number;
   /** Section identity when the discussion was opened. */
-  sectionId: string;
+  sectionId: string | null;
   /** The original visible text. */
   quote: string;
   /** Disambiguate repeated passages within the same version. */
@@ -70,10 +74,12 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
 
 /** Each read is scoped to one live owner and project. */
 export type BookView = {
+  /** The goal associated with the requested snapshot supplies its description. */
+  description: Goal | null;
+  /** Only needed before publication, scoped to live project conversations. */
+  hasMaterial?: boolean;
   /** Absent until the first editorial submission. */
   id: string | null;
-  /** A learning plan is optional and independent of the textbook. */
-  hasPlan: boolean;
   /** Only originals referenced by this edition or a pending proposal. */
   images?: ImageSources;
   /** The selected edition, absent until written. */
@@ -87,9 +93,9 @@ export type BookView = {
   /** Newest first, without historical bodies. */
   history: {
     version: number;
-    reason: string;
+    /** Public semantic version for this snapshot. */
+    edition: string;
     createdAt: string;
-    undoOf: number | null;
   }[];
   /** Discussions still in this project. */
   discussions: Discussion[];
@@ -97,12 +103,9 @@ export type BookView = {
 
 /** Derive display numbers from the signed-off reading order. No title matching. */
 export function numbered(book: Manuscript) {
-  const counts: number[] = [];
-  return book.sections.map((section) => {
-    counts.length = section.level;
-    counts[section.level - 1] = (counts[section.level - 1] ?? 0) + 1;
-    return { ...section, number: counts.join(".") };
-  });
+  return outline(
+    book.sections.map((section) => ({ ...section, depth: section.level - 1 })),
+  );
 }
 
 /** Keep errors specific to the book when the general client would refer to notes. */
@@ -113,12 +116,6 @@ export function bookError(error: unknown) {
       {
         version_conflict: translate(
           "A newer edition is available. Review it before trying again.",
-        ),
-        overlapping_revision: translate(
-          "Later edits overlap this change. The current edition has been kept.",
-        ),
-        review_pending: translate(
-          "Decide the proposed reorganization before undoing an edit.",
         ),
         decision_expired: translate(
           "This request has already been resolved. Refresh to see the current edition.",

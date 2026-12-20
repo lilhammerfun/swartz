@@ -10,15 +10,12 @@ import { useSidebar } from "@/components/ui/sidebar";
 /** Pages without their own actions need a header only when the drawer opener is visible. */
 export default function WorkspaceToolbar({
   children,
-  showSidebarToggle = true,
 }: {
   children?: ReactNode;
-  /** A reader in a support tab shares the primary toolbar's navigation control. */
-  showSidebarToggle?: boolean;
 }) {
   const { t: tr } = useTranslation();
   const { isMobile, open, drawerOpen, toggleSidebar } = useSidebar();
-  const showOpener = showSidebarToggle && (isMobile || !open);
+  const showOpener = isMobile || !open;
   if (!showOpener && !children) return null;
   return (
     <header className="workspace-toolbar">

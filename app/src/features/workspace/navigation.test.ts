@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  recentlyOpened,
   chatsHref,
-  learningHref,
   notesHref,
   textbookHref,
   settingsHref,
@@ -20,19 +20,19 @@ const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
 const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
 const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
 
-test("learning opens only for a named project and survives sign-in without selecting a chat", () => {
-  const path = learningHref(projectId);
-  assert.equal(path, "/learning/?project=" + projectId);
+test("textbook opens only for a named project and survives sign-in without selecting a chat", () => {
+  const path = textbookHref(projectId);
+  assert.equal(path, "/textbook/?project=" + projectId);
   assert.equal(workspaceReturnHref(path), path);
   const url = new URL(path, "https://localhost");
   url.searchParams.set("thread", threadId);
   const target = workspaceLocation(url.pathname, url.searchParams);
-  assert.equal(target.view, "learning");
+  assert.equal(target.view, "textbook");
   assert.equal(target.project, projectId);
   assert.equal(target.thread, null);
   assert.equal(target.invalid, false);
   for (const query of ["", "project=ungrouped", "project=../chat"]) {
-    const invalid = workspaceLocation("/learning/", new URLSearchParams(query));
+    const invalid = workspaceLocation("/textbook/", new URLSearchParams(query));
     assert.equal(invalid.invalid, true);
     assert.equal(invalid.project, null);
   }
@@ -82,6 +82,23 @@ function branch(id: string, parent: string, root = "main"): Thread {
     projectId: "project",
   };
 }
+
+test("contents discussion leaves the live book home in the main pane", () => {
+  const home = workspaceLocation(
+    "/textbook/",
+    new URLSearchParams({ project: projectId }),
+  );
+  const chat = {
+    ...branch(threadId, ""),
+    rootThreadId: threadId,
+    sourceThreadId: null,
+  };
+  const href = supportHref(home, undefined, chat, {
+    sectionId: null,
+    version: 4,
+  });
+  assert.equal(href, textbookHref(projectId, null, null, threadId));
+});
 
 test("a branch address resolves to that thread, not the root or the Notes page", () => {
   const url = new URL(chatsHref(threadId, projectId), "https://localhost");
@@ -256,5 +273,21 @@ test("a sibling editor returns the chat address to its root", () => {
   assert.equal(
     supportHref(location, noteId, branch(threadId, noteId, noteId)),
     null,
+  );
+});
+
+test("support previews only rank visits and leave the full collection in its original order", () => {
+  const items = [1, 4, 2, 3, 0].map((id) => ({
+    id,
+    lastOpenedAt: id ? new Date(id * 1000).toISOString() : null,
+  }));
+  assert.deepEqual(
+    recentlyOpened(items).map((i) => i.id),
+    [4, 3, 2],
+  );
+  assert.deepEqual(recentlyOpened(items.slice(3)), [items[3]]);
+  assert.deepEqual(
+    items.map((i) => i.id),
+    [1, 4, 2, 3, 0],
   );
 });

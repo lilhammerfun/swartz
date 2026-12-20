@@ -72,9 +72,6 @@ export function errorText(error: unknown): string {
         question_closed: translate(
           "This question is no longer open. Check the latest response.",
         ),
-        item_skipped: translate(
-          "This item was skipped. Include it again before making it current.",
-        ),
         invalid_study_settings: translate(
           "Enter positive whole numbers for daily minutes and days.",
         ),
@@ -102,6 +99,15 @@ export function errorText(error: unknown): string {
         ),
         thread_busy: translate(
           "This chat is generating a response. Stop it before sending another message.",
+        ),
+        goal_requires_main_chat: translate(
+          "Change your learning goal in a main chat.",
+        ),
+        confirm_goal_change: translate(
+          "Confirm the change to your learning goal first.",
+        ),
+        book_changed: translate(
+          "The textbook has changed. Ask for an updated proposal.",
         ),
         version_conflict: translate(
           "This note was updated elsewhere. Your draft has been kept.",

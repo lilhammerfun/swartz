@@ -11,23 +11,7 @@ export type PlanNode = {
   markdown: string;
 };
 export type Plan = { overview: string; nodes: PlanNode[] };
-export type Revision = { version: number; createdAt: string };
-export type Goal = Revision & { markdown: string };
-export type Learning = {
-  /** Optional current goal and plan have independent versions. */
-  goal: Goal | null;
-  /** Latest approved tree, if any. */
-  plan: Plan | null;
-  /** Version of the entire tree. */
-  planVersion: number | null;
-  /** Project-wide current item. */
-  focus: string | null;
-  /** User exclusion is independent of the explanation stage. */
-  states: Record<
-    string,
-    { progress: "not_started" | "explaining" | "explained"; skipped: boolean }
-  >;
-};
+export type Goal = { version: number; createdAt: string; markdown: string };
 export type Question = {
   /** Project to which the proposal belongs. */
   projectId: string;
@@ -39,15 +23,24 @@ export type Question = {
   restoreGoal: number | null;
   /** Whole-plan restoration source. */
   restorePlan: number | null;
+  /** Dates of the requested immutable sources, absent for new drafts. */
+  restoreGoalAt?: string | null;
+  restorePlanAt?: string | null;
   /** Show which identities retain prior learning facts when a title changes. */
   previousTitles: Record<string, string>;
   /** Only the server's frozen draft is writable. */
-  draft:
-    | (Pick<Learning, "plan" | "planVersion"> & {
-        goal: string | null;
-        goalVersion: number | null;
-      })
-    | null;
+  draft: {
+    plan: Plan | null;
+    planVersion: number | null;
+    goal: string | null;
+    goalVersion: number | null;
+    /** Frozen alongside the exact proposal. */
+    release?: {
+      from: string;
+      to: string;
+      impact: "major" | "minor" | "patch";
+    } | null;
+  } | null;
 };
 
 /** A user decision and the actual database result are separate facts. */
@@ -109,8 +102,19 @@ export type Study = {
   nodes: Record<string, number>;
 };
 
+/** Present the rounded time estimate in study settings. */
+export function studyDuration(minutes: number) {
+  const total = Math.round(minutes);
+  return total >= 60
+    ? translate("{{hours}}h {{minutes}}m", {
+        hours: Math.floor(total / 60),
+        minutes: total % 60,
+      })
+    : translate("{{minutes}}m", { minutes: total });
+}
+
 /** Number each heading without capping the depth or nesting DOM elements recursively. */
-export function outline(nodes: PlanNode[]) {
+export function outline<T extends { depth: number }>(nodes: T[]) {
   const path: number[] = [];
   return nodes.map((node) => {
     path.length = node.depth + 1;
@@ -122,7 +126,7 @@ export function outline(nodes: PlanNode[]) {
 /** Group a numbered preorder outline at top-level boundaries for inline review.
  * Keep descendants in their exact original order, including deeply nested topics. */
 export function planSections(nodes: PlanNode[]) {
-  const sections: ReturnType<typeof outline>[] = [];
+  const sections: ReturnType<typeof outline<PlanNode>>[] = [];
   for (const node of outline(nodes)) {
     if (!sections.length || node.depth === 0) sections.push([]);
     sections[sections.length - 1].push(node);

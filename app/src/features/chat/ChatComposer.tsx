@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { TextbookSelection } from "@/lib/types";
+import type { TextbookSelection, Thread } from "@/lib/types";
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
@@ -57,7 +57,7 @@ export default function ChatComposer({
   loading,
   runStatus,
   recovering,
-  isBranch,
+  annotation,
   modelSelection,
   context,
 }: {
@@ -80,7 +80,8 @@ export default function ChatComposer({
   loading: boolean;
   runStatus?: string;
   recovering: boolean;
-  isBranch: boolean;
+  /** Use the reference target to prompt for the right kind of follow-up. */
+  annotation?: Thread["annotation"];
   modelSelection: ModelPickerProps;
   /** Only display known usage and model limits. */
   context?: { used: number; limit: number };
@@ -224,9 +225,11 @@ export default function ChatComposer({
           placeholder={
             active
               ? sendLabel
-              : isBranch
-                ? tr("Ask about this passage")
-                : tr("Ask a question")
+              : annotation?.kind === "contents"
+                ? tr("How would you like to change the contents?")
+                : annotation
+                  ? tr("Ask about this passage")
+                  : tr("Ask a question")
           }
           className="min-h-20 max-h-52 p-3"
           value={value}

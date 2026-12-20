@@ -37,7 +37,7 @@ export class NoteStore {
   private listeners = new Set<() => void>();
   /** Pending debounce timers, cancelled when a save starts or a draft is removed. */
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Document identities with an outstanding write, including project moves. */
+  /** Document identities with an outstanding write, including renames and moves. */
   private saving = new Set<string>();
   /** Save a full document using its last confirmed version. */
   private save: Save;
@@ -75,13 +75,13 @@ export class NoteStore {
       });
     }
   }
-  /** Replace only the edited fields, then debounce a serialized save. */
-  edit(id: string, patch: Partial<Pick<Note, "title" | "markdown">>) {
+  /** Only Markdown participates in debounced editing. Names and moves require an explicit save. */
+  edit(id: string, patch: Pick<Note, "markdown">) {
     const d = this.drafts.get(id);
     if (!d) return;
     this.put(id, {
       ...d,
-      note: { ...d.note, ...patch },
+      note: { ...d.note, markdown: patch.markdown },
       revision: d.revision + 1,
       status: d.status === "conflict" ? "conflict" : "pending",
     });
@@ -148,30 +148,29 @@ export class NoteStore {
     clearTimeout(this.timers.get(note.id));
     this.put(note.id, { note, revision: 0, savedRevision: 0, status: "saved" });
   }
-  /** Persist the current draft. An explicit move is visible only after
-   * acknowledgement. A failed move is reported to the menu and is never replayed
-   * by a later autosave. Edits made during the request use the returned version. */
-  async flush(id: string, destination?: string): Promise<void> {
+  /** Save the current body and apply a rename or move only after acknowledgement.
+   * A failed metadata change must never be replayed by a later autosave. */
+  async flush(
+    id: string,
+    metadata?: Pick<Note, "projectId"> | Pick<Note, "title">,
+  ): Promise<void> {
     const d = this.drafts.get(id);
-    const moving = destination !== undefined;
     if (!d || this.saving.has(id) || d.status === "conflict") {
-      if (!moving) return;
+      if (!metadata) return;
       if (!d) throw new Error(translate("This note is no longer available."));
       if (d.status === "conflict")
         throw new Error(
-          translate("Resolve the note’s version conflict before moving it."),
+          translate("Resolve the note’s version conflict first."),
         );
-      throw new Error(
-        translate("This note is saving. Try moving it again in a moment."),
-      );
+      throw new Error(translate("This note is saving. Try again in a moment."));
     }
-    if (!moving && d.revision === d.savedRevision) return;
+    if (!metadata && d.revision === d.savedRevision) return;
     clearTimeout(this.timers.get(id));
     this.saving.add(id);
     this.put(id, { ...d, status: "saving", error: undefined });
     try {
       const saved = await this.save(
-        moving ? { ...d.note, projectId: destination } : d.note,
+        metadata ? { ...d.note, ...metadata } : d.note,
       );
       const current = this.drafts.get(id);
       if (!current) return;
@@ -179,7 +178,8 @@ export class NoteStore {
         ...current,
         note: {
           ...current.note,
-          projectId: moving ? saved.projectId : current.note.projectId,
+          projectId: saved.projectId,
+          title: saved.title,
           version: saved.version,
         },
         savedRevision: d.revision,
@@ -189,8 +189,8 @@ export class NoteStore {
       const current = this.drafts.get(id);
       const conflict =
         error instanceof ApiError && error.code === "version_conflict";
-      if (current && moving && !conflict) {
-        // Preserve the original save state, including any typing during the move.
+      if (current && metadata && !conflict) {
+        // Preserve the original save state, including any typing during the request.
         if (current.revision === d.revision) this.put(id, d);
       } else if (current)
         this.put(id, {
@@ -198,7 +198,7 @@ export class NoteStore {
           status: conflict ? "conflict" : "error",
           error: errorText(error),
         });
-      if (moving) throw error;
+      if (metadata) throw error;
     } finally {
       this.saving.delete(id);
       if (this.drafts.get(id)?.status === "pending") this.schedule(id);

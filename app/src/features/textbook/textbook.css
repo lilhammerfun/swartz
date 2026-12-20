@@ -5,10 +5,6 @@
 .tab-content > .book-reader {
   height: 100%;
 }
-.book-reader .workspace-toolbar {
-  gap: 4px;
-  min-width: 0;
-}
 .book-reader .workspace-toolbar :is(h1, h2) {
   flex: 1;
   overflow: hidden;
@@ -16,6 +12,10 @@
   text-overflow: ellipsis;
   font-size: var(--text-body);
   font-weight: 600;
+}
+.book-contents-block {
+  min-width: 0;
+  padding: 12px;
 }
 .book-outline {
   overflow-y: auto;
@@ -42,6 +42,8 @@
 }
 .book-outline .book-chapter {
   font-weight: 600;
+}
+.book-outline .book-chapter:not(:first-child) {
   margin-top: 7px;
 }
 .book-outline button[data-planned]:not([aria-current]) {
@@ -143,16 +145,13 @@
   color: var(--negative);
 }
 @container reader (max-width: 550px) {
-  .book-reader .workspace-toolbar {
+  .book-reader .workspace-toolbar:has(.chat-heading) {
     margin-inline: 5px;
     padding-inline-start: 0;
     gap: 0;
   }
-  .book-reader .workspace-toolbar button {
+  .book-reader .workspace-toolbar:has(.chat-heading) button {
     padding-inline: 6px;
-  }
-  .book-reader .workspace-toolbar button span.hidden {
-    display: none;
   }
   .book-page {
     padding: 22px 18px 60px;
