@@ -13,13 +13,14 @@ import { AskUser, UserReply } from "@/features/learning/AskUser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
-import { AnswerActions } from "./AnswerActions";
+import { AnswerActions, CopyText } from "./AnswerActions";
 import { SelectionToolbar } from "./SelectionToolbar";
 import type { ModelPickerProps } from "./ModelPicker";
 import type { ModelChoice } from "./model-options";
 import {
   Message as ChatMessage,
   MessageContent,
+  MessageFooter,
 } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
@@ -232,25 +233,18 @@ function ThreadContent({
   /** The same command handles a whole saved answer and a narrower visible selection. */
   function systematizeButton(ids: string[], passage?: Passage) {
     if (!ids.length) return null;
-    if (passage) {
-      return (
-        <Button
-          variant="outline"
-          disabled={systematize.isPending}
-          onClick={() => systematize.mutate({ ids, passage })}
-        >
-          <IconBook2 size={14} />
-          {tr("Systematize selection")}
-        </Button>
-      );
-    }
     // Only expose the narrower action while selecting passages from this answer.
-    if (selection && ids.includes(selection.message.id)) return null;
+    if (!passage && selection && ids.includes(selection.message.id))
+      return null;
     return (
       <IconButton
-        label={tr("Organize the full answer into textbook sections")}
+        label={
+          passage
+            ? tr("Systematize selection")
+            : tr("Organize the full answer into textbook sections")
+        }
         disabled={systematize.isPending}
-        onClick={() => systematize.mutate({ ids })}
+        onClick={() => systematize.mutate({ ids, passage })}
       >
         <IconBook2 />
       </IconButton>
@@ -715,13 +709,19 @@ function ThreadContent({
                               </div>
                             </BubbleContent>
                           </Bubble>
-                          <IconButton
-                            label={tr("Use question again")}
-                            disabled={!!draft.text || busy || !!draft.request}
-                            onClick={() => fill(row.message.text)}
-                          >
-                            <IconEdit />
-                          </IconButton>
+                          <MessageFooter className="w-fit flex-wrap px-0">
+                            <IconButton
+                              label={tr("Use question again")}
+                              disabled={!!draft.text || busy || !!draft.request}
+                              onClick={() => fill(row.message.text)}
+                            >
+                              <IconEdit />
+                            </IconButton>
+                            <CopyText
+                              text={row.message.text}
+                              label={tr("Copy question")}
+                            />
+                          </MessageFooter>
                         </>
                       )}
                       {row.kind === "reply" && <UserReply reply={row.reply} />}

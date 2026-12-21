@@ -328,12 +328,14 @@ small {
   white-space: pre-wrap;
 }
 .messages-content {
-  /* Reserve both insets around the size-4 checkbox without shrinking it. */
-  --answer-gutter-padding: 4px;
-  --answer-gutter: calc(4 * var(--spacing) + 2 * var(--answer-gutter-padding));
-  --reading-inset: max(24px, calc((100% - var(--reading-width)) / 2));
-  padding: 28px var(--reading-inset);
-  padding-inline-start: max(var(--answer-gutter), var(--reading-inset));
+  padding: 28px max(24px, calc((100% - var(--reading-width)) / 2));
+}
+/* The viewport loses the scrollbar width, but the composer spans the pane.
+   Take that difference out of the trailing inset to keep both edges aligned. */
+.thread-pane .messages-content {
+  --answer-gutter: 24px;
+  padding-inline: var(--composer-inset)
+    calc(var(--composer-inset) - (100cqi - 100%));
 }
 .prose {
   font-family: var(--font-reading);
@@ -393,14 +395,6 @@ small {
 }
 .prose img {
   max-width: 100%;
-}
-/* Center the text itself. The selection gutter appears only on saved passages. */
-.message.assistant:has(.answer-body) {
-  --selection-inset: var(--answer-gutter);
-}
-.message.assistant:has(> [data-slot="message-content"] > .reading-zh) {
-  max-width: calc(var(--reading-width-zh) + var(--selection-inset, 0px));
-  margin-inline: auto;
 }
 .prose.reading-zh {
   font-family: var(--font-reading-zh);
@@ -587,10 +581,10 @@ small {
   border-color: var(--line);
   margin-left: 8px;
 }
-/* Keep the jump action on the composer's trailing edge at every pane width. */
+/* Measure messages, the jump action and the composer against the same pane. */
 .thread-pane,
 .new-conversation {
-  --composer-inset: max(24px, calc((100% - var(--reading-width)) / 2));
+  --composer-inset: max(24px, calc((100cqi - var(--reading-width)) / 2));
 }
 .composer {
   margin: 12px var(--composer-inset) 20px;
@@ -1051,7 +1045,6 @@ small {
   max-height: 12dvh;
 }
 .support-pane .messages-content {
-  --reading-inset: 20px;
   padding-block: 20px;
 }
 .support-pane .thread-pane {
@@ -1063,24 +1056,17 @@ small {
   flex-direction: column;
   min-height: 0;
 }
-/* Include the gutter in the scroller's clipping bounds without padding the text. */
-.messages-content > [data-slot="message-scroller-item"]:has(.answer-body) {
-  margin-inline-start: calc(-1 * var(--answer-gutter));
+/* The scroller uses content-visibility. Allow the marker to paint and receive
+   clicks in the margin without widening the message or its tool rows. */
+.messages-content > [data-slot="message-scroller-item"] {
+  overflow-clip-margin: var(--answer-gutter);
 }
-.message.assistant:has(.answer-body) > [data-slot="message-content"],
 .answer-block {
   display: grid;
-  grid-template-columns: var(--answer-gutter) minmax(0, 1fr);
+  grid-template-columns: 0 minmax(0, 1fr);
   column-gap: 0;
   align-items: start;
 }
-.message.assistant:has(.answer-body) > [data-slot="message-content"] > * {
-  grid-column: 2;
-}
-.message.assistant > [data-slot="message-content"] > .prose:has(.answer-body) {
-  grid-column: 1 / -1;
-}
-/* The gutter and text share one edge in both selected and unselected blocks. */
 .answer-block > .answer-block-content {
   grid-row: 1;
   grid-column: 2;
@@ -1092,98 +1078,44 @@ small {
 }
 .answer-block > .answer-gutter {
   grid-area: 1 / 1;
-  /* The whole gutter stays clickable. Only the first line positions the icon. */
+  /* Anchor the full hit area to the outside of the paragraph's start edge. */
+  justify-self: end;
   align-self: stretch;
-  align-items: flex-start;
-  width: 100%;
+  width: min(var(--answer-gutter), var(--composer-inset));
   height: auto;
   min-height: 0;
-  font: inherit;
-  padding: max(0px, calc((1lh - 4 * var(--spacing)) / 2))
-    var(--answer-gutter-padding) 0;
-  color: var(--muted);
+  padding: 2px 0;
+  cursor: pointer;
+  background: transparent;
+  color: var(--field-line);
   opacity: 0;
   transition-property: opacity, color;
 }
+.answer-block > .answer-gutter::before {
+  content: "";
+  align-self: stretch;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
 .answer-block:has(> .answer-block-content:hover) > .answer-gutter,
 .answer-block > .answer-gutter:is(:hover, :focus-visible),
-.answer-body[data-selecting] .answer-gutter {
+.answer-block[data-selected] > .answer-gutter {
   opacity: 1;
 }
-.answer-block[data-selected] > :is(.answer-gutter, .answer-block-content) {
-  background-color: var(--selected);
-}
+.answer-block > .answer-gutter:is(:hover, :focus-visible),
 .answer-block[data-selected] > .answer-gutter {
   color: var(--accent-ink);
 }
-.answer-block > .answer-gutter:hover {
-  background-color: color-mix(in srgb, var(--accent-ink) 10%, var(--selected));
+.answer-gutter:is(:hover, :focus-visible) + .answer-block-content {
+  background-color: var(--panel);
+}
+.answer-block[data-selected] > .answer-block-content {
+  background-color: var(--selected);
 }
 @media (hover: none), (pointer: coarse) {
   .answer-block .answer-gutter {
     opacity: 1;
-  }
-}
-.selection-toolbar {
-  z-index: 25;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  box-shadow: 3px 3px 0 var(--line);
-  padding: 3px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  max-width: calc(100vw - 16px);
-}
-.selection-toolbar[data-mode="text"] {
-  position: fixed;
-  width: max-content;
-}
-@media (max-width: 420px) {
-  .selection-toolbar[data-mode="text"] .copy-label {
-    display: none;
-  }
-  .selection-toolbar[data-mode="text"] button {
-    padding-inline: 6px;
-  }
-}
-.selection-toolbar[data-mode="blocks"] {
-  align-self: center;
-  flex: none;
-  max-width: calc(100% - 24px);
-  margin: 4px 12px;
-}
-.selection-count {
-  padding-inline: 8px;
-  font-size: var(--text-detail);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.selection-toolbar button {
-  font-size: var(--text-detail);
-}
-.selection-toolbar .follow-up {
-  color: var(--accent-ink);
-}
-/* A narrow support tab can share a wide window with the source thread. */
-@container thread (max-width: 490px) {
-  .selection-toolbar[data-mode="blocks"] .copy-label {
-    display: none;
-  }
-  .selection-toolbar[data-mode="blocks"] button {
-    padding-inline: 6px;
-  }
-  .selection-count {
-    padding-inline: 4px;
-  }
-}
-@container thread (max-width: 360px) {
-  .selection-count .count-label,
-  .selection-toolbar[data-mode="blocks"] .follow-up > svg,
-  .selection-toolbar[data-mode="blocks"] .note-action > svg {
-    display: none;
   }
 }
 /* Business forms only set content dimensions; shadcn owns modal surfaces and focus. */
@@ -1345,7 +1277,6 @@ small {
     width: var(--support-width, 48%);
   }
   .messages-content {
-    --reading-inset: 24px;
     padding-block: 24px;
   }
   .thread-pane,
@@ -1467,7 +1398,6 @@ small {
     margin-block: 8px 12px;
   }
   .messages-content {
-    --reading-inset: 16px;
     padding-block: 20px;
   }
   .login-card {

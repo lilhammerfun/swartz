@@ -10,7 +10,6 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
 import type { ExtraProps } from "streamdown";
 import type { ElementContent } from "hast";
 import { Button } from "@/components/ui/button";
@@ -36,13 +35,21 @@ export type Passage = {
   sourceRanges: SourceRange[];
 } & (
   | { kind: "text"; passages: string; range: Range }
-  | { kind: "blocks"; passages: string[]; indexes: number[]; anchor: number }
+  | {
+      kind: "blocks";
+      passages: string[];
+      indexes: number[];
+      /** Start of a Shift-click range, independent of the toolbar position. */
+      anchor: number;
+      /** Latest selected paragraph, excluding its gutter and any follow-up previews. */
+      target: Element;
+    }
 );
 
 /** Textbook discussions quote one contiguous range in an edition. */
 export type TextPassage = Extract<Passage, { kind: "text" }>;
 
-/** Readers share Markdown extraction without acquiring chat checkboxes or branches. */
+/** Readers share Markdown extraction without acquiring chat block controls or branches. */
 export const AnswerSelection = createContext<
   | {
       /** Original section Markdown, used for copying and note creation. */
@@ -169,8 +176,8 @@ function textPassage(
   };
 }
 
-/** The gutter button and Markdown share one grid row. Follow-ups occupy their
- * own rows so a reply preview never enlarges the block's click target. */
+/** A margin marker selects its Markdown block. Follow-ups occupy their own
+ * grid rows so a reply preview never enlarges the block's click target. */
 export function AnswerBody({
   children,
   node,
@@ -233,11 +240,18 @@ export function AnswerBody({
       extend ? checked?.anchor : undefined,
     ).filter((i) => blocks[i] !== undefined);
     window.getSelection()?.removeAllRanges();
+    // Removing a block moves the toolbar to the next selection, or the last
+    // remaining one. Shift-click still extends from the original anchor.
+    const focus = indexes.find((i) => i >= index) ?? indexes.at(-1);
+    const target =
+      focus !== undefined &&
+      body.current?.children[focus]?.querySelector(".answer-block-content");
     onChange(
-      indexes.length
+      target
         ? {
             kind: "blocks",
             indexes,
+            target,
             anchor: extend && checked ? checked.anchor : index,
             ...selectedBlocks(source, blocks, indexes),
           }
@@ -247,6 +261,7 @@ export function AnswerBody({
 
   return (
     <div
+      ref={body}
       className="answer-body reading-flow"
       data-selecting={checked ? "" : undefined}
       onPointerDown={(event) => {
@@ -274,7 +289,11 @@ export function AnswerBody({
         }
         document.addEventListener("pointerup", finish, options);
         document.addEventListener("pointercancel", finish, options);
-        window.addEventListener("blur", () => controller.abort(), options);
+        // Capturing blur would cancel the drag when a focused gutter button
+        // or the composer loses focus on the initial pointer press.
+        window.addEventListener("blur", () => controller.abort(), {
+          signal: controller.signal,
+        });
       }}
       onKeyUp={(event) => {
         if (event.key === "Shift" && !checked)
@@ -308,19 +327,12 @@ export function AnswerBody({
                 title={
                   selected
                     ? tr("Deselect block")
-                    : tr("Shift-click to select a range")
+                    : tr(
+                        "Click to select this block. Shift-click to select a range.",
+                      )
                 }
                 onClick={(event) => toggle(index, event.shiftKey)}
-              >
-                {selected ? (
-                  <IconSquareCheckFilled
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <IconSquare className="size-4" aria-hidden="true" />
-                )}
-              </Button>
+              />
             )}
             <div className="answer-block-content">{child}</div>
             {attached?.map(({ branch, parts }) => (

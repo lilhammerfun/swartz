@@ -1,5 +1,5 @@
 "use client";
-/** Shared answer controls. Callers supply only actions supported by the current conversation. */
+/** Answer feedback and shared clipboard controls for messages and selections. */
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
 import { RunDetails } from "./RunDetails";
@@ -12,7 +12,6 @@ import {
   IconThumbUp,
 } from "@tabler/icons-react";
 import { IconButton } from "@/components/ui/controls";
-import { Button } from "@/components/ui/button";
 import { MessageFooter } from "@/components/ui/message";
 
 /** Keep the previous vote visible until the server acknowledges a change or withdrawal. */
@@ -56,7 +55,10 @@ export function AnswerActions({
       role="group"
       aria-label={tr("Answer actions")}
     >
-      <CopyMarkdown text={message.text} />
+      <CopyText
+        text={message.text}
+        label={tr("Copy full answer as Markdown")}
+      />
       {children}
       {onFeedback &&
         [true, false].map((choice) => (
@@ -81,14 +83,8 @@ export function AnswerActions({
   );
 }
 
-/** Copy the exact source for both the complete answer and the current selection. */
-export function CopyMarkdown({
-  text,
-  selection = false,
-}: {
-  text: string;
-  selection?: boolean;
-}) {
+/** Copy the supplied question or Markdown source without changing the composer. */
+export function CopyText({ text, label }: { text: string; label: string }) {
   const { t: tr } = useTranslation();
 
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -99,7 +95,7 @@ export function CopyMarkdown({
     return () => window.clearTimeout(timer);
   }, [status]);
 
-  /** Copy the original Markdown so the pasted answer retains its formatting. */
+  /** Show success only after the browser has written the clipboard. */
   async function copy() {
     setStatus("idle");
     try {
@@ -113,32 +109,13 @@ export function CopyMarkdown({
   const icon = status === "copied" ? <IconCheck /> : <IconCopy />;
   return (
     <>
-      {selection ? (
-        <Button
-          variant="ghost"
-          onClick={copy}
-          disabled={!text}
-          aria-label={status === "copied" ? tr("Copied") : tr("Copy Markdown")}
-          title={tr("Copy Markdown")}
-        >
-          {icon}
-          <span className="copy-label">
-            {status === "copied" ? tr("Copied") : tr("Copy Markdown")}
-          </span>
-        </Button>
-      ) : (
-        <IconButton
-          label={
-            status === "copied"
-              ? tr("Copied")
-              : tr("Copy full answer as Markdown")
-          }
-          onClick={copy}
-          disabled={!text}
-        >
-          {icon}
-        </IconButton>
-      )}
+      <IconButton
+        label={status === "copied" ? tr("Copied") : label}
+        onClick={copy}
+        disabled={!text}
+      >
+        {icon}
+      </IconButton>
       <span
         role="status"
         className={
@@ -146,7 +123,7 @@ export function CopyMarkdown({
         }
       >
         {status === "failed"
-          ? tr("Couldn’t copy Markdown")
+          ? tr("Couldn’t copy text")
           : status === "copied"
             ? tr("Copied")
             : ""}

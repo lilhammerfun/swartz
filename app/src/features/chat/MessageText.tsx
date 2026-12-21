@@ -161,7 +161,7 @@ export default function MessageText({
   images?: ImageSources;
   /** Only saved note Markdown can contain images embedded by the editor. */
   note?: boolean;
-  /** Use the reading column for lessons and book prose, independently of selection. */
+  /** Apply reading typography to lessons and book prose independently of column width. */
   reading?: boolean;
   selectable?: boolean;
 }) {

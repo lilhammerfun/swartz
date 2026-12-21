@@ -15,10 +15,22 @@ import { IconBrandWikipedia, IconGitBranch, IconX } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import { Spinner } from "@/components/ui/spinner";
-import { CopyMarkdown } from "./AnswerActions";
+import { CopyText } from "./AnswerActions";
 import type { Passage } from "./AnswerBody";
 
-/** Native ranges follow the selection. Checked blocks stay above the composer. */
+/** Let Floating UI observe the scroll container of either a paragraph or a native selection. */
+function selectionReference(value: Passage) {
+  if (value.kind === "blocks") return value.target;
+  const { range } = value;
+  const parent = range.commonAncestorContainer;
+  return {
+    contextElement:
+      parent instanceof Element ? parent : (parent.parentElement ?? undefined),
+    getBoundingClientRect: () => range.getBoundingClientRect(),
+  };
+}
+
+/** Float beside the selection without resizing the reader or the chat viewport. */
 export function SelectionToolbar({
   label,
   value,
@@ -99,28 +111,27 @@ export function SelectionToolbar({
 
   useLayoutEffect(() => {
     const element = toolbar.current;
-    if (!element || value.kind !== "text") return;
-    const { range } = value;
-    const parent = range.commonAncestorContainer;
-    const reference = {
-      contextElement:
-        parent instanceof Element
-          ? parent
-          : (parent.parentElement ?? undefined),
-      getBoundingClientRect: () => range.getBoundingClientRect(),
-    };
-    // Use the range's scrolling ancestors for visibility, even when the
-    // toolbar is outside the reader or a nested conversation.
+    if (!element) return;
+    const reference = selectionReference(value);
+    // Extending a selection downwards should leave the preceding paragraph
+    // readable. Keep the gutter free on either side of the toolbar.
+    const below =
+      value.kind === "blocks" &&
+      value.target.parentElement?.previousElementSibling?.hasAttribute(
+        "data-selected",
+      );
+    // The toolbar is outside the scroller. Use the selection's pane for both
+    // overflow checks, including when the block is taller than the viewport.
     let active = true;
     element.style.visibility = "hidden";
     const stop = autoUpdate(reference, element, () => {
       void computePosition(reference, element, {
-        placement: "top-start",
+        placement: below ? "bottom-start" : "top-start",
         strategy: "fixed",
         middleware: [
           offset(5),
           flip({ padding: 8, crossAxis: false, altBoundary: true }),
-          shift({ padding: 8 }),
+          shift({ padding: 8, altBoundary: true, crossAxis: true }),
           hide(),
         ],
       }).then(({ x, y, middlewareData }) => {
@@ -143,34 +154,36 @@ export function SelectionToolbar({
       ref={toolbar}
       role="group"
       aria-label={label}
-      className="selection-toolbar"
+      className="selection-toolbar fixed z-25 flex w-max max-w-[calc(100vw-1rem)] flex-wrap items-center rounded-md border bg-popover p-0.5 text-popover-foreground shadow-md"
       data-mode={value.kind}
       onMouseDown={(e) => e.preventDefault()}
     >
-      {value.kind === "blocks" && (
-        <span role="status" className="selection-count">
+      {value.kind === "blocks" && value.indexes.length > 1 && (
+        <span
+          role="status"
+          className="px-2 text-xs text-muted-foreground tabular-nums"
+        >
           {value.indexes.length}
-          <span className="count-label"> {tr("selected")}</span>
+          <span className="sr-only"> {tr("selected")}</span>
         </span>
       )}
-      <CopyMarkdown text={value.markdown} selection />
-      <Button
-        variant="outline"
-        className="note-action"
+      <CopyText text={value.markdown} label={tr("Copy Markdown")} />
+      <IconButton
+        label={tr("Add to note")}
         onClick={() => {
           onAdd(value.markdown);
           onClear();
           window.getSelection()?.removeAllRanges();
         }}
       >
-        <IconBrandWikipedia size={14} />
-        {tr("Add to note")}
-      </Button>
+        <IconBrandWikipedia />
+      </IconButton>
       {children}
       {onFollowUp && (
         <Button
-          variant="outline"
-          className="follow-up"
+          variant="ghost"
+          size="sm"
+          className="text-primary"
           disabled={busy}
           aria-busy={busy}
           onClick={onFollowUp}
