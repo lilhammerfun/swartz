@@ -267,7 +267,9 @@ function Preview({
           </summary>
           <div className="my-3 min-w-0">
             {s.markdown ? (
-              <MessageText images={images ?? {}}>{s.markdown}</MessageText>
+              <MessageText reading images={images ?? {}}>
+                {s.markdown}
+              </MessageText>
             ) : (
               <p className="text-muted-foreground">{tr("Planned section")}</p>
             )}

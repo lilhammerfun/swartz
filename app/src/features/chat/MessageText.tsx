@@ -10,6 +10,7 @@ import {
   type Components,
 } from "streamdown";
 import type { Source } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
 import { mermaid } from "@streamdown/mermaid";
@@ -146,6 +147,7 @@ export default function MessageText({
   streaming = false,
   sources,
   images,
+  reading = false,
   selectable = false,
 }: {
   children: string;
@@ -153,6 +155,8 @@ export default function MessageText({
   sources?: Source[];
   /** Providing an image index opts into private textbook rendering. */
   images?: ImageSources;
+  /** Use the reading column for lessons and book prose, independently of selection. */
+  reading?: boolean;
   selectable?: boolean;
 }) {
   const { t: tr } = useTranslation();
@@ -178,11 +182,23 @@ export default function MessageText({
   );
 
   const links = useMemo(() => sourceIndex(sources), [sources]);
+  // The workspace locale belongs to the controls. A learner can read Chinese
+  // in an English UI. Keep the default fonts for text with kana or Hangul.
+  const chinese =
+    reading &&
+    /\p{Script=Han}/u.test(children) &&
+    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+      children,
+    );
   return (
     <Sources value={links}>
       <Images value={images}>
         <Streamdown
-          className="prose"
+          className={cn(
+            "prose",
+            reading && "reading-flow",
+            chinese && "reading-zh",
+          )}
           components={components}
           plugins={plugins}
           lineNumbers={false}

@@ -7,6 +7,7 @@ pub mod connections;
 pub mod conversations;
 pub mod email;
 pub(crate) mod home;
+pub(crate) mod pedagogy;
 pub mod projects;
 pub(crate) mod reading;
 pub(crate) mod web;

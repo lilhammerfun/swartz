@@ -15,7 +15,7 @@ use crate::{
         conversation::{Checkpoint, Outcome, RunInput, RunKey},
         learning::LearningRequest,
     },
-    services::{connections, reading::ReadSections},
+    services::{connections, pedagogy, reading::ReadSections},
     storage::{self, conversations as store},
     workers::conversations::{Action, Control, LiveRun},
 };
@@ -99,8 +99,8 @@ async fn resolve(
     if planning {
         instructions.push_str("\nThis turn is only for planning. After the decision, briefly report the actual outcome, mention how to start when ready, and stop. Do not begin a lesson, mark topics or choose a focus. Approving a plan does not start a textbook.");
     } else {
-        instructions.push_str("\nTeach in the current response. Explain the reasoning here even when a book exists. The private textbook is edited separately for review. Never claim an edit or redirect the learner to the book instead of teaching.");
-        instructions.push_str("\nThe learner can choose answers for the private textbook or opt into automatic editing. For textbook feedback, address the learning issue directly. Never ask for another request, editing instructions or approval for a local correction. Do not promise it was or will be applied. Every edit after the first edition requires review in Textbook. Do not use ask_user to approve textbook edits or change Goal or Plan in response to book feedback.");
+        instructions.push_str(pedagogy::TUTOR);
+        instructions.push_str(pedagogy::EXPLANATION);
     }
     if let Some(source) = annotation {
         instructions.push_str(if contents {
@@ -114,7 +114,7 @@ async fn resolve(
     if supported {
         instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if !planning && context.plan.is_some() {
-            instructions.push_str("\nBefore answering a question about a plan topic, call record_learning with every relevant node ID. A skipped node is still a valid discussion link. When the user explicitly asks about it, link it without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions or mere choices of where to go next.");
+            instructions.push_str("\nBefore writing any part of an answer about a plan topic, call record_learning with every relevant node ID. Give the complete explanation after the call. Keep its practice suggestion in nextQuestion unless the learner requests practice. A skipped node is still a valid discussion link. When the user explicitly asks about it, link it without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions or mere choices of where to go next.");
         }
     } else {
         instructions.push_str(

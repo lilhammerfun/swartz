@@ -59,6 +59,7 @@ export function AnswerContent({
           }
         >
           <MessageText
+            reading
             streaming={streaming}
             sources={run?.sources}
             selectable={!!onPassage && !!onBranch}

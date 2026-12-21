@@ -70,10 +70,17 @@
   scroll-padding-top: 60px;
 }
 .book-page {
-  padding: clamp(26px, 4cqw, 58px) clamp(22px, 5cqw, 72px) 80px;
+  --page-inset: clamp(22px, 5cqw, 72px);
+  padding: clamp(26px, 4cqw, 58px) var(--page-inset) 80px;
   max-width: calc(var(--reading-width) + 144px);
   margin: auto;
   overflow-wrap: anywhere;
+}
+.book-page:has(.book-prose > .reading-zh) {
+  max-width: calc(var(--reading-width-zh) + 2 * var(--page-inset));
+  & > h2 {
+    font-family: var(--font-reading-zh);
+  }
 }
 .book-number {
   color: var(--accent-ink);
@@ -88,7 +95,7 @@
   line-height: 1.35;
   text-wrap: balance;
 }
-.book-prose .prose {
+.book-prose .prose:not(.reading-zh) {
   font-size: 16px;
   line-height: 1.9;
 }
@@ -154,9 +161,10 @@
     padding-inline: 6px;
   }
   .book-page {
-    padding: 22px 18px 60px;
+    --page-inset: 18px;
+    padding-block: 22px 60px;
   }
-  .book-prose .prose {
+  .book-prose .prose:not(.reading-zh) {
     font-size: 15px;
   }
   .book-page > h2 {

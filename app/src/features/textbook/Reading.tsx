@@ -96,7 +96,7 @@ function Passage({
         <AnswerSelection.Provider
           value={{ source: section.markdown, onText: setSelected }}
         >
-          <MessageText selectable images={images ?? {}}>
+          <MessageText reading selectable images={images ?? {}}>
             {section.markdown}
           </MessageText>
         </AnswerSelection.Provider>

@@ -203,7 +203,7 @@ export function AnswerBody({
   if (!context) return children;
   if ("onText" in context)
     return (
-      <div className="space-y-4" ref={body}>
+      <div className="reading-flow" ref={body}>
         {children}
       </div>
     );
@@ -247,7 +247,7 @@ export function AnswerBody({
 
   return (
     <div
-      className="answer-body space-y-4"
+      className="answer-body reading-flow"
       data-selecting={checked ? "" : undefined}
       onPointerDown={(event) => {
         if (

@@ -341,13 +341,13 @@ small {
   line-height: 1.85;
   overflow-wrap: anywhere;
 }
-.prose p {
+.prose :where(p) {
   margin: 0 0 12px;
 }
 .prose p:last-child {
   margin-bottom: 0;
 }
-.prose :is(h1, h2, h3, h4, h5, h6) {
+.prose :where(h1, h2, h3, h4, h5, h6) {
   line-height: 1.5;
   margin: 24px 0 12px;
   font-weight: 600;
@@ -372,7 +372,7 @@ small {
 .prose [data-streamdown="code-block-header"] {
   user-select: none;
 }
-.prose blockquote {
+.prose :where(blockquote) {
   border-left: 2px solid var(--divider);
   margin: 16px 0;
   padding-left: 16px;
@@ -385,6 +385,91 @@ small {
 }
 .prose img {
   max-width: 100%;
+}
+/* Center the text itself. The selection gutter appears only on saved passages. */
+.message.assistant:has(.answer-body) {
+  --selection-inset: var(--answer-gutter);
+}
+.message.assistant:has(> [data-slot="message-content"] > .reading-zh) {
+  max-width: calc(var(--reading-width-zh) + var(--selection-inset, 0px));
+  margin-inline: auto;
+}
+.prose.reading-zh {
+  font-family: var(--font-reading-zh);
+  font-size: var(--text-reading-zh);
+  line-height: 1.65;
+}
+/* Streamdown renders siblings directly. Saved chat wraps each sibling in a
+ * selectable row, so spacing must belong to that row, outside its hit area. */
+.reading-flow > * {
+  margin-block: 0;
+}
+.reading-flow > * + * {
+  margin-block-start: 12px;
+}
+.reading-flow
+  > :where(
+    [data-streamdown^="heading-"],
+    .answer-block:has(> .answer-block-content > [data-streamdown^="heading-"])
+  ) {
+  &:not(:first-child) {
+    margin-block-start: 26px;
+  }
+  & + * {
+    margin-block-start: 8px;
+  }
+}
+/* Keep a rule centered in one selectable line, including while streaming.
+ * The line itself supplies the spacing on both sides. */
+.reading-flow hr {
+  height: 1lh;
+  border: 0;
+  display: grid;
+  align-items: center;
+  &::before {
+    content: "";
+    border-top: 1px solid var(--divider);
+  }
+}
+.reading-flow > :is(hr, .answer-block:has(> .answer-block-content > hr)) {
+  margin-block: 0;
+  & + * {
+    margin-block-start: 0;
+  }
+}
+.reading-flow :is(ul, ol) {
+  list-style-position: outside;
+  padding-inline-start: 1.6em;
+}
+.reading-flow li {
+  padding-block: 0;
+}
+.reading-flow li + li,
+.reading-flow li > :is(ul, ol) {
+  margin-block-start: 0.4em;
+}
+.reading-flow li > p {
+  display: block;
+}
+.reading-flow blockquote {
+  font-style: normal;
+}
+/* Streamdown's inner frame owns horizontal scrolling. No second frame is
+ * needed when table controls are disabled. */
+.reading-flow [data-streamdown="table-wrapper"] {
+  border: 0;
+  padding: 0;
+}
+/* The code frame includes its language label and copy control. */
+.reading-flow [data-streamdown="code-block-body"] {
+  border: 0;
+  padding: 0.5rem;
+}
+.reading-flow :is(th, td) {
+  padding: 0.5em 0.75em;
+  font-size: 0.925em;
+  line-height: 1.55;
+  vertical-align: top;
 }
 /* Keep the original Markdown and native text selection intact, even for long quotes. */
 .answer-block-content ::highlight(chat-quote) {
@@ -997,13 +1082,6 @@ small {
 }
 .answer-block-content > :first-child {
   margin-block: 0;
-}
-/* Keep the list's inter-item spacing without adding padding above its first line. */
-.answer-block-content > :is(ul, ol) > li:first-child {
-  padding-block-start: 0;
-}
-.answer-block-content > :is(ul, ol) > li:last-child {
-  padding-block-end: 0;
 }
 .answer-block > .answer-gutter {
   grid-area: 1 / 1;

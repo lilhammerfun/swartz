@@ -8,6 +8,8 @@
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue",
     sans-serif;
   --font-reading: var(--font-body);
+  --font-reading-zh:
+    Times, "Times New Roman", "Songti SC", "Noto Serif CJK SC", SimSun, serif;
   --font-mono:
     ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   /* Preserve white reading surfaces; burgundy identifies actions and selected navigation. */
@@ -51,6 +53,8 @@
   --text-detail: 12px;
   --control-height: 32px;
   --reading-width: 760px;
+  --text-reading-zh: 16px;
+  --reading-width-zh: calc(38 * var(--text-reading-zh));
   /* Heading levels are shared by the note's live preview and its outline. */
   --note-heading-1: #2563eb;
   --note-heading-2: #be123c;

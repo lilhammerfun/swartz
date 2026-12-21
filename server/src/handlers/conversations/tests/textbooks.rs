@@ -1,7 +1,18 @@
 //! Follow the authenticated plan, book, quote and review path. A separate
 //! scripted Rig transport lets the editor fail independently of a chat reply.
 use super::*;
-use crate::{services::authoring, storage::textbooks::jobs};
+use crate::{
+    services::{authoring, pedagogy},
+    storage::textbooks::jobs,
+};
+
+/// Inspect the DeepSeek system message separately from user text and history.
+/// The assertions check role routing without prescribing the model's response.
+fn system_text(request: &Value) -> &str {
+    let system = &request["messages"][0];
+    assert_eq!(system["role"], "system");
+    system["content"][0]["text"].as_str().unwrap()
+}
 
 /// A proposed correction must leave the published text intact until the owner approves it.
 async fn approve_edit(user: &Account, book: &str, expected: &str) {
@@ -52,6 +63,10 @@ async fn edit(pool: &PgPool, response: Value) {
     };
     let records = input(&reader);
     let material = input(&body);
+    assert!(!system_text(&reader).contains(pedagogy::TUTOR));
+    assert!(!system_text(&reader).contains(pedagogy::EXPLANATION));
+    assert!(!system_text(&body).contains(pedagogy::TUTOR));
+    assert!(system_text(&body).contains(pedagogy::EXPLANATION));
     assert!(records.get("currentBook").is_none());
     assert!(records.get("earlierDiscussions").is_none());
     assert!(tool_names(&reader).is_empty());
@@ -167,6 +182,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     let run = format!("{runs}/{}", turn["id"].as_str().unwrap());
     let (approval, _) = pending_question(&user, &run).await;
     let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    assert!(!system_text(&request).contains(pedagogy::TUTOR));
+    assert!(!system_text(&request).contains(pedagogy::EXPLANATION));
     assert!(tool_names(&request).contains(&"ask_user"));
     assert!(!tool_names(&request).contains(&"record_learning"));
     assert!(jobs::claim(&pool).await.unwrap().is_none());
@@ -181,6 +198,9 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(user.get(&book).await["id"].is_null());
     let run = start_turn(&user, &thread, &connection, "Explain borrowing").await;
     user.completed(&run).await;
+    let lesson: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
+    assert!(system_text(&lesson).contains(pedagogy::TUTOR));
+    assert!(system_text(&lesson).contains(pedagogy::EXPLANATION));
     let messages = user.get(&format!("/threads/{thread}/messages")).await;
     let id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
     user.request(
