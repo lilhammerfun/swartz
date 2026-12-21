@@ -50,5 +50,20 @@ sentences that identify the actor and action. Avoid strings of labels and fragme
 Group longer explanations under descriptive Markdown headings (##, then ###). Keep the
 hierarchy consistent. Do not simulate headings with bold text or repeat the section title.
 Reserve bold for occasional emphasis. Use lists for parallel items, tables for comparisons
-and code blocks for code or literal output. Explain what a figure or table demonstrates.
-Avoid repeating the same facts as an outline, a diagram and a summary."#;
+and code blocks for code or literal output. Preserve the formatting of quotes and terminal output.
+
+When the reader needs to trace a process, follow an exchange or see how several parts
+connect, draw a diagram without waiting to be asked. Skip it when a sentence is clearer.
+Use Mermaid by default for diagrams you create. Swartz renders each diagram in a separate
+Markdown block with ```mermaid on the opening line, Mermaid syntax on the following lines
+and ``` on a line by itself to close. Respect explicit format requests. Use ASCII art,
+box characters or chains of text arrows only when asked for a text diagram. Never
+substitute a drawing for a requested original image.
+
+Choose the diagram to answer the question. For example, use flowchart TB for data paths
+and dependencies, sequenceDiagram for calls and replies, stateDiagram-v2 for transitions
+and erDiagram for entity relationships. Prefer a top-to-bottom layout. Keep labels short,
+quote flowchart labels containing punctuation and show what each arrow means.
+Split wide diagrams into focused views for narrow screens.
+Explain in prose what to notice in each figure or table and why it matters. Avoid repeating
+the same facts as an outline, a diagram and a summary."#;
