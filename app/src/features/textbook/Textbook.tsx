@@ -11,14 +11,11 @@ import {
 } from "@/components/ui/empty";
 import { useTranslation } from "react-i18next";
 import LibrarySection from "@/features/workspace/LibrarySection";
-import { SupportTabActions } from "@/features/workspace/SupportPane";
 import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  IconArrowsMaximize,
   IconMessageCirclePlus,
   IconBook2,
   IconListTree,
@@ -30,16 +27,9 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@/components/ui/popover";
-import {
-  DropdownMenuItem,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-} from "@/components/ui/dropdown-menu";
 import { api, ApiError } from "@/lib/api";
 import { savedAt } from "@/components/RevisionStamp";
-import type { BookRoute } from "@/lib/types";
-import type { Account } from "@/features/auth/session";
+import type { DocumentExcerpt, BookRoute } from "@/lib/types";
 import type { Project, Thread, TextbookSelection } from "@/lib/types";
 import { textbookHref } from "@/features/workspace/navigation";
 import { useTextbook } from "./useTextbookStatus";
@@ -67,8 +57,6 @@ type Props = {
   onVisitError: (error: unknown) => void;
   /** Stage a selection in the adjacent chat, without creating a discussion. */
   onQuote?: (selection: TextbookSelection) => void;
-  /** Authenticated owner of the private reading discussions. */
-  reader: Account;
   /** Reuse the workspace note picker for a Markdown selection. */
   onAdd: (markdown: string) => void;
   /** Focus the composer only after an explicit request to ask a question. */
@@ -79,8 +67,12 @@ type Props = {
   supportTools?: ReactNode;
   /** Start a main chat if a published textbook has no description yet. */
   learningActions: LearningActions;
-  /** Reveal the primary reader when maximizing an embedded chapter. */
-  onMaximize: () => void;
+  /** Report the exact visible version, including a pinned edition. */
+  onReading?: (
+    value: { title: string; sectionId: string; version: number } | null,
+  ) => void;
+  /** Show the main chat after starting a lesson. */
+  onNewChat: () => void;
 };
 
 type Panel = "contents" | "review";
@@ -93,13 +85,13 @@ export default function Textbook({
   active,
   onVisitError,
   onQuote,
-  reader,
   onAdd,
   onAsk,
   onDiscussion,
   supportTools,
   learningActions,
-  onMaximize,
+  onNewChat,
+  onReading,
 }: Props) {
   const { t: tr } = useTranslation();
 
@@ -150,6 +142,15 @@ export default function Textbook({
   const section = route.bookSection
     ? sections.find((s) => s.id === route.bookSection)
     : undefined;
+  useEffect(() => {
+    if (!onReading) return;
+    onReading(
+      section && book?.version
+        ? { title: section.title, sectionId: section.id, version: book.version }
+        : null,
+    );
+    return () => onReading(null);
+  }, [section?.id, section?.title, book?.version, onReading]);
   const reportVisitError = useEffectEvent(onVisitError);
   // Only resolved, visible bodies count. Loading a table of contents never counts as reading it.
   useEffect(() => {
@@ -268,17 +269,16 @@ export default function Textbook({
       });
     }
   }
-  /** An adjacent chat takes an explicit selection only. Chapter discussions
-   * retain their own immutable anchors and reusable unsent questions. */
-  function ask(quote: string, occurrence: number, heading = false) {
+  /** An adjacent chat accepts an explicit quote. The primary reader opens a source-linked session. */
+  function ask(excerpt: DocumentExcerpt) {
     if (!section || !book?.version) return;
     const selection = {
+      ...excerpt,
       version: book.version,
       sectionId: section.id,
-      quote,
-      occurrence,
+      occurrence: 0,
     };
-    if (onQuote && !heading) {
+    if (onQuote) {
       onQuote(selection);
       return;
     }
@@ -287,9 +287,10 @@ export default function Textbook({
         !item.questionPreview &&
         item.sectionId === section.id &&
         item.version === book.version &&
-        item.heading === heading &&
-        item.quote === quote &&
-        item.occurrence === occurrence,
+        !item.heading &&
+        item.quote === excerpt.quote &&
+        JSON.stringify(item.sourceRanges) ===
+          JSON.stringify(excerpt.sourceRanges),
     );
     if (draft) {
       onAsk(draft.threadId);
@@ -298,7 +299,7 @@ export default function Textbook({
     }
     write.mutate({
       endpoint: "/discussions",
-      body: { ...selection, heading },
+      body: selection,
     });
   }
   /** Avoid leaving a dialog open when the URL targets another section. */
@@ -397,44 +398,15 @@ export default function Textbook({
   return (
     <div className="primary-pane book-reader">
       {embedded ? (
-        <SupportTabActions>
-          {section && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <IconListTree />
-                {tr("Table of contents")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent
-                collisionPadding={8}
-                className="max-h-[min(70dvh,var(--radix-dropdown-menu-content-available-height))] w-80 max-w-[calc(100vw-16px)] overflow-y-auto"
-              >
-                <DropdownMenuItem onSelect={() => go(null)}>
-                  <IconBook2 />
-                  {tr("Back to textbook")}
-                </DropdownMenuItem>
-                <Contents
-                  sections={sections}
-                  active={section.id}
-                  go={go}
-                  menu
-                />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          <DropdownMenuItem asChild>
-            <Link
-              href={textbookHref(
-                project.id,
-                section?.id ?? route.bookSection,
-                old ? book?.version : route.version,
-              )}
-              scroll={false}
-              onNavigate={onMaximize}
-            >
-              <IconArrowsMaximize /> {tr("Open full textbook")}
-            </Link>
-          </DropdownMenuItem>
-        </SupportTabActions>
+        section && (
+          <div className="flex items-center px-2">
+            <Button variant="ghost" size="sm" onClick={() => go(null)}>
+              <IconBook2 />
+              {tr("Back to textbook")}
+            </Button>
+            {tools}
+          </div>
+        )
       ) : (
         <WorkspaceToolbar>
           {route.bookSection && (
@@ -665,7 +637,7 @@ export default function Textbook({
                 write.mutate({ endpoint: "/generate", body: {} })
               }
               busy={actions.busy}
-              onNewChat={onMaximize}
+              onNewChat={onNewChat}
             />
           )}
         </div>
@@ -694,11 +666,10 @@ export default function Textbook({
           sections={sections}
           origin={selected}
           go={go}
-          reader={reader}
           onAdd={onAdd}
-          discuss={discuss}
           busy={write.isPending}
           ask={ask}
+          quoteInChat={!!onQuote}
         />
       )}
       {panel === "review" && current && job && (

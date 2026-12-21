@@ -2,6 +2,7 @@
 import { api, apiUrl } from "../../lib/api.ts";
 import type {
   Message,
+  PrimaryContent,
   Thread,
   Run,
   TextbookSelection,
@@ -33,7 +34,10 @@ export type InitialMessage = PromptDraft & {
 };
 
 /** A resend after transport failure must carry the identical request and admission key. */
-export type SendRequest = InitialMessage & { requestKey: string };
+export type SendRequest = InitialMessage & {
+  requestKey: string;
+  primary?: PrimaryContent;
+};
 
 /** Fetch one sidebar page. The server applies project membership before pagination. */
 export function listChatPage(
@@ -51,23 +55,31 @@ export function listChatPage(
 
 /** Fetch a single page of related discussions in activity order. */
 function relatedPage(
-  root: string,
+  endpoint: string,
   options: { cursor: string | null; signal?: AbortSignal },
 ) {
-  const params = new URLSearchParams();
+  const [path, query] = endpoint.split("?");
+  const params = new URLSearchParams(query);
   if (options.cursor) params.set("cursor", options.cursor);
   return api<{ items: Thread[]; nextCursor: string | null }>(
-    `/threads/${root}/related-threads${params.size ? "?" + params : ""}`,
+    `${path}${params.size ? "?" + params : ""}`,
     { signal: options.signal },
   );
 }
 
 /** The related pane needs the entire branch tree to close descendants together. */
-export async function listRelatedThreads(root: string, signal?: AbortSignal) {
+export async function listRelatedThreads(
+  source: string | { projectId: string; noteId?: string; sectionId?: string },
+  signal?: AbortSignal,
+) {
+  const endpoint =
+    typeof source === "string"
+      ? `/threads/${source}/related-threads`
+      : `/threads?${new URLSearchParams(source)}`;
   const items: Thread[] = [];
   let cursor: string | null = null;
   do {
-    const page = await relatedPage(root, { cursor, signal });
+    const page = await relatedPage(endpoint, { cursor, signal });
     items.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);

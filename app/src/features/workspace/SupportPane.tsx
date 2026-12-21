@@ -2,15 +2,12 @@
 /** Layout for project notes, textbooks and subthreads beside the primary workspace. */
 import { useTranslation } from "react-i18next";
 import {
-  createContext,
-  useContext,
   type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Tooltip,
@@ -19,73 +16,22 @@ import {
 } from "@/components/ui/tooltip";
 import { Separator } from "@/components/ui/separator";
 import { dragWidth } from "@/lib/drag-width";
-import { useSidebarOpener } from "./WorkspaceToolbar";
 import { IconButton } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
 import {
   IconArrowsMinimize,
   IconBook2,
   IconMessageCircle,
   IconBrandWikipedia,
   IconLayoutRows,
-  IconDots,
+  IconPlus,
+  IconArrowsMaximize,
   IconX,
 } from "@tabler/icons-react";
 import type { Tab } from "@/lib/types";
 
-/** Only the active tab can contribute commands to the shared header. */
-const HeaderTarget = createContext<{
-  /** Mount the trigger outside the scrolling tab strip. */
-  target: HTMLDivElement;
-  /** Whether two tabs are currently visible. */
-  split: boolean;
-  /** Absent when a second tab is unavailable. */
-  toggleSplit?: () => void;
-} | null>(null);
-
-/** The pane owns layout commands. The active reader or editor supplies its own menu items. */
-export function SupportTabActions({ children }: { children: ReactNode }) {
-  const { t: tr } = useTranslation();
-  const header = useContext(HeaderTarget);
-  if (!header) return null;
-  return createPortal(
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="icon-button"
-          aria-label={tr("More actions")}
-          title={tr("More actions")}
-        >
-          <IconDots />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {header.toggleSplit && (
-          <>
-            <DropdownMenuItem onSelect={header.toggleSplit}>
-              <IconLayoutRows />
-              {header.split ? tr("Unstack tabs") : tr("Stack two tabs")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>,
-    header.target,
-  );
-}
-
 const tabIcons = {
+  empty: IconPlus,
   note: IconBrandWikipedia,
   thread: IconMessageCircle,
   textbook: IconBook2,
@@ -103,7 +49,7 @@ function paneSizing(pane: HTMLElement) {
 }
 
 type PaneLayout = {
-  /** Desktop fullscreen leaves navigation pinned and hides the primary pane. */
+  /** Fullscreen covers navigation and the main view without remounting the tabs. */
   maximized: boolean;
   /** Change layout without navigating away from either mounted document. */
   onMaximize: (full: boolean) => void;
@@ -213,7 +159,7 @@ function SupportDivider({ maximized, onMaximize }: PaneLayout) {
   );
 }
 
-/** Show the support home only when no tabs remain. Keep inactive editors mounted. */
+/** Only pane layout changes in fullscreen. Keep every tab and its draft mounted. */
 export default function SupportPane({
   tabs: projectTabs,
   active,
@@ -224,7 +170,7 @@ export default function SupportPane({
   onClose: closeTab,
   renderTab,
   titleFor,
-  children,
+  onNew,
 }: PaneLayout & {
   tabs: Tab[];
   active?: string;
@@ -233,13 +179,25 @@ export default function SupportPane({
   onClose: (id: string) => void;
   renderTab: (tab: Tab) => ReactNode;
   titleFor: (tab: Tab) => string;
-  children: ReactNode;
+  onNew: () => void;
 }) {
   const { t: tr } = useTranslation();
 
-  const opener = useSidebarOpener();
   const [split, setSplit] = useState(false);
-  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!maximized) return;
+    /** Let an open dialog or menu consume Escape before leaving fullscreen. */
+    function exit(event: KeyboardEvent) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector('[role="dialog"],[role="menu"]')
+      )
+        onMaximize(false);
+    }
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, [maximized, onMaximize]);
   const selectedTab = useRef<HTMLDivElement>(null);
   // The strip also shrinks when the workspace switches from split to
   // single-pane layout. Keep the active tab visible without scrolling the page.
@@ -271,74 +229,66 @@ export default function SupportPane({
       {supportVisible && (
         <SupportDivider maximized={maximized} onMaximize={onMaximize} />
       )}
-      {(projectTabs.length > 0 || maximized) && (
-        <header className="support-header">
-          {maximized && opener}
-          {projectTabs.length ? (
-            <TabsList className="tabs" aria-label={tr("Support pane tabs")}>
-              {projectTabs.map((tab) => {
-                const Icon = tabIcons[tab.kind];
-                const title = titleFor(tab);
-                return (
-                  <div
-                    className={`tab ${active === tab.id ? "selected" : ""}`}
-                    key={tab.id}
-                    ref={active === tab.id ? selectedTab : undefined}
+      <header className="support-header">
+        <TabsList className="tabs" aria-label={tr("Support pane tabs")}>
+          {projectTabs.map((tab) => {
+            const Icon = tabIcons[tab.kind];
+            const title = titleFor(tab);
+            return (
+              <div
+                className={`tab ${active === tab.id ? "selected" : ""}`}
+                key={tab.id}
+                ref={active === tab.id ? selectedTab : undefined}
+              >
+                <Tooltip delayDuration={400}>
+                  <TabsTrigger value={tab.id} asChild>
+                    <TooltipTrigger>
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{title}</span>
+                    </TooltipTrigger>
+                  </TabsTrigger>
+                  <TooltipContent
+                    side="bottom"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    className="max-w-[min(24rem,calc(100vw-1rem))] wrap-anywhere"
                   >
-                    <Tooltip delayDuration={400}>
-                      <TabsTrigger value={tab.id} asChild>
-                        <TooltipTrigger>
-                          <Icon size={14} aria-hidden="true" />
-                          <span>{title}</span>
-                        </TooltipTrigger>
-                      </TabsTrigger>
-                      <TooltipContent
-                        side="bottom"
-                        sideOffset={6}
-                        collisionPadding={8}
-                        className="max-w-[min(24rem,calc(100vw-1rem))] wrap-anywhere"
-                      >
-                        {title}
-                      </TooltipContent>
-                    </Tooltip>
-                    <Button
-                      variant="ghost"
-                      aria-label={tr("Close {{title}}", { title })}
-                      onClick={() => closeTab(tab.id)}
-                    >
-                      <IconX size={12} />
-                    </Button>
-                  </div>
-                );
-              })}
-            </TabsList>
-          ) : (
-            <span className="chat-heading">{tr("Support pane")}</span>
-          )}
-          <div
-            className="flex shrink-0 items-center empty:hidden"
-            ref={setHeaderTarget}
-          />
-          {maximized && (
-            <IconButton
-              label={tr("Exit full screen")}
-              side="bottom"
-              onClick={() => onMaximize(false)}
-            >
-              <IconArrowsMinimize />
-            </IconButton>
-          )}
-        </header>
-      )}
-      <div className={`support-content ${second ? "split" : ""}`}>
-        {supportVisible && children && (
-          <div
-            className="tab-content flex flex-col"
-            hidden={!!projectTabs.length}
+                    {title}
+                  </TooltipContent>
+                </Tooltip>
+                <Button
+                  variant="ghost"
+                  aria-label={tr("Close {{title}}", { title })}
+                  onClick={() => closeTab(tab.id)}
+                >
+                  <IconX size={12} />
+                </Button>
+              </div>
+            );
+          })}
+        </TabsList>
+        <IconButton label={tr("New tab")} onClick={onNew} side="bottom">
+          <IconPlus />
+        </IconButton>
+        {projectTabs.length > 1 && (
+          <IconButton
+            label={split ? tr("Unstack tabs") : tr("Stack two tabs")}
+            aria-pressed={split}
+            onClick={() => setSplit(!split)}
+            side="bottom"
           >
-            {children}
-          </div>
+            <IconLayoutRows />
+          </IconButton>
         )}
+        <IconButton
+          label={maximized ? tr("Exit full screen") : tr("Full screen")}
+          onClick={() => onMaximize(!maximized)}
+          side="bottom"
+        >
+          {maximized ? <IconArrowsMinimize /> : <IconArrowsMaximize />}
+        </IconButton>
+      </header>
+      <div className={`support-content ${second ? "split" : ""}`}>
         {projectTabs.map((tab) => (
           <TabsContent
             forceMount
@@ -348,22 +298,7 @@ export default function SupportPane({
             hidden={tab.id !== active && tab.id !== second?.id}
             style={{ order: tab.id === second?.id ? 0 : 1 }}
           >
-            <HeaderTarget.Provider
-              value={
-                supportVisible && tab.id === active && headerTarget
-                  ? {
-                      target: headerTarget,
-                      split,
-                      toggleSplit:
-                        projectTabs.length > 1
-                          ? () => setSplit((value) => !value)
-                          : undefined,
-                    }
-                  : null
-              }
-            >
-              {renderTab(tab)}
-            </HeaderTarget.Provider>
+            {renderTab(tab)}
           </TabsContent>
         ))}
       </div>

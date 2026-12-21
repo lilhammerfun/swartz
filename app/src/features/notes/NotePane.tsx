@@ -2,23 +2,19 @@
 /** Read and edit one note through the same live, autosaved Markdown draft. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { IconPencil } from "@tabler/icons-react";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { SupportTabActions } from "@/features/workspace/SupportPane";
 import { checkImageSize } from "./editor/images";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
 import {
-  type ReactNode,
   useDeferredValue,
   useEffect,
   useSyncExternalStore,
   useState,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import MessageText from "@/features/chat/MessageText";
+import DocumentBody from "@/features/chat/DocumentBody";
 import { api, ApiError, errorText } from "@/lib/api";
-import type { Note } from "@/lib/types";
+import type { DocumentExcerpt, Note } from "@/lib/types";
 import { notes, type Insertion } from "./note-store";
 import MarkdownEditor from "./MarkdownEditor";
 import { useConfirmation } from "@/components/ui/controls";
@@ -26,13 +22,15 @@ import { useConfirmation } from "@/components/ui/controls";
  * request and leave all subsequent edits and conflict resolution to the store. */
 export default function NotePane(
   props: { id: string } & (
-    | { readOnly: true }
+    | {
+        readOnly: true;
+        onFollowUp: (value: DocumentExcerpt) => void;
+        busy: boolean;
+        origin?: DocumentExcerpt;
+      }
     | {
         readOnly?: false;
-        /** Workspace navigation commands for the active note tab. */
-        children: ReactNode;
-        /** Use the same rename dialog as the library card. */
-        onRename: (note: Note) => void;
+        onQuote?: (markdown: string) => void;
         onChanged: () => void;
         onOpen: (note: Note) => void;
         focus?: Insertion;
@@ -65,22 +63,10 @@ export default function NotePane(
     if (!props.readOnly && draft?.savedRevision && draft.status === "saved")
       props.onChanged();
   }, [draft?.savedRevision, id]);
-  const actions = !props.readOnly && (
-    <SupportTabActions>
-      {draft && (
-        <DropdownMenuItem onSelect={() => props.onRename(draft.note)}>
-          <IconPencil size={15} />
-          {tr("Rename note")}
-        </DropdownMenuItem>
-      )}
-      {props.children}
-    </SupportTabActions>
-  );
   if (!draft) {
     if (!read.error)
       return (
         <>
-          {actions}
           <NoteSkeleton readOnly={props.readOnly} />
         </>
       );
@@ -88,7 +74,6 @@ export default function NotePane(
       read.error instanceof ApiError && read.error.status === 404;
     return (
       <>
-        {actions}
         <Alert variant="destructive" className="error-bar">
           {unavailable
             ? tr("This note no longer exists or is not accessible.")
@@ -104,7 +89,15 @@ export default function NotePane(
       </>
     );
   }
-  if (props.readOnly) return <NoteReader note={draft.note} />;
+  if (props.readOnly)
+    return (
+      <NoteReader
+        note={draft.note}
+        onFollowUp={props.onFollowUp}
+        busy={props.busy}
+        origin={props.origin}
+      />
+    );
   const { onOpen, onChanged, focus, onFocused } = props;
   /** Reload is explicit because replacing a conflicting draft would otherwise lose the user's writing. */
   function reload() {
@@ -159,7 +152,6 @@ export default function NotePane(
   }
   return (
     <section className="note-pane">
-      {actions}
       <span className="sr-only" role="status">
         {
           {
@@ -202,6 +194,7 @@ export default function NotePane(
         focus={focus}
         onFocused={onFocused}
         value={note.markdown}
+        onQuote={props.onQuote}
         onDownload={download}
         validateImage={(markdown) => checkImageSize(note, markdown)}
         onChange={(markdown) => notes.edit(id, { markdown })}
@@ -213,14 +206,30 @@ export default function NotePane(
 }
 
 /** Defer rich rendering so typing in the adjacent editor stays responsive. */
-function NoteReader({ note }: { note: Note }) {
+function NoteReader({
+  note,
+  onFollowUp,
+  busy,
+  origin,
+}: {
+  note: Note;
+  onFollowUp: (value: DocumentExcerpt) => void;
+  busy: boolean;
+  origin?: DocumentExcerpt;
+}) {
   const { t: tr } = useTranslation();
   const markdown = useDeferredValue(note.markdown);
   return (
     <div className="book-scroll">
-      <article className="book-page book-prose">
+      <article className="book-page">
         {markdown.trim() ? (
-          <MessageText note>{markdown}</MessageText>
+          <DocumentBody
+            note
+            markdown={markdown}
+            origin={origin && { ...origin, occurrence: 0 }}
+            onFollowUp={onFollowUp}
+            busy={busy || markdown !== note.markdown}
+          />
         ) : (
           <p className="text-muted-foreground">{tr("This note is empty.")}</p>
         )}

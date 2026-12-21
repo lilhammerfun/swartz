@@ -39,10 +39,12 @@ export function notesHref(
   project?: string | null,
   query?: string,
   note?: string | null,
+  discussion?: string | null,
 ) {
   const params = new URLSearchParams();
   if (project) params.set("project", project);
   if (note) params.set("note", note);
+  if (note && discussion) params.set("discussion", discussion);
   if (query) params.set("q", query);
   return href("notes", params);
 }
@@ -147,7 +149,8 @@ export function workspaceLocation(
   const note = view === "notes" ? params.get("note") : null;
   const thread = view === "chats" ? params.get("thread") : null;
   const bookSection = view === "textbook" ? params.get("section") : null;
-  const discussion = view === "textbook" ? params.get("discussion") : null;
+  const discussion =
+    view === "textbook" || note ? params.get("discussion") : null;
   const passage = view === "textbook" ? params.get("passage") : null;
   const version = view === "textbook" ? params.get("version") : null;
   const invalid =
@@ -188,26 +191,36 @@ export function supportHref(
   location: ReturnType<typeof workspaceLocation>,
   root?: string,
   thread?: Thread,
-  origin?: Tab["origin"],
+  origin?: Tab["origin"] | { noteId: string },
 ) {
   const { view, project, bookSection, version } = location;
   if (view === "chats" && root) {
     const target = thread?.rootThreadId === root ? thread.id : root;
     return target === location.thread ? null : chatsHref(target, project);
   }
+  if (view === "notes" && location.note) {
+    const source = origin ?? thread?.annotation;
+    const discussion =
+      source && "noteId" in source && source.noteId === location.note
+        ? (thread?.id ?? null)
+        : null;
+    if (discussion !== location.discussion)
+      return notesHref(project, location.query, location.note, discussion);
+  }
   if (view === "textbook" && project) {
+    const source = origin && "sectionId" in origin ? origin : undefined;
     const discussion =
       thread &&
-      origin &&
-      origin.sectionId === bookSection &&
-      (!version || version === origin.version)
+      source &&
+      source.sectionId === bookSection &&
+      (!version || version === source.version)
         ? thread.id
         : null;
     if (discussion !== location.discussion)
       return textbookHref(
         project,
         bookSection,
-        discussion && bookSection ? origin?.version : version,
+        discussion && bookSection ? source?.version : version,
         discussion,
       );
   }

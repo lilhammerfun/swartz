@@ -1,4 +1,5 @@
 //! Thread, message and run persistence; all live reads enforce the owning thread's visibility.
+pub(crate) mod annotations;
 use crate::models::{
     Error, Result,
     conversation::{
@@ -63,7 +64,7 @@ pub async fn thread(
 ) -> Result<Thread> {
     let sql = format!(
         "SELECT id,owner_id,root_thread_id,source_thread_id,source_message_id,
-          coalesce(selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=threads.id)) AS selected_text,
+          coalesce(selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=threads.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=threads.id)) AS selected_text,
           inherited_messages,next_seq,deleted_at FROM swartz.threads WHERE owner_id=$1 AND id=$2 {} {}",
         if deleted {
             ""
@@ -156,9 +157,11 @@ pub(crate) async fn open_thread(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(
 const THREAD_IDENTITY: &str = "jsonb_build_object(
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
-        'sourceRanges', t.source_ranges, 'lastOpenedAt',t.last_opened_at,
-        'selectedText', coalesce(t.selected_text,bq.quote),
-        'annotation', CASE WHEN t.source_thread_id IS NOT NULL THEN jsonb_build_object('kind','answer')
+        'sourceRanges', coalesce(t.source_ranges,bq.source_ranges,nq.source_ranges), 'lastOpenedAt',t.last_opened_at,
+        'selectedText', coalesce(t.selected_text,bq.quote,nq.quote),
+         'annotation', CASE WHEN t.source_message_id IS NOT NULL THEN jsonb_build_object('kind','answer')
+          WHEN t.source_thread_id IS NOT NULL THEN jsonb_build_object('kind','history')
+          WHEN nq.note_id IS NOT NULL THEN jsonb_build_object('kind','note','noteId',nq.note_id,'version',nq.version)
             WHEN b.id IS NOT NULL THEN jsonb_build_object('kind',CASE WHEN bq.section_id IS NULL THEN 'contents' ELSE 'section' END,'bookId',b.id,
             'sectionId',bq.section_id,'version',bq.version,'occurrence',bq.occurrence) END,
         'createdAt', t.created_at, 'updatedAt', t.updated_at,
@@ -171,7 +174,7 @@ const THREAD_IDENTITY: &str = "jsonb_build_object(
 const DISCUSSION_IDENTITY: &str = "jsonb_build_object(
     'threadId',t.id,'title',t.title,'createdAt',t.created_at,
     'version',bq.version,'sectionId',bq.section_id,'quote',bq.quote,
-    'occurrence',bq.occurrence,'heading',bq.heading
+    'occurrence',bq.occurrence,'heading',bq.heading,'sourceRanges',bq.source_ranges
 )";
 
 /// Both projections enforce the same owner, live project, and first-turn constraints.
@@ -182,10 +185,11 @@ const THREAD_VIEW: &str = " AS identity, q.native_message AS question,
      LIMIT 1) AS answer
     FROM swartz.threads t
     JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
+    LEFT JOIN swartz.note_quotes nq ON nq.thread_id=t.id
     LEFT JOIN swartz.textbook_quotes bq ON bq.thread_id=t.id
     LEFT JOIN swartz.textbooks b ON b.id=bq.book_id AND b.project_id=root.project_id
     LEFT JOIN swartz.runs active ON active.thread_id=t.id AND active.status IN ('running','cancelling')
-    LEFT JOIN swartz.messages q ON (t.source_thread_id IS NOT NULL OR b.id IS NOT NULL)
+    LEFT JOIN swartz.messages q ON (t.source_thread_id IS NOT NULL OR b.id IS NOT NULL OR nq.thread_id IS NOT NULL)
         AND q.thread_id=t.id AND q.seq=1 AND q.kind='user'
     WHERE t.deleted_at IS NULL AND root.deleted_at IS NULL AND t.owner_id=";
 
@@ -206,6 +210,10 @@ pub enum ThreadList {
     Textbook(Uuid),
     /// All descendants of the supplied root, independent of depth.
     Related(Uuid),
+    /// Discussions and their replies grouped by the original section in this project.
+    Section(Uuid, Uuid),
+    /// Discussions and their replies attached to an owned project note.
+    Note(Uuid, Uuid),
     /// Only direct branches of a source thread, optionally for one answer.
     Children(Uuid, Option<Uuid>),
 }
@@ -231,13 +239,21 @@ pub async fn list(
         ThreadList::Roots | ThreadList::Project(_) => {
             // Apply the boundary before pagination. A discussion moved to another
             // project remains accessible there as an ordinary chat without a live book.
-            query.push(" AND t.id=t.root_thread_id AND b.id IS NULL");
+            query.push(" AND t.id=t.root_thread_id AND b.id IS NULL AND nq.thread_id IS NULL");
             if let ThreadList::Project(id) = scope {
                 query.push(" AND t.project_id=").push_bind(id);
             }
         }
         ThreadList::Textbook(book) => {
             query.push(" AND b.id=").push_bind(book);
+        }
+        ThreadList::Note(project, note) => {
+            query.push(" AND root.project_id=").push_bind(project)
+              .push(" AND EXISTS (SELECT FROM swartz.note_quotes x JOIN swartz.notes n ON n.id=x.note_id WHERE x.thread_id=root.id AND n.owner_id=t.owner_id AND n.project_id=root.project_id AND n.deleted_at IS NULL AND x.note_id=").push_bind(note).push(")");
+        }
+        ThreadList::Section(project, section) => {
+            query.push(" AND root.project_id=").push_bind(project)
+              .push(" AND EXISTS (SELECT FROM swartz.textbook_quotes x JOIN swartz.textbooks book ON book.id=x.book_id WHERE x.thread_id=root.id AND book.project_id=root.project_id AND x.section_id=").push_bind(section).push(")");
         }
         ThreadList::Related(root) => {
             query
@@ -515,7 +531,7 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
     >(
         "SELECT m.id, m.seq, m.kind, m.native_message, m.run_id,
                 coalesce(r.status='succeeded' AND r.result_message_id=m.id, false),
-                CASE WHEN m.seq=1 THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id)) END, m.helpful
+                CASE WHEN m.seq=1 THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=t.id)) END, m.helpful
          FROM swartz.messages m
          JOIN swartz.threads t ON t.id=m.thread_id
          LEFT JOIN swartz.runs r ON r.id=m.run_id

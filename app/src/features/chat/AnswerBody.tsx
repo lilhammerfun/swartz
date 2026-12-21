@@ -46,31 +46,24 @@ export type Passage = {
     }
 );
 
-/** Textbook discussions quote one contiguous range in an edition. */
-export type TextPassage = Extract<Passage, { kind: "text" }>;
+/** One native drag has one visible range, even across multiple paragraphs. */
+type TextPassage = Extract<Passage, { kind: "text" }>;
 
-/** Readers share Markdown extraction without acquiring chat block controls or branches. */
-export const AnswerSelection = createContext<
-  | {
-      /** Original section Markdown, used for copying and note creation. */
-      source: string;
-      /** Track native selection without offering noncontiguous excerpts. */
-      onText: (value: TextPassage | null) => void;
-    }
-  | {
-      /** Original Markdown for this completed answer only. */
-      source: string;
-      /** Current native range or checked blocks in this answer. */
-      selection?: Passage;
-      /** Direct children attached to this answer, including those with no question yet. */
-      branches: Thread[];
-      /** Open the existing child thread without submitting a question. */
-      onBranch: (thread: Thread) => void;
-      /** Share both selection modes with the thread's action bar. */
-      onChange: (value: Passage | null) => void;
-    }
-  | null
->(null);
+/** Shared passage controls. Readers have no inline reply cards. */
+export const AnswerSelection = createContext<{
+  /** Enable document-level selection tracking for touch and keyboard gestures. */
+  reader?: "note" | "section";
+  /** Original Markdown for this answer or document. */
+  source: string;
+  /** Current native range or checked blocks in this answer. */
+  selection?: Passage;
+  /** Direct children attached to this answer, including those with no question yet. */
+  branches?: Thread[];
+  /** Open the existing child thread without submitting a question. */
+  onBranch?: (thread: Thread) => void;
+  /** Share both selection modes with the thread's action bar. */
+  onChange: (value: Passage | null) => void;
+} | null>(null);
 
 /** Map a native selection to visible character offsets within one block. Ignore
  * display-only controls and whitespace that table layouts add or remove. */
@@ -189,32 +182,30 @@ export function AnswerBody({
   const body = useRef<HTMLDivElement>(null);
   const drag = useRef<AbortController | null>(null);
   useEffect(() => () => drag.current?.abort(), []);
-  const onText = context && "onText" in context ? context.onText : undefined;
+  const track =
+    context?.reader && context.selection?.kind !== "blocks"
+      ? context.onChange
+      : undefined;
   const markdown = context?.source;
-  // A reader has one section, including keyboard and touch selections. Chat
-  // listens on the active message instead of subscribing every answer globally.
+  // Document readers also receive keyboard and touch selections. Avoid a
+  // listener on every chat answer and do not clear a deliberate block selection.
   useEffect(() => {
     const root = body.current;
-    if (!root || !onText || !markdown) return;
-    const update = () => {
-      if (!document.activeElement?.closest(".selection-toolbar"))
-        onText(textPassage(root, nodes, markdown));
-    };
+    if (!root || !track || !markdown) return;
+    function update() {
+      if (
+        root &&
+        markdown &&
+        !document.activeElement?.closest(".selection-toolbar")
+      )
+        track?.(textPassage(root, nodes, markdown));
+    }
     document.addEventListener("selectionchange", update);
     return () => document.removeEventListener("selectionchange", update);
-  }, [nodes, markdown, onText]);
-  const blocks = useMemo(
-    () => (onText ? [] : nodes.map(answerBlock)),
-    [nodes, onText],
-  );
+  }, [nodes, markdown, track]);
+  const blocks = useMemo(() => nodes.map(answerBlock), [nodes]);
   if (!context) return children;
-  if ("onText" in context)
-    return (
-      <div className="reading-flow" ref={body}>
-        {children}
-      </div>
-    );
-  const { source, selection, onChange, branches, onBranch } = context;
+  const { source, selection, onChange, branches = [], onBranch } = context;
   const checked = selection?.kind === "blocks" ? selection : null;
   const byBlock = new Map<
     number,
@@ -262,7 +253,11 @@ export function AnswerBody({
   return (
     <div
       ref={body}
-      className="answer-body reading-flow"
+      className={
+        context.reader === "note"
+          ? "answer-body space-y-3"
+          : "answer-body reading-flow"
+      }
       data-selecting={checked ? "" : undefined}
       onPointerDown={(event) => {
         if (
@@ -335,14 +330,15 @@ export function AnswerBody({
               />
             )}
             <div className="answer-block-content">{child}</div>
-            {attached?.map(({ branch, parts }) => (
-              <BranchPreview
-                key={branch.id}
-                thread={branch}
-                parts={parts}
-                onOpen={onBranch}
-              />
-            ))}
+            {onBranch &&
+              attached?.map(({ branch, parts }) => (
+                <BranchPreview
+                  key={branch.id}
+                  thread={branch}
+                  parts={parts}
+                  onOpen={onBranch}
+                />
+              ))}
           </div>
         );
       })}

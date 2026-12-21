@@ -1,6 +1,6 @@
 "use client";
 
-/** Share selection actions across chat answers and textbook passages. */
+/** Share selection actions across chat answers, notes and textbook passages. */
 import { useTranslation } from "react-i18next";
 import { useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
@@ -18,8 +18,16 @@ import { Spinner } from "@/components/ui/spinner";
 import { CopyText } from "./AnswerActions";
 import type { Passage } from "./AnswerBody";
 
+/** The toolbar only needs an anchor and clipboard text. The owner retains the source metadata. */
+type SelectionTarget =
+  | Pick<Extract<Passage, { kind: "text" }>, "kind" | "range" | "markdown">
+  | Pick<
+      Extract<Passage, { kind: "blocks" }>,
+      "kind" | "target" | "indexes" | "markdown"
+    >;
+
 /** Let Floating UI observe the scroll container of either a paragraph or a native selection. */
-function selectionReference(value: Passage) {
+function selectionReference(value: SelectionTarget) {
   if (value.kind === "blocks") return value.target;
   const { range } = value;
   const parent = range.commonAncestorContainer;
@@ -36,6 +44,7 @@ export function SelectionToolbar({
   value,
   onClear,
   onAdd,
+  followUpLabel,
   onFollowUp,
   children,
   busy,
@@ -43,11 +52,13 @@ export function SelectionToolbar({
   /** Identify the source in workspaces with adjacent panes. */
   label: string;
   /** Markdown and visible text captured from one source. */
-  value: Passage;
+  value: SelectionTarget;
   /** Dismiss only the source that owns this toolbar. */
   onClear: () => void;
   /** Open the shared note preview without writing yet. */
-  onAdd: (markdown: string) => void;
+  onAdd?: (markdown: string) => void;
+  /** An adjacent reader can quote into the primary draft without opening another thread. */
+  followUpLabel?: string;
   /** Context-specific actions, such as adding a chat passage to the textbook. */
   children?: ReactNode;
   /** Omit when this selection cannot start a discussion. */
@@ -168,16 +179,18 @@ export function SelectionToolbar({
         </span>
       )}
       <CopyText text={value.markdown} label={tr("Copy Markdown")} />
-      <IconButton
-        label={tr("Add to note")}
-        onClick={() => {
-          onAdd(value.markdown);
-          onClear();
-          window.getSelection()?.removeAllRanges();
-        }}
-      >
-        <IconBrandWikipedia />
-      </IconButton>
+      {onAdd && (
+        <IconButton
+          label={tr("Add to note")}
+          onClick={() => {
+            onAdd(value.markdown);
+            onClear();
+            window.getSelection()?.removeAllRanges();
+          }}
+        >
+          <IconBrandWikipedia />
+        </IconButton>
+      )}
       {children}
       {onFollowUp && (
         <Button
@@ -189,7 +202,7 @@ export function SelectionToolbar({
           onClick={onFollowUp}
         >
           {busy ? <Spinner /> : <IconGitBranch size={14} />}
-          {tr("Follow up")}
+          {followUpLabel ?? tr("Follow up")}
         </Button>
       )}
       {value.kind === "blocks" && (

@@ -134,6 +134,7 @@ const components: Components = {
 // streaming parser and the non-interactive tool transcript unchanged.
 const selectablePlugins = [...Object.values(defaultRehypePlugins), wrapAnswer];
 
+const selectableNotePlugins = [...(notePlugins ?? []), wrapAnswer];
 const noteRenderers = { ...components, ...noteComponents };
 
 const plugins = { code, mermaid, math };
@@ -211,7 +212,13 @@ export default function MessageText({
           codeBlockMaxHeight={0}
           tableMaxHeight={0}
           rehypePlugins={
-            note ? notePlugins : selectable ? selectablePlugins : undefined
+            note
+              ? selectable
+                ? selectableNotePlugins
+                : notePlugins
+              : selectable
+                ? selectablePlugins
+                : undefined
           }
           mode={streaming ? "streaming" : "static"}
           isAnimating={streaming}

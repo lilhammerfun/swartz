@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { IconX } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
+import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { ImageDialog } from "./editor/ImageDialog";
 import {
@@ -51,6 +52,7 @@ export default function MarkdownEditor({
   value,
   onChange,
   onSave,
+  onQuote,
   onDownload,
   validateImage,
   focus,
@@ -61,6 +63,7 @@ export default function MarkdownEditor({
   onChange: (value: string) => void;
   onSave: () => void;
   /** The host owns file naming and export. */
+  onQuote?: (markdown: string) => void;
   onDownload: (type: "md" | "docx") => Promise<void>;
   /** Check the proposed text against the host's upload limit before insertion. */
   validateImage: (markdown: string) => void;
@@ -71,7 +74,12 @@ export default function MarkdownEditor({
 
   const checkImage = useRef(validateImage);
   checkImage.current = validateImage;
-  const [expanded, setExpanded] = useState(false);
+  const [selection, setSelection] = useState<{
+    /** Active browser range for the floating toolbar, including editable table cells. */
+    range: Range;
+    /** Source Markdown, including formatting hidden by live preview. */
+    markdown: string;
+  }>();
   const [diagram, setDiagram] = useState<DiagramPreview>();
   const [navigation, setNavigation] = useState<{
     /** Parsed headings cached while the outline is open. */
@@ -279,20 +287,6 @@ export default function MarkdownEditor({
     });
     return () => cancelAnimationFrame(frame);
   }, [focus]);
-  useEffect(() => {
-    if (!expanded) return;
-    /** Escape dismisses an open popup before it leaves the expanded editor. */
-    function exit(event: KeyboardEvent) {
-      if (
-        event.key === "Escape" &&
-        !event.defaultPrevented &&
-        !document.querySelector('[role="dialog"],[role="menu"]')
-      )
-        setExpanded(false);
-    }
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
-  }, [expanded]);
   /** Replace one preview or insert the new drawing at the saved CodeMirror selection. */
   function applyImage(next: NoteImage) {
     const view = editor.current;
@@ -319,13 +313,53 @@ export default function MarkdownEditor({
       setError(tr("Unable to download this note. Try again."));
     }
   }
+  const canQuote = !!onQuote;
+  useEffect(() => {
+    if (!canQuote) return;
+    /** Use the focused CodeMirror instance. A table cell owns its own selection. */
+    function readSelection() {
+      const native = window.getSelection();
+      const range = native?.rangeCount ? native.getRangeAt(0) : null;
+      if (
+        !range ||
+        range.collapsed ||
+        !container.current?.contains(range.commonAncestorContainer)
+      ) {
+        setSelection(undefined);
+        return;
+      }
+      const node = range.startContainer;
+      const view = EditorView.findFromDOM(
+        node instanceof HTMLElement ? node : node.parentElement!,
+      );
+      const main = view?.state.selection.main;
+      const markdown =
+        view && main && !main.empty
+          ? view.state.sliceDoc(main.from, main.to)
+          : range.toString();
+      setSelection(markdown.trim() ? { range, markdown } : undefined);
+    }
+    document.addEventListener("selectionchange", readSelection);
+    return () => document.removeEventListener("selectionchange", readSelection);
+  }, [canQuote]);
   return (
     <>
+      {onQuote && selection && (
+        <SelectionToolbar
+          label={tr("Selected passage actions")}
+          value={{ kind: "text", ...selection }}
+          onClear={() => setSelection(undefined)}
+          onFollowUp={() => {
+            onQuote(selection.markdown);
+            setSelection(undefined);
+          }}
+          followUpLabel={tr("Quote in chat")}
+          busy={false}
+        />
+      )}
       <EditorToolbar
         editor={editor}
         editingCell={editingCell}
-        expanded={expanded}
-        onExpand={() => setExpanded(!expanded)}
         outlineOpen={navigation !== null}
         onOutline={() => {
           const view = editor.current;
@@ -352,48 +386,51 @@ export default function MarkdownEditor({
         </Alert>
       )}
       <div className="note-editor-layout">
-        <div
-          className="markdown-editor"
-          onMouseDownCapture={focusEnd}
-          onScroll={(event) => {
-            const view = editor.current;
-            if (navigation && view) {
-              const y = Math.max(
-                0,
-                event.currentTarget.getBoundingClientRect().top -
-                  view.documentTop +
-                  8,
-              );
-              const position = view.lineBlockAtHeight(y).from;
-              setNavigation((current) =>
-                current && current.position !== position
-                  ? { ...current, position }
-                  : current,
-              );
-            }
-          }}
-        >
+        {/* Measure the editor after the outline takes its space, before the scrollbar. */}
+        <div className="@container flex min-w-0 flex-1">
           <div
-            className="markdown-body"
-            ref={container}
-            onPasteCapture={(event) => {
-              const target = EditorView.findFromDOM(
-                event.target as HTMLElement,
-              );
-              if (!target) return;
-              const file = Array.from(event.clipboardData.files).find((file) =>
-                file.type.startsWith("image/"),
-              );
-              if (!file && !pasteLink(target, event.clipboardData)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (file) void insertImage(file, target);
+            className="markdown-editor"
+            onMouseDownCapture={focusEnd}
+            onScroll={(event) => {
+              const view = editor.current;
+              if (navigation && view) {
+                const y = Math.max(
+                  0,
+                  event.currentTarget.getBoundingClientRect().top -
+                    view.documentTop +
+                    8,
+                );
+                const position = view.lineBlockAtHeight(y).from;
+                setNavigation((current) =>
+                  current && current.position !== position
+                    ? { ...current, position }
+                    : current,
+                );
+              }
             }}
-            onFocusCapture={(event) =>
-              setEditingCell(!!event.target.closest(".md-cell-input"))
-            }
-            onBlurCapture={() => setEditingCell(false)}
-          />
+          >
+            <div
+              className="markdown-body"
+              ref={container}
+              onPasteCapture={(event) => {
+                const target = EditorView.findFromDOM(
+                  event.target as HTMLElement,
+                );
+                if (!target) return;
+                const file = Array.from(event.clipboardData.files).find(
+                  (file) => file.type.startsWith("image/"),
+                );
+                if (!file && !pasteLink(target, event.clipboardData)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (file) void insertImage(file, target);
+              }}
+              onFocusCapture={(event) =>
+                setEditingCell(!!event.target.closest(".md-cell-input"))
+              }
+              onBlurCapture={() => setEditingCell(false)}
+            />
+          </div>
         </div>
         {navigation && (
           <nav aria-label={tr("Document outline")} className="note-outline">

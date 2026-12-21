@@ -122,7 +122,7 @@ pub(crate) async fn approve(
         WHERE t.id=$1 AND t.owner_id=$2 AND root.project_id=$3 AND t.deleted_at IS NULL AND root.deleted_at IS NULL FOR SHARE OF root,t")
         .bind(thread).bind(user).bind(project).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
     if draft.goal.is_some() && sqlx::query_scalar::<_,bool>(
-        "SELECT t.source_thread_id IS NOT NULL OR EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=t.id)
+        "SELECT t.source_thread_id IS NOT NULL OR EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=t.id) OR EXISTS(SELECT FROM swartz.note_quotes n WHERE n.thread_id=t.id)
          FROM swartz.threads t WHERE t.id=$1").bind(thread).fetch_one(&mut *tx).await? {
         return Err(Error::Invalid("goal_requires_main_chat"));
     }

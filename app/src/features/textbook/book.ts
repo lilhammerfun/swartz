@@ -70,6 +70,8 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
   occurrence: number;
   /** True for a whole-section discussion anchored to the heading. */
   heading: boolean;
+  /** Persisted offsets for selections spanning several rendered blocks. */
+  sourceRanges?: import("@/lib/types").SourceRange[] | null;
 };
 
 /** Each read is scoped to one live owner and project. */

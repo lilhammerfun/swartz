@@ -65,6 +65,9 @@ impl RunOptions {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInput {
+    /// Authorized workspace material captured for this turn only, including an explicit empty context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) primary: Option<Value>,
     /// Owned connection ID; each execution resolves the current account-bound key.
     pub connection_id: Uuid,
     /// Catalog provider ID fixed when the request is admitted.
@@ -156,6 +159,58 @@ pub struct SourceRange {
     pub start: usize,
     /// Exclusive UTF-16 offset, independent of line wrapping and Markdown syntax.
     pub end: usize,
+}
+
+/// The primary view is supplied afresh for each support question. A book version
+/// identifies what was on screen, even if background authoring has since advanced.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Primary {
+    /// No document is open, e.g. a project home or search result.
+    None,
+    /// Use the current history of the visible main chat.
+    Chat { thread_id: Uuid },
+    /// Read the selected saved note within the active project.
+    Note {
+        /// Note shown in the primary reader.
+        note_id: Uuid,
+        /// Last acknowledged revision of this draft.
+        version: i64,
+        /// Unsaved local edits visible to the learner, if autosave is pending.
+        draft: Option<String>,
+    },
+    /// Use one section of the displayed edition.
+    Section { section_id: Uuid, version: i64 },
+}
+
+/// Resolve one or more disjoint selections in a rendered document. The combined
+/// quote preserves the learner's whitespace while offsets exclude layout spaces.
+pub(crate) fn validate_excerpt(
+    markdown: &str,
+    quote: &str,
+    ranges: &[SourceRange],
+) -> crate::models::Result<()> {
+    let source: Vec<u16> = compact(&visible_markdown(markdown))
+        .encode_utf16()
+        .collect();
+    let mut end = 0;
+    let mut selected = Vec::new();
+    for range in ranges {
+        if range.start < end || range.start >= range.end || range.end > source.len() {
+            return Err(crate::models::Error::Invalid("invalid_passage"));
+        }
+        selected.extend_from_slice(&source[range.start..range.end]);
+        end = range.end;
+    }
+    if selected.is_empty() || !selected.into_iter().eq(compact(quote).encode_utf16()) {
+        return Err(crate::models::Error::Invalid("invalid_passage"));
+    }
+    Ok(())
 }
 
 /// Use the same units as the reader. Exclude the BOM as JavaScript whitespace.

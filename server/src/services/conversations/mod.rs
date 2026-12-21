@@ -18,23 +18,29 @@ use rig::message::Message;
 use serde_json::json;
 use uuid::Uuid;
 
-/// Create a root conversation inside an owned live project.
-pub async fn create(
+/// Admit both ordinary chats and source-linked sessions under the destination project lock.
+pub(crate) async fn create(
     state: &AppState,
     user: Uuid,
     title: Option<&str>,
     project: Uuid,
+    origin: Option<store::annotations::Origin>,
 ) -> Result<Uuid> {
-    let custom_title = title.is_some();
-    let title = title.unwrap_or("New chat");
-    nonempty(title)?;
-    let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     projects::destination(&mut tx, user, project).await?;
-    store::insert(&mut tx, user, id, title, Some(project), None, json!([])).await?;
-    if custom_title {
-        store::custom_title(&mut tx, id).await?;
-    }
+    let id = if let Some(origin) = origin {
+        store::annotations::start(&mut tx, user, project, origin).await?
+    } else {
+        let custom_title = title.is_some();
+        let title = title.unwrap_or("New chat");
+        nonempty(title)?;
+        let id = Uuid::new_v4();
+        store::insert(&mut tx, user, id, title, Some(project), None, json!([])).await?;
+        if custom_title {
+            store::custom_title(&mut tx, id).await?;
+        }
+        id
+    };
     tx.commit().await?;
     Ok(id)
 }

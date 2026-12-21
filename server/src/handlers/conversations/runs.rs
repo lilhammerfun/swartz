@@ -21,6 +21,8 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 /// One question carries a stable admission key and an account-owned model selection.
 pub(super) struct Send {
+    /// The current primary view, supplied only by a support composer.
+    pub(super) primary: Option<crate::models::conversation::Primary>,
     /// Idempotency key that must remain stable when retransmitting the same request.
     pub(super) request_key: Uuid,
     /// Question body; whitespace-only input is rejected.

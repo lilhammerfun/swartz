@@ -16,7 +16,7 @@ pub(crate) async fn exchanges(
     let rows:Vec<(Uuid,Value,Vec<Value>,Option<String>)>=sqlx::query_as(
         "SELECT m.thread_id,q.native_message,ARRAY(SELECT a.native_message FROM swartz.messages a
          WHERE a.thread_id=m.thread_id AND a.run_id=m.id AND a.kind='assistant' ORDER BY a.seq),
-         CASE WHEN q.seq=1 THEN coalesce(t.selected_text,bq.quote) END
+         CASE WHEN q.seq=1 THEN coalesce(t.selected_text,bq.quote,(SELECT quote FROM swartz.note_quotes nq WHERE nq.thread_id=t.id)) END
          FROM swartz.textbook_material m JOIN swartz.runs r ON r.id=m.id
          JOIN swartz.threads t ON t.id=m.thread_id LEFT JOIN swartz.textbook_quotes bq ON bq.thread_id=t.id
          JOIN swartz.messages q ON q.id=r.user_message_id

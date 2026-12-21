@@ -293,6 +293,26 @@ test("support tabs keep the selected note and only address discussions in their 
     null,
   );
 });
+test("a note keeps its own subthreads and clears a stale follow-up on tab changes", () => {
+  const target = new URL(
+    notesHref(projectId, "topic", noteId, threadId),
+    "https://app.example",
+  );
+  const note = workspaceLocation(target.pathname, target.searchParams);
+  assert.equal(note.discussion, threadId);
+  assert.equal(supportHref(note), notesHref(projectId, "topic", noteId));
+  const child = branch(threadId, "parent");
+  assert.equal(supportHref(note, undefined, child, { noteId }), null);
+  assert.equal(
+    supportHref({ ...note, discussion: null }, undefined, child, { noteId }),
+    target.pathname + target.search,
+  );
+  assert.equal(
+    supportHref(note, undefined, child, { noteId: threadId }),
+    notesHref(projectId, "topic", noteId),
+  );
+});
+
 test("a sibling editor returns the chat address to its root", () => {
   const location = workspaceLocation(
     "/chat/",

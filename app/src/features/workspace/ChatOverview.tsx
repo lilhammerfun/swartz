@@ -26,18 +26,14 @@ export const SummaryIcon = createReactComponent(
 
 /** Present the support home without changing the workspace split or the current tab. */
 export default function ChatOverview({
-  hasChat,
   children,
 }: {
-  hasChat: boolean;
   children: (dismiss: () => void) => ReactNode;
 }) {
   const { t: tr } = useTranslation();
   const [open, setOpen] = useState(false);
   const openingTab = useRef(false);
-  const label = hasChat
-    ? tr("Subthreads, notes and textbook")
-    : tr("Notes and textbook");
+  const label = tr("Subthreads, notes and textbook");
   /** Keep focus in the newly opened editor. Escape still focuses the toolbar trigger. */
   function dismiss() {
     openingTab.current = true;

@@ -27,8 +27,6 @@ import {
   IconArrowForwardUp,
   IconMoodSmile,
   IconListTree,
-  IconArrowsMaximize,
-  IconArrowsMinimize,
   IconDownload,
   IconPhoto,
   IconPencilPlus,
@@ -81,8 +79,6 @@ const emoji = Array.from("😀😊😂😍🤔😎🥳😅👍👏🙌💡🚀�
 export function EditorToolbar({
   editor,
   editingCell,
-  expanded,
-  onExpand,
   outlineOpen,
   onOutline,
   onImage,
@@ -91,8 +87,6 @@ export function EditorToolbar({
 }: {
   editor: RefObject<EditorView | null>;
   editingCell: boolean;
-  expanded: boolean;
-  onExpand: () => void;
   outlineOpen: boolean;
   onOutline: () => void;
   onImage: (file: File) => void;
@@ -135,7 +129,6 @@ export function EditorToolbar({
   return (
     <div
       className="editor-toolbar"
-      data-expanded={expanded}
       role="toolbar"
       aria-label={tr("Markdown formatting")}
     >
@@ -211,39 +204,31 @@ export function EditorToolbar({
           {action(["Undo", IconArrowBackUp, commands.undo])}
           {action(["Redo", IconArrowForwardUp, commands.redo])}
         </div>
-      </div>
-      <div className="editor-format-actions">
-        <IconButton
-          label={expanded ? tr("Exit full screen") : tr("Full screen")}
-          side="bottom"
-          aria-pressed={expanded}
-          onClick={onExpand}
-        >
-          {expanded ? <IconArrowsMinimize /> : <IconArrowsMaximize />}
-        </IconButton>
-        <IconButton
-          label={tr("Outline")}
-          side="bottom"
-          aria-pressed={outlineOpen}
-          onClick={onOutline}
-        >
-          <IconListTree />
-        </IconButton>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <IconButton label={tr("Download")} side="bottom">
-              <IconDownload />
-            </IconButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => onDownload("md")}>
-              {tr("Markdown (.md)")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onDownload("docx")}>
-              {tr("Word (.docx)")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="editor-format-actions">
+          <IconButton
+            label={tr("Outline")}
+            side="bottom"
+            aria-pressed={outlineOpen}
+            onClick={onOutline}
+          >
+            <IconListTree />
+          </IconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label={tr("Download")} side="bottom">
+                <IconDownload />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => onDownload("md")}>
+                {tr("Markdown (.md)")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onDownload("docx")}>
+                {tr("Word (.docx)")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </div>
   );

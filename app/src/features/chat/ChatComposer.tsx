@@ -39,7 +39,7 @@ import { attachTextFiles, modelEfforts } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Keep the main draft in its composer when the adjacent reader requests a quote. */
-export type QuoteTarget = (selection: TextbookSelection) => boolean;
+export type QuoteTarget = (selection: TextbookSelection | string) => boolean;
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
@@ -106,7 +106,17 @@ export default function ChatComposer({
   // change its payload or race a pending local file read.
   useImperativeHandle(quoteRef, () => (selection) => {
     if (locked || active) return false;
-    onDraftChange({ ...draft, textbook: selection });
+    // Editable notes use a Markdown quotation. Published sections retain their versioned link.
+    if (typeof selection === "string") {
+      const quote = selection
+        .split("\n")
+        .map((line) => "> " + line)
+        .join("\n");
+      onDraftChange({
+        ...draft,
+        text: [draft.text, quote].filter(Boolean).join("\n\n") + "\n\n",
+      });
+    } else onDraftChange({ ...draft, textbook: selection });
     // On small screens the primary composer is revealed by this same click.
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
     return true;

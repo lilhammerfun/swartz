@@ -15,7 +15,7 @@ import {
 import type { Thread } from "@/lib/types";
 
 type ThreadCommands = {
-  /** The owner of the menu is fixed for the lifetime of an open tab or sidebar row. */
+  /** The thread belongs to this list row, regardless of the active tab. */
   thread: Thread;
   /** Open the workspace rename dialog. */
   onRename: (thread: Thread) => void;
@@ -25,8 +25,8 @@ type ThreadCommands = {
   children?: ReactNode;
 };
 
-/** Both the sidebar and the support menu share the same commands and confirmations. */
-export function ThreadActionItems({
+/** Chat and subthread rows share the same commands and confirmations. */
+function ThreadActionItems({
   thread,
   onRename,
   onDelete,
@@ -49,7 +49,7 @@ export function ThreadActionItems({
   );
 }
 
-/** A sidebar row owns its trigger, while a support tab uses the pane's shared trigger. */
+/** Keep the actions beside the corresponding chat or subthread in its list. */
 export default function ThreadActions({
   disabled,
   ...commands

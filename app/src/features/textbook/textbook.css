@@ -66,21 +66,16 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  scrollbar-width: thin;
   overscroll-behavior: contain;
   scroll-padding-top: 60px;
 }
 .book-page {
-  --page-inset: clamp(22px, 5cqw, 72px);
-  padding: clamp(26px, 4cqw, 58px) var(--page-inset) 80px;
-  max-width: calc(var(--reading-width) + 144px);
-  margin: auto;
+  padding-block: clamp(26px, 4cqw, 58px) 80px;
   overflow-wrap: anywhere;
 }
-.book-page:has(.book-prose > .reading-zh) {
-  max-width: calc(var(--reading-width-zh) + 2 * var(--page-inset));
-  & > h2 {
-    font-family: var(--font-reading-zh);
-  }
+.book-page:has(.book-prose > .reading-zh) > h2 {
+  font-family: var(--font-reading-zh);
 }
 .book-number {
   color: var(--accent-ink);
@@ -161,7 +156,6 @@
     padding-inline: 6px;
   }
   .book-page {
-    --page-inset: 18px;
     padding-block: 22px 60px;
   }
   .book-prose .prose:not(.reading-zh) {

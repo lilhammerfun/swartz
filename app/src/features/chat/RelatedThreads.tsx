@@ -1,8 +1,10 @@
 "use client";
 /** Organize the current chat's follow-ups and unasked passages on the support home. */
 import { useTranslation } from "react-i18next";
+import ThreadActions from "./ThreadActions";
 import { Button } from "@/components/ui/button";
 import {
+  IconPlus,
   IconCornerDownRight,
   IconGitBranch,
   IconHighlight,
@@ -71,7 +73,11 @@ function RelatedThreadButton({
 /** Preserve the server's update order across drafts and questions. Resolve nested
  * references against the whole list so each row can name its immediate parent. */
 export default function RelatedThreads({
-  hasChat,
+  hasSource,
+  onNew,
+  creating,
+  onRename,
+  onDelete,
   onMore,
   items: related,
   loading: relatedLoading,
@@ -79,7 +85,11 @@ export default function RelatedThreads({
   onRetry: refreshRelated,
   onOpen: openThread,
 }: {
-  hasChat: boolean;
+  hasSource: boolean;
+  onNew: () => void;
+  creating: boolean;
+  onRename: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
   onMore?: () => void;
   items: Thread[];
   loading: boolean;
@@ -93,37 +103,52 @@ export default function RelatedThreads({
   return (
     <SupportList
       title={tr("Subthreads")}
-      label={tr("Subthreads in this chat")}
+      label={tr("Subthreads")}
+      action={{
+        label: tr("New session"),
+        icon: IconPlus,
+        onClick: onNew,
+        disabled: creating,
+      }}
       items={related}
       onMore={onMore}
       loading={relatedLoading}
       error={relatedError}
       onRetry={refreshRelated}
       empty={{
-        icon: hasChat ? (
+        icon: hasSource ? (
           <IconHighlight aria-hidden="true" />
         ) : (
           <IconMessageCircle aria-hidden="true" />
         ),
-        title: hasChat ? tr("No subthreads yet") : tr("No chat selected"),
-        description: hasChat ? (
+        title: hasSource ? tr("No subthreads yet") : tr("No chat selected"),
+        description: hasSource ? (
           <>
-            {tr("Select text or blocks in an answer and choose")}{" "}
+            {tr("Select text or blocks and choose")}{" "}
             <strong>{tr("Follow up")}</strong> {tr("to ask about a passage.")}
           </>
         ) : (
-          tr("Start a chat or open one to see its follow-ups here.")
+          tr("Start a session or open a document to follow up on it.")
         ),
       }}
     >
       {(thread) => (
-        <RelatedThreadButton
-          thread={thread}
-          parent={
-            thread.sourceThreadId ? byId.get(thread.sourceThreadId) : undefined
-          }
-          onOpen={openThread}
-        />
+        <>
+          <RelatedThreadButton
+            thread={thread}
+            parent={
+              thread.sourceThreadId
+                ? byId.get(thread.sourceThreadId)
+                : undefined
+            }
+            onOpen={openThread}
+          />
+          <ThreadActions
+            thread={thread}
+            onRename={onRename}
+            onDelete={onDelete}
+          />
+        </>
       )}
     </SupportList>
   );

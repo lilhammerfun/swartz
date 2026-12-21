@@ -1,11 +1,5 @@
 /* Note-specific reading and editing rules. Scope CodeMirror overrides to the note
    so previews and other editors can use their own theme. */
-.note-pane:has(> .editor-toolbar[data-expanded="true"]) {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: var(--surface);
-}
 .editor-toolbar {
   display: flex;
   flex: none;
@@ -28,7 +22,6 @@
   flex: none;
   align-items: center;
 }
-.editor-format-strip + .editor-format-actions::before,
 .editor-format-actions + .editor-format-actions::before {
   content: "";
   height: 16px;
@@ -94,10 +87,6 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  --note-inset: max(
-    clamp(16px, 2vw, 28px),
-    calc((100% - var(--reading-width)) / 2)
-  );
   padding-top: 20px;
   color: var(--note-text);
   font-family:
@@ -127,7 +116,7 @@
   outline: 0;
 }
 .markdown-body .cm-editor .cm-content {
-  padding: 0 var(--note-inset) 96px;
+  padding-block: 0 96px;
   min-width: 0;
   cursor: text;
   caret-color: var(--note-text);

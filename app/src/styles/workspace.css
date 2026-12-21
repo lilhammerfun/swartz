@@ -297,6 +297,11 @@ small {
   display: none;
 }
 
+/* The static loading view and the live reader both measure before scrolling. */
+.boot-navigation + .main-workspace,
+.primary-pane {
+  container-type: inline-size;
+}
 .primary-pane {
   flex: 1;
   min-width: 0;
@@ -327,15 +332,21 @@ small {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.messages-content {
-  padding: 28px max(24px, calc((100% - var(--reading-width)) / 2));
+/* Scrollbars reduce the available width inside a pane. Subtract that space
+   from the trailing inset so both text edges still match the composer. */
+.messages-content,
+.book-page,
+.note-skeleton,
+.markdown-body .cm-editor .cm-content {
+  padding-inline: var(--reading-inset)
+    calc(var(--reading-inset) - (100cqi - 100%));
 }
-/* The viewport loses the scrollbar width, but the composer spans the pane.
-   Take that difference out of the trailing inset to keep both edges aligned. */
-.thread-pane .messages-content {
+.messages-content,
+.book-page {
   --answer-gutter: 24px;
-  padding-inline: var(--composer-inset)
-    calc(var(--composer-inset) - (100cqi - 100%));
+}
+.messages-content {
+  padding-block: 28px;
 }
 .prose {
   font-family: var(--font-reading);
@@ -581,13 +592,8 @@ small {
   border-color: var(--line);
   margin-left: 8px;
 }
-/* Measure messages, the jump action and the composer against the same pane. */
-.thread-pane,
-.new-conversation {
-  --composer-inset: max(24px, calc((100cqi - var(--reading-width)) / 2));
-}
 .composer {
-  margin: 12px var(--composer-inset) 20px;
+  margin: 12px var(--reading-inset) 20px;
   flex: none;
   container: composer / inline-size;
 }
@@ -667,7 +673,7 @@ small {
   content: "";
   flex: none;
   min-height: 180px;
-  margin-inline: var(--composer-inset);
+  margin-inline: var(--reading-inset);
 }
 [data-blank-chat] .boot-composer::before,
 [data-blank-chat] .boot-composer :is(.swartz-questions, .study-overview) {
@@ -722,7 +728,7 @@ small {
   display: flex;
   flex: none;
   min-height: 35px;
-  margin-inline: var(--composer-inset);
+  margin-inline: var(--reading-inset);
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -744,7 +750,7 @@ small {
 .study-overview {
   position: relative;
   flex: none;
-  margin: 42px var(--composer-inset) 24px;
+  margin: 42px var(--reading-inset) 24px;
   min-height: 151px;
   color: var(--muted);
   font-size: var(--text-ui);
@@ -883,7 +889,7 @@ small {
   padding: 12px;
 }
 .note-skeleton {
-  padding: 12px 28px;
+  padding-block: 12px;
 }
 
 /* Frame workspace controls separately from authored Markdown, including blockquotes. */
@@ -910,6 +916,7 @@ small {
 }
 /* Support tabs represent opened notes and branches; hiding the pane does not close them. */
 .support-pane {
+  --reading-inset: var(--reading-inset-support);
   position: relative;
   gap: 0;
   width: var(--support-width, min(46%, 760px));
@@ -1047,10 +1054,8 @@ small {
 .support-pane .messages-content {
   padding-block: 20px;
 }
-.support-pane .thread-pane {
-  --composer-inset: 16px;
-}
 .note-pane {
+  container-type: inline-size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1081,7 +1086,7 @@ small {
   /* Anchor the full hit area to the outside of the paragraph's start edge. */
   justify-self: end;
   align-self: stretch;
-  width: min(var(--answer-gutter), var(--composer-inset));
+  width: min(var(--answer-gutter), var(--reading-inset));
   height: auto;
   min-height: 0;
   padding: 2px 0;
@@ -1279,10 +1284,6 @@ small {
   .messages-content {
     padding-block: 24px;
   }
-  .thread-pane,
-  .new-conversation {
-    --composer-inset: 20px;
-  }
   .composer {
     margin-block: 10px 16px;
   }
@@ -1295,8 +1296,14 @@ small {
     min-width: 0;
   }
 }
-/* Dock against the navigation border. Keep its drag target without drawing a second line. */
+/* Fullscreen changes only the layout. The same tab strip, editors and readers stay mounted. */
 .working-panes[data-maximized] {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  > .support-pane {
+    --reading-inset: var(--reading-inset-main);
+  }
   > .primary-pane {
     display: none;
   }
@@ -1349,6 +1356,10 @@ small {
       column-gap: 0;
       > :last-child {
         grid-column: 3;
+        /* Only pane navigation remains available while the reader is hidden. */
+        > button:not([aria-controls="support-pane"]) {
+          display: none;
+        }
       }
       > .chat-heading {
         display: none;
@@ -1389,10 +1400,6 @@ small {
   }
   .row-action {
     opacity: 1;
-  }
-  .thread-pane,
-  .new-conversation {
-    --composer-inset: 12px;
   }
   .composer {
     margin-block: 8px 12px;

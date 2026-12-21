@@ -105,10 +105,11 @@ pub(crate) async fn find(
     let sql = r#"
     WITH threads AS (
         SELECT t.id,t.title,t.updated_at,t.last_opened_at,
-          CASE WHEN t.source_thread_id IS NOT NULL OR b.id IS NOT NULL THEN 'annotation' ELSE 'chat' END AS kind,
-          coalesce(t.selected_text, CASE WHEN b.id IS NOT NULL THEN q.quote END) AS quote
+          CASE WHEN t.source_thread_id IS NOT NULL OR b.id IS NOT NULL OR nq.thread_id IS NOT NULL THEN 'annotation' ELSE 'chat' END AS kind,
+          coalesce(t.selected_text,nq.quote, CASE WHEN b.id IS NOT NULL THEN q.quote END) AS quote
         FROM swartz.threads t
         JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=$1
+        LEFT JOIN swartz.note_quotes nq ON nq.thread_id=t.id
         LEFT JOIN swartz.textbook_quotes q ON q.thread_id=t.id
         LEFT JOIN swartz.textbooks b ON b.id=q.book_id AND b.project_id=root.project_id
         WHERE t.owner_id=$1 AND root.project_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL

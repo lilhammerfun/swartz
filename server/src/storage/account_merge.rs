@@ -19,7 +19,7 @@ pub(crate) async fn summary(db: &mut PgConnection, current: Uuid, source: Uuid) 
                 'chats',(SELECT count(*) FROM swartz.threads t
                     LEFT JOIN swartz.textbook_quotes q ON q.thread_id=t.id
                     LEFT JOIN swartz.textbooks b ON b.id=q.book_id AND b.project_id=t.project_id
-                    WHERE t.owner_id=u.id AND t.id=t.root_thread_id AND t.deleted_at IS NULL AND b.id IS NULL),
+                    WHERE t.owner_id=u.id AND t.id=t.root_thread_id AND t.deleted_at IS NULL AND b.id IS NULL AND NOT EXISTS(SELECT FROM swartz.note_quotes nq WHERE nq.thread_id=t.id)),
                 'notes',(SELECT count(*) FROM swartz.notes WHERE owner_id=u.id AND deleted_at IS NULL),
                 'textbooks',(SELECT count(*) FROM swartz.textbooks b
                     JOIN swartz.projects p ON p.id=b.project_id

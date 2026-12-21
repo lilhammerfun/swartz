@@ -30,6 +30,9 @@ pub(crate) struct Selection {
     /// Anchor a whole-section question to its real heading, including planned sections.
     #[serde(default)]
     pub heading: bool,
+    /// Visible UTF-16 positions for block selection, including nonadjacent paragraphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ranges: Option<Vec<super::conversation::SourceRange>>,
 }
 
 impl Selection {
@@ -52,6 +55,14 @@ impl Selection {
             "book": book.title, "edition": self.version, "section": path,
             "key": section.key, "selected": self.quote,
         });
+        if let Some(ranges) = &self.source_ranges {
+            if self.heading {
+                return Err(invalid());
+            }
+            super::conversation::validate_excerpt(&section.markdown, &self.quote, ranges)?;
+            context["ranges"] = json!(ranges);
+            return Ok((section, context));
+        }
         if self.heading {
             if self.quote != section.title || self.occurrence != 0 {
                 return Err(invalid());
@@ -559,6 +570,7 @@ mod tests {
         let mut book = opening();
         book.sections[1].markdown = "对象不在这里。\n\n[![对象](https://example.org/diagram.png)](https://example.org)\n\n## 维修\n\n这个**对象**属于[设备](https://example.org)。\n\n|状态|含义|\n|---|---|\n|A|待修|\n|B|已修|\n\n其他内容。".into();
         let mut selection = Selection {
+            source_ranges: None,
             version: 2,
             section_id: book.sections[1].id,
             quote: "对象".into(),

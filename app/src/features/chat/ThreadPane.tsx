@@ -85,6 +85,10 @@ export type ThreadFocus = "composer" | { message: string; branch?: string };
 
 /** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
 type ThreadPaneProps = {
+  /** Only support composers send the current primary content. */
+  primary?: import("@/lib/types").PrimaryContent;
+  /** Navigate to the linked document without replacing the active session. */
+  onDocumentSource?: (thread: Thread) => void;
   /** Root or branch whose messages this pane renders. */
   thread: Thread;
   /** Live titles for direct branch links, including a child's first question. */
@@ -146,6 +150,8 @@ export default function ThreadPane(props: ThreadPaneProps) {
 }
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
+  primary,
+  onDocumentSource,
   previewRef,
   previewOpen,
   quoteRef,
@@ -408,6 +414,7 @@ function ThreadContent({
     setError("");
     const { options, attachments, textbook } = message ?? draft;
     const request = draft.request ?? {
+      primary,
       options,
       attachments,
       textbook,
@@ -434,7 +441,8 @@ function ThreadContent({
       // Publish the first question even if the reader closes the pane before the reply.
       if (
         thread.annotation &&
-        thread.annotation.kind !== "answer" &&
+        (thread.annotation.kind === "section" ||
+          thread.annotation.kind === "contents") &&
         !thread.questionPreview
       )
         void client.invalidateQueries({
@@ -618,11 +626,13 @@ function ThreadContent({
   }
   return (
     <section className="thread-pane" aria-label={thread.title}>
-      {(thread.selectedText || thread.sourceThreadId) && (
+      {(thread.selectedText ||
+        thread.sourceThreadId ||
+        thread.annotation?.kind === "note") && (
         <BranchBlock
           className="thread-origin"
           action={
-            thread.sourceThreadId
+            thread.sourceThreadId && thread.sourceMessageId
               ? {
                   children: tr("View source"),
                   onClick: () =>
@@ -632,7 +642,12 @@ function ThreadContent({
                       thread.id,
                     ),
                 }
-              : undefined
+              : onDocumentSource
+                ? {
+                    children: tr("View source"),
+                    onClick: () => onDocumentSource(thread),
+                  }
+                : undefined
           }
         >
           <div className="min-w-0 flex-1">
@@ -640,6 +655,13 @@ function ThreadContent({
               <div className="text-sm font-medium">
                 {tr("Original contents")}
               </div>
+            )}
+            {!thread.selectedText && (
+              <span>
+                {thread.annotation?.kind === "history"
+                  ? tr("Chat history")
+                  : tr("Note")}
+              </span>
             )}
             {thread.selectedText && (
               <blockquote className="origin-quote">
@@ -865,7 +887,7 @@ function ThreadContent({
         </MessageScrollerViewport>
         <MessageScrollerButton
           variant="default"
-          className="bottom-0 end-[var(--composer-inset)]"
+          className="bottom-0 end-[var(--reading-inset)]"
         />
       </MessageScroller>
       {(error || loadError) && (

@@ -29,6 +29,8 @@ struct Title {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Create {
+    /// Present when a support tab starts alongside a note or a whole conversation.
+    origin: Option<store::annotations::Origin>,
     /// Omission uses the default title until the first question.
     pub title: Option<String>,
     /// Required owned live project; omission returns project_required.
@@ -72,6 +74,10 @@ struct Branch {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListQuery {
+    /// Filter by a note in the supplied project.
+    note_id: Option<Uuid>,
+    /// Filter by a stable section across editions.
+    section_id: Option<Uuid>,
     /// Opaque pair of the last update time and ID. It never grants access.
     cursor: Option<String>,
     /// Number of entries to return, default 30 and at most 100.
@@ -112,15 +118,18 @@ impl ListQuery {
     }
 }
 
-/// List root conversations for the current account.
+/// List ordinary chats or the full subthread tree for a single project document.
 async fn list(
     State(s): State<AppState>,
     User(u): User,
     Query(page): Query<ListQuery>,
 ) -> Result<Json<Value>> {
-    let scope = match page.project_id {
-        Some(id) => ThreadList::Project(id),
-        None => ThreadList::Roots,
+    let scope = match (page.project_id, page.note_id, page.section_id) {
+        (Some(id), Some(note), None) => ThreadList::Note(id, note),
+        (Some(id), None, Some(section)) => ThreadList::Section(id, section),
+        (Some(id), None, None) => ThreadList::Project(id),
+        (None, None, None) => ThreadList::Roots,
+        _ => return Err(Error::Invalid("invalid_passage")),
     };
     page.load(&s, u, scope).await
 }
@@ -131,7 +140,7 @@ async fn create(
     Json(i): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
-    let id = service::create(&s, u, i.title.as_deref(), project).await?;
+    let id = service::create(&s, u, i.title.as_deref(), project, i.origin).await?;
     Ok((
         StatusCode::CREATED,
         Json(store::view(&s.pool, u, id).await?),

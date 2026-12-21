@@ -1,6 +1,7 @@
 //! Exercise the authenticated HTTP routes, worker, Rig protocol and SQL migrations
 //! together. Only GitHub login and the external provider are replaced with fixtures.
 mod account_merge;
+mod annotations;
 mod durability;
 mod search;
 mod textbooks;

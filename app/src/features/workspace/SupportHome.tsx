@@ -149,14 +149,14 @@ export default function SupportHome({
           {tr("Back to overview")}
         </Button>
       )}
+      {threads && (!collection || collection === "threads") && (
+        <RelatedThreads {...threads} onMore={more("threads")} />
+      )}
       {notes && (!collection || collection === "notes") && (
         <SupportNotes {...notes} onMore={more("notes")} />
       )}
       {textbook && (!collection || collection === "textbook") && (
         <SupportChapters {...textbook} onMore={more("textbook")} />
-      )}
-      {threads && (!collection || collection === "threads") && (
-        <RelatedThreads {...threads} onMore={more("threads")} />
       )}
     </div>
   );

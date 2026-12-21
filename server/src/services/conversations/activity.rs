@@ -223,6 +223,7 @@ mod tests {
             "text/event-stream",
         )]);
         let input = RunInput {
+            primary: None,
             connection_id: uuid::Uuid::new_v4(),
             provider_id: "openai".into(),
             model_id: "gpt-5.4".into(),

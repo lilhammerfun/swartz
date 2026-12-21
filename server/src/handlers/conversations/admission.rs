@@ -22,6 +22,7 @@ pub(super) async fn send(
     request: super::runs::Send,
 ) -> Result<Uuid> {
     let super::runs::Send {
+        primary,
         request_key: key,
         text,
         connection_id: connection,
@@ -73,6 +74,9 @@ pub(super) async fn send(
             "{:x}",
             Sha256::digest(json!(selection).to_string())
         ));
+    }
+    if let Some(view) = &primary {
+        fingerprint["primary"] = json!(format!("{:x}", Sha256::digest(json!(view).to_string())));
     }
     let fingerprint = fingerprint.to_string();
     let mut tx = state.pool.begin().await?;
@@ -140,7 +144,12 @@ pub(super) async fn send(
         )));
     }
     let prompt = Message::User { content };
+    let primary = match primary {
+        Some(view) => Some(store::annotations::resolve(&mut tx, user, thread, &view).await?),
+        None => None,
+    };
     let input = RunInput {
+        primary,
         connection_id: connection,
         provider_id: c.provider_id,
         model_id: model,

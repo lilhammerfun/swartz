@@ -1,4 +1,4 @@
-/* Shared color and typography roles for controls, navigation and reading surfaces. */
+/* Shared color, typography and layout roles for controls, navigation and reading surfaces. */
 @import "allo-font/allo.css";
 
 :root {
@@ -52,9 +52,12 @@
   --text-ui: 13px;
   --text-detail: 12px;
   --control-height: 32px;
-  --reading-width: 760px;
   --text-reading-zh: 16px;
-  --reading-width-zh: calc(38 * var(--text-reading-zh));
+  /* Resolve the column against the current pane, independently of language and font. */
+  --reading-width: 760px;
+  --reading-inset-main: max(24px, calc((100cqi - var(--reading-width)) / 2));
+  --reading-inset-support: 16px;
+  --reading-inset: var(--reading-inset-main);
   /* Heading levels are shared by the note's live preview and its outline. */
   --note-heading-1: #2563eb;
   --note-heading-2: #be123c;
@@ -64,6 +67,16 @@
   --note-heading-6: #0e7490;
   --note-text: #37352f;
   --note-code: #f7f7f5;
+}
+@media (max-width: 1100px) {
+  :root {
+    --reading-inset-main: 20px;
+  }
+}
+@media (max-width: 640px) {
+  :root {
+    --reading-inset-main: 12px;
+  }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;

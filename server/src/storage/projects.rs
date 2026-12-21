@@ -156,8 +156,8 @@ pub async fn soft_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<
 
 /// Resolve the project and latest background together through the root for both root chats and any depth of subthread.
 /// Missing or deleted threads or projects fail; an empty project background returns None.
-pub async fn chat_context(
-    pool: &PgPool,
+pub async fn chat_context<'e>(
+    pool: impl sqlx::PgExecutor<'e>,
     user: Uuid,
     thread: Uuid,
 ) -> Result<(Uuid, Option<String>)> {

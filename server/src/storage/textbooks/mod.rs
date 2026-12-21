@@ -422,6 +422,10 @@ pub(crate) async fn discuss(
     let (_, m) = revision(&mut tx, book, Some(version))
         .await?
         .ok_or(Error::NotFound)?;
+    let ranges = input
+        .as_ref()
+        .and_then(|value| value.source_ranges.as_ref())
+        .map(|ranges| json!(ranges));
     let (section, title, quote, occurrence, heading) = if let Some(input) = input {
         let (section, _) = input.resolve(&m)?;
         (
@@ -445,8 +449,8 @@ pub(crate) async fn discuss(
     let thread = Uuid::new_v4();
     conversations::insert(&mut tx, user, thread, title, Some(project), None, json!([])).await?;
     sqlx::query(
-        "INSERT INTO swartz.textbook_quotes(thread_id,book_id,version,section_id,quote,occurrence,heading)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO swartz.textbook_quotes(thread_id,book_id,version,section_id,quote,occurrence,heading,source_ranges)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(thread)
     .bind(book)
@@ -455,6 +459,7 @@ pub(crate) async fn discuss(
     .bind(quote)
     .bind(occurrence)
     .bind(heading)
+    .bind(ranges)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

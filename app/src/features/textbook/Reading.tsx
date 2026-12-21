@@ -1,131 +1,20 @@
 "use client";
 /** Read a single section without turning the learning plan into a reading checklist. */
-import { i18n } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
-import { AnswerPreviewLines } from "@/features/projects/AnswerPreviewLines";
-import { useContext, useEffect, useRef, useState } from "react";
-import {
-  IconArrowLeft,
-  IconArrowRight,
-  IconChevronRight,
-  IconSparkles,
-  IconMessageCirclePlus,
-} from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowRight } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import type { Account } from "@/features/auth/session";
-import { AccountAvatar } from "@/features/workspace/AccountMenu";
-import MessageText from "@/features/chat/MessageText";
-import { AnswerSelection, type TextPassage } from "@/features/chat/AnswerBody";
-import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
+import DocumentBody from "@/features/chat/DocumentBody";
+import type { DocumentExcerpt } from "@/lib/types";
 import type { BookView, Discussion, Section } from "./book";
-import { locate, passageIndex } from "@/lib/passage";
-
-/** The contextual action follows native selection, including keyboard selection.
- * The API resolves repeated text by occurrence within this exact edition. */
-function Passage({
-  section,
-  images,
-  origin,
-  ask,
-  onAdd,
-  busy,
-}: {
-  section: Section;
-  images: BookView["images"];
-  origin?: Discussion;
-  ask: (text: string, occurrence: number) => void;
-  /** Preview this excerpt in the active project before saving to a note. */
-  onAdd: (markdown: string) => void;
-  busy: boolean;
-}) {
-  const { t: tr } = useTranslation();
-
-  const body = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState<TextPassage | null>(null);
-
-  /** Count preceding occurrences only when starting a discussion. The API
-   * matches the visible quote, while notes and the clipboard keep Markdown. */
-  function followUp() {
-    if (!selected || !body.current) return;
-    const { range, passages } = selected;
-    const before = range.cloneRange();
-    before.selectNodeContents(body.current);
-    before.setEnd(range.startContainer, range.startOffset);
-    const needle = passages.trim().replace(/\s+/g, " ");
-    const prefix = passageIndex(before.cloneContents()).text;
-    ask(passages, prefix.split(needle).length - 1);
-    window.getSelection()?.removeAllRanges();
-    setSelected(null);
-  }
-
-  useEffect(() => {
-    if (!origin || origin.heading || !body.current) return;
-    const root = body.current;
-    const passage = origin;
-    let centered = false;
-    /** Syntax highlighting can replace text nodes after the first paint. Keep
-     * the anchor on those new nodes without scrolling away from the reader. */
-    function highlight() {
-      const range = locate(root, passage);
-      if (!range) return;
-      if (typeof Highlight !== "undefined" && CSS.highlights) {
-        CSS.highlights.set("book-quote", new Highlight(range));
-      }
-      if (!centered) {
-        range.startContainer.parentElement?.scrollIntoView({ block: "center" });
-        centered = true;
-      }
-    }
-    highlight();
-    const observer = new MutationObserver(highlight);
-    observer.observe(root, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      CSS.highlights?.delete("book-quote");
-    };
-  }, [origin?.threadId]);
-  return (
-    <>
-      <div
-        ref={body}
-        className="book-prose"
-        tabIndex={0}
-        aria-label={tr("Section text")}
-      >
-        <AnswerSelection.Provider
-          value={{ source: section.markdown, onText: setSelected }}
-        >
-          <MessageText reading selectable images={images ?? {}}>
-            {section.markdown}
-          </MessageText>
-        </AnswerSelection.Provider>
-      </div>
-      {selected && (
-        <SelectionToolbar
-          label={tr("Selected passage actions")}
-          value={selected}
-          onClear={() => setSelected(null)}
-          onAdd={onAdd}
-          onFollowUp={followUp}
-          busy={busy}
-        />
-      )}
-    </>
-  );
-}
 
 type Numbered = Section & { number: string };
 
 /** Keyboard reachable headings use stable IDs, even when ordinal numbers change. */
 export function Contents({
-  menu = false,
   sections,
   active,
   go,
 }: {
-  /** Register headings for keyboard navigation inside the support menu. */
-  menu?: boolean;
   sections: Numbered[];
   active?: string;
   go: (id: string) => void;
@@ -157,108 +46,13 @@ export function Contents({
             </span>
           </button>
         );
-        return menu ? (
-          <DropdownMenuItem key={s.id} asChild>
-            {entry}
-          </DropdownMenuItem>
-        ) : (
-          entry
-        );
+        return entry;
       })}
     </nav>
   );
 }
 
-/** A private question and its first reply share one target. The original
- * heading adds no context for a section-wide question, so show only real selections. */
-function DiscussionRow({
-  entry,
-  reader,
-  active,
-  readingVersion,
-  open,
-}: {
-  /** Owner-scoped excerpt, without the full conversation or tool transcript. */
-  entry: Discussion;
-  /** Use the same identity as the account menu without displaying an email. */
-  reader: Account;
-  /** Highlight the open discussion, including replies in a nested thread. */
-  active: boolean;
-  /** Compare with the visible edition, which may itself be historical. */
-  readingVersion?: number;
-  /** Return to the original passage and continue the conversation. */
-  open: (entry: Discussion) => void;
-}) {
-  const { t: tr } = useTranslation();
-  const lines = useContext(AnswerPreviewLines);
-
-  return (
-    <li>
-      <Button
-        variant={active ? "tonal" : "ghost"}
-        className="group/discussion grid h-auto w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-2 py-4 text-left font-normal whitespace-normal"
-        onClick={() => open(entry)}
-        aria-current={active || undefined}
-        aria-label={tr("Open discussion about {{question}}", {
-          question: entry.questionPreview,
-        })}
-      >
-        <AccountAvatar account={reader} size="sm" />
-        <span className="grid min-w-0 gap-2">
-          <span className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1">
-            <strong className="font-semibold">{tr("You")}</strong>
-            <time
-              dateTime={entry.createdAt}
-              className="text-xs text-muted-foreground"
-            >
-              {new Intl.DateTimeFormat(i18n.language, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              }).format(new Date(entry.createdAt))}
-            </time>
-            {readingVersion !== undefined &&
-              entry.version !== readingVersion && (
-                <span className="bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                  {entry.version < readingVersion
-                    ? tr("Earlier edition")
-                    : tr("Later edition")}
-                </span>
-              )}
-            <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary group-hover/discussion:underline">
-              {active ? tr("Viewing") : tr("Continue")}{" "}
-              <IconChevronRight className="size-3.5" aria-hidden="true" />
-            </span>
-          </span>
-          {!entry.heading && (
-            <span className="line-clamp-2 border-l-2 border-primary/40 pl-3 text-sm leading-relaxed text-muted-foreground">
-              {entry.quote}
-            </span>
-          )}
-          <span className="text-base leading-relaxed">
-            {entry.questionPreview}
-          </span>
-          {entry.answerPreview && lines !== null && (
-            <span className="mt-1 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 text-sm leading-relaxed text-muted-foreground">
-              <IconSparkles
-                aria-hidden="true"
-                className="mt-0.5 size-4 text-primary"
-              />
-              <span
-                className="answer-preview"
-                style={{ WebkitLineClamp: lines }}
-              >
-                <span className="sr-only">{tr("AI reply:")} </span>
-                {entry.answerPreview}
-              </span>
-            </span>
-          )}
-        </span>
-      </Button>
-    </li>
-  );
-}
-
-/** Keep the chapter and its reading order ahead of private questions and replies. */
+/** Render the section in reading order. Related threads live in the shared overview. */
 export function Reading({
   book,
   section,
@@ -266,32 +60,26 @@ export function Reading({
   origin,
   go,
   ask,
+  quoteInChat,
   onAdd,
   busy,
-  discuss,
-  reader,
 }: {
   book: BookView;
   section: Numbered;
   sections: Numbered[];
   origin?: Discussion;
   go: (id: string) => void;
-  ask: (text: string, occurrence: number, heading?: boolean) => void;
+  ask: (excerpt: DocumentExcerpt) => void;
+  quoteInChat: boolean;
   /** Preview this excerpt in the active project before saving to a note. */
   onAdd: (markdown: string) => void;
   busy: boolean;
-  discuss: (discussion: Discussion) => void;
-  reader: Account;
 }) {
   const { t: tr } = useTranslation();
 
   const index = sections.findIndex((s) => s.id === section.id);
   const previous = sections[index - 1],
     next = sections[index + 1];
-  // Opening a composer is not a posted comment. Unsent threads remain reusable by anchor.
-  const discussions = book.discussions.filter(
-    (item) => item.sectionId === section.id && item.questionPreview,
-  );
   return (
     <div className="book-scroll">
       <article className="book-page">
@@ -301,23 +89,15 @@ export function Reading({
               ? tr("Chapter {{number}}", { number: section.number })
               : tr("Section {{number}}", { number: section.number })}
           </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            title={tr("Ask a question or give feedback about this section")}
-            onClick={() => ask(section.title, 0, true)}
-          >
-            <IconMessageCirclePlus /> {tr("Discuss")}
-          </Button>
         </div>
         <h2>{section.title}</h2>
         {section.markdown ? (
-          <Passage
+          <DocumentBody
             images={book.images}
-            section={section}
-            origin={origin}
-            ask={ask}
+            markdown={section.markdown}
+            origin={origin?.heading ? undefined : origin}
+            onFollowUp={ask}
+            quoteInChat={quoteInChat}
             onAdd={onAdd}
             busy={busy}
           />
@@ -346,31 +126,6 @@ export function Reading({
               </button>
             )}
           </nav>
-        )}
-        {discussions.length > 0 && (
-          <section
-            aria-label={tr("Discussions")}
-            className="mt-8 min-w-0 border-t pt-5"
-          >
-            <h3 className="mb-2 flex items-baseline gap-2 text-lg font-semibold">
-              {tr("Discussions")}
-              <span className="text-sm font-normal text-muted-foreground tabular-nums">
-                {discussions.length}
-              </span>
-            </h3>
-            <ol className="divide-y">
-              {discussions.map((entry) => (
-                <DiscussionRow
-                  key={entry.threadId}
-                  entry={entry}
-                  reader={reader}
-                  active={origin?.threadId === entry.threadId}
-                  readingVersion={book.version}
-                  open={discuss}
-                />
-              ))}
-            </ol>
-          </section>
         )}
       </article>
     </div>

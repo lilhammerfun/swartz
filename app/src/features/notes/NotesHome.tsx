@@ -8,6 +8,7 @@ import { useLayoutEffect, useRef } from "react";
 import LibrarySection from "@/features/workspace/LibrarySection";
 import { noteHref } from "@/features/workspace/navigation";
 import {
+  IconBook,
   IconBrandWikipedia,
   IconSearch,
   IconPlus,
@@ -120,6 +121,12 @@ function NoteCardGrid({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem asChild>
+                  <Link href={noteHref(note.id)} scroll={false}>
+                    <IconBook size={15} />
+                    {tr("Read note")}
+                  </Link>
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onRename(note)}>
                   <IconPencil size={15} />
                   {tr("Rename note")}

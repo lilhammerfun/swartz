@@ -38,7 +38,11 @@ export type Thread = {
   /** Quoted source passage from an answer or a private book. */
   selectedText: string | null;
   /** A reference opens in the support pane. Answer provenance uses the parent IDs above. */
-  annotation?: BookAnnotation | { kind: "answer" } | null;
+  annotation?:
+    | BookAnnotation
+    | { kind: "answer" | "history" }
+    | { kind: "note"; noteId: string; version: number }
+    | null;
   /** One range per passage. Unresolvable legacy excerpts have no positions. */
   sourceRanges?: SourceRange[] | null;
   /** A bounded excerpt of the actual first question, independent of the thread title. */
@@ -83,6 +87,22 @@ export type TextbookSelection = {
   quote: string;
   /** Which identical occurrence was selected, starting at zero. */
   occurrence: number;
+  /** Selected offsets distinguish repeated and nonadjacent blocks. */
+  sourceRanges?: SourceRange[];
+};
+/** A support question follows the primary surface even when its editor is maximized. */
+export type PrimaryContent =
+  | { kind: "none" }
+  | { kind: "chat"; threadId: string }
+  | { kind: "note"; noteId: string; version: number; draft?: string }
+  | { kind: "section"; sectionId: string; version: number };
+
+/** A native selection or several disjoint blocks in a rendered document. */
+export type DocumentExcerpt = {
+  /** Visible selected text with blank lines between blocks. */
+  quote: string;
+  /** Offsets in the compact visible text of this revision. */
+  sourceRanges: SourceRange[];
 };
 export type Run = {
   /** Paused runs retain the active slot and can be continued after a reload. */
@@ -191,7 +211,11 @@ export type Tab = {
   origin?: Pick<BookAnnotation, "sectionId" | "version">;
   /** Initial label before live note and thread titles are available. */
   title: string;
-} & ({ kind: "thread" | "note" } | { kind: "textbook"; bookRoute: BookRoute });
+} & (
+  | { kind: "thread" | "note" }
+  | { kind: "empty"; projectId: string }
+  | { kind: "textbook"; bookRoute: BookRoute }
+);
 
 /** Shared grouping for chats and notes; background is current shared context, never message history. */
 export type Project = {
