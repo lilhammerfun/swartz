@@ -54,6 +54,7 @@ export const noteHref = (id: string) => notesHref(null, undefined, id);
 export const settingsPages = [
   { id: "profile", title: "Profile" },
   { id: "appearance", title: "Appearance" },
+  { id: "reading", title: "Reading" },
   { id: "connections", title: "Model connections" },
   { id: "web", title: "Web search" },
 ] as const;

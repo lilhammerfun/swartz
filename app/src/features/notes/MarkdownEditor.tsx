@@ -457,7 +457,10 @@ export default function MarkdownEditor({
           className="note-diagram"
           onClose={() => setDiagram(undefined)}
         >
-          <div className="flex flex-col overflow-auto bg-white" tabIndex={0}>
+          <div
+            className="flex flex-col overflow-auto bg-background"
+            tabIndex={0}
+          >
             <img
               src={diagram.src}
               width={diagram.width}

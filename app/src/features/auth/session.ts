@@ -4,6 +4,8 @@ import { workspaceReturnHref } from "../workspace/navigation.ts";
 
 /** Account labels come only from the authenticated session. Google email is display-only. */
 export type Account = {
+  /** Saved for the reader across projects, devices and linked identities. */
+  reading: { themedDiagrams: boolean };
   displayName: string;
   login: string;
   githubLogin: string | null;

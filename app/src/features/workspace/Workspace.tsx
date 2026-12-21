@@ -48,6 +48,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useEffectEvent,
   useRef,
   useState,
@@ -157,6 +158,8 @@ function WorkspaceSession() {
     queryKey: ["session"],
     queryFn: ({ signal }) => api<Account>("/session", { signal }),
     staleTime: Infinity,
+    // Pick up reading preferences changed on another device when the user returns.
+    refetchOnWindowFocus: "always",
   });
   const unauthorized =
     session.error instanceof ApiError && session.error.status === 401;
@@ -209,6 +212,15 @@ function WorkspaceContent({
   const { drawerOpen, setDrawerOpen } = useSidebar();
 
   const theme = useTheme();
+  // Inline diagrams and isolated note previews share the authenticated reader's choice.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.diagramColor = user.reading.themedDiagrams
+      ? "theme"
+      : "gray";
+    return () => {
+      delete document.documentElement.dataset.diagramColor;
+    };
+  }, [user.reading.themedDiagrams]);
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();

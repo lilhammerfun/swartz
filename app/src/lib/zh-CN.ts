@@ -547,6 +547,9 @@ export default {
   Settings: "设置",
   "Back to settings": "返回设置",
   Theme: "主题",
+  "Diagram color": "图表配色",
+  "Fixed gray": "固定灰色",
+  "Theme color (burgundy)": "主题色（酒红）",
   "Applies to this browser only.": "仅对当前浏览器生效。",
   Light: "浅色",
   Dark: "深色",
@@ -823,6 +826,9 @@ export default {
   "Open sidebar": "打开侧栏",
   Profile: "个人资料",
   Appearance: "外观",
+  Reading: "阅读",
+  "Applies to diagrams in chats, textbooks and notes on all your devices.":
+    "用于聊天、教材和笔记中的关系图，随账号在各设备间同步。",
   "Model connections": "模型连接",
   "Web search": "联网搜索",
   "Unable to open the drawing. Close and try again.":

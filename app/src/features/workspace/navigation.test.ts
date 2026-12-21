@@ -221,6 +221,17 @@ test("login returns only to a workspace path with its query and fragment intact"
   }
 });
 
+test("reading preferences have a personal destination independent of any project", () => {
+  const url = new URL(settingsHref("reading"), "https://localhost");
+  const route = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(route.settingsPage?.id, "reading");
+  assert.equal(route.projectSettingsPage, undefined);
+  assert.equal(
+    workspaceReturnHref(settingsHref("reading")),
+    settingsHref("reading"),
+  );
+});
+
 test("project preferences stay separate from account settings", () => {
   const previous = workspaceLocation(
     "/settings/",
@@ -241,6 +252,7 @@ test("project preferences stay separate from account settings", () => {
     "project=bad",
     "section=study",
     "project=" + projectId + "&section=profile",
+    "project=" + projectId + "&section=reading",
   ]) {
     assert.equal(
       workspaceLocation("/settings/", new URLSearchParams(query)).invalid,

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 17423",
-    "build": "next build && node -e \"const {cpSync}=require('node:fs'); cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts','out/excalidraw/fonts',{recursive:true}); cpSync('../site','out/site',{recursive:true})\"",
+    "build": "next build && node -e \"const {cpSync}=require('node:fs'); cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts','out/excalidraw/fonts',{recursive:true}); cpSync('node_modules/pele/LICENSE','out/licenses/pele.txt'); cpSync('../site','out/site',{recursive:true})\"",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
     "format": "prettier --write src next.config.ts tsconfig.json package.json",
@@ -39,8 +39,8 @@
     "docx": "9.16.2",
     "i18next": "^27.2.12",
     "katex": "^0.19.1",
-    "mermaid": "11.17.2",
     "next": "16.5.0",
+    "pele": "1.13.0",
     "radix-ui": "^1.8.2",
     "react": "19.3.1",
     "react-activity-calendar": "3.2.6",

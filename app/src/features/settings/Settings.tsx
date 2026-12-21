@@ -6,6 +6,7 @@ import Link from "next/link";
 import type { ComponentProps } from "react";
 import {
   IconBook,
+  IconBook2,
   IconClock,
   IconFolder,
   IconPlug,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/sidebar";
 import { LanguagePicker } from "@/components/Language";
 import type { useTheme } from "@/components/ui/controls";
+import ReadingSettings from "./ReadingSettings";
 import SignInMethods from "./SignInMethods";
 import type { Account } from "@/features/auth/session";
 import Connections from "./Connections";
@@ -41,6 +43,7 @@ const icons = {
   connections: IconPlug,
   web: IconWorld,
   appearance: IconSun,
+  reading: IconBook2,
   profile: IconUser,
 };
 
@@ -168,6 +171,9 @@ export function SettingsPage({
               </div>
             </div>
           </>
+        )}
+        {page?.id === "reading" && (
+          <ReadingSettings reading={account.reading} />
         )}
         {page?.id === "profile" && (
           <SignInMethods account={account} logout={logout} />

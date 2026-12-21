@@ -8,6 +8,7 @@ pub(crate) mod goals;
 pub(crate) mod learning;
 pub mod notes;
 pub mod projects;
+pub(crate) mod reading;
 pub(crate) mod search;
 pub(crate) mod sessions;
 pub(crate) mod study;

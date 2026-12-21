@@ -364,10 +364,18 @@ small {
 .prose code {
   font-family: var(--font-mono);
 }
-/* Mermaid draws dark connectors on transparent SVGs, including in fullscreen. */
-[data-streamdown="mermaid"] {
+/* Only the legacy renderer needs a white canvas for its dark connectors. */
+[data-streamdown="mermaid"]:not(:has(.pele)) {
   background: white;
   color-scheme: light;
+}
+/* Streamdown fits the SVG with a transform. Do not shrink the flex item a second time in fullscreen. */
+[data-streamdown="mermaid"] svg.pele {
+  flex: none;
+}
+/* Let the browser rasterize text at the fitted size instead of scaling a cached bitmap. */
+[data-streamdown="mermaid"] [role="application"]:has(.pele) {
+  will-change: auto !important;
 }
 .prose [data-streamdown="code-block-header"] {
   user-select: none;

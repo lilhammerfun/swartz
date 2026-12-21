@@ -14,7 +14,7 @@ import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
 import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
-import { mermaid } from "@streamdown/mermaid";
+import { mermaid } from "@/lib/diagrams";
 import { math } from "@streamdown/math";
 import "katex/dist/katex.min.css";
 import { AnswerBody } from "./AnswerBody";

@@ -488,13 +488,18 @@
 .note-diagram img {
   min-width: 100%;
 }
+/* Standalone Pele images paint their own canvas. Transparent Mermaid images need white behind them. */
+.md-diagram img,
+.note-diagram img {
+  background: white;
+}
 .md-diagram {
   display: grid;
   width: 100%;
   place-items: center;
   padding: 12px;
-  background: white;
-  color: #37352f;
+  background: var(--surface);
+  color: var(--ink);
   border: 1px solid var(--divider);
   min-height: 72px;
   white-space: normal;

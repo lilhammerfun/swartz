@@ -34,6 +34,8 @@ const focused = StateField.define({
 
 /** Render diagrams locally as inert images. Never insert generated markup into the editor. */
 class Diagram extends WidgetType {
+  /** Inert images cannot inherit the workspace's diagram preference. */
+  private appearance?: MutationObserver;
   /** Mermaid content without the surrounding Markdown fences. */
   readonly code: string;
   /** First editable character relative to the opening fence. */
@@ -78,24 +80,33 @@ class Diagram extends WidgetType {
   /** A diagram with invalid syntax remains editable and never blocks autosave. */
   private async render(button: HTMLButtonElement, view: EditorView) {
     try {
-      const { default: mermaid } = await import("mermaid");
+      const { renderDiagram } = await import("../../../lib/diagrams");
       if (!button.isConnected) return;
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        htmlLabels: false,
-        suppressErrorRendering: true,
-        theme: "neutral",
-      });
-      const { svg } = await mermaid.render(
+      const { svg } = await renderDiagram(
         "diagram-" + crypto.randomUUID(),
         this.code,
+        button.clientWidth,
+        { theme: "neutral", htmlLabels: false },
       );
       if (!button.isConnected) return;
       const image = document.createElement("img");
       image.alt = translate("Mermaid diagram");
       image.onload = () => view.requestMeasure();
-      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      /** Update the isolated document without rebuilding the diagram or changing the note. */
+      const show = () => {
+        const themed =
+          document.documentElement.dataset.diagramColor === "theme";
+        const source = themed
+          ? svg.replace("<svg ", '<svg data-diagram-color="theme" ')
+          : svg;
+        image.src =
+          "data:image/svg+xml;charset=utf-8," + encodeURIComponent(source);
+      };
+      show();
+      this.appearance = new MutationObserver(show);
+      this.appearance.observe(document.documentElement, {
+        attributeFilter: ["data-diagram-color"],
+      });
       button.replaceChildren(image);
       const expand = document.createElement("button");
       expand.type = "button";
@@ -126,6 +137,10 @@ class Diagram extends WidgetType {
       button.removeAttribute("aria-busy");
       if (button.isConnected) view.requestMeasure();
     }
+  }
+  /** Stop updating the image once CodeMirror removes this preview. */
+  destroy() {
+    this.appearance?.disconnect();
   }
 }
 
