@@ -129,6 +129,20 @@ pub(crate) struct Settings {
     pub author_model: Option<String>,
 }
 
+/// A standalone editorial brief prepared by the tutor. The host binds the book
+/// and originating run, so the model cannot choose a different project or publish.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RevisionRequest {
+    /// A recognizable location, concept or scope in the reader's textbook.
+    pub target: String,
+    /// Desired correction or improvement, including constraints on what to preserve.
+    pub change: String,
+    /// Only the facts, examples or references needed to resolve conversational shorthand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+}
+
 /// All completed sources included when the reader chose to generate a textbook.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Generation {

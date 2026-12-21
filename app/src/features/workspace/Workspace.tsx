@@ -23,6 +23,7 @@ import SupportPane from "./SupportPane";
 import SupportHome, { useTextbookSections } from "./SupportHome";
 import SwartzGreeting, { resumeQuery, type Suggestion } from "./SwartzGreeting";
 import StudyOverview from "./StudyOverview";
+import BackgroundTasks from "./BackgroundTasks";
 import ChatOverview from "./ChatOverview";
 import type { LearningActions } from "@/features/learning/LearningGoal";
 import Textbook from "@/features/textbook/Textbook";
@@ -80,6 +81,7 @@ import {
   IconBrandCodesandbox,
   IconArrowLeft,
   IconRefresh,
+  IconSearch,
   IconBrandWikipedia,
   IconEdit,
   IconBrandAnthropic,
@@ -336,7 +338,6 @@ function WorkspaceContent({
       : fallbackProject;
   const client = useQueryClient();
   const bookStatus = useTextbookStatus(selectedProject?.id);
-  const textbookStatus = bookStatus.label;
   // Never fall back to another project while the requested project's metadata is loading.
   const projectId = requestedProject ?? selectedProject?.id ?? null;
   // Resolve what the learner sees on each render, independently of the active tab.
@@ -409,7 +410,7 @@ function WorkspaceContent({
   const [renamingThread, setRenamingThread] = useState<Thread | null>(null);
   const mainComposer = useRef<QuoteTarget>(null);
   const newChatInput = useRef<HTMLTextAreaElement>(null);
-  const focusAfterDrawer = useRef(false);
+  const focusAfterDrawer = useRef<"composer" | "search" | null>(null);
   useEffect(() => {
     if (locationState.compose && !root && !waitingForProjects)
       newChatInput.current?.focus({ preventScroll: true });
@@ -418,6 +419,7 @@ function WorkspaceContent({
     thread: string;
     target: ThreadFocus;
   } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   // Searching a follow-up can reveal the original passage and a matching reply independently.
   const [searchBranch, setSearchBranch] = useState<string>();
   const sourceThread =
@@ -1667,10 +1669,11 @@ function WorkspaceContent({
     ) : (
       <ButtonGroup className="ml-auto gap-0" aria-label={tr("Workspace tools")}>
         {selectedProject && (
-          <ProjectSearch
+          <BackgroundTasks
             key={selectedProject.id}
-            project={selectedProject}
-            onSelect={openSearchHit}
+            status={bookStatus}
+            projectId={selectedProject.id}
+            onNavigate={showPrimary}
           />
         )}
         {selectedProject && !chatProblem && !chatLoading && (
@@ -1708,7 +1711,7 @@ function WorkspaceContent({
                   scroll={false}
                   aria-current={locationState.compose ? "page" : undefined}
                   onNavigate={() => {
-                    focusAfterDrawer.current = drawerOpen;
+                    focusAfterDrawer.current = drawerOpen ? "composer" : null;
                     showPrimary();
                     if (locationState.compose && !drawerOpen)
                       newChatInput.current?.focus();
@@ -1767,10 +1770,15 @@ function WorkspaceContent({
         aria-label="OpenSwartz"
         onDrawerCloseAutoFocus={(event) => {
           // A modal drawer traps focus until its exit animation has finished.
-          if (!focusAfterDrawer.current) return;
-          focusAfterDrawer.current = false;
-          event.preventDefault();
-          newChatInput.current?.focus({ preventScroll: true });
+          const target = focusAfterDrawer.current;
+          focusAfterDrawer.current = null;
+          if (target === "search") {
+            // Let the drawer restore its opener before search captures the return focus.
+            setSearchOpen(true);
+          } else if (target === "composer") {
+            event.preventDefault();
+            newChatInput.current?.focus({ preventScroll: true });
+          }
         }}
       >
         <nav
@@ -1831,6 +1839,24 @@ function WorkspaceContent({
               <>
                 <SidebarMenuItem>
                   <SidebarMenuButton
+                    className="bg-muted text-muted-foreground"
+                    aria-haspopup="dialog"
+                    aria-expanded={searchOpen}
+                    onClick={() => {
+                      if (drawerOpen) {
+                        focusAfterDrawer.current = "search";
+                        finishNavigation();
+                      } else {
+                        setSearchOpen(true);
+                      }
+                    }}
+                  >
+                    <IconSearch aria-hidden="true" />
+                    <span>{tr("Search project content")}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
                     asChild
                     isActive={isHome}
                     tooltip={tr("Home")}
@@ -1853,13 +1879,7 @@ function WorkspaceContent({
                   <SidebarMenuButton
                     asChild
                     isActive={projectPage}
-                    tooltip={
-                      textbookStatus
-                        ? tr("Textbook ({{status}})", {
-                            status: textbookStatus,
-                          })
-                        : tr("Textbook")
-                    }
+                    tooltip={tr("Textbook")}
                   >
                     <Link
                       href={textbookHref(selectedProject.id)}
@@ -1870,14 +1890,6 @@ function WorkspaceContent({
                     >
                       <IconBook2 />
                       <span>{tr("Textbook")}</span>
-                      {textbookStatus && (
-                        <small
-                          role="status"
-                          className="ml-auto text-xs font-medium text-primary"
-                        >
-                          {textbookStatus}
-                        </small>
-                      )}
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -2242,6 +2254,16 @@ function WorkspaceContent({
           />
         </div>
       </section>
+      {/* The drawer unmounts its children when closed. Keep search and its shortcut available. */}
+      {view !== "settings" && !pendingScope && selectedProject && (
+        <ProjectSearch
+          key={selectedProject.id}
+          project={selectedProject}
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onSelect={openSearchHit}
+        />
+      )}
       {excerpt !== null && excerpt.projectId === projectId && (
         <ExcerptDialog
           excerpt={excerpt}

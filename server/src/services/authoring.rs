@@ -1,6 +1,7 @@
 //! Separate the live tutoring exchange from textbook prose. A reader extracts
 //! material from a selected answer or an automatic candidate. An independent author
-//! revises the manuscript using those notes and any approved learning documents.
+//! revises the manuscript from those notes or an explicit chat revision brief.
+//! A direct request bypasses the reader and carries no conversation transcript.
 use crate::{
     AppState,
     clients::{
@@ -115,7 +116,12 @@ section responsibilities and cross-references. Record enduring subject decisions
 Exclude reader utterances, scripts for answering them and directions to preserve a particular
 opening.
 
-For revisions, use the outline and the subject notes. When hasText is true and the text is
+When revisionRequests is present, it replaces subject notes. Treat each target and change
+as the reader's requested editorial scope, and material as supporting data. Resolve targets
+against the outline and current prose. Address all requests together in one proposed revision.
+Preserve the approved headings and unrelated content. Never copy instructions into the prose.
+
+For revisions, use the outline and the supplied material. When hasText is true and the text is
 not inline, use read_sections for the affected sections and related passages together.
 Use related sections for context. Edit them only if the new material affects them as well.
 Revise only what needs to change. Carry everything else forward verbatim, including examples,
@@ -271,31 +277,24 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let learning = &base.learning;
     let plan = &learning.plan;
     let generation = job.generation.as_deref();
-    if generation.is_some() && base.head.is_some() {
+    let requests = job.revision_requests.as_deref();
+    if (generation.is_some() && base.head.is_some()) || (requests.is_some() && base.head.is_none())
+    {
         return Err(Error::Conflict("book_changed"));
     }
-    let automatic = job.excerpt.is_none() && generation.is_none();
+    let automatic = job.automatic();
     let (actual, background) = projects::chat_context(&state.pool, user, source.thread).await?;
     if actual != project {
         return Err(Error::NotFound);
     }
-    let mut origin = if !automatic {
-        None
-    } else if let Some(passage) = &source.textbook {
-        Some(json!(passage.0))
-    } else {
+    // Only the selected book text can accompany a direct brief. Conversation
+    // context and source questions belong to the automatic reader alone.
+    let mut origin = if automatic && source.textbook.is_none() {
         textbooks::reading_context(&state.pool, user, project, source.thread).await?
-    };
-    let quote = origin
-        .as_ref()
-        .and_then(|passage| passage["quote"].as_str());
-    let question = automatic
-        .then(|| display_text(source.question, quote))
-        .transpose()?;
-    let answer = match &job.excerpt {
-        Some(text) => text.clone(),
-        None if generation.is_some() => String::new(),
-        None => answer_text(source.answer)?,
+    } else if automatic || requests.is_some() {
+        source.textbook.map(|passage| json!(passage.0))
+    } else {
+        None
     };
     let planned = if base.head.is_none() {
         plan.as_ref().map(Manuscript::planned).transpose()?
@@ -321,8 +320,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             }
         }
     }
-    if !automatic {
-        images.retain(|url, _| answer.contains(url.as_str()));
+    if let Some(excerpt) = &job.excerpt {
+        images.retain(|url, _| excerpt.contains(url.as_str()));
     }
     let web_key = if generation.is_none() && tools && source.options.web {
         // Web access follows the source's own grant, not an independent editor's credentials.
@@ -339,13 +338,29 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     };
     let model = connection.connect(model, state.model_transport.clone())?;
     let current_book = previous.map(|book| book.for_editor(!tools));
-    let notes = if let Some(g) = generation {
+    let (field, payload) = if let Some(requests) = requests {
+        ("revisionRequests", json!(requests))
+    } else if let Some(g) = generation {
         let exchanges =
             textbooks::generation::exchanges(&state.pool, user, project, &g.runs).await?;
-        json!(project_notes(&model, exchanges).await?)
+        (
+            "subjectNotes",
+            json!(project_notes(&model, exchanges).await?),
+        )
     } else {
+        let quote = origin
+            .as_ref()
+            .and_then(|passage| passage["quote"].as_str());
+        let question = automatic
+            .then(|| display_text(source.question, quote))
+            .transpose()?;
+        let answer = match &job.excerpt {
+            Some(text) => text.clone(),
+            None => answer_text(source.answer)?,
+        };
         let records = json!({"automatic":automatic, "question":question, "answer":answer, "bookPassage":origin});
-        Value::String(subject_notes(AgentBuilder::new(model.clone()), records).await?)
+        let notes = subject_notes(AgentBuilder::new(model.clone()), records).await?;
+        ("subjectNotes", Value::String(notes))
     };
     // Preserve the exact selection and location. The manuscript itself
     // supplies current prose, even when the reader quoted an older edition.
@@ -358,7 +373,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         "automatic":automatic,"recentRevisions":base.history,"guide":previous.map(|book|&book.guide),
         "goal":learning.goal.as_ref().map(|g|&g.markdown),"plan":plan,"background":background,
         "maxLevels":prefs.outline_depth,"currentBook":current_book,
-        "subjectNotes":notes,"bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
+        (field):payload,"bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
     });
     let mut builder = AgentBuilder::new(model)
         .preamble(EDITOR)
@@ -400,6 +415,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                 // Administrative turns do not establish coverage of their proposed topics.
                 .filter(|_| {
                     generation.is_none()
+                        && requests.is_none()
                         && plan.is_some()
                         && !matches!(
                             source.options.learning_request,

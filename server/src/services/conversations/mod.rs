@@ -3,6 +3,7 @@ mod activity;
 mod generation;
 mod learning;
 mod notes;
+mod revision;
 use crate::{
     AppState,
     models::{
@@ -155,15 +156,17 @@ pub async fn complete(
         let result = store::append_turn(&mut tx, &row, run, messages, None)
             .await?
             .ok_or(Error::Conflict("missing_final_answer"))?;
-        if let Some(project) = outcome.book_project {
-            queued = crate::storage::textbooks::jobs::enqueue(&mut tx, project, run, None).await?;
+        if let Some((project, requests)) = &outcome.book {
+            queued =
+                crate::storage::textbooks::jobs::enqueue_turn(&mut tx, *project, run, requests)
+                    .await?;
         }
         store::finish(
             &mut tx,
             run,
             "succeeded",
             Some(true),
-            Some(result),
+            Some((result, queued)),
             outcome,
             None,
         )

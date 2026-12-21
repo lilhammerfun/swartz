@@ -58,9 +58,23 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
       tool.status === "interrupted" || (!live && tool.status === "running"),
   );
   const elapsed = thinkingDuration(steps);
-  // A tool call is one research step, regardless of surrounding reasoning.
+  // A direct editorial handoff already has its own disclosure and status.
+  if (
+    steps.length === 1 &&
+    tools[0]?.tool.name === "request_textbook_revision"
+  ) {
+    return (
+      <Trace>
+        <Tool call={tools[0].tool} active={live} />
+      </Trace>
+    );
+  }
+  const revision = tools.some(
+    ({ tool }) => tool.name === "request_textbook_revision",
+  );
   let title: string;
   if (thinking) title = tr("Thinking");
+  else if (revision && !interrupted) title = tr("Textbook revision request");
   else if (usingTool) title = tr("Researching");
   else if (interrupted) title = tr("Interrupted");
   else if (tools.length === 1) title = tr("Researched in 1 step");

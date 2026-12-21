@@ -2,6 +2,7 @@
 //! committed step at a time. The worker owns only the operation lifetime.
 use super::learning::{AskUser, Question, Record, RecordLearning};
 use super::notes::{NoteRead, NoteSearch};
+use super::revision::RequestTextbookRevision;
 use crate::{
     AppState,
     clients::{
@@ -13,7 +14,8 @@ use crate::{
         Error, Result,
         activity::Steer,
         conversation::{Checkpoint, Outcome, RunInput, RunKey},
-        learning::LearningRequest,
+        learning::{Learning, LearningRequest},
+        textbook::RevisionRequest,
     },
     services::{connections, pedagogy, reading::ReadSections},
     storage::{self, conversations as store},
@@ -30,6 +32,17 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+/// Support chats always carry a primary view, even when it is empty. Only
+/// normal main-chat turns can submit prose changes to an existing edition.
+fn can_request_revision(input: &RunInput, learning: &Learning) -> bool {
+    input.primary.is_none()
+        && learning.edition.is_some()
+        && !matches!(
+            input.options.learning_request,
+            Some(LearningRequest::Goal | LearningRequest::Plan)
+        )
+}
 
 /// Resolve project context once per attempt. A restart preserves the exact
 /// instructions and document versions already supplied to the model.
@@ -120,7 +133,10 @@ async fn resolve(
     }
     instructions.push_str("\nThe goal is the textbook description. The plan is its table of contents. Stages are chapters, units are sections. Preserve existing node IDs when renaming or moving them. A deleted topic leaves the current edition along with its prose; disclose removals in the approval question. Use the goal to guide the learning plan when available. Change an existing goal only in a general conversation. Confirm the intended outcome before a goal change and explain the old and new goals. Any change to the goal, including rephrasing, advances the major version. Any plan change (including a local addition, move or rename) advances minor unless the goal also changes. A prose-only change advances patch. Explain the effect, even on restoration. Never infer consent from a clarification. The server presents the exact edition and final confirmation. Preserve Background separately. When starting or continuing, exclude skipped items. Use the selected focus and prior explanations. With no focus, suggest an eligible next step without selecting it. If all items are skipped, ask the learner how to proceed. Always allow explicit questions about any topic, including skipped items, without changing focus or rewriting the plan. Explanation is not mastery.");
     if supported {
-        instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
+        instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested goal or plan creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
+        if can_request_revision(input, &context) {
+            instructions.push_str("\nWhen the learner explicitly asks you to edit existing textbook prose, call request_textbook_revision. Resolve references like 'that example' into a self-contained target, change and any necessary material in the learner's language. Send only what the author needs, never chat history. Ask for clarification only if the intended edit is ambiguous. Do not submit ordinary questions, criticism or hypothetical edits. Goal and outline changes still require ask_user. A successful request is queued when this answer completes. Direct the learner to Textbook to review any proposed changes. A revision request alone is not a lesson and needs no record_learning call.");
+        }
         if !planning && context.plan.is_some() {
             instructions.push_str("\nBefore writing any part of an answer about a plan topic, call record_learning with every relevant node ID. Give the complete explanation after the call. Keep its practice suggestion in nextQuestion unless the learner requests practice. A skipped node is still a valid discussion link. When the user explicitly asks about it, link it without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions or mere choices of where to go next.");
         }
@@ -186,6 +202,9 @@ async fn agent(
                         version: passage.version,
                         section: passage.section_id,
                     });
+                }
+                if can_request_revision(input, context) {
+                    agent = agent.tool(RequestTextbookRevision);
                 }
                 let context = Arc::new(context.clone());
                 agent = agent.tool(AskUser {
@@ -290,7 +309,7 @@ async fn intervene(
             let prompt = Message::user(text.clone());
             messages.push(Arc::new(prompt.clone()));
             // A new learner turn gets its own Rig budget. Project scope, prior
-            // decisions and staged learning links stay with this same attempt.
+            // decisions, learning links and editorial requests stay with this attempt.
             checkpoint.agent = Checkpoint::new(prompt, history, supported).agent;
             output.activity.steers.push(Steer {
                 before_tool: output.activity.tools.len(),
@@ -367,7 +386,7 @@ pub(crate) async fn generate(
                     input.options.learning_request,
                     Some(LearningRequest::Goal | LearningRequest::Plan)
                 ) {
-                    output.book_project = Some(project);
+                    output.book = Some((project, checkpoint.revisions));
                 }
                 output.learning = Some((project, checkpoint.coverage));
             }
@@ -505,6 +524,7 @@ pub(crate) async fn generate(
                                 | RecordLearning::NAME
                                 | NoteSearch::NAME
                                 | NoteRead::NAME
+                                | RequestTextbookRevision::NAME
                                 | ReadSections::NAME
                         );
                         if external {
@@ -549,6 +569,14 @@ pub(crate) async fn generate(
                                 context.result::<Record>().map_err(anyhow::Error::from)?
                         {
                             checkpoint.coverage.extend(record.items);
+                        }
+                        if result.is_success()
+                            && let Some(request) = context
+                                .result::<RevisionRequest>()
+                                .map_err(anyhow::Error::from)?
+                            && !checkpoint.revisions.contains(&request)
+                        {
+                            checkpoint.revisions.push(request);
                         }
                         output.activity.result(&call.tool_call().answer(&result));
                         checkpoint

@@ -51,7 +51,13 @@ pub(crate) async fn start(pool: &PgPool, user: Uuid, project: Uuid) -> Result<()
     .await?;
     let run = *runs.last().ok_or(Error::Conflict("book_changed"))?;
     let generation = Generation { runs };
-    super::jobs::insert(&mut tx, project, run, None, Some(&generation)).await?;
+    super::jobs::insert(
+        &mut tx,
+        project,
+        run,
+        super::jobs::Material::Project(&generation),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }

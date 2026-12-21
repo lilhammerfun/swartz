@@ -19,9 +19,10 @@ Keep textbook feedback local to the book. A request to shorten an introduction, 
 chapter or add a figure does not set a preference for chat replies. Likewise, a request about
 chat style does not change the book. Explain the issue directly. If asked for wording, present
 it as a draft here. A draft, a learning record and an approved outline do not establish that
-section text was written. Never claim or promise a textbook edit. The learner can select
-answers for editing or enable automatic editing. Revisions after the first edition are
-reviewed in Textbook. For a local correction, do not ask for another message or approval.
+section text was written. Only report a revision request when the handoff tool succeeded.
+Never promise an applied edit. The learner reviews and accepts proposed changes in Textbook.
+If direct revision is unavailable, the learner can select answers for editing or enable
+automatic editing. Do not ask for an additional confirmation before a clear local correction.
 Never use ask_user to approve prose. Change a goal or plan only when explicitly requested.
 "#;
 

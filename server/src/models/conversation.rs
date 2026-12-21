@@ -357,6 +357,9 @@ pub(crate) struct Checkpoint {
     pub instructions: Option<String>,
     /// Validated lesson links, applied only with a successful answer.
     pub coverage: Vec<super::learning::Coverage>,
+    /// One successful answer submits its revision requests together, even across a pause.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<super::textbook::RevisionRequest>,
 }
 
 impl Checkpoint {
@@ -369,6 +372,7 @@ impl Checkpoint {
             learning: None,
             instructions: None,
             coverage: Vec::new(),
+            revisions: Vec::new(),
         }
     }
 
@@ -386,8 +390,8 @@ impl Checkpoint {
 /// A display snapshot with the final step's uncommitted data, if any.
 #[derive(Default)]
 pub struct Outcome {
-    /// Project eligible for automatic editing on a teaching turn, subject to its saved preference.
-    pub(crate) book_project: Option<Uuid>,
+    /// Successful teaching turn. Explicit requests take precedence over automatic collection.
+    pub(crate) book: Option<(Uuid, Vec<super::textbook::RevisionRequest>)>,
     /// Validated lesson links staged by Rig for this project's successful answer.
     pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,
     /// Monotonic display revision shared by durable boundaries and coalesced deltas.

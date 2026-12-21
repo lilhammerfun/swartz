@@ -212,9 +212,14 @@ async fn textbook_lifecycle(pool: PgPool) {
     .await;
     let pending = user.get(&book).await;
     assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
+    let overview = user.get(&status).await;
+    let created = &overview["jobs"][0]["createdAt"];
+    assert!(created.is_string());
     assert_eq!(
-        user.get(&status).await,
-        json!({"version":null,"title":null,"edition":null,"jobs":[{"id":pending["jobs"][0]["id"], "status":"queued"}]})
+        overview,
+        json!({"version":null,"title":null,"edition":null,"jobs":[{
+            "id":pending["jobs"][0]["id"],"status":"queued","source":"selection","createdAt":created
+        }]})
     );
     let initial = json!({"action":"revise","title":"Using Rust","guide":"Private notes",
         "reason":"Opening","topics":[1],"outline":[{"key":"n1","level":1,"title":"Ownership"},
@@ -851,6 +856,10 @@ async fn systematize_answers(pool: PgPool) {
     assert!(jobs::claim(&pool).await.unwrap().is_none());
     let run = start_turn(&user, &thread, &connection, "Bye").await;
     user.completed(&run).await;
+    assert_eq!(
+        user.get(&format!("{book}/status")).await["jobs"][0]["source"],
+        "automatic"
+    );
     let automatic = jobs::claim(&pool).await.unwrap().unwrap();
     assert!(automatic.excerpt.is_none());
     user.request(
@@ -923,6 +932,169 @@ async fn systematize_answers(pool: PgPool) {
             .as_deref(),
         messages["items"][1]["text"].as_str()
     );
+    server.abort();
+}
+
+/// Exercise the main-chat tool, the private author prompt and the normal approval endpoint.
+/// The scripted author has no extraction response available for the revision.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn chat_revision(pool: PgPool) {
+    let tool = "request_textbook_revision";
+    let brief = json!({"target":"Stacks","change":"Add the example.","material":"Push A then B. Pop returns B."});
+    let correction = json!({"target":"Stacks","change":"Spell out LIFO."});
+    let model = SequencedHttpClient::new([
+        answer("A stack uses LIFO. Private chat detail."),
+        learning_call("example", tool, brief.clone()),
+        learning_call("repeat", tool, brief.clone()),
+        learning_call("expand", tool, correction.clone()),
+        answer("Private acknowledgement."),
+        answer("Support reply."),
+        learning_call("failed", tool, brief.clone()),
+        MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "rejected".into()),
+        learning_call("again", tool, correction.clone()),
+        answer("Passing on the request."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Containers"}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let book = format!("/projects/{project}/textbook");
+    let initial = start_turn(&user, &thread, &connection, "Explain stacks").await;
+    user.completed(&initial).await;
+    user.request(
+        Method::POST,
+        &format!("{book}/generate"),
+        json!({}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let overview = format!("{book}/status");
+    assert_eq!(user.get(&overview).await["jobs"][0]["source"], "project");
+    let opening = jobs::claim(&pool).await.unwrap().unwrap();
+    let original = "A stack uses LIFO.";
+    let revised = "A stack uses last in, first out. Push A then B. Pop returns B.";
+    let writer = SequencedHttpClient::new([
+        answer("LIFO."),
+        learning_call(
+            "opening",
+            "final_result",
+            json!({"action":"revise","title":"Containers","initialGoal":"Understand stacks.",
+            "outline":[{"key":"n1","level":1,"title":"Stacks"}],"reason":"Opening",
+            "changes":[{"key":"n1","markdown":original}]}),
+        ),
+        learning_call("read", "read_sections", json!({"keys":["n1"]})),
+        learning_call(
+            "draft",
+            "final_result",
+            json!({"action":"revise","reason":"Show the removal order.",
+            "changes":[{"key":"n1","markdown":revised}]}),
+        ),
+    ]);
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(writer.clone());
+    authoring::write(&state, &opening).await.unwrap();
+    assert_eq!(user.get(&book).await["settings"]["autoSystematize"], false);
+
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Add that example and expand LIFO. Private instruction.",
+    )
+    .await;
+    let saved = user.completed(&run).await;
+    assert_eq!(
+        saved["tools"][0]["output"],
+        json!({"status":"queued"}).to_string()
+    );
+    assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let source = jobs::source(&pool, &job).await.unwrap();
+    assert!(source.question.is_null() && source.answer.is_empty() && source.pages.is_empty());
+    authoring::write(&state, &job).await.unwrap();
+    let sent = writer.requests();
+    assert_eq!(sent.len(), 4);
+    let prompt: Value = serde_json::from_slice(&sent[2].body).unwrap();
+    assert!(tool_names(&prompt).contains(&"read_sections"));
+    let material: Value = serde_json::from_str(
+        prompt["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(material["revisionRequests"], json!([brief, correction]));
+    assert_eq!(material["automatic"], false);
+    for field in ["subjectNotes", "question", "answer"] {
+        assert!(material.get(field).is_none());
+    }
+    for request in &sent[2..] {
+        let payload = String::from_utf8_lossy(&request.body);
+        for private in [
+            "Private instruction",
+            "Private acknowledgement",
+            "Private chat detail",
+        ] {
+            assert!(!payload.contains(private));
+        }
+    }
+    let tasks = user.get(&overview).await;
+    assert_eq!(tasks["jobs"][0]["source"], "revision");
+    assert_eq!(tasks["jobs"][0]["status"], "proposed");
+    assert!(!tasks.to_string().contains("Push A"));
+    let pending = user.get(&book).await;
+    assert_eq!(pending["manuscript"]["sections"][0]["markdown"], original);
+    assert_eq!(
+        pending["jobs"][0]["proposal"]["manuscript"]["sections"][0]["markdown"],
+        revised
+    );
+    approve_edit(&user, &book, "0.1.1").await;
+    assert_eq!(user.get(&overview).await["jobs"], json!([]));
+    assert_eq!(
+        user.get(&book).await["manuscript"]["sections"][0]["markdown"],
+        revised
+    );
+
+    let runs = format!("/threads/{thread}/runs");
+    let support = user.request(Method::POST,&runs,json!({"text":"Explain it","connectionId":connection,
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),"primary":{"kind":"none"}}),StatusCode::ACCEPTED).await;
+    user.completed(&format!("{runs}/{}", support["id"].as_str().unwrap()))
+        .await;
+    let tutor = model.requests();
+    let available =
+        |i: usize| tool_names(&serde_json::from_slice(&tutor[i].body).unwrap()).contains(&tool);
+    assert!(!available(0) && available(1) && !available(tutor.len() - 1));
+
+    // A staged tool call alone does not authorize work after a failed answer.
+    let failed = start_turn(&user, &thread, &connection, "Attempt an edit").await;
+    user.events(&failed).await.text().await.unwrap();
+    let failure = user.get(&failed).await;
+    assert_eq!(failure["status"], "failed");
+    assert_eq!(
+        failure["tools"][0]["output"],
+        json!({"status":"not_submitted"}).to_string()
+    );
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+
+    user.request(
+        Method::PUT,
+        &format!("{book}/settings"),
+        json!({"outlineDepth":3,"autoSystematize":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let next = start_turn(&user, &thread, &connection, "Update the wording").await;
+    user.completed(&next).await;
+    assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
+    let explicit = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(json!(explicit.revision_requests), json!([correction]));
     server.abort();
 }
 

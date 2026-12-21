@@ -14,11 +14,16 @@ type Status = {
   title: string | null;
   /** Semantic version paired with the title of the same published snapshot. */
   edition: string | null;
-  /** Live operations, with no contents, credentials or proposals. */
-  jobs: Pick<Job, "id" | "status">[];
+  /** Outstanding operations in queue order. Their private input stays on the server. */
+  jobs: (Pick<Job, "id" | "status"> & {
+    /** Entry point that submitted the work. */
+    source: "project" | "revision" | "selection" | "automatic";
+    /** Server timestamp of the submission, displayed in the reader's time zone. */
+    createdAt: string;
+  })[];
 };
 
-/** An outstanding structural review pauses this book's queued jobs. */
+/** An outstanding review pauses this book's queued jobs. */
 function editing(jobs: Status["jobs"]) {
   return (
     !jobs.some((j) => j.status === "proposed" || j.status === "deferred") &&
@@ -65,13 +70,14 @@ export function useTextbookStatus(project?: string) {
   };
 }
 
-/** Share the editor state between the sidebar and the openable book row. */
+/** Summarize the editor state in the support pane’s textbook collection. */
 function editorLabel(data: Status, tr: (key: string) => string) {
+  if (data.jobs.some((j) => j.status === "writing"))
+    return data.version ? tr("Editing…") : tr("Drafting…");
   if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");
   if (data.jobs.some((j) => j.status === "deferred")) return tr("Deferred");
   if (data.jobs.some((j) => j.status === "failed")) return tr("Edit failed");
-  if (editing(data.jobs))
-    return data.version ? tr("Editing…") : tr("Drafting…");
+  if (data.jobs.some((j) => j.status === "queued")) return tr("Queued");
 }
 
 /** Share current preferences with the reader even when it displays a past edition. */

@@ -796,16 +796,19 @@ pub(crate) async fn admit(db: &mut PgConnection, admission: &Admission<'_>) -> R
     sqlx::query("INSERT INTO swartz.runs(id,thread_id,user_message_id,request_key,request_fingerprint,retry_of,status,request_snapshot,checkpoint) VALUES($1,$2,$3,$4,$5,$6,'running',$7,$8)").bind(id).bind(thread).bind(question).bind(key).bind(fingerprint).bind(retry).bind(input).bind(checkpoint.encode()?).execute(db).await?;
     Ok(())
 }
-/// Publish final persisted state and output atomically with any appended protocol messages.
+/// Publish the final activity with the saved answer ID and whether its textbook job
+/// was actually queued. Both operations commit with the terminal run status.
 pub async fn finish(
     db: &mut PgConnection,
     id: Uuid,
     status: &str,
     generated: Option<bool>,
-    result: Option<Uuid>,
+    result: Option<(Uuid, bool)>,
     outcome: &Outcome,
     error: Option<&str>,
 ) -> Result<()> {
+    let queued = result.is_some_and(|(_, queued)| queued);
+    let result = result.map(|(id, _)| id);
     let mut activity = outcome.live_activity();
     let saved = if let Some((project, items)) = &outcome.learning {
         // The exchange can outlive its original project membership. Lock the root
@@ -833,12 +836,25 @@ pub async fn finish(
     // Interrupted attempts also settle pending links. Rig's tool result stays
     // exactly as the model received it, only the public activity changes.
     if let Some(tools) = activity["tools"].as_array_mut() {
-        for tool in tools
-            .iter_mut()
-            .filter(|t| t["name"] == "record_learning" && t["status"] == "completed")
-        {
-            tool["output"] =
-                Value::String(json!({"status":if saved {"linked"} else {"not_saved"}}).to_string());
+        for tool in tools.iter_mut().filter(|t| t["status"] == "completed") {
+            let status = match tool["name"].as_str() {
+                Some("record_learning") => {
+                    if saved {
+                        "linked"
+                    } else {
+                        "not_saved"
+                    }
+                }
+                Some("request_textbook_revision") => {
+                    if queued {
+                        "queued"
+                    } else {
+                        "not_submitted"
+                    }
+                }
+                _ => continue,
+            };
+            tool["output"] = Value::String(json!({"status":status}).to_string());
         }
     }
     sqlx::query("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=greatest(revision,$8)+1,checkpoint=NULL,in_flight=false,questions='{}' WHERE id=$1").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).bind(outcome.revision).execute(db).await?;

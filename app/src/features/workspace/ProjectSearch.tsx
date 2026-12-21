@@ -7,11 +7,9 @@ import {
   IconBook2,
   IconGitBranch,
   IconMessageCircle,
-  IconSearch,
   IconBrandWikipedia,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/controls";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   Command,
@@ -264,21 +262,24 @@ function SearchList({
 /** Let CodeMirror keep Mod-K for inserting links. Never stack search over another modal. */
 export default function ProjectSearch({
   project,
+  open,
+  onOpenChange,
   onSelect,
 }: {
+  /** Scope every query to the active project. */
   project: Project;
+  /** Shared by the navigation button and the workspace shortcut. */
+  open: boolean;
+  /** Close on dismissal or selection, even with the navigation drawer unmounted. */
+  onOpenChange: (open: boolean) => void;
+  /** Navigate only after the reader chooses a result. */
   onSelect: (item: SearchHit) => void;
 }) {
   const { t: tr } = useTranslation();
-  const [open, setOpen] = useState(false);
   const navigating = useRef(false);
   const returnFocus = useRef<HTMLElement | null>(null);
-  /** Escape restores the invoking control, including a composer with an unfinished draft. */
-  function show(from: EventTarget | null) {
-    returnFocus.current = from instanceof HTMLElement ? from : null;
-    setOpen(true);
-  }
   useEffect(() => {
+    /** Preserve the editor's own shortcut and the focus of open dialogs. */
     function shortcut(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -298,47 +299,41 @@ export default function ProjectSearch({
       )
         return;
       event.preventDefault();
-      show(event.target);
+      onOpenChange(true);
     }
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [onOpenChange]);
   return (
-    <>
-      <IconButton
-        label={tr("Search project content")}
-        side="bottom"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={(event) => show(event.currentTarget)}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="h-[min(32rem,85dvh)] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        onOpenAutoFocus={() => {
+          // Escape returns to the invoking control, including an unfinished composer.
+          const from = document.activeElement;
+          returnFocus.current = from instanceof HTMLElement ? from : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (!navigating.current)
+            returnFocus.current?.focus({ preventScroll: true });
+          returnFocus.current = null;
+          navigating.current = false;
+        }}
       >
-        <IconSearch />
-      </IconButton>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent
-          aria-describedby={undefined}
-          className="h-[min(32rem,85dvh)] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-2xl"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (!navigating.current)
-              returnFocus.current?.focus({ preventScroll: true });
-            returnFocus.current = null;
-            navigating.current = false;
+        <DialogTitle className="sr-only">
+          {tr("Search project content")}
+        </DialogTitle>
+        <SearchList
+          project={project}
+          select={(item) => {
+            navigating.current = true;
+            onOpenChange(false);
+            onSelect(item);
           }}
-        >
-          <DialogTitle className="sr-only">
-            {tr("Search project content")}
-          </DialogTitle>
-          <SearchList
-            project={project}
-            select={(item) => {
-              navigating.current = true;
-              setOpen(false);
-              onSelect(item);
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-    </>
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

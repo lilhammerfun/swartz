@@ -5,7 +5,8 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { Progress as ProgressPrimitive } from "radix-ui";
 
-/** Expose the same percentage to Radix and the visible indicator. */
+/** A null value signals ongoing work without a measurable percentage. Keep
+ * Radix's indeterminate semantics and show a moving segment instead of a fill. */
 function Progress({
   className,
   value,
@@ -23,8 +24,17 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
-        className="size-full flex-1 bg-primary transition-all"
-        style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
+        className={cn(
+          "size-full flex-1 bg-primary",
+          value == null
+            ? "origin-left motion-safe:animate-progress-indeterminate motion-reduce:opacity-40"
+            : "transition-all",
+        )}
+        style={
+          value == null
+            ? undefined
+            : { transform: `translateX(-${100 - value}%)` }
+        }
       />
     </ProgressPrimitive.Root>
   );

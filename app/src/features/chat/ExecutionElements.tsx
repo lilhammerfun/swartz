@@ -104,6 +104,51 @@ export function Tool({
   const failed = status === "failed";
   const tone = failed ? "error" : status === "running" ? "running" : undefined;
   const label = tr(status[0].toUpperCase() + status.slice(1));
+  if (name === "request_textbook_revision") {
+    // Only a completed call has validated arguments. Its final status records
+    // submission, independent of the author's later preview and the reader's decision.
+    const request = status === "completed" ? JSON.parse(input) : undefined;
+    const result = request && output ? JSON.parse(output).status : undefined;
+    return (
+      <Step
+        icon={<IconBook2 />}
+        title={tr("Textbook revision request")}
+        description={
+          result === "queued"
+            ? tr("Submitted to the textbook author")
+            : result === "not_submitted"
+              ? tr("Not submitted")
+              : request
+                ? tr("Waiting for answer")
+                : label
+        }
+        status={tone}
+      >
+        {request ? (
+          <dl className="grid gap-1 whitespace-pre-wrap wrap-anywhere">
+            <dt className="text-xs text-muted-foreground">
+              {tr("Textbook passage")}
+            </dt>
+            <dd>{request.target}</dd>
+            <dt className="mt-1 text-xs text-muted-foreground">
+              {tr("Requested change")}
+            </dt>
+            <dd>{request.change}</dd>
+            {request.material && (
+              <>
+                <dt className="mt-1 text-xs text-muted-foreground">
+                  {tr("Supporting material")}
+                </dt>
+                <dd>{request.material}</dd>
+              </>
+            )}
+          </dl>
+        ) : failed && output ? (
+          <span className="whitespace-pre-wrap wrap-anywhere">{output}</span>
+        ) : null}
+      </Step>
+    );
+  }
   if (name === "read_sections") {
     return (
       <Step

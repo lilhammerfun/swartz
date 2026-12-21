@@ -73,6 +73,18 @@
   --shadow-sm: 0 0 #0000;
   --shadow-md: 3px 3px 0 var(--line);
   --shadow-lg: 6px 6px 0 var(--line);
+  --animate-progress-indeterminate: progress-indeterminate 1.6s linear infinite;
+  @keyframes progress-indeterminate {
+    from {
+      transform: translateX(-30%) scaleX(0.3);
+    }
+    50% {
+      transform: translateX(25%) scaleX(0.5);
+    }
+    to {
+      transform: translateX(100%) scaleX(0.3);
+    }
+  }
 }
 @layer base {
   /* Keep outline icons light at UI sizes; filled artwork retains its own geometry. */

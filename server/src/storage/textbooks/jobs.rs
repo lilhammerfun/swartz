@@ -1,9 +1,9 @@
-//! Queue saved answers or selected excerpts for one project book and commit editorial outcomes.
+//! Serialize project, answer, selection and direct revision work for one private textbook.
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
     learning::Coverage,
-    textbook::{Change, Generation, Manuscript, Proposal, Settings},
+    textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
@@ -27,6 +27,27 @@ pub(crate) struct Job {
     pub generation: Option<Json<Generation>>,
     /// Verified text selected by the reader for a single-answer job.
     pub excerpt: Option<String>,
+    /// Explicit edits replace automatic extraction for this turn. Never contains the run history.
+    pub revision_requests: Option<Json<Vec<RevisionRequest>>>,
+}
+
+impl Job {
+    /// Only automatic candidates supply a raw question and answer to the extractor.
+    pub(crate) fn automatic(&self) -> bool {
+        self.excerpt.is_none() && self.generation.is_none() && self.revision_requests.is_none()
+    }
+}
+
+/// Each job derives its input from exactly one source.
+pub(super) enum Material<'a> {
+    /// Evaluate the completed answer under the project's automatic setting.
+    Automatic,
+    /// Extract only the answer text that the reader selected.
+    Selection(&'a str),
+    /// Extract material from a confirmed set of project exchanges.
+    Project(&'a Generation),
+    /// Give the author a self-contained brief without a second extraction.
+    Revision(&'a [RevisionRequest]),
 }
 
 /// Resolve exactly the visible messages of one answer. An intervening ask_user
@@ -70,59 +91,71 @@ pub(crate) async fn systematize(
     if text.trim().is_empty() {
         return Err(Error::Invalid("invalid_passage"));
     }
-    let queued = enqueue(&mut tx, project, run, Some(&text)).await?;
+    let queued = insert(&mut tx, project, run, Material::Selection(&text)).await?;
     tx.commit().await?;
     Ok(queued)
 }
 
-/// Automatic admission runs in the answer transaction. Manual requests have
-/// already locked the project and checked the selected messages above.
-pub(crate) async fn enqueue(
+/// Admit at most one job with the answer. An explicit request supersedes automatic
+/// extraction, even when automatic processing is disabled. Check project membership
+/// again in case the conversation moved while the model was answering.
+pub(crate) async fn enqueue_turn(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
     run: Uuid,
-    excerpt: Option<&str>,
+    requests: &[RevisionRequest],
 ) -> Result<bool> {
-    if excerpt.is_none()
-        && !sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM swartz.projects p
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM swartz.projects p
         JOIN swartz.threads root ON root.project_id=p.id AND root.deleted_at IS NULL
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
-        WHERE p.id=$1 AND p.deleted_at IS NULL AND p.auto_systematize
+        WHERE p.id=$1 AND p.deleted_at IS NULL AND (p.auto_systematize OR $3)
         AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))",
         )
         .bind(project)
         .bind(run)
+        .bind(!requests.is_empty())
         .fetch_one(&mut *tx)
         .await?
     {
         return Ok(false);
     }
-    insert(tx, project, run, excerpt, None).await
+    let material = if requests.is_empty() {
+        Material::Automatic
+    } else {
+        Material::Revision(requests)
+    };
+    insert(tx, project, run, material).await
 }
 
-/// A whole-project job and an individual excerpt share the same serial book queue.
+/// Use the existing serial queue and source uniqueness constraint for every entry point.
 pub(super) async fn insert(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
     run: Uuid,
-    excerpt: Option<&str>,
-    generation: Option<&Generation>,
+    material: Material<'_>,
 ) -> Result<bool> {
+    let (excerpt, generation, requests) = match material {
+        Material::Automatic => (None, None, None),
+        Material::Selection(text) => (Some(text), None, None),
+        Material::Project(generation) => (None, Some(generation), None),
+        Material::Revision(requests) => (None, None, Some(requests)),
+    };
     sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1) ON CONFLICT DO NOTHING")
         .bind(project)
         .execute(&mut *tx)
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation) VALUES($1,$2,$3,$4)
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation,revision_requests) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT DO NOTHING",
     )
     .bind(book)
     .bind(run)
     .bind(excerpt)
     .bind(generation.map(Json))
+    .bind(requests.map(Json))
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -146,7 +179,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
             SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status IN ('writing','proposed','deferred'))
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing'
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,n.project_id,n.owner_id")
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,j.revision_requests,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -160,7 +193,7 @@ pub(crate) struct Source {
     pub model: String,
     /// Root or nested conversation containing this question.
     pub thread: Uuid,
-    /// Actual user prompt, including any selected passage.
+    /// User prompt for automatic extraction only. All other paths return JSON null.
     pub question: Value,
     /// Visible assistant text for automatic evaluation only.
     pub answer: Vec<Value>,
@@ -173,15 +206,17 @@ pub(crate) struct Source {
     pub textbook: Option<Json<crate::models::textbook::Selection>>,
 }
 
-/// Read material only through the source chat's live project membership.
+/// Recheck the chat's project membership. Direct edits may use model settings and
+/// an explicitly quoted book passage, but receive no raw messages or tool output.
 pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     sqlx::query_as(
         "SELECT (r.request_snapshot->>'connectionId')::uuid AS connection,
-        r.request_snapshot->>'modelId' AS model,t.id AS thread,q.native_message AS question,
+        r.request_snapshot->>'modelId' AS model,t.id AS thread,
+        CASE WHEN $4 THEN q.native_message ELSE 'null'::jsonb END AS question,
         ARRAY(SELECT m.native_message FROM swartz.messages m
            WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' AND $4 ORDER BY m.seq) AS answer,
         ARRAY(SELECT item->>'output' FROM jsonb_array_elements(r.activity->'tools') item
-            WHERE item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
+            WHERE $5 AND item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
         r.request_snapshot->'textbook' AS textbook, coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
         FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
         JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -192,7 +227,8 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     .bind(job.run_id)
     .bind(job.owner_id)
     .bind(job.project_id)
-    .bind(job.excerpt.is_none() && job.generation.is_none())
+    .bind(job.automatic())
+    .bind(job.revision_requests.is_none() && job.generation.is_none())
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)
