@@ -10,6 +10,7 @@ import {
   type Components,
 } from "streamdown";
 import type { Source } from "@/lib/types";
+import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
 import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
@@ -133,6 +134,8 @@ const components: Components = {
 // streaming parser and the non-interactive tool transcript unchanged.
 const selectablePlugins = [...Object.values(defaultRehypePlugins), wrapAnswer];
 
+const noteRenderers = { ...components, ...noteComponents };
+
 const plugins = { code, mermaid, math };
 
 const icons = {
@@ -147,6 +150,7 @@ export default function MessageText({
   streaming = false,
   sources,
   images,
+  note = false,
   reading = false,
   selectable = false,
 }: {
@@ -155,6 +159,8 @@ export default function MessageText({
   sources?: Source[];
   /** Providing an image index opts into private textbook rendering. */
   images?: ImageSources;
+  /** Only saved note Markdown can contain images embedded by the editor. */
+  note?: boolean;
   /** Use the reading column for lessons and book prose, independently of selection. */
   reading?: boolean;
   selectable?: boolean;
@@ -199,12 +205,14 @@ export default function MessageText({
             reading && "reading-flow",
             chinese && "reading-zh",
           )}
-          components={components}
+          components={note ? noteRenderers : components}
           plugins={plugins}
           lineNumbers={false}
           codeBlockMaxHeight={0}
           tableMaxHeight={0}
-          rehypePlugins={selectable ? selectablePlugins : undefined}
+          rehypePlugins={
+            note ? notePlugins : selectable ? selectablePlugins : undefined
+          }
           mode={streaming ? "streaming" : "static"}
           isAnimating={streaming}
           controls={{

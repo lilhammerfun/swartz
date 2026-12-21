@@ -17,6 +17,7 @@ import {
   SidebarMenuButton,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useIsMobile } from "@/hooks/use-mobile";
 import WorkspaceToolbar from "./WorkspaceToolbar";
 import SupportPane, { SupportTabActions } from "./SupportPane";
 import { ThreadActionItems } from "@/features/chat/ThreadActions";
@@ -39,6 +40,7 @@ import {
 } from "@/components/LoadingViews";
 
 import { Button, ButtonGroup } from "@/components/ui/button";
+import RenameDialog from "@/components/RenameDialog";
 import RenameChatDialog from "@/features/chat/RenameChatDialog";
 
 import { Alert } from "@/components/ui/alert";
@@ -358,6 +360,10 @@ function WorkspaceContent({
   const [resolvedThread, setResolvedThread] = useState<string | null>(null);
   const listScroll = useRef(new Map<string, number>());
 
+  const [renamingNote, setRenamingNote] = useState<Pick<
+    Note,
+    "id" | "title" | "projectId"
+  > | null>(null);
   const [renamingThread, setRenamingThread] = useState<Thread | null>(null);
   const mainComposer = useRef<QuoteTarget>(null);
   const newChatInput = useRef<HTMLTextAreaElement>(null);
@@ -389,6 +395,8 @@ function WorkspaceContent({
 
   const [refreshVersion, setRefreshVersion] = useState(0);
 
+  const [supportMaximized, setSupportMaximized] = useState(false);
+  const singlePane = useIsMobile(960) || supportMaximized;
   const [supportOpen, setSupportVisible] = useState(false);
   const supportVisible =
     !!selectedProject &&
@@ -554,6 +562,9 @@ function WorkspaceContent({
     (locationState.invalid || missingProject || !!routeError);
   const projectPage = view === "textbook";
   const projectPageTitle = tr("Textbook");
+  const noteTitle = currentNote
+    ? currentNote.title || tr("Untitled note")
+    : tr("Note");
   const pageTitle = locationState.invalid
     ? tr("Page not found")
     : projectSettingsPage
@@ -564,7 +575,7 @@ function WorkspaceContent({
           ? projectPageTitle
           : view === "notes"
             ? libraryNoteId
-              ? currentNote?.title || tr("Note")
+              ? noteTitle
               : missingProject
                 ? tr("Project unavailable")
                 : tr("Notes")
@@ -738,8 +749,7 @@ function WorkspaceContent({
   /** Preserve the originating chat or note in history, then replace subsequent search edits. */
   function searchLibrary(value: string) {
     const href = notesHref(projectId, value);
-    if (window.matchMedia("(max-width: 960px)").matches)
-      setSupportVisible(false);
+    if (singlePane) setSupportVisible(false);
     if (view === "notes" && !libraryNoteId)
       router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
@@ -1003,18 +1013,22 @@ function WorkspaceContent({
       },
     });
   }
+  /** Card summaries only contain a preview. Load the body once and preserve any unsaved edits. */
+  async function loadNoteDraft(note: Pick<Note, "id" | "projectId">) {
+    if (!notes.get(note.id)) notes.seed(await api<Note>(`/notes/${note.id}`));
+    if (notes.get(note.id)?.note.projectId !== note.projectId) {
+      refreshNotes();
+      throw new Error(
+        tr("This note has already moved. Check its current project."),
+      );
+    }
+  }
   /** Move from the library using the latest draft. Keep the original collection
    * and search in view without redirecting a user who navigated away mid-save. */
   async function moveNote(note: NoteSummary, destination: string) {
     setError("");
     try {
-      if (!notes.get(note.id)) notes.seed(await api<Note>(`/notes/${note.id}`));
-      if (notes.get(note.id)?.note.projectId !== note.projectId) {
-        refreshNotes();
-        throw new Error(
-          tr("This note has already moved. Check its current project."),
-        );
-      }
+      await loadNoteDraft(note);
       await notes.flush(note.id, { projectId: destination });
       refreshActivity();
       setTabs((current) => current.filter((tab) => tab.id !== note.id));
@@ -1051,8 +1065,8 @@ function WorkspaceContent({
   async function source(id: string, message: string, branch: string) {
     try {
       if (id === currentRoot?.id) {
-        // A narrow support pane covers its root, so reveal the source before scrolling.
-        if (window.matchMedia("(max-width: 960px)").matches) collapseSupport();
+        // Reveal the source first when the support pane covers its root.
+        if (singlePane) collapseSupport();
         setFocus({ thread: id, target: { message, branch } });
       } else {
         const parent = threadCache[id] ?? (await api<Thread>(`/threads/${id}`));
@@ -1193,7 +1207,7 @@ function WorkspaceContent({
       setError(tr("The chat is busy. Try adding the quote again in a moment."));
       return;
     }
-    if (window.matchMedia("(max-width: 960px)").matches) collapseSupport();
+    if (singlePane) collapseSupport();
   }
   const learningActions: LearningActions = {
     model: newChatModel,
@@ -1708,6 +1722,7 @@ function WorkspaceContent({
           ))}
         <div
           className="working-panes"
+          data-single={(singlePane && supportVisible) || undefined}
           hidden={view === "settings"}
           aria-label={
             projectPage
@@ -1744,19 +1759,25 @@ function WorkspaceContent({
           {view === "notes" && (
             <div className="primary-pane">
               <WorkspaceToolbar>
-                <h1 className={libraryNoteId ? "chat-heading" : "sr-only"}>
-                  {libraryNoteId ? (
-                    <Link
-                      href={notesHref(projectId, search)}
-                      scroll={false}
-                      aria-label={tr("Back to notes")}
-                    >
-                      {search ? tr("Matching notes") : tr("Notes")}
-                    </Link>
-                  ) : (
-                    tr("Notes")
-                  )}
-                </h1>
+                {libraryNoteId ? (
+                  <div className="chat-heading flex items-center gap-2">
+                    <Button asChild variant="ghost" size="icon-sm">
+                      <Link
+                        href={notesHref(projectId, search)}
+                        scroll={false}
+                        aria-label={tr("Back to notes")}
+                        title={tr("Back to notes")}
+                      >
+                        <IconArrowLeft />
+                      </Link>
+                    </Button>
+                    <h1 className="truncate" title={noteTitle}>
+                      {noteTitle}
+                    </h1>
+                  </div>
+                ) : (
+                  <h1 className="sr-only">{tr("Notes")}</h1>
+                )}
                 {!locationState.invalid &&
                   !missingProject &&
                   selectedProject &&
@@ -1800,6 +1821,7 @@ function WorkspaceContent({
                   onCreate={createNote}
                   items={projectNotes}
                   projects={projects}
+                  onRename={setRenamingNote}
                   onMove={moveNote}
                   onClearSearch={() => searchLibrary("")}
                   onDelete={deleteNote}
@@ -1938,6 +1960,7 @@ function WorkspaceContent({
             tabs={projectTabs}
             active={activeTabId}
             visible={supportVisible}
+            onMaximize={setSupportMaximized}
             onSelect={selectSupport}
             onClose={closeTab}
             titleFor={(tab) =>
@@ -1957,6 +1980,7 @@ function WorkspaceContent({
                   id={tab.id}
                   focus={noteFocus?.id === tab.id ? noteFocus : undefined}
                   onFocused={() => setNoteFocus(null)}
+                  onRename={setRenamingNote}
                   onChanged={refreshNotes}
                   onOpen={openSupportNote}
                 >
@@ -2022,6 +2046,23 @@ function WorkspaceContent({
             lastProject.current = saved.id;
             switchProject(saved.id);
             setCreatingProject(false);
+          }}
+        />
+      )}
+      {renamingNote && (
+        <RenameDialog
+          key={renamingNote.id}
+          heading={tr("Rename note")}
+          label={tr("Note name")}
+          initialName={renamingNote.title}
+          onClose={() => setRenamingNote(null)}
+          onSave={async (title) => {
+            if (title !== renamingNote.title) {
+              await loadNoteDraft(renamingNote);
+              await notes.flush(renamingNote.id, { title });
+              refreshNotes();
+            }
+            setRenamingNote(null);
           }}
         />
       )}

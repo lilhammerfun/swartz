@@ -3,7 +3,6 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { IconPencil } from "@tabler/icons-react";
-import RenameDialog from "@/components/RenameDialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SupportTabActions } from "@/features/workspace/SupportPane";
 import { checkImageSize } from "./editor/images";
@@ -32,6 +31,8 @@ export default function NotePane(
         readOnly?: false;
         /** Workspace navigation commands for the active note tab. */
         children: ReactNode;
+        /** Use the same rename dialog as the library card. */
+        onRename: (note: Note) => void;
         onChanged: () => void;
         onOpen: (note: Note) => void;
         focus?: Insertion;
@@ -56,16 +57,18 @@ export default function NotePane(
       return note.id;
     },
   });
-  const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState("");
   const confirmation = useConfirmation();
+  // The workspace refreshes summaries after opens and metadata changes. Only
+  // an acknowledged body edit needs a refresh from the mounted editor.
   useEffect(() => {
-    if (!props.readOnly && draft?.status === "saved") props.onChanged();
-  }, [draft?.note.version, id]);
+    if (!props.readOnly && draft?.savedRevision && draft.status === "saved")
+      props.onChanged();
+  }, [draft?.savedRevision, id]);
   const actions = !props.readOnly && (
     <SupportTabActions>
       {draft && (
-        <DropdownMenuItem onSelect={() => setRenaming(true)}>
+        <DropdownMenuItem onSelect={() => props.onRename(draft.note)}>
           <IconPencil size={15} />
           {tr("Rename note")}
         </DropdownMenuItem>
@@ -113,6 +116,7 @@ export default function NotePane(
       label: tr("Replace draft"),
       action: async () => {
         notes.reload(await api<Note>(`/notes/${id}`));
+        onChanged();
       },
     });
   }
@@ -156,18 +160,6 @@ export default function NotePane(
   return (
     <section className="note-pane">
       {actions}
-      {renaming && (
-        <RenameDialog
-          heading={tr("Rename note")}
-          label={tr("Note name")}
-          initialName={note.title}
-          onClose={() => setRenaming(false)}
-          onSave={async (title) => {
-            if (title !== note.title) await notes.flush(id, { title });
-            setRenaming(false);
-          }}
-        />
-      )}
       <span className="sr-only" role="status">
         {
           {
@@ -227,9 +219,8 @@ function NoteReader({ note }: { note: Note }) {
   return (
     <div className="book-scroll">
       <article className="book-page book-prose">
-        <h2>{note.title || tr("Untitled note")}</h2>
         {markdown.trim() ? (
-          <MessageText>{markdown}</MessageText>
+          <MessageText note>{markdown}</MessageText>
         ) : (
           <p className="text-muted-foreground">{tr("This note is empty.")}</p>
         )}

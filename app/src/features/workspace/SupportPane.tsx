@@ -88,27 +88,22 @@ const tabIcons = {
   textbook: IconBook2,
 };
 
-/** Both panes reserve the same minimum. Read the active breakpoint from the layout. */
+/** A maximized tab shares the workspace grid via display: contents and has no box of its own. */
 function paneSizing(pane: HTMLElement) {
-  const style = getComputedStyle(pane);
-  const min = parseFloat(style.minWidth);
-  const max = Math.min(
-    parseFloat(style.maxWidth),
-    pane.parentElement!.clientWidth - min,
+  const min = parseFloat(
+    getComputedStyle(pane).getPropertyValue("--pane-min-width"),
   );
-  /** Keep keyboard and pointer adjustments within the same pixel range. */
-  function setWidth(width: number) {
-    pane.style.setProperty(
-      "--support-width",
-      Math.max(min, Math.min(max, width)) + "px",
-    );
-  }
-  return { min, max, setWidth };
+  const max = pane.parentElement!.getBoundingClientRect().width;
+  return { min, max, width: pane.getBoundingClientRect().width || max };
 }
 
 /** Resize only the outer split. The mounted pane retains the chosen width while hidden,
  * and CSS can still switch to full width on narrow screens without losing it. */
-function SupportDivider() {
+function SupportDivider({
+  onMaximize,
+}: {
+  onMaximize: (full: boolean) => void;
+}) {
   const { t: tr } = useTranslation();
   const divider = useRef<HTMLDivElement>(null);
 
@@ -118,16 +113,28 @@ function SupportDivider() {
     /** Report the rendered width, including constraints applied after a sidebar or window resize. */
     function measure() {
       if (!handle.offsetWidth) return;
-      const { min, max } = paneSizing(pane);
+      const { min, max, width } = paneSizing(pane);
       handle.setAttribute("aria-valuemin", String(min));
-      handle.setAttribute("aria-valuemax", String(max));
-      handle.setAttribute("aria-valuenow", String(pane.offsetWidth));
+      handle.setAttribute("aria-valuemax", String(Math.round(max)));
+      handle.setAttribute("aria-valuenow", String(Math.round(width)));
     }
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
     observer.observe(pane.parentElement!);
     return () => observer.disconnect();
   }, []);
+
+  /** Retain the split ratio across workspace resizes. Only a full pane shares the navigation row. */
+  function resize(pane: HTMLElement, width: number, min: number, max: number) {
+    const full = width >= max;
+    if (!full) {
+      pane.style.setProperty(
+        "--support-width",
+        (Math.max(min, width) / max) * 100 + "%",
+      );
+    }
+    onMaximize(full);
+  }
 
   return (
     <Separator
@@ -139,32 +146,34 @@ function SupportDivider() {
       aria-label={tr("Support pane")}
       aria-controls="support-pane"
       title={tr("Drag to resize the support pane. Double-click to reset.")}
-      onDoubleClick={(event) =>
+      onDoubleClick={(event) => {
         event.currentTarget.parentElement!.style.removeProperty(
           "--support-width",
-        )
-      }
+        );
+        onMaximize(false);
+      }}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         const handle = event.currentTarget;
         const pane = handle.parentElement!;
         handle.focus({ preventScroll: true });
         const previous = pane.style.getPropertyValue("--support-width");
-        const start = pane.getBoundingClientRect().width;
-        const { setWidth } = paneSizing(pane);
-        /** Moving the left edge right shrinks the pane. Preview without rendering the editors. */
-        function resize(delta: number) {
-          setWidth(start - delta);
+        const { min, max, width } = paneSizing(pane);
+        const left = pane.parentElement!.getBoundingClientRect().left;
+        const start = event.clientX;
+        /** Pointer offsets and fractional layout pixels must not prevent an edge drag. */
+        function move(delta: number) {
+          resize(pane, start + delta <= left ? max : width - delta, min, max);
         }
-        dragWidth(handle, event, resize, resize, () =>
-          pane.style.setProperty("--support-width", previous),
-        );
+        dragWidth(handle, event, move, move, () => {
+          pane.style.setProperty("--support-width", previous);
+          onMaximize(width === max);
+        });
       }}
       onKeyDown={(event) => {
         const pane = event.currentTarget.parentElement!;
-        const { min, max, setWidth } = paneSizing(pane);
+        const { min, max, width } = paneSizing(pane);
         const step = event.shiftKey ? 50 : 10;
-        const width = pane.getBoundingClientRect().width;
         const targets: Record<string, number> = {
           ArrowLeft: width + step,
           ArrowRight: width - step,
@@ -173,7 +182,7 @@ function SupportDivider() {
         };
         if (!Object.hasOwn(targets, event.key)) return;
         event.preventDefault();
-        setWidth(targets[event.key]);
+        resize(pane, targets[event.key], min, max);
       }}
     />
   );
@@ -184,6 +193,7 @@ export default function SupportPane({
   tabs: projectTabs,
   active,
   visible: supportVisible,
+  onMaximize,
   onSelect: selectSupport,
   onClose: closeTab,
   renderTab,
@@ -193,6 +203,8 @@ export default function SupportPane({
   tabs: Tab[];
   active?: string;
   visible: boolean;
+  /** Share the navigation row when the divider reaches the workspace edge. */
+  onMaximize: (full: boolean) => void;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   renderTab: (tab: Tab) => ReactNode;
@@ -231,7 +243,7 @@ export default function SupportPane({
       hidden={!supportVisible}
       aria-label={tr("Support pane")}
     >
-      {supportVisible && <SupportDivider />}
+      {supportVisible && <SupportDivider onMaximize={onMaximize} />}
       {projectTabs.length > 0 && (
         <div className="support-header">
           <TabsList className="tabs" aria-label={tr("Support pane tabs")}>

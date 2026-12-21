@@ -1,7 +1,15 @@
-/** Use captions in compact note summaries, even when the API cuts off an embedded image at 240 characters. */
+/** Share image sources and captions between Markdown previews, reading and editing. */
+
+import { translate } from "../../lib/i18n.ts";
+
+/** Do not navigate to local files or invoke executable URLs from a note. */
+export function supportedImage(source: string) {
+  return /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(
+    source,
+  );
+}
 
 /** Decode only the entities emitted by the editor. No note markup is mounted in the page. */
-import { translate } from "../../lib/i18n.ts";
 export function imageAttributes(markup: string) {
   const attributes = new Map<string, string>();
   // Consume quoted attributes in order, including captions containing text like src='...'.

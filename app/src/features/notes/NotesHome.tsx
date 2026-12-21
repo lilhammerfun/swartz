@@ -13,6 +13,7 @@ import {
   IconPlus,
   IconClock,
   IconDots,
+  IconPencil,
   IconTrash,
 } from "@tabler/icons-react";
 import {
@@ -44,11 +45,19 @@ function usageDate(value: string) {
   }).format(new Date(value));
 }
 
+/** All library sections operate on the same project-scoped note summaries. */
 type NoteCardGridProps = {
+  /** Visible cards in library or search order. */
   items: NoteSummary[];
+  /** Available destinations for moving a note. */
   projects: Project[];
+  /** Open the workspace rename dialog without opening an editor. */
+  onRename: (note: NoteSummary) => void;
+  /** Move the current draft to the selected project ID. */
   onMove: (note: NoteSummary, destination: string) => void;
+  /** Request confirmation before removing the note. */
   onDelete: (note: NoteSummary) => void;
+  /** Open an editor alongside the current collection. */
   onOpen: (note: NoteSummary) => void;
 };
 
@@ -56,6 +65,7 @@ type NoteCardGridProps = {
 function NoteCardGrid({
   items,
   projects,
+  onRename,
   onMove,
   onDelete,
   onOpen,
@@ -110,6 +120,10 @@ function NoteCardGrid({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onRename(note)}>
+                  <IconPencil size={15} />
+                  {tr("Rename note")}
+                </DropdownMenuItem>
                 <ProjectPicker
                   projects={projects}
                   projectId={note.projectId}

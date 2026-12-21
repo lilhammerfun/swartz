@@ -910,9 +910,9 @@ small {
 .support-pane {
   position: relative;
   gap: 0;
-  width: var(--support-width, 46%);
+  width: var(--support-width, min(46%, 760px));
   min-width: var(--pane-min-width);
-  max-width: 760px;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--divider);
@@ -938,10 +938,9 @@ small {
   box-shadow: 0 0 0 1px var(--action);
   outline: none;
 }
-@media (width > 960px) {
-  .working-panes > .primary-pane {
-    min-width: var(--pane-min-width);
-  }
+/* Clip the primary toolbar as the divider passes its intrinsic width. */
+.working-panes > .primary-pane {
+  overflow: clip;
 }
 .support-pane[hidden] {
   display: none;
@@ -1353,32 +1352,30 @@ small {
   .support-divider {
     display: none;
   }
-  /* The support home has no tabs and uses the ordinary workspace toolbar. */
-  .working-panes:has(> .support-pane:not([hidden])) {
-    flex-direction: column;
-  }
-  .working-panes:has(> .support-pane:not([hidden])) > .primary-pane {
-    flex: none;
-  }
-  .working-panes:has(> .support-pane:not([hidden]))
-    > .primary-pane
-    > :not(.workspace-toolbar) {
-    display: none;
-  }
   .support-pane {
+    min-width: 0;
+  }
+}
+/* Keep workspace controls available both on small screens and at the left drag limit. */
+.working-panes[data-single]:not([hidden]) {
+  flex-direction: column;
+  > .primary-pane {
+    flex: none;
+    > :not(.workspace-toolbar) {
+      display: none;
+    }
+  }
+  > .support-pane {
     flex: 1;
     min-height: 0;
     width: 100%;
-    max-width: none;
-    min-width: 0;
     border-left: 0;
   }
-  /* When tabs take over the workspace, share the navigation row. Subgrid
-     lets the real action widths reserve both ends without cloning controls
-     or moving the Radix tab list out of its owning pane. */
-  .working-panes:not([hidden]):has(
-      > .support-pane:not([hidden]) > .support-header
-    ) {
+  .support-divider {
+    left: 0;
+  }
+  /* Share the navigation row without cloning controls or moving the Radix tab list. */
+  &:has(> .support-pane > .support-header) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: auto minmax(0, 1fr);

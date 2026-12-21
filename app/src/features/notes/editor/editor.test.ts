@@ -1,5 +1,9 @@
 /** Exercise the same Markdown parser, transactions and preview logic used by the note pane. */
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Streamdown } from "streamdown";
+import { noteComponents, notePlugins } from "../note-markdown.ts";
 import assert from "node:assert/strict";
 import {
   EditorState,
@@ -186,6 +190,30 @@ test("table source positions survive edits before the table, empty cells, escape
     readTable("| A |\n| --- |\n| " + cellSource(value) + " |")?.rows[1][0].text,
     value,
   );
+});
+
+test("note reading preserves embedded Markdown and resized images without accepting executable sources", () => {
+  const src = "data:image/png;base64,AA==";
+  const html = renderToStaticMarkup(
+    createElement(Streamdown, {
+      mode: "static",
+      components: noteComponents,
+      rehypePlugins: notePlugins,
+      children: [
+        "# Diagram" + imageMarkup({ src, alt: "Original" }),
+        imageMarkup({ src, alt: "Small", width: 85, align: "right" }),
+        "![External](https://example.org/plot.png)",
+        "![Unsupported](data:image/svg+xml;base64,AA==)",
+        '<img src="data:text/html;base64,AA==" onerror="alert(1)" />',
+        "[Link](data:text/html;base64,AA==)",
+      ].join("\n\n"),
+    }),
+  );
+  assert.equal(html.match(/<img /g)?.length, 3);
+  assert.match(html, /<h1[^>]*>Diagram<img [^>]*alt="Original"/);
+  assert.match(html, /<img [^>]*alt="Small"[^>]*width="85"/);
+  assert.match(html, /src="https:\/\/example.org\/plot.png"/);
+  assert.doesNotMatch(html, /data:image\/svg|data:text|onerror/i);
 });
 
 test("image settings round-trip without exposing embedded bytes in summary snippets", () => {

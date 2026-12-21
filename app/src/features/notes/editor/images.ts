@@ -6,7 +6,7 @@ import { WidgetType, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import type { Note } from "../../../lib/types.ts";
 import { notePayload } from "../note-store.ts";
-import { imageAttributes } from "../image-captions.ts";
+import { imageAttributes, supportedImage } from "../image-captions.ts";
 import { blockFrame, edit } from "./commands.ts";
 import { dragWidth } from "../../../lib/drag-width.ts";
 
@@ -44,13 +44,6 @@ export const imageEditor =
 const maxNoteBytes = 4 * 1024 * 1024;
 const oversizedImage =
   "This image would exceed the note size limit. Choose a smaller image.";
-
-/** Do not navigate to local files or invoke executable URLs from a note. */
-export function supportedImage(source: string) {
-  return /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(
-    source,
-  );
-}
 
 /** Parse ordinary inline images and isolated image tags without consuming nearby prose. */
 export function parseImage(

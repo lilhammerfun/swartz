@@ -6,35 +6,11 @@ import { EditorState, Transaction, type StateCommand } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, insertNewline } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import {
-  Streamdown,
-  defaultRehypePlugins,
-  type StreamdownProps,
-} from "streamdown";
+import { Streamdown } from "streamdown";
+import { noteComponents, notePlugins } from "../note-markdown";
 import { commands, focusBeside, formatKeys } from "./commands";
 import { liveMarkdown } from "./preview";
 import { imageCaptions } from "../image-captions";
-import { supportedImage } from "./images";
-
-// Keep Streamdown's complete sanitizer and hardening pipeline. Its default
-// protocol list strips local raster data before the image renderer sees it.
-const cellPlugins: StreamdownProps["rehypePlugins"] = Object.values(
-  defaultRehypePlugins,
-).map((plugin) => {
-  if (plugin !== defaultRehypePlugins.sanitize || !Array.isArray(plugin))
-    return plugin;
-  const [sanitize, schema] = plugin;
-  return [
-    sanitize,
-    {
-      ...schema,
-      protocols: {
-        ...schema.protocols,
-        src: [...schema.protocols.src, "data"],
-      },
-    },
-  ];
-});
 
 export const cellCommands = new Set<StateCommand>([
   commands.before,
@@ -172,7 +148,7 @@ export function CellDisplay({
         <Streamdown
           mode="static"
           controls={false}
-          rehypePlugins={cellPlugins}
+          rehypePlugins={notePlugins}
           allowedElements={[
             "p",
             "em",
@@ -184,14 +160,7 @@ export function CellDisplay({
             "img",
           ]}
           unwrapDisallowed
-          components={{
-            img: ({ src, alt }) =>
-              typeof src === "string" && supportedImage(src) ? (
-                <img src={src} alt={alt ?? ""} referrerPolicy="no-referrer" />
-              ) : (
-                <>{alt}</>
-              ),
-          }}
+          components={noteComponents}
         >
           {text}
         </Streamdown>
