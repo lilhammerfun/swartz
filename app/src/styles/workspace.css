@@ -408,9 +408,21 @@ small {
   max-width: 100%;
 }
 .prose.reading-zh {
-  font-family: var(--font-reading-zh);
-  font-size: var(--text-reading-zh);
-  line-height: 1.65;
+  font-family: var(--font-reading-system);
+  font-size: var(--text-reading);
+  line-height: var(--leading-reading);
+}
+.reading-zh h1 {
+  font-size: var(--reading-h1);
+  line-height: 32px;
+}
+.reading-zh h2 {
+  font-size: var(--reading-h2);
+  line-height: 28px;
+}
+.reading-zh h3 {
+  font-size: var(--reading-h3);
+  line-height: 28px;
 }
 /* Streamdown renders siblings directly. Saved chat wraps each sibling in a
  * selectable row, so spacing must belong to that row, outside its hit area. */

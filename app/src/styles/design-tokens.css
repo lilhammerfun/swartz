@@ -8,8 +8,11 @@
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue",
     sans-serif;
   --font-reading: var(--font-body);
-  --font-reading-zh:
-    Times, "Times New Roman", "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  /* Keep Latin text and Chinese glyphs in the same sans-serif style, even in an English UI. */
+  --font-reading-system:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI",
+    "Helvetica", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial,
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
   --font-mono:
     ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   /* Preserve white reading surfaces; burgundy identifies actions and selected navigation. */
@@ -52,7 +55,11 @@
   --text-ui: 13px;
   --text-detail: 12px;
   --control-height: 32px;
-  --text-reading-zh: 16px;
+  --text-reading: 16px;
+  --leading-reading: 1.625;
+  --reading-h1: 24px;
+  --reading-h2: 20px;
+  --reading-h3: 18px;
   /* Resolve the column against the current pane, independently of language and font. */
   --reading-width: 760px;
   --reading-inset-main: max(24px, calc((100cqi - var(--reading-width)) / 2));

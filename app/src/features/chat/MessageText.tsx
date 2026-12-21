@@ -189,10 +189,10 @@ export default function MessageText({
   );
 
   const links = useMemo(() => sourceIndex(sources), [sources]);
-  // The workspace locale belongs to the controls. A learner can read Chinese
-  // in an English UI. Keep the default fonts for text with kana or Hangul.
+  // Detect the document language independently of the controls. Notes share
+  // the reading typeface but keep their own block spacing.
   const chinese =
-    reading &&
+    (reading || note) &&
     /\p{Script=Han}/u.test(children) &&
     !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
       children,

@@ -75,7 +75,7 @@
   overflow-wrap: anywhere;
 }
 .book-page:has(.book-prose > .reading-zh) > h2 {
-  font-family: var(--font-reading-zh);
+  font-family: var(--font-reading-system);
 }
 .book-number {
   color: var(--accent-ink);
