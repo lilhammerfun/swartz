@@ -158,15 +158,6 @@ pub(super) async fn control(
     Ok(Json(run_view(&s, u, thread, id).await?))
 }
 
-/// Request cancellation and return the current state.
-pub(super) async fn stop(
-    State(s): State<AppState>,
-    User(u): User,
-    Path((thread, id)): Path<(Uuid, Uuid)>,
-) -> Result<Json<Value>> {
-    service::stop(&s, u, thread, id).await?;
-    Ok(Json(run_view(&s, u, thread, id).await?))
-}
 /// Retry an eligible failed question without inserting another user message.
 pub(super) async fn retry(
     State(s): State<AppState>,

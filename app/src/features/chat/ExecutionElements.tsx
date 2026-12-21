@@ -63,15 +63,13 @@ export function Step({
   description,
   status,
   children,
-  defaultOpen,
+  ...disclosure
 }: {
   icon: ReactNode;
   title: string;
   description?: string;
   status?: ComponentProps<typeof TraceLine>["status"];
-  children?: ReactNode;
-  defaultOpen?: boolean;
-}) {
+} & ComponentProps<typeof TraceCollapsible>) {
   const line = (
     <TraceLine status={status}>
       <TraceIcon>{icon}</TraceIcon>
@@ -81,7 +79,7 @@ export function Step({
   );
   if (!children) return line;
   return (
-    <TraceCollapsible defaultOpen={defaultOpen}>
+    <TraceCollapsible {...disclosure}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="text-sm">
         {children}

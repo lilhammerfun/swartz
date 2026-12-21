@@ -97,16 +97,6 @@ pub async fn branch(
     tx.commit().await?;
     Ok(id)
 }
-/// Stop only through the task owner, keeping cancellation distinct from failed generation.
-pub async fn stop(state: &AppState, user: Uuid, thread: Uuid, run: Uuid) -> Result<()> {
-    let mut tx = state.pool.begin().await?;
-    store::thread(&mut tx, user, thread, true, false).await?;
-    store::run(&mut tx, thread, run).await?;
-    store::cancelling(&mut tx, run).await?;
-    tx.commit().await?;
-    state.runs.cancel(run).await;
-    Ok(())
-}
 /// Mark the provenance subtree deleted atomically, then signal affected background tasks.
 pub async fn delete(state: &AppState, user: Uuid, thread: Uuid) -> Result<()> {
     let mut tx = state.pool.begin().await?;

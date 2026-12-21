@@ -63,8 +63,18 @@ pub(crate) async fn private_response(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    // Prevent intermediaries from accumulating small SSE frames for compression.
+    let cache = if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"))
+    {
+        "no-store, no-transform"
+    } else {
+        "no-store"
+    };
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     response
 }

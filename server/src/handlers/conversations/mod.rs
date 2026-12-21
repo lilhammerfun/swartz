@@ -306,10 +306,6 @@ pub(super) fn router() -> axum::Router<AppState> {
             axum::routing::post(runs::control),
         )
         .route(
-            "/threads/{thread}/runs/{id}/stop",
-            axum::routing::post(runs::stop),
-        )
-        .route(
             "/threads/{thread}/runs/{id}/retries",
             axum::routing::post(runs::retry),
         )

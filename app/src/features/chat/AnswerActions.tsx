@@ -2,7 +2,8 @@
 /** Shared answer controls. Callers supply only actions supported by the current conversation. */
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Message } from "@/lib/types";
+import { RunDetails } from "./RunDetails";
+import type { Message, Run } from "@/lib/types";
 import { saveFeedback } from "./api";
 import {
   IconCheck,
@@ -18,10 +19,13 @@ import { MessageFooter } from "@/components/ui/message";
 export function AnswerActions({
   threadId,
   message,
+  run,
   onFeedback,
   children,
 }: {
   threadId: string;
+  /** Only the final segment owns run-wide usage, even after multiple clarifications. */
+  run?: Run;
   message: Pick<Message, "id" | "text"> & Partial<Pick<Message, "helpful">>;
   /** Only saved answers with a message ID support a vote. */
   onFeedback?: (helpful: boolean | null) => void;
@@ -67,6 +71,7 @@ export function AnswerActions({
             {choice ? <IconThumbUp /> : <IconThumbDown />}
           </IconButton>
         ))}
+      {run && <RunDetails run={run} />}
       {failed && (
         <span role="alert" className="text-xs text-destructive">
           {tr("Could not save feedback. Try again.")}

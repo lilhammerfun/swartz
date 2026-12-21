@@ -8,17 +8,18 @@ import { AnswerSelection, type Passage } from "./AnswerBody";
 
 /** Use a temporary waiting cue only while the next model turn has no visible content. */
 function pendingLabel(run: Run, text: string) {
-  if (run.status === "cancelling") return translate("Stopping…");
+  if (run.status === "cancelling") return translate("Cancelling");
   if (run.status === "saving" && !run.saveFailed) return translate("Saving…");
   if (run.status === "running" && run.paused) return translate("Paused");
   if (
     run.status === "running" &&
     !Object.keys(run.questions ?? {}).length &&
     !text.trim() &&
+    !run.reasoningText &&
     !run.reasoningSummary &&
     !run.tools?.some((tool) => tool.status === "running")
   )
-    return translate("Thinking…");
+    return translate("Waiting for response…");
   return null;
 }
 

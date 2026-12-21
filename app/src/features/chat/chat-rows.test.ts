@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Message, Run, ToolActivity } from "../../lib/types.ts";
-import { chatRows } from "./chat-rows.ts";
+import { chatRows, thinkingDuration } from "./chat-rows.ts";
 
 const question: Message = {
   id: "q",
@@ -91,9 +91,10 @@ test("steers follow the interrupted passage in the same order while streaming an
     const middle = rows[3];
     assert.ok(middle.kind === "asked");
     assert.deepEqual(
-      middle.parts.map((part) => part.kind),
-      ["text", "tools", "text"],
+      middle.passages.map((p) => p.text),
+      ["Start with the audience.", "An example"],
     );
+    assert.deepEqual(middle.steps, [{ kind: "tool", tool: guided.tools?.[0] }]);
     assert.equal(middle.message.text, "Start with the audience.\n\nAn example");
   }
 });
@@ -109,10 +110,8 @@ test("a saved exchange has two independently addressable answers and one learner
   );
   const before = rows[1];
   assert.ok(before.kind === "asked");
-  assert.deepEqual(
-    before.parts.map((part) => part.kind),
-    ["text"],
-  );
+  assert.deepEqual(before.steps, []);
+  assert.equal(before.passages.length, 1);
   assert.deepEqual(before.prompt, {
     question: "Which diagram?",
     options: ["Deployment", "Sequence"],
@@ -123,8 +122,8 @@ test("a saved exchange has two independently addressable answers and one learner
     "Start with the audience.\n\nWhich diagram?\n\n- Deployment\n- Sequence",
   );
   assert.equal(before.message.helpful, false);
-  assert.ok(before.parts[0].kind === "text");
-  assert.deepEqual(before.parts[0].message, {
+  assert.deepEqual(before.passages[0], {
+    helpful: false,
     id: "before",
     runId: "r",
     text: "Start with the audience.",
@@ -168,11 +167,9 @@ test("a pending form is not a reply, and a live passage cannot start a branch ye
   const pending = rows[1];
   assert.ok(pending.kind === "live");
   assert.equal(pending.prompt?.pending?.id, "request");
-  assert.ok(!pending.parts.some((part) => part.kind === "tools"));
+  assert.deepEqual(pending.steps, []);
   assert.equal(pending.message.helpful, undefined);
-  assert.ok(
-    pending.parts[0].kind === "text" && !pending.parts[0].message.canBranch,
-  );
+  assert.ok(!pending.passages[0].canBranch);
   const resumed = chatRows(
     { items: [question], runs: [live], branches: [] },
     { ...live, questions: {}, tools: [tool], partialOutput: ["A deployment"] },
@@ -182,10 +179,8 @@ test("a pending form is not a reply, and a live passage cannot start a branch ye
     ["question", "asked", "reply", "live"],
   );
   assert.ok(resumed[1].kind === "asked" && resumed[1].prompt);
-  assert.deepEqual(
-    resumed[1].parts.map((part) => part.kind),
-    ["text"],
-  );
+  assert.deepEqual(resumed[1].passages, pending.passages);
+  assert.deepEqual(resumed[1].steps, pending.steps);
   assert.equal(resumed[1].prompt.question, pending.prompt.question);
   assert.deepEqual(resumed[1].prompt.options, pending.prompt.options);
   assert.equal(resumed[1].prompt.pending, undefined);
@@ -211,10 +206,8 @@ test("stopping at a question keeps its card read-only without creating a reply",
   assert.ok(last.kind === "stopped");
   assert.equal(last.prompt?.question, "Which diagram?");
   assert.equal(last.prompt?.pending, undefined);
-  assert.deepEqual(
-    last.parts.map((part) => part.kind),
-    ["text", "details"],
-  );
+  assert.equal(last.passages.length, 1);
+  assert.deepEqual(last.steps, []);
 });
 
 test("mixed tool batches preserve decisions before interruption without inventing a reply", () => {
@@ -259,22 +252,16 @@ test("mixed tool batches preserve decisions before interruption without inventin
     ["question", "asked", "reply", "asked", "reply", "stopped"],
   );
   assert.ok(rows[1].kind === "asked");
-  assert.deepEqual(
-    rows[1].parts.map((part) => part.kind),
-    ["text", "tools"],
-  );
+  assert.equal(rows[1].passages.length, 1);
   assert.equal(rows[1].prompt?.question, "Which diagram?");
-  assert.deepEqual(rows[1].parts[1], {
-    kind: "tools",
-    tools: stopped.tools?.slice(0, 1),
-  });
+  assert.deepEqual(rows[1].steps, [{ kind: "tool", tool: stopped.tools?.[0] }]);
   assert.ok(rows[3].kind === "asked");
-  assert.deepEqual(rows[3].parts, []);
+  assert.deepEqual(rows[3].passages, []);
   assert.equal(rows[3].prompt?.draft?.goal, "Understand diagrams");
   assert.equal(rows[3].prompt?.pending, undefined);
   assert.equal(rows[3].message.text, "Adopt this goal?");
   assert.equal(rows[3].message.helpful, undefined);
-  assert.ok(rows[5].kind === "stopped" && rows[5].parts[0].kind === "tools");
+  assert.ok(rows[5].kind === "stopped" && rows[5].steps[0].kind === "tool");
   assert.deepEqual(
     rows.filter((row) => row.kind === "reply").map((row) => row.reply.decision),
     ["defer", "approve"],
@@ -303,7 +290,15 @@ test("a question already at the end of the assistant text appears once", () => {
 });
 
 test("ordinary tools stay with the final answer and preserve each selectable source", () => {
-  const saved = { ...run, tools: [{ ...tool, name: "note_search" }] };
+  const saved = {
+    ...run,
+    tools: [{ ...tool, name: "note_search" }],
+    reasoningBefore: { "0": "Check notes." },
+    reasoningBeforeMs: { "0": 1200 },
+    reasoningText: "Compare sources.",
+    reasoningMs: 2300,
+    usage: { total: 171054 },
+  };
   const rows = chatRows(
     { items: [question, answer], runs: [saved], branches: [] },
     null,
@@ -315,11 +310,22 @@ test("ordinary tools stay with the final answer and preserve each selectable sou
   const response = rows[1];
   assert.ok(response.kind === "answer");
   assert.deepEqual(
-    response.parts.map((part) =>
-      part.kind === "text" ? part.message.id : part.kind,
-    ),
-    ["before", "tools", "details", "end"],
+    response.passages.map((p) => p.id),
+    ["before", "end"],
   );
+  assert.equal(thinkingDuration(response.steps), 3500);
+  assert.equal(
+    thinkingDuration([
+      ...response.steps,
+      { kind: "reasoning", text: "Untimed" },
+    ]),
+    undefined,
+  );
+  assert.deepEqual(response.steps, [
+    { kind: "reasoning", text: "Check notes.", durationMs: 1200 },
+    { kind: "tool", tool: saved.tools[0] },
+    { kind: "reasoning", text: "Compare sources.", durationMs: 2300 },
+  ]);
   assert.equal(
     response.message.text,
     run.leadIns?.["0"] + "\n\n" + answer.text,
@@ -350,10 +356,12 @@ test("search and page reads keep one answer through streaming and cancellation",
   assert.ok(current.kind === "live");
   assert.equal(current.prompt, undefined);
   assert.deepEqual(
-    current.parts.map((part) =>
-      part.kind === "tools" ? part.tools.length : part.kind,
-    ),
-    ["text", 10, "text", 5, "details"],
+    current.passages.map((p) => p.text),
+    ["Looking up diagrams.", "Reading the sources."],
+  );
+  assert.deepEqual(
+    current.steps,
+    live.tools?.map((tool) => ({ kind: "tool", tool })),
   );
   const stopped = { ...live, status: "cancelled" };
   const history = chatRows({ ...timeline, runs: [stopped] }, stopped);
@@ -363,11 +371,55 @@ test("search and page reads keep one answer through streaming and cancellation",
   );
   const last = history[1];
   assert.ok(last.kind === "stopped");
-  const partial = last.parts.at(-1);
-  assert.ok(partial?.kind === "text" && !partial.message.canBranch);
+  const partial = last.passages.at(-1);
+  assert.ok(partial && !partial.canBranch);
   assert.equal(
     last.message.text,
     "Looking up diagrams.\n\nReading the sources.\n\nStart with the boundary.",
   );
   assert.equal(last.message.helpful, undefined);
+});
+
+test("thinking stays with the correct turn across guidance and a clarification", () => {
+  const saved = {
+    ...run,
+    steers: [
+      {
+        beforeTool: 0,
+        partial: "First attempt",
+        reasoningText: "Earlier thought",
+        reasoningMs: 923,
+        text: "Adjust it",
+      },
+    ],
+    reasoningBefore: { "0": "Clarify first" },
+    reasoningBeforeMs: { "0": 0 },
+    reasoningText: "Consider the reply",
+  };
+  const rows = chatRows(
+    { items: [question, answer], runs: [saved], branches: [] },
+    null,
+  );
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["question", "asked", "reply", "asked", "reply", "answer"],
+  );
+  assert.deepEqual(
+    rows.flatMap((row) => ("steps" in row ? [row.steps] : [])),
+    [
+      [{ kind: "reasoning", text: "Earlier thought", durationMs: 923 }],
+      [{ kind: "reasoning", text: "Clarify first", durationMs: 0 }],
+      [
+        {
+          kind: "reasoning",
+          text: "Consider the reply",
+          durationMs: undefined,
+        },
+      ],
+    ],
+  );
+  assert.ok(
+    rows[1].kind === "asked" && rows[1].message.text === "First attempt",
+  );
+  assert.ok(rows[5].kind === "answer" && rows[5].message.text === answer.text);
 });

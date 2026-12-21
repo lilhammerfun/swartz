@@ -15,7 +15,6 @@ import {
   IconRefresh,
   IconChevronDown,
   IconPaperclip,
-  IconPlayerStop,
   IconPlayerPause,
   IconPlayerPlay,
 } from "@tabler/icons-react";
@@ -49,7 +48,6 @@ export default function ChatComposer({
   draft,
   onDraftChange,
   onSend,
-  onStop,
   paused,
   waitingForReply,
   onTogglePause,
@@ -69,7 +67,6 @@ export default function ChatComposer({
   draft: PromptDraft;
   onDraftChange: (draft: PromptDraft) => void;
   onSend: () => void;
-  onStop?: () => void;
   /** A paused run accepts either a continuation or new guidance. */
   paused?: boolean;
   /** The composer submits feedback while a decision is on screen. */
@@ -157,7 +154,20 @@ export default function ChatComposer({
       : tr("Guide the response")
     : tr("Send message");
   const pauseLabel = paused ? tr("Resume generating") : tr("Pause generating");
-  const stopping = runStatus === "cancelling" || runStatus === "saving";
+  // A typed intervention takes the place of playback in the same action slot.
+  const playback = runStatus === "running" && !waitingForReply && !value.trim();
+  const settling = runStatus === "cancelling" || runStatus === "saving";
+  const actionLabel = settling
+    ? runStatus === "saving"
+      ? tr("Saving")
+      : tr("Cancelling")
+    : playback
+      ? pauseLabel
+      : busy
+        ? tr("Sending")
+        : recovering
+          ? tr("Check message status")
+          : sendLabel;
   return (
     <form
       className="composer"
@@ -321,71 +331,33 @@ export default function ChatComposer({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {active && !stopping && !waitingForReply && (
-            <InputGroupButton
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              onClick={onTogglePause}
-              disabled={busy}
-              aria-label={pauseLabel}
-              title={pauseLabel}
-            >
-              {paused ? <IconPlayerPlay /> : <IconPlayerPause />}
-            </InputGroupButton>
-          )}
-          {active && (
-            <InputGroupButton
-              type="button"
-              variant="outline"
-              size="sm"
-              className="composer-action"
-              onClick={onStop}
-              disabled={busy || stopping}
-              aria-label={
-                stopping
-                  ? tr("Stopping or saving response")
-                  : tr("Stop generating")
-              }
-            >
-              {stopping ? <Spinner aria-hidden="true" /> : <IconPlayerStop />}
-              <span>
-                {runStatus === "saving"
-                  ? tr("Saving")
-                  : stopping
-                    ? tr("Stopping")
-                    : tr("Stop")}
-              </span>
-            </InputGroupButton>
-          )}
-          {(!active || (!stopping && !!value.trim())) && (
-            <InputGroupButton
-              type="submit"
-              variant="default"
-              size={recovering ? "sm" : "icon-sm"}
-              className="composer-action"
-              title={recovering ? tr("Check message status") : sendLabel}
-              disabled={!canSend}
-              aria-label={
-                busy
-                  ? tr("Sending")
-                  : recovering
-                    ? tr("Check message status")
-                    : sendLabel
-              }
-            >
-              {busy ? (
-                <Spinner aria-hidden="true" />
-              ) : recovering ? (
-                <>
-                  <IconRefresh />
-                  <span>{tr("Check message status")}</span>
-                </>
+          <InputGroupButton
+            type={playback || settling ? "button" : "submit"}
+            variant="default"
+            size={recovering ? "sm" : "icon-sm"}
+            className="composer-action"
+            title={actionLabel}
+            aria-label={actionLabel}
+            disabled={settling || (playback ? busy : !canSend)}
+            onClick={playback ? onTogglePause : undefined}
+          >
+            {busy || settling ? (
+              <Spinner aria-hidden="true" />
+            ) : playback ? (
+              paused ? (
+                <IconPlayerPlay />
               ) : (
-                <IconArrowUp />
-              )}
-            </InputGroupButton>
-          )}
+                <IconPlayerPause />
+              )
+            ) : recovering ? (
+              <>
+                <IconRefresh />
+                <span>{tr("Check message status")}</span>
+              </>
+            ) : (
+              <IconArrowUp />
+            )}
+          </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
     </form>

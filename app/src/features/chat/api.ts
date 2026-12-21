@@ -101,11 +101,11 @@ export function sendQuestion(thread: string, request: SendRequest) {
   });
 }
 
-/** A retry creates a new run. Stop and save operate on an existing one without a body. */
+/** A retry creates a new run. Saving targets an existing run without a request body. */
 export function updateRun(
   thread: string,
   id: string,
-  action: "stop" | "retries" | "save",
+  action: "retries" | "save",
   requestKey?: string,
 ) {
   return api<Run>(`/threads/${thread}/runs/${id}/${action}`, {

@@ -228,7 +228,7 @@ impl Tool for AskUser {
 }
 
 /// Resolve the exact pending Rig slot under the owning thread and run locks.
-/// A racing response, stop or deletion cannot reuse the same preview. No
+/// A racing response or deletion cannot reuse the same preview. No
 /// browser data can replace the approved document or the model call ID.
 pub(crate) async fn answer(
     state: &crate::AppState,

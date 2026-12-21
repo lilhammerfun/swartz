@@ -1,6 +1,7 @@
 //! Presentation metadata for one attempt. Only native messages are sent back to the model.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Each tool is correlated by Rig's call ID, including calls finishing out of order.
 #[derive(Serialize, Deserialize)]
@@ -35,6 +36,12 @@ pub struct Steer {
     pub before_tool: usize,
     /// Interrupted answer fragment that precedes this message, possibly empty.
     pub partial: String,
+    /// Displayable thinking interrupted by this specific learner message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning_text: String,
+    /// Active thinking time before the intervention, in milliseconds when measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_ms: Option<u64>,
     /// Learner's actual message, also recorded as a native user prompt.
     pub text: String,
 }
@@ -57,6 +64,21 @@ pub struct Activity {
     /// Provider-designated public summaries, never raw reasoning or signatures.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reasoning_summary: String,
+    /// DeepSeek's displayable thinking text for the current answer, separate
+    /// from the answer body, provider summaries and native protocol metadata.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reasoning_text: String,
+    /// Cumulative time of completed thinking intervals for this answer, in
+    /// milliseconds. Missing on older runs, distinct from a sub-millisecond interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_ms: Option<u64>,
+    /// Displayed thinking for earlier model turns, keyed by the first tool
+    /// position in each batch, like leadIns. Never replay this as a prefix.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning_before: BTreeMap<usize, String>,
+    /// Milliseconds per earlier thought, using the same batch positions as reasoning_before.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning_before_ms: BTreeMap<usize, u64>,
     /// Reported totals over all model requests in this run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Value>,

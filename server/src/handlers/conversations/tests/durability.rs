@@ -29,16 +29,47 @@ async fn wait_for_text(user: &Account, run: &str, expected: &str) {
     .unwrap()
 }
 
-/// Interrupt a live stream, reopen the thread on a new worker and complete
-/// the same answer. The continuation instruction stays out of future turns.
+/// DeepSeek emits thinking before its answer. Pause after the first words,
+/// reopen on a new worker and continue only the answer prefix.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn pause_and_resume_stream(pool: PgPool) {
-    let model = open_stream();
+    let mut model = open_stream();
+    model.gap = Duration::from_millis(150);
+    model.chunks.insert(0, concat!(
+        r#"data: {"id":"a","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Compare shapes.","content":null},"finish_reason":null}]}"#,
+        "\n\n"
+    ));
     let (server, user, other) = test_server(&pool, &model, None).await;
     let (connection, _, thread) = course(&user).await;
     let run = start_turn(&user, &thread, &connection, "Describe a circle").await;
     let control = format!("{run}/control");
+    let mut events = user.events(&run).await;
+    assert_eq!(
+        events.headers()[header::CACHE_CONTROL],
+        "no-store, no-transform"
+    );
+    let mut received = Vec::new();
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            received.extend_from_slice(&events.chunk().await.unwrap().unwrap());
+            let stream = String::from_utf8_lossy(&received);
+            if let Some(answer) = stream.find("A circle") {
+                assert!(
+                    stream[..answer].lines().any(|line| {
+                        line.contains(r#""reasoningText":"Compare shapes.""#)
+                            && line.contains(r#""reasoningActive":true"#)
+                            && line.contains(r#""partialOutput":[""]"#)
+                    }),
+                    "{stream}"
+                );
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    drop(events);
     wait_for_text(&user, &run, "A circle").await;
     other
         .request(
@@ -64,11 +95,24 @@ async fn pause_and_resume_stream(pool: PgPool) {
         )
         .await;
     assert_eq!(paused["paused"], true);
+    assert_eq!(paused["reasoningText"], "Compare shapes.");
+    let elapsed = paused["reasoningMs"].as_u64().unwrap();
+    assert!(elapsed >= 100);
+    assert!(paused.get("reasoningActive").is_none());
     assert_eq!(paused["partialOutput"][0], "A circle");
     server.abort();
-    let model = SequencedHttpClient::new([answer(" has a radius."), answer("Next.")]);
+    let model = SequencedHttpClient::new([
+        notebook_turn(
+            json!({"role":"assistant","reasoning_content":"Consider radii.","content":" has a radius."}),
+            "stop",
+            100,
+        ),
+        answer("Next."),
+    ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
-    assert_eq!(user.get(&run).await["paused"], true);
+    let restored = user.get(&run).await;
+    assert_eq!(restored["paused"], true);
+    assert_eq!(restored["reasoningMs"], elapsed);
     assert!(model.requests().is_empty());
     user.request(
         Method::POST,
@@ -80,15 +124,44 @@ async fn pause_and_resume_stream(pool: PgPool) {
     user.completed(&run).await;
     let timeline = user.get(&format!("/threads/{thread}/messages")).await;
     assert_eq!(timeline["items"][1]["text"], "A circle has a radius.");
+    let combined = "Compare shapes.\nConsider radii.";
+    assert_eq!(timeline["runs"][0]["reasoningText"], combined);
+    assert!(timeline["runs"][0]["reasoningMs"].as_u64().unwrap() >= elapsed);
+    assert!(timeline["runs"][0].get("reasoningActive").is_none());
     assert_eq!(timeline["runs"].as_array().unwrap().len(), 1);
-    user.ask(&thread, &connection, "And a square?").await;
+    let next = user
+        .request(
+            Method::POST,
+            &format!("/threads/{thread}/runs"),
+            json!({"text":"And a square?", "requestKey":Uuid::new_v4(),
+                "connectionId":connection, "modelId":rig::providers::deepseek::DEEPSEEK_V4_PRO}),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    user.completed(&format!(
+        "/threads/{thread}/runs/{}",
+        next["id"].as_str().unwrap()
+    ))
+    .await;
     let sent = model.requests();
+    // DeepSeek requires reasoning_content when replaying messages with tools.
+    // Check both the temporary continuation and the accepted native history.
+    assert_eq!(sent.len(), 2);
+    for (request, (text, reasoning)) in sent.iter().zip([
+        ("A circle", "Compare shapes."),
+        ("A circle has a radius.", combined),
+    ]) {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let previous = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .unwrap();
+        assert_eq!(previous["content"], text);
+        assert_eq!(previous["reasoning_content"], reasoning);
+    }
     let history: Value = serde_json::from_slice(&sent[1].body).unwrap();
-    assert!(
-        history["messages"]
-            .to_string()
-            .contains("A circle has a radius.")
-    );
     assert!(
         !history["messages"]
             .to_string()
@@ -650,8 +723,8 @@ async fn retry_only_the_uncommitted_step(pool: PgPool) {
     server.abort();
 }
 
-/// The log may retain an unanswered tool call for auditing. It must never
-/// appear in a new provider request or leak a discarded decision into history.
+/// Recover a cancellation committed by an older deployment. Unanswered tool
+/// calls must not leak discarded decisions into the next provider request.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn cancelled_batch_stays_out_of_context(pool: PgPool) {
@@ -667,15 +740,15 @@ async fn cancelled_batch_stays_out_of_context(pool: PgPool) {
     let (connection, _, thread) = course(&user).await;
     let run = start_turn(&user, &thread, &connection, "Initial question").await;
     let pending = pending_question(&user, &run).await;
-    user.request(
-        Method::POST,
-        &format!("{run}/stop"),
-        Value::Null,
-        StatusCode::OK,
-    )
-    .await;
-    let stop = user.events(&run).await.text().await.unwrap();
-    assert!(stop.contains("\"status\":\"cancelled\""));
+    server.abort();
+    sqlx::query("UPDATE swartz.runs SET status='cancelling' WHERE thread_id=$1")
+        .bind(thread.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let recovered = user.events(&run).await.text().await.unwrap();
+    assert!(recovered.contains("\"status\":\"cancelled\""));
     user.request(
         Method::POST,
         &pending.0,

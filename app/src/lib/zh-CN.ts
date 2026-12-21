@@ -108,8 +108,8 @@ export default {
     "回答完成后才能发起追问。请刷新对话后重试。",
   "Select part of a single answer to follow up. Use the main chat for the whole answer.":
     "请选择一条回答中的部分内容进行追问。想讨论整条回答，可以直接在主对话里提问。",
-  "This chat is generating a response. Stop it before sending another message.":
-    "正在生成回答，请先停止生成再发送新消息。",
+  "This chat has an unfinished response. Open it to continue.":
+    "此对话还有未完成的回答，请打开对话继续。",
   "This note was updated elsewhere. Your draft has been kept.":
     "这篇笔记已在别处更新，你的草稿已保留。",
   "This item was deleted or is no longer accessible.":
@@ -126,7 +126,7 @@ export default {
     "合并请求已过期或已处理。需要合并时，请重新绑定。",
   "The accounts changed after verification. Link again to review the latest details.":
     "验证后账号信息有变化，请重新绑定并核对最新信息。",
-  "The other account has unfinished chats or textbook tasks. Finish or stop them before merging.":
+  "The other account has unfinished chats or textbook tasks. Finish them before merging.":
     "另一个账号还有未完成的对话或教材任务，请处理完再合并。",
   "Sign in again before linking a new method.":
     "请重新登录后再绑定新的登录方式。",
@@ -209,10 +209,18 @@ export default {
   "Couldn’t copy Markdown": "无法复制 Markdown",
   "Deselect block": "取消选择此块",
   "Shift-click to select a range": "按住 Shift 并点击可连续选择",
-  "Stopping…": "正在停止…",
   "Saving…": "正在保存…",
-  "Thinking…": "正在思考…",
-  Stopping: "正在停止",
+  "Waiting for response…": "等待回复…",
+  Thinking: "正在思考",
+  Thought: "已思考",
+  "{{seconds}}s": "{{seconds}} 秒",
+  "Thought for {{seconds}}s": "已思考 {{seconds}} 秒",
+  Researching: "正在研究",
+  "Researched in 1 step": "研究完成，共 1 步",
+  "Researched in {{count}} steps": "研究完成，共 {{count}} 步",
+  "Tool error": "工具调用失败",
+  "Only partial usage was reported.": "仅统计了部分用量。",
+  Cancelling: "正在取消",
   Generating: "正在生成",
   "Follow-up": "追问",
   "Open conversation": "打开对话",
@@ -232,15 +240,12 @@ export default {
   "Reasoning effort": "推理强度",
   "This model does not list adjustable effort levels.":
     "此模型未提供可调节的推理强度。",
-  "Stopping or saving response": "正在停止或保存回答",
-  "Stop generating": "停止生成",
   "Pause generating": "暂停生成",
   "Resume generating": "继续生成",
   "Guide the response": "补充要求，调整当前回答",
   "The response has changed. Check its current status.":
     "回答状态已变化，请查看当前进度。",
   Saving: "正在保存",
-  Stop: "停止",
   "Check message status": "检查消息状态",
   Sending: "正在发送",
   "Send message": "发送消息",
@@ -341,7 +346,6 @@ export default {
   "Use question again": "再次使用问题",
   "Add full answer to note": "将完整回答添加到笔记",
   "Organize the full answer into textbook sections": "将完整回答整理进教材",
-  Stopped: "已停止",
   "Run interrupted": "运行中断",
   "Response not saved": "回答未保存",
   "Retry save": "重新保存",

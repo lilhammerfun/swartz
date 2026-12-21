@@ -62,7 +62,7 @@ export function branchSummary(thread: Thread) {
     .replace(/^(.{120}).+$/u, "$1…");
   const activity = thread.activeRunId
     ? thread.activeRunStatus === "cancelling"
-      ? translate("Stopping")
+      ? translate("Cancelling")
       : thread.activeRunStatus === "paused"
         ? translate("Paused")
         : translate("Generating")

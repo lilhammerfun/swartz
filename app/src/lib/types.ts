@@ -88,7 +88,14 @@ export type Run = {
   /** Paused runs retain the active slot and can be continued after a reload. */
   paused?: boolean;
   /** Each learner intervention follows this many tools and any interrupted text. */
-  steers?: { beforeTool: number; partial: string; text: string }[];
+  steers?: {
+    beforeTool: number;
+    partial: string;
+    reasoningText?: string;
+    /** Measured thinking time before the learner intervened, in milliseconds. */
+    reasoningMs?: number;
+    text: string;
+  }[];
   /** Live decisions disappear when the owning tool receives an answer or is cancelled. */
   questions?: Record<string, import("../features/learning/types.ts").Question>;
   tools?: ToolActivity[];
@@ -99,6 +106,16 @@ export type Run = {
   /** Votes on earlier answers in this run, keyed by persisted message ID. */
   leadInFeedback?: Record<string, boolean | null>;
   sources?: Source[];
+  /** Provider-supplied thinking for the disclosure, never part of the answer body. */
+  reasoningText?: string;
+  /** Server-measured thinking milliseconds, including the live interval when active. */
+  reasoningMs?: number;
+  /** Earlier displayed thinking, indexed by the first call in a tool batch. */
+  reasoningBefore?: Record<string, string>;
+  /** Earlier durations in milliseconds, keyed like reasoningBefore. */
+  reasoningBeforeMs?: Record<string, number>;
+  /** The latest stream fragment is thinking, even if a resumed answer has text. */
+  reasoningActive?: boolean;
   reasoningSummary?: string;
   usage?: {
     input?: number;

@@ -7,9 +7,7 @@ import ChatComposer, { type QuoteTarget } from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
 import { BranchBlock, revealBranch } from "./BranchPreview";
 import { NoteProposals } from "./NoteProposals";
-import { Trace } from "@/components/ui/trace";
-import { Tool } from "./ExecutionElements";
-import { RunDetails } from "./RunDetails";
+import { AnswerSources, ResponseTrace } from "./RunDetails";
 import { chatRows, type AnswerSource, type AssistantRow } from "./chat-rows";
 import { AskUser, UserReply } from "@/features/learning/AskUser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -32,12 +30,14 @@ import {
   MessageScrollerItem,
   MessageScrollerButton,
   useMessageScroller,
+  useMessageScrollerScrollable,
 } from "@/components/ui/message-scroller";
 import { Alert } from "@/components/ui/alert";
 import { ConversationSkeleton } from "@/components/LoadingViews";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -68,6 +68,16 @@ type ChatDraft = PromptDraft & {
 };
 const drafts = new Map<string, ChatDraft>();
 const scrolls = new Map<string, number>();
+const scrollEdgeThreshold = 8;
+
+/** Restore a reading position only when the user left the end of the thread.
+ * A following pane must reopen at the latest text even if the run grew offscreen. */
+function rememberScroll(id: string, viewport: HTMLDivElement) {
+  const { scrollHeight, scrollTop, clientHeight } = viewport;
+  if (scrollHeight - scrollTop - clientHeight <= scrollEdgeThreshold)
+    scrolls.delete(id);
+  else scrolls.set(id, scrollTop);
+}
 
 /** Opening a follow-up targets the prompt. View source reveals the quoted passage. */
 export type ThreadFocus = "composer" | { message: string; branch?: string };
@@ -122,15 +132,21 @@ export default function ThreadPane(props: ThreadPaneProps) {
     <MessageScrollerProvider
       key={props.thread.id}
       autoScroll={openDrafts === 0}
+      scrollEdgeThreshold={scrollEdgeThreshold}
       defaultScrollPosition={hasSavedPosition ? "start" : "end"}
     >
-      <ThreadContent {...props} previewRef={previewRef} />
+      <ThreadContent
+        {...props}
+        previewRef={previewRef}
+        previewOpen={openDrafts > 0}
+      />
     </MessageScrollerProvider>
   );
 }
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
   previewRef,
+  previewOpen,
   quoteRef,
   thread,
   threadCache,
@@ -146,10 +162,14 @@ function ThreadContent({
   onChanged,
   onSource,
   onDeleted,
-}: ThreadPaneProps & { previewRef: Ref<HTMLDivElement> }) {
+}: ThreadPaneProps & {
+  previewRef: Ref<HTMLDivElement>;
+  previewOpen: boolean;
+}) {
   const { t: tr } = useTranslation();
 
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
+  const { end: readingAbove } = useMessageScrollerScrollable();
   const [timeline, setTimeline] = useState<Timeline>({
     items: [],
     runs: [],
@@ -281,7 +301,13 @@ function ThreadContent({
     stream.current?.close();
     stream.current = subscribeToRun(thread.id, id, {
       snapshot(value, terminal) {
-        setRun(value);
+        // Success moves the answer out of partialOutput. Keep the last
+        // visible prefix until the committed message arrives in load().
+        setRun((current) =>
+          value.status === "succeeded" && current?.id === value.id
+            ? { ...value, partialOutput: current.partialOutput }
+            : value,
+        );
         setError("");
         if (!terminal) return;
         stream.current = null;
@@ -313,10 +339,10 @@ function ThreadContent({
       reading.current?.abort();
       stream.current?.close();
       stream.current = null;
-      if (viewport.current) scrolls.set(thread.id, viewport.current.scrollTop);
+      if (viewport.current) rememberScroll(thread.id, viewport.current);
     };
   }, [thread.id]);
-  // Restore once; ongoing follow-to-bottom behavior belongs to MessageScroller.
+  // Restore once. Reading a previous passage takes priority over a new snapshot.
   useEffect(() => {
     if (loading || !viewport.current || !restorePosition.current) return;
     restorePosition.current = false;
@@ -324,6 +350,22 @@ function ThreadContent({
     if (saved !== undefined) viewport.current.scrollTop = saved;
     else scrollToEnd({ behavior: "instant" });
   }, [loading, thread.id, scrollToEnd]);
+  // The scroller handles layout changes on the next animation frame. Align
+  // streamed text before paint without starting a new programmatic jump,
+  // which would temporarily suppress detection of a scrollbar drag.
+  useLayoutEffect(() => {
+    const pane = viewport.current;
+    if (
+      !pane ||
+      !run ||
+      readingAbove ||
+      previewOpen ||
+      restorePosition.current ||
+      focus
+    )
+      return;
+    pane.scrollTop = pane.scrollHeight;
+  }, [run, readingAbove, previewOpen, focus]);
   // The prompt is ready before history arrives. Only a source link needs its message.
   useEffect(() => {
     if (focus === "composer") {
@@ -335,10 +377,8 @@ function ThreadContent({
     const target = rows.find(
       (row) =>
         row.id === focus.message ||
-        ("parts" in row &&
-          row.parts.some(
-            (part) => part.kind === "text" && part.message.id === focus.message,
-          )),
+        ("passages" in row &&
+          row.passages.some((message) => message.id === focus.message)),
     );
     if (!target) return;
     const row =
@@ -478,7 +518,7 @@ function ThreadContent({
     }
   }
   /** Explicit run actions target an existing execution; closing the tab never calls this function. */
-  async function act(id: string, action: "stop" | "retries" | "save") {
+  async function act(id: string, action: "retries" | "save") {
     // Saving an intervention can itself require the user's Retry save action.
     if (busy && action !== "save") return;
     setBusy(true);
@@ -621,7 +661,7 @@ function ThreadContent({
           ref={viewport}
           onScroll={(event) => {
             if (!restorePosition.current)
-              scrolls.set(thread.id, event.currentTarget.scrollTop);
+              rememberScroll(thread.id, event.currentTarget);
           }}
         >
           <MessageScrollerContent
@@ -632,12 +672,14 @@ function ThreadContent({
             {rows.map((row) => {
               const user = row.kind === "question" || row.kind === "reply";
               const assistant = user ? null : row;
+              // A tool may assign a passage ID mid-stream. Keep the disclosure
+              // mounted through that change and the final history refresh.
+              const key =
+                assistant && assistant.kind !== "asked"
+                  ? (assistant.run?.id ?? row.id)
+                  : row.id;
               return (
-                <MessageScrollerItem
-                  key={row.id}
-                  messageId={row.id}
-                  scrollAnchor={row.kind === "question"}
-                >
+                <MessageScrollerItem key={key} messageId={row.id}>
                   <ChatMessage
                     className={
                       user
@@ -685,32 +727,10 @@ function ThreadContent({
                       {row.kind === "reply" && <UserReply reply={row.reply} />}
                       {assistant && (
                         <>
-                          {assistant.parts.map((part) => {
-                            if (part.kind === "details")
-                              return (
-                                assistant.run && (
-                                  <RunDetails
-                                    key="details"
-                                    run={assistant.run}
-                                  />
-                                )
-                              );
-                            if (part.kind === "tools")
-                              return (
-                                <Trace key={part.tools[0].id}>
-                                  {part.tools.map((tool) => (
-                                    <Tool
-                                      key={tool.id}
-                                      call={tool}
-                                      active={
-                                        assistant.run?.status === "running" ||
-                                        assistant.run?.status === "cancelling"
-                                      }
-                                    />
-                                  ))}
-                                </Trace>
-                              );
-                            const { message } = part;
+                          {assistant.steps.length > 0 && (
+                            <ResponseTrace row={assistant} />
+                          )}
+                          {assistant.passages.map((message) => {
                             return (
                               <AnswerContent
                                 key={message.id}
@@ -742,6 +762,9 @@ function ThreadContent({
                           {assistant.kind === "live" && (
                             <AnswerContent run={assistant.run} streaming />
                           )}
+                          {assistant.run && assistant.kind !== "asked" && (
+                            <AnswerSources run={assistant.run} />
+                          )}
                           {assistant.run && assistant.prompt && (
                             <AskUser
                               key={assistant.prompt.pending?.id ?? assistant.id}
@@ -765,6 +788,12 @@ function ThreadContent({
                               assistant.message.text)) && (
                             <AnswerActions
                               threadId={thread.id}
+                              run={
+                                assistant.kind === "answer" ||
+                                assistant.kind === "stopped"
+                                  ? assistant.run
+                                  : undefined
+                              }
                               message={assistant.message}
                               onFeedback={
                                 assistant.message.helpful !== undefined
@@ -784,12 +813,9 @@ function ThreadContent({
                                 assistant.message.runId &&
                                 assistant.message.text.trim() &&
                                 systematizeButton(
-                                  assistant.parts.flatMap((part) =>
-                                    part.kind === "text" &&
-                                    part.message.canBranch
-                                      ? [part.message.id]
-                                      : [],
-                                  ),
+                                  assistant.passages
+                                    .filter((passage) => passage.canBranch)
+                                    .map((passage) => passage.id),
                                 )}
                             </AnswerActions>
                           )}
@@ -799,7 +825,7 @@ function ThreadContent({
                         <div className="run-feedback">
                           <small>
                             {row.run.status === "cancelled"
-                              ? tr("Stopped")
+                              ? tr("Cancelled")
                               : row.run.status === "interrupted"
                                 ? tr("Run interrupted")
                                 : errorText(
@@ -911,9 +937,6 @@ function ThreadContent({
         paused={run?.paused}
         waitingForReply={!!Object.keys(run?.questions ?? {}).length}
         onTogglePause={() => void control(run?.paused ? "resume" : "pause")}
-        onStop={() => {
-          if (run) void act(run.id, "stop");
-        }}
         busy={busy || !!initialMessage}
         loading={loading || !!loadError}
         runStatus={run?.status}

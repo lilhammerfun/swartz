@@ -21,8 +21,9 @@ use crate::{
 };
 use rig::{
     conversation::{Aside, Author},
-    message::Message,
+    message::{AssistantContent, Message},
     run::{AgentRunStep, PendingToolCall},
+    streaming::{PartKind, StreamEvent},
     tool::{Tool, ToolContext},
 };
 use serde_json::{Value, json};
@@ -273,10 +274,10 @@ async fn intervene(
             let agent = &checkpoint.agent;
             let saved = agent.input_chat_history().len() + agent.messages().len();
             let mut history: Vec<_> = agent.full_history().into_iter().map(Arc::new).collect();
-            let partial = std::mem::take(&mut output.text);
-            if !partial.trim().is_empty() {
-                history.push(Arc::new(Message::assistant(partial.clone())));
+            if let Some(previous) = output.interrupted_answer() {
+                history.push(Arc::new(Message::Assistant(previous)));
             }
+            let partial = std::mem::take(&mut output.text);
             messages.extend_from_slice(&history[saved..]);
             let prompt = Message::user(text.clone());
             messages.push(Arc::new(prompt.clone()));
@@ -286,6 +287,8 @@ async fn intervene(
             output.activity.steers.push(Steer {
                 before_tool: output.activity.tools.len(),
                 partial,
+                reasoning_text: std::mem::take(&mut output.activity.reasoning_text),
+                reasoning_ms: output.activity.reasoning_ms.take(),
                 text,
             });
             output.activity.paused = false;
@@ -386,43 +389,91 @@ pub(crate) async fn generate(
             } => {
                 persist(state, live, &checkpoint, output, previous, true, json!({})).await?;
                 let start = checkpoint.agent.messages().len();
-                let mut last = Instant::now();
-                let prefix = output.text.clone();
+                let mut last: Option<Instant> = None;
+                let mut pending = false;
+                let prefix = output.interrupted_answer();
+                if prefix.is_none() {
+                    // No answer to continue. A paused, unfinished thought is
+                    // superseded when Rig starts the same model turn again.
+                    output.activity.reasoning_text.clear();
+                }
                 let inference = llm::model_turn(
                     agent,
                     &mut checkpoint.agent,
                     &prompt,
                     &history,
                     turn,
-                    &prefix,
-                    |text| {
-                        let first = output.text.is_empty();
-                        output.text.push_str(text);
+                    prefix,
+                    |event| {
+                        // Only opt DeepSeek into live thinking. Other providers
+                        // can mix private parts with public summaries.
+                        let now = Instant::now();
+                        let was_thinking = output.reasoning_started.is_some();
+                        match event {
+                            StreamEvent::Text { text, .. } if !text.is_empty() => {
+                                output.finish_reasoning(now);
+                                output.text.push_str(&text);
+                            }
+                            StreamEvent::Reasoning { text, .. }
+                                if input.provider_id == "deepseek" && !text.is_empty() =>
+                            {
+                                let thought = &mut output.activity.reasoning_text;
+                                if !was_thinking && !thought.is_empty() {
+                                    thought.push('\n');
+                                }
+                                output.reasoning_started.get_or_insert(now);
+                                thought.push_str(&text);
+                            }
+                            // A tool call may follow thinking without any prose.
+                            StreamEvent::End {
+                                content: AssistantContent::Reasoning(_),
+                                ..
+                            }
+                            | StreamEvent::Start {
+                                kind: PartKind::ToolCall,
+                                ..
+                            } if was_thinking => {
+                                output.finish_reasoning(now);
+                                output.revision += 1;
+                                live.publish(output);
+                                // Keep the first subsequent text delta immediately publishable.
+                                last = None;
+                                pending = false;
+                                return;
+                            }
+                            _ => return,
+                        };
                         output.generated = Some(true);
                         output.revision += 1;
-                        if first || last.elapsed().as_millis() >= 50 {
+                        // Publish each phase immediately, coalesce rapid deltas and
+                        // flush the tail before waiting for the database.
+                        pending = was_thinking == output.reasoning_started.is_some()
+                            && last.is_some_and(|time| time.elapsed().as_millis() < 50);
+                        if !pending {
                             live.publish(output);
-                            last = Instant::now();
+                            last = Some(Instant::now());
                         }
                     },
                 );
-                let instruction = tokio::select! {
+                let result = tokio::select! {
                     biased;
-                    control = controls.recv() => control,
-                    completion = inference => {
-                        completion.map_err(|(code, rejected)| {
-                            if output.generated.is_none() && rejected {
-                                output.generated = Some(false);
-                            }
-                            Error::Invalid(code)
-                        })?;
-                        None
-                    }
+                    control = controls.recv() => Ok(control),
+                    completion = inference => completion.map(|_| None),
                 };
+                output.finish_reasoning(Instant::now());
+                let instruction = result.map_err(|(code, rejected)| {
+                    if output.generated.is_none() && rejected {
+                        output.generated = Some(false);
+                    }
+                    Error::Invalid(code)
+                })?;
                 if let Some(control) = instruction {
                     // Dropping the stream can lose the provider's usage footer.
                     output.activity.usage = Some(json!({"partial":true}));
                     return intervene(state, live, input, checkpoint, output, control).await;
+                }
+                if pending {
+                    live.publish(output);
                 }
                 output.generated = Some(true);
                 // Rig has folded the full response. This restart point can

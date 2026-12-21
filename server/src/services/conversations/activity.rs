@@ -262,7 +262,7 @@ mod tests {
             &prompt,
             &history,
             turn,
-            "",
+            None,
             |_| {},
         )
         .await

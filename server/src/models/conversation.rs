@@ -1,10 +1,14 @@
 //! Per-run conversation input and states; mutable project background is resolved at execution.
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use rig::{AgentRun, message::Message};
+use rig::{
+    AgentRun,
+    message::{AssistantContent, AssistantMessage, Message},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 use uuid::Uuid;
 
 /// Capabilities fixed at admission. Missing fields in older saved runs stay disabled on retry.
@@ -342,6 +346,8 @@ pub struct Outcome {
     pub messages: Vec<Arc<Message>>,
     /// Accumulated answer text available for display, including partial output.
     pub text: String,
+    /// Monotonic start of the current live interval. Only elapsed time is persisted.
+    pub(crate) reasoning_started: Option<Instant>,
     /// Public error code containing no provider secrets; absent on success.
     pub error: Option<String>,
     /// Some(true) means generated, Some(false) means definitely not, and None means unknown.
@@ -349,9 +355,46 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Move a turn's visible text out of the answer when Rig dispatches its tools.
-    /// Additional calls in the same batch have no new text to move.
+    /// End a visible reasoning interval exactly once, before output, tool
+    /// execution or an interruption. A resumed stream starts a new interval.
+    pub(crate) fn finish_reasoning(&mut self, now: Instant) {
+        if let Some(start) = self.reasoning_started.take() {
+            *self.activity.reasoning_ms.get_or_insert(0) +=
+                now.duration_since(start).as_millis() as u64;
+        }
+    }
+
+    /// Rebuild only the interrupted assistant turn. DeepSeek expects the
+    /// original reasoning alongside the prefix when tools are enabled.
+    /// Without answer text there is no prefix to continue or steer from.
+    pub(crate) fn interrupted_answer(&self) -> Option<AssistantMessage> {
+        if self.text.trim().is_empty() {
+            return None;
+        }
+        let mut turn = AssistantMessage::default();
+        if !self.activity.reasoning_text.is_empty() {
+            turn.content
+                .push(AssistantContent::reasoning(&self.activity.reasoning_text));
+        }
+        turn.content.push(AssistantContent::text(&self.text));
+        Some(turn)
+    }
+
+    /// Preserve the displayed thinking and prose separately at the first tool
+    /// in each batch. Further calls in the batch have no new text to move.
     pub fn begin_tools(&mut self) {
+        let thinking = std::mem::take(&mut self.activity.reasoning_text);
+        let duration = self.activity.reasoning_ms.take();
+        if !thinking.is_empty() {
+            if let Some(ms) = duration {
+                self.activity
+                    .reasoning_before_ms
+                    .insert(self.activity.tools.len(), ms);
+            }
+            self.activity
+                .reasoning_before
+                .insert(self.activity.tools.len(), thinking);
+        }
         let text = std::mem::take(&mut self.text);
         if !text.trim().is_empty() {
             self.lead_ins.insert(self.activity.tools.len(), text);
@@ -454,6 +497,22 @@ mod tests {
         );
     }
 
+    /// Only time spent streaming visible reasoning counts, even across a long pause.
+    #[test]
+    fn reasoning_intervals_exclude_idle_time() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut output = super::Outcome {
+            reasoning_started: Some(start),
+            ..Default::default()
+        };
+        output.finish_reasoning(start + Duration::from_millis(400));
+        output.finish_reasoning(start + Duration::from_secs(10));
+        output.reasoning_started = Some(start + Duration::from_secs(15));
+        output.finish_reasoning(start + Duration::from_secs(17));
+        assert_eq!(output.live_activity()["reasoningMs"], 2400);
+    }
+
     /// Two parallel calls keep one introduction, distinct from the final answer.
     #[test]
     fn tool_batch_keeps_visible_text_once() {
@@ -461,8 +520,17 @@ mod tests {
             text: "Checking both.".into(),
             ..Default::default()
         };
+        output.activity.reasoning_text = "Compare both.".into();
+        output.activity.reasoning_ms = Some(1234);
         output.begin_tools();
         output.begin_tools();
+        assert!(output.activity.reasoning_ms.is_none());
+        assert_eq!(output.live_activity()["reasoningBeforeMs"]["0"], 1234);
+        assert!(output.activity.reasoning_text.is_empty());
+        assert_eq!(
+            output.live_activity()["reasoningBefore"],
+            serde_json::json!({"0":"Compare both."})
+        );
         assert!(output.text.is_empty());
         output.text.push_str("Done.");
         assert_eq!(

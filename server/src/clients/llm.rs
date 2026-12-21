@@ -7,7 +7,7 @@ use rig::{
     catalog::Catalog,
     completion::PromptError,
     error::ErrorKind,
-    message::Message,
+    message::{AssistantMessage, Message},
     operation::Completion,
     providers::registry::{ConnectOptions, ProviderId},
     run::{StreamedTurnAssembler, prepare_request},
@@ -193,8 +193,10 @@ pub(crate) fn agent(
     Ok(configure(builder).build())
 }
 
-/// Stream one provider attempt. Rig folds deltas into its response, accounts
-/// for usage, validates advertised calls and preserves cut-off call positions.
+/// Forward typed stream events from one provider attempt. The conversation
+/// service chooses which fragments may be shown to the learner.
+/// Rig folds deltas into its response, accounts for usage, validates
+/// advertised calls and preserves cut-off call positions.
 /// A paused stream has no portable provider cursor. Supply the interrupted
 /// prefix only on the wire, then fold it into the accepted assistant turn.
 /// The continuation instruction must never become a learner message.
@@ -204,8 +206,8 @@ pub(crate) async fn model_turn(
     prompt: &Message,
     history: &[std::sync::Arc<Message>],
     turn: usize,
-    prefix: &str,
-    mut text: impl FnMut(&str),
+    prefix: Option<AssistantMessage>,
+    mut on_event: impl FnMut(StreamEvent),
 ) -> std::result::Result<(), (&'static str, bool)> {
     async {
         let model = agent
@@ -213,15 +215,15 @@ pub(crate) async fn model_turn(
             .bind(agent.model_key())
             .map_err(PromptError::Report)?;
         let mut resumed;
-        let (prompt, history) = if prefix.is_empty() {
-            (prompt.clone(), history)
-        } else {
+        let (prompt, history) = if let Some(previous) = &prefix {
             resumed = history.to_vec();
             resumed.push(std::sync::Arc::new(prompt.clone()));
-            resumed.push(std::sync::Arc::new(Message::assistant(prefix)));
+            resumed.push(std::sync::Arc::new(Message::Assistant(previous.clone())));
             (Message::user("Continue the interrupted response from the very next character. Preserve its language and Markdown. Do not repeat the prefix or announce the continuation."), resumed.as_slice())
+        } else {
+            (prompt.clone(), history)
         };
-        let prepared = prepare_request(
+        let mut prepared = prepare_request(
             &agent.run_spec(),
             &model.capabilities(),
             prompt,
@@ -230,6 +232,10 @@ pub(crate) async fn model_turn(
             run.output_tool_name(),
             None,
         )?;
+        // A reconstructed prefix has no native origin. Keep its reasoning
+        // separate from answer text, also when the learner switches models.
+        // Rig applies this only to targets that read a reasoning field.
+        prepared.request.foreign_reasoning = true;
         run.advertise_tools(turn, prepared.request.tools.clone());
         run.set_previous_model(model.label());
         let mut assembler = StreamedTurnAssembler::new(prepared.policy);
@@ -239,17 +245,17 @@ pub(crate) async fn model_turn(
             // No repair hooks are installed. Rig rejects unavailable tools on
             // streamed_turn after checking the folded provider's cutoff metadata.
             assembler.ingest(&item)?;
-            if let Item::Event(StreamEvent::Text { text: delta, .. }) = item {
-                text(&delta);
+            if let Item::Event(event) = item {
+                on_event(event);
             }
         }
         let response = stream.finish().await?;
         let mut turn = assembler.finish(&response);
-        if !prefix.is_empty() {
-            turn.choice.insert(0, rig::message::AssistantContent::text(prefix));
+        if let Some(previous) = prefix {
             for position in &mut turn.cut_off {
-                *position += 1;
+                *position += previous.content.len();
             }
+            turn.choice.splice(..0, previous.content);
         }
         run.record_streamed_completion_call(
             response.usage,

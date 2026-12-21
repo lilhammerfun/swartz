@@ -20,18 +20,35 @@ export type Prompt = {
   pending?: { id: string; item: Question };
 };
 
-/** Tool traces stay between passages. Run details precede the final output. */
-type Part =
-  | { kind: "text"; message: AnswerSource; helpful?: boolean | null }
-  | { kind: "tools"; tools: ToolActivity[] }
-  | { kind: "details" };
+/** Steps follow execution order within a single uninterrupted assistant turn. */
+export type ExecutionStep =
+  | { kind: "tool"; tool: ToolActivity }
+  | { kind: "summary"; text: string }
+  | { kind: "reasoning"; text: string; durationMs?: number };
+
+/** Sum measured intervals within one reply before rounding. Omit a partial
+ * total when a reply includes untimed reasoning from an earlier version. */
+export function thinkingDuration(steps: ExecutionStep[]) {
+  let total: number | undefined;
+  for (const step of steps) {
+    if (step.kind !== "reasoning") continue;
+    if (step.durationMs == null) return undefined;
+    total = (total ?? 0) + step.durationMs;
+  }
+  return total;
+}
+
+/** Each saved passage can be voted on independently of adjacent tool calls. */
+type Passage = AnswerSource & Pick<Partial<Message>, "helpful">;
 
 /** One action bar covers the readable contents of a turn, excluding tool traces. */
 export type AssistantRow = {
   /** Source ID for saved answers, local scroll target otherwise. */
   id: string;
-  /** Text and execution details before the optional question. */
-  parts: Part[];
+  /** Ordered prose only, with its original IDs for selections and follow-ups. */
+  passages: Passage[];
+  /** Disclosed separately from the readable Markdown. */
+  steps: ExecutionStep[];
   /** Only the current request can accept a response. */
   prompt?: Prompt;
   /** Full Markdown for copy and notes. Only persisted text supports feedback. */
@@ -50,24 +67,25 @@ type ChatRow =
 /** Build one action target without modifying the source text used by follow-ups.
  * A vote belongs to the last saved passage in this turn, never the next answer. */
 function assistantRow(
-  parts: Part[],
+  passages: Passage[],
+  steps: ExecutionStep[],
   fallbackId: string,
   run: Run,
   prompt?: Prompt,
 ) {
-  const passages = parts.filter((part) => part.kind === "text");
   const last = passages.at(-1);
-  const id = last?.message.id ?? fallbackId;
-  const markdown = passages.map(({ message }) => message.text);
+  const id = last?.id ?? fallbackId;
+  const markdown = passages.map((message) => message.text);
   if (prompt) {
-    if (last?.message.text.trimEnd().endsWith(prompt.question.trim()))
+    if (last?.text.trimEnd().endsWith(prompt.question.trim()))
       prompt = { ...prompt, question: "" };
     if (prompt.question) markdown.push(prompt.question);
     if (prompt.options.length)
       markdown.push(prompt.options.map((option) => "- " + option).join("\n"));
   }
   return {
-    parts,
+    passages,
+    steps,
     id,
     prompt,
     message: {
@@ -86,7 +104,8 @@ function appendRun(
   run: Run,
   end: Message | "live" | "stopped",
 ) {
-  let parts: Part[] = [];
+  let passages: Passage[] = [];
+  let steps: ExecutionStep[] = [];
   let prompt: Prompt | undefined;
   const tools = run.tools ?? [];
   const steers = run.steers ?? [];
@@ -95,20 +114,33 @@ function appendRun(
     // Include interventions after the last tool, even for a text-only run.
     while (steers[next]?.beforeTool === index) {
       const key = `${run.id}:steer:${next}`;
-      const { partial, text } = steers[next++];
-      if (partial)
-        parts.push({
-          kind: "text",
-          message: { id: key, text: partial, runId: run.id, canBranch: false },
+      const { partial, text, reasoningText, reasoningMs } = steers[next++];
+      if (reasoningText)
+        steps.push({
+          kind: "reasoning",
+          text: reasoningText,
+          durationMs: reasoningMs,
         });
-      if (parts.length)
-        rows.push({ kind: "asked", run, ...assistantRow(parts, key, run) });
+      if (partial)
+        passages.push({
+          id: key,
+          text: partial,
+          runId: run.id,
+          canBranch: false,
+        });
+      if (passages.length || steps.length)
+        rows.push({
+          kind: "asked",
+          run,
+          ...assistantRow(passages, steps, key, run),
+        });
       rows.push({
         kind: "reply",
         id: `${key}:reply`,
         reply: { decision: "answer", feedback: text, status: "not_saved" },
       });
-      parts = [];
+      passages = [];
+      steps = [];
     }
     const tool = tools[index];
     if (!tool) break;
@@ -117,17 +149,21 @@ function appendRun(
     if (text) {
       const source = run.leadInMessageIds?.[tool.id];
       const saved = run.status === "succeeded" && source;
-      parts.push({
-        kind: "text",
+      passages.push({
         helpful: saved ? (run.leadInFeedback?.[saved] ?? null) : undefined,
-        message: {
-          id: source ?? `${key}:text`,
-          text,
-          runId: run.id,
-          canBranch: !!saved,
-        },
+        id: source ?? `${key}:text`,
+        text,
+        runId: run.id,
+        canBranch: !!saved,
       });
     }
+    const reasoning = run.reasoningBefore?.[tool.id];
+    if (reasoning)
+      steps.push({
+        kind: "reasoning",
+        text: reasoning,
+        durationMs: run.reasoningBeforeMs?.[tool.id],
+      });
     // Only a failed invocation needs the tool inspector. Stopping at a
     // question leaves its card intact without inventing a learner reply.
     if (tool.name === "ask_user" && tool.status !== "failed") {
@@ -145,25 +181,35 @@ function appendRun(
       rows.push({
         kind: "asked",
         run,
-        ...assistantRow(parts, key, run, card),
+        ...assistantRow(passages, steps, key, run, card),
       });
       rows.push({
         kind: "reply",
         id: `${key}:reply`,
         reply: JSON.parse(tool.output) as LearningReply,
       });
-      parts = [];
+      passages = [];
+      steps = [];
       continue;
     }
-    const previous = parts.at(-1);
-    if (previous?.kind === "tools") previous.tools.push(tool);
-    else parts.push({ kind: "tools", tools: [tool] });
+    steps.push({ kind: "tool", tool });
   }
-  // Keep sources and usage after the calls that produced them in both live and saved answers.
-  parts.push({ kind: "details" });
+  // A pending final model step belongs only to the segment after the last reply.
+  if (run.reasoningText)
+    steps.push({
+      kind: "reasoning",
+      text: run.reasoningText,
+      durationMs: run.reasoningMs,
+    });
+  if (run.reasoningSummary)
+    steps.push({ kind: "summary", text: run.reasoningSummary });
   if (typeof end !== "string") {
-    parts.push({ kind: "text", message: end, helpful: end.helpful });
-    rows.push({ kind: "answer", run, ...assistantRow(parts, end.id, run) });
+    passages.push(end);
+    rows.push({
+      kind: "answer",
+      run,
+      ...assistantRow(passages, steps, end.id, run),
+    });
     return;
   }
   // A stopped stream has no final message ID. Keep its last visible text above
@@ -171,10 +217,7 @@ function appendRun(
   if (end === "stopped") {
     const text = run.partialOutput.join("");
     if (text)
-      parts.push({
-        kind: "text",
-        message: { id: run.id, text, runId: run.id, canBranch: false },
-      });
+      passages.push({ id: run.id, text, runId: run.id, canBranch: false });
   }
   // The server checkpoints a single outstanding request even in a multi-call batch.
   if (run.status === "running" && run.questions) {
@@ -188,7 +231,11 @@ function appendRun(
       };
     }
   }
-  rows.push({ kind: end, run, ...assistantRow(parts, run.id, run, prompt) });
+  rows.push({
+    kind: end,
+    run,
+    ...assistantRow(passages, steps, run.id, run, prompt),
+  });
 }
 
 /** A failed attempt belongs immediately after its question. A retry may
@@ -215,7 +262,8 @@ export function chatRows({ items, runs }: Timeline, live: Run | null) {
           kind: "answer",
           id,
           message,
-          parts: [{ kind: "text", message }],
+          passages: [message],
+          steps: [],
         });
     }
   }

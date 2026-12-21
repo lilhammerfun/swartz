@@ -44,7 +44,7 @@ pub struct LiveRun {
     control: Mutex<mpsc::Sender<Control>>,
     /// The user requested another attempt at just the pending database operation.
     retry: Notify,
-    /// Cancellation after a committed stop or thread deletion.
+    /// Cancellation after a committed thread or project deletion.
     cancel: CancellationToken,
     /// Slow or disconnected readers never block model execution.
     pub updates: watch::Sender<Value>,
@@ -71,6 +71,13 @@ impl LiveRun {
         snapshot["threadId"] = json!(self.key.thread);
         snapshot["status"] = json!("running");
         snapshot["partialOutput"] = json!([output.text]);
+        if let Some(start) = output.reasoning_started {
+            snapshot["reasoningActive"] = json!(true);
+            snapshot["reasoningMs"] = json!(
+                output.activity.reasoning_ms.unwrap_or_default()
+                    + start.elapsed().as_millis() as u64
+            );
+        }
         snapshot["revision"] = json!(output.revision);
         snapshot["canRetry"] = json!(false);
         snapshot["questions"] = json!({});
@@ -135,7 +142,7 @@ impl Runs {
         self.entries.lock().await.get(&id).cloned()
     }
 
-    /// A stop also wakes a failed save so the committed cancellation wins.
+    /// Deleting the owner also wakes a failed save so cancellation wins.
     pub async fn cancel(&self, id: Uuid) {
         if let Some(run) = self.get(id).await {
             run.cancel.cancel();

@@ -1399,22 +1399,6 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(pending["items"][0]["canBranch"], false);
     assert_eq!(pending["runs"][0]["id"], run["id"]);
 
-    // Siblings can run concurrently. Stopping one leaves the other subscribed
-    // to its own execution and does not publish an answer for the stopped turn.
-    let parallel = user
-        .submit(&sibling, &connection, "Cancel this question")
-        .await;
-    user.request(
-        Method::POST,
-        &format!("{parallel}/stop"),
-        Value::Null,
-        StatusCode::OK,
-    )
-    .await;
-    let stopped = user.events(&parallel).await.text().await.unwrap();
-    assert!(stopped.contains("\"status\":\"cancelled\""), "{stopped}");
-    assert!(user.get(&parallel).await["resultMessageId"].is_null());
-    assert_eq!(user.get(&run_path).await["status"], "running");
     paused.rollback().await.unwrap();
     let response = user.completed(&run_path).await;
     assert!(user.get(&child_path).await["activeRunId"].is_null());
@@ -1441,14 +1425,14 @@ async fn subthread_lifecycle(pool: PgPool) {
         ratio_reply.trim().replace("\n\n", "\n")
     );
     assert_eq!(first_turn["sourceRanges"], json!([{"start":10,"end":17}]));
-    let stopped_turn = root_view["branches"]
+    let empty_sibling = root_view["branches"]
         .as_array()
         .unwrap()
         .iter()
         .find(|branch| branch["id"] == sibling)
         .unwrap();
-    assert_eq!(stopped_turn["questionPreview"], "Cancel this question");
-    assert!(stopped_turn["answerPreview"].is_null());
+    assert!(empty_sibling["questionPreview"].is_null());
+    assert!(empty_sibling["answerPreview"].is_null());
     let direct = format!(
         "{branch_path}?sourceMessageId={}&limit=1",
         first["resultMessageId"].as_str().unwrap()
@@ -1613,11 +1597,14 @@ async fn subthread_lifecycle(pool: PgPool) {
     let active_nested = user
         .submit(&nested, &connection, "Remove during generation")
         .await;
+    let active_sibling = user
+        .submit(&sibling, &connection, "Delete project during generation")
+        .await;
     let events = user.events(&active_nested).await;
     user.delete(&child_path).await;
     let removed = events.text().await.unwrap();
     assert!(removed.contains("event: thread.deleted"), "{removed}");
-    paused.rollback().await.unwrap();
+    assert_eq!(user.get(&active_sibling).await["status"], "running");
     user.delete(&child_path).await;
     user.assert_missing(&nested_path).await;
     user.assert_missing(&active_nested).await;
@@ -1627,10 +1614,6 @@ async fn subthread_lifecycle(pool: PgPool) {
 
     // Deleting a project stops active runs and soft-deletes all of its chats,
     // subthreads and notes while keeping other projects intact.
-    let paused_project = pause_execution(&pool).await;
-    let active_sibling = user
-        .submit(&sibling, &connection, "Delete project during generation")
-        .await;
     let project_events = user.events(&active_sibling).await;
     user.delete(&format!("/projects/{destination}")).await;
     let deleted_project_stream = project_events.text().await.unwrap();
@@ -1638,7 +1621,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         deleted_project_stream.contains("event: thread.deleted"),
         "{deleted_project_stream}"
     );
-    paused_project.rollback().await.unwrap();
+    paused.rollback().await.unwrap();
     user.delete(&format!("/projects/{destination}")).await;
     user.assert_missing(&format!("/threads/{root}")).await;
     user.assert_missing(&format!("/threads/{sibling}")).await;
@@ -1659,7 +1642,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     let task = "Independently compute 6 times 7.";
     let model = SequencedHttpClient::new([
         notebook_turn(
-            json!({"role":"assistant","reasoning_content":"private fixture","tool_calls":[{
+            json!({"role":"assistant","reasoning_content":"Check with a second opinion.","tool_calls":[{
                 "id":"review","index":0,"type":"function",
                 "function":{"name":"subagent","arguments":json!({"prompt":task}).to_string()}
             }]}),
@@ -1670,7 +1653,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
             json!({
                 "id":"child", "object":"chat.completion", "created":1,
                 "model":"deepseek-flash", "choices":[{"index":0,"message":{
-                    "role":"assistant","content":"The product is 42."},"finish_reason":"stop"}],
+                    "role":"assistant","reasoning_content":"private fixture","content":"The product is 42."},"finish_reason":"stop"}],
                 "usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}
             })
             .to_string(),
@@ -1720,6 +1703,11 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     assert_eq!(saved["usage"]["partial"], true);
     assert!(saved.get("leadIns").is_none());
     assert!(saved.get("reasoningSummary").is_none());
+    assert!(saved["reasoningBeforeMs"]["0"].is_u64());
+    assert_eq!(
+        saved["reasoningBefore"],
+        json!({"0":"Check with a second opinion."})
+    );
     assert!(!saved.to_string().contains("private fixture"));
     let requests = model.requests();
     assert_eq!(requests.len(), 3);
@@ -1756,6 +1744,15 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     let path = format!("/threads/{thread}/messages");
     let messages = user.get(&path).await;
     assert_eq!(messages["items"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        messages["runs"][0]["reasoningBefore"],
+        saved["reasoningBefore"]
+    );
+    assert_eq!(
+        messages["runs"][0]["reasoningBeforeMs"],
+        saved["reasoningBeforeMs"]
+    );
+    assert!(!messages.to_string().contains("private fixture"));
     let feedback = |index: usize| {
         format!(
             "{path}/{}/feedback",
@@ -2110,7 +2107,7 @@ async fn learning_collaboration(pool: PgPool) {
         ),
         answer("Deferred."),
         call(
-            "stop",
+            "discard",
             "ask_user",
             json!({"question":"Still there?","draft":{"goal":"Cancelled"}}),
         ),
@@ -2180,7 +2177,7 @@ async fn learning_collaboration(pool: PgPool) {
     assert!(
         messages.contains("Keep this.") && messages.contains("# Area") && messages.contains(node)
     );
-    for (version, decision) in [(2, "approve"), (3, "approve"), (3, "defer"), (3, "cancel")] {
+    for (version, decision) in [(2, "approve"), (3, "approve"), (3, "defer")] {
         let mut input = request();
         let restoring = version == 3 && decision == "approve";
         if restoring {
@@ -2192,42 +2189,24 @@ async fn learning_collaboration(pool: PgPool) {
             .await;
         let path = format!("{runs}/{}", run["id"].as_str().unwrap());
         let (question, preview) = pending_question(&user, &path).await;
-        if decision == "cancel" {
-            user.request(
-                Method::POST,
-                &format!("{path}/stop"),
-                Value::Null,
-                StatusCode::OK,
-            )
-            .await;
-            user.events(&path).await.text().await.unwrap();
-            user.request(
-                Method::POST,
-                &question,
-                json!({"decision":"approve"}),
-                StatusCode::CONFLICT,
-            )
-            .await;
-        } else {
-            if restoring {
-                let requests = model.requests();
-                let prompt = String::from_utf8_lossy(&requests.last().unwrap().body);
-                assert!(prompt.contains("selected revision 1 for restoration"));
-                assert_eq!(preview["restorePlan"], 1);
-                assert!(preview["restorePlanAt"].is_string());
-                assert_eq!(preview["restoreGoalAt"], current["goal"]["createdAt"]);
-                assert_eq!(preview["draft"]["plan"], current["plan"]);
-                assert_eq!(preview["draft"]["goal"], "# Area");
-            }
-            user.request(
-                Method::POST,
-                &question,
-                json!({"decision":decision,"confirmGoal":true}),
-                StatusCode::NO_CONTENT,
-            )
-            .await;
-            user.completed(&path).await;
+        if restoring {
+            let requests = model.requests();
+            let prompt = String::from_utf8_lossy(&requests.last().unwrap().body);
+            assert!(prompt.contains("selected revision 1 for restoration"));
+            assert_eq!(preview["restorePlan"], 1);
+            assert!(preview["restorePlanAt"].is_string());
+            assert_eq!(preview["restoreGoalAt"], current["goal"]["createdAt"]);
+            assert_eq!(preview["draft"]["plan"], current["plan"]);
+            assert_eq!(preview["draft"]["goal"], "# Area");
         }
+        user.request(
+            Method::POST,
+            &question,
+            json!({"decision":decision,"confirmGoal":true}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        user.completed(&path).await;
         let updated = user.context(&pool, &project).await;
         assert_eq!(updated["goal"]["version"], version);
         assert_eq!(updated["planVersion"], version);
@@ -2267,6 +2246,22 @@ async fn learning_collaboration(pool: PgPool) {
         Err(crate::models::Error::VersionConflict(_))
     ));
     tx.rollback().await.unwrap();
+    assert_eq!(user.context(&pool, &project).await["goal"]["version"], 3);
+
+    // Deleting the chat invalidates its outstanding approval without applying the draft.
+    let run = user
+        .request(Method::POST, &runs, request(), StatusCode::ACCEPTED)
+        .await;
+    let path = format!("{runs}/{}", run["id"].as_str().unwrap());
+    let (question, _) = pending_question(&user, &path).await;
+    user.delete(&format!("/threads/{second}")).await;
+    user.request(
+        Method::POST,
+        &question,
+        json!({"decision":"approve"}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     assert_eq!(user.context(&pool, &project).await["goal"]["version"], 3);
     server.abort();
 }

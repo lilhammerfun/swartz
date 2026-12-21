@@ -904,7 +904,7 @@ pub(crate) async fn execution(db: &mut PgConnection, key: RunKey, lock: bool) ->
         .ok_or(Error::NotFound)
 }
 
-/// Commit the new position and display data together. A stop that won the
+/// Commit the new position and display data together. A deletion that won the
 /// thread lock prevents the caller from starting another provider request.
 /// Return false on a replay of a committed revision, including a lost COMMIT
 /// acknowledgement. The caller must not append the same messages twice.
@@ -948,14 +948,6 @@ pub(crate) async fn checkpoint(
     }
 }
 
-/// Mark cancellation requested, keeping the active slot occupied until execution ends.
-pub async fn cancelling(db: &mut PgConnection, id: Uuid) -> Result<()> {
-    sqlx::query("UPDATE swartz.runs SET status='cancelling' WHERE id=$1 AND status='running'")
-        .bind(id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
 /// Lock a stable subtree, soft-delete it and request cancellation under the same transaction.
 pub async fn delete_tree(db: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
     let ids:Vec<Uuid>=sqlx::query_scalar("WITH RECURSIVE scope AS (SELECT id FROM swartz.threads WHERE id=$1 UNION ALL SELECT t.id FROM swartz.threads t JOIN scope s ON t.source_thread_id=s.id) SELECT t.id FROM swartz.threads t JOIN scope s ON t.id=s.id ORDER BY t.id FOR UPDATE OF t").bind(id).fetch_all(&mut *db).await?;

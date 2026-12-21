@@ -98,7 +98,7 @@ export function errorText(error: unknown): string {
           "Select part of a single answer to follow up. Use the main chat for the whole answer.",
         ),
         thread_busy: translate(
-          "This chat is generating a response. Stop it before sending another message.",
+          "This chat has an unfinished response. Open it to continue.",
         ),
         goal_requires_main_chat: translate(
           "Change your learning goal in a main chat.",
@@ -133,7 +133,7 @@ export function errorText(error: unknown): string {
           "The accounts changed after verification. Link again to review the latest details.",
         ),
         merge_busy: translate(
-          "The other account has unfinished chats or textbook tasks. Finish or stop them before merging.",
+          "The other account has unfinished chats or textbook tasks. Finish them before merging.",
         ),
         sign_in_again: translate("Sign in again before linking a new method."),
         retry_not_allowed: translate(

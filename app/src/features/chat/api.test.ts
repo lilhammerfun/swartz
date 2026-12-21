@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   branchFromMessage,
+  controlRun,
   listChatPage,
   listRelatedThreads,
   loadTimeline,
@@ -153,7 +154,16 @@ test("recovering a send reuses its key, while retry and save target an existing 
   await sendQuestion("chat", question);
   await updateRun("chat", "run", "retries", "retry");
   await updateRun("chat", "run", "save");
-  await updateRun("chat", "run", "stop");
+  const run = {
+    id: "run",
+    threadId: "chat",
+    status: "running",
+    partialOutput: ["prefix"],
+    canRetry: false,
+    revision: 1,
+  };
+  await controlRun(run, "pause");
+  await controlRun({ ...run, paused: true }, "resume");
   assert.deepEqual(requests, [
     { path: "/api/v1/threads/chat/runs", body: question },
     { path: "/api/v1/threads/chat/runs", body: question },
@@ -162,7 +172,14 @@ test("recovering a send reuses its key, while retry and save target an existing 
       body: { requestKey: "retry" },
     },
     { path: "/api/v1/threads/chat/runs/run/save", body: undefined },
-    { path: "/api/v1/threads/chat/runs/run/stop", body: undefined },
+    {
+      path: "/api/v1/threads/chat/runs/run/control",
+      body: { action: "pause" },
+    },
+    {
+      path: "/api/v1/threads/chat/runs/run/control",
+      body: { action: "resume" },
+    },
   ]);
 });
 
