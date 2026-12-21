@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/tooltip";
 import { Separator } from "@/components/ui/separator";
 import { dragWidth } from "@/lib/drag-width";
+import { useSidebarOpener } from "./WorkspaceToolbar";
+import { IconButton } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,6 +30,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
+  IconArrowsMinimize,
   IconBook2,
   IconMessageCircle,
   IconBrandWikipedia,
@@ -88,22 +91,26 @@ const tabIcons = {
   textbook: IconBook2,
 };
 
-/** A maximized tab shares the workspace grid via display: contents and has no box of its own. */
+// Separate entry and release distances in CSS pixels prevent jitter around the snap point.
+const snapDistance = 48;
+const releaseDistance = 72;
+
+/** Read the actual desktop bounds, including the space taken by the pinned sidebar. */
 function paneSizing(pane: HTMLElement) {
-  const min = parseFloat(
-    getComputedStyle(pane).getPropertyValue("--pane-min-width"),
-  );
+  const min = parseFloat(getComputedStyle(pane).minWidth);
   const max = pane.parentElement!.getBoundingClientRect().width;
-  return { min, max, width: pane.getBoundingClientRect().width || max };
+  return { min, max, width: pane.getBoundingClientRect().width };
 }
 
-/** Resize only the outer split. The mounted pane retains the chosen width while hidden,
- * and CSS can still switch to full width on narrow screens without losing it. */
-function SupportDivider({
-  onMaximize,
-}: {
+type PaneLayout = {
+  /** Desktop fullscreen leaves navigation pinned and hides the primary pane. */
+  maximized: boolean;
+  /** Change layout without navigating away from either mounted document. */
   onMaximize: (full: boolean) => void;
-}) {
+};
+
+/** Preview drags in CSS and keep the previously committed split available for restoration. */
+function SupportDivider({ maximized, onMaximize }: PaneLayout) {
   const { t: tr } = useTranslation();
   const divider = useRef<HTMLDivElement>(null);
 
@@ -124,9 +131,14 @@ function SupportDivider({
     return () => observer.disconnect();
   }, []);
 
-  /** Retain the split ratio across workspace resizes. Only a full pane shares the navigation row. */
-  function resize(pane: HTMLElement, width: number, min: number, max: number) {
-    const full = width >= max;
+  /** Save only split widths. Fullscreen uses the workspace width independently of this ratio. */
+  function resize(
+    pane: HTMLElement,
+    width: number,
+    min: number,
+    max: number,
+    full: boolean,
+  ) {
     if (!full) {
       pane.style.setProperty(
         "--support-width",
@@ -159,20 +171,32 @@ function SupportDivider({
         handle.focus({ preventScroll: true });
         const previous = pane.style.getPropertyValue("--support-width");
         const { min, max, width } = paneSizing(pane);
-        const left = pane.parentElement!.getBoundingClientRect().left;
-        const start = event.clientX;
-        /** Pointer offsets and fractional layout pixels must not prevent an edge drag. */
+        const initialWidth = maximized ? max : width;
+        let snapped = maximized;
+        /** Keep tracking the original pointer even while the visual divider is docked. */
         function move(delta: number) {
-          resize(pane, start + delta <= left ? max : width - delta, min, max);
+          const next = initialWidth - delta;
+          snapped = max - next <= (snapped ? releaseDistance : snapDistance);
+          resize(pane, next, min, max, snapped);
         }
+        // dragWidth restores the pre-drag ratio before committing the final
+        // position, so a snap never saves the last few pixels of the primary pane.
         dragWidth(handle, event, move, move, () => {
           pane.style.setProperty("--support-width", previous);
-          onMaximize(width === max);
+          onMaximize(maximized);
         });
       }}
       onKeyDown={(event) => {
         const pane = event.currentTarget.parentElement!;
         const { min, max, width } = paneSizing(pane);
+        if (
+          event.key === "Enter" ||
+          (maximized && event.key === "ArrowRight")
+        ) {
+          event.preventDefault();
+          onMaximize(!maximized);
+          return;
+        }
         const step = event.shiftKey ? 50 : 10;
         const targets: Record<string, number> = {
           ArrowLeft: width + step,
@@ -182,7 +206,8 @@ function SupportDivider({
         };
         if (!Object.hasOwn(targets, event.key)) return;
         event.preventDefault();
-        resize(pane, targets[event.key], min, max);
+        const next = targets[event.key];
+        resize(pane, next, min, max, max - next <= snapDistance);
       }}
     />
   );
@@ -193,18 +218,17 @@ export default function SupportPane({
   tabs: projectTabs,
   active,
   visible: supportVisible,
+  maximized,
   onMaximize,
   onSelect: selectSupport,
   onClose: closeTab,
   renderTab,
   titleFor,
   children,
-}: {
+}: PaneLayout & {
   tabs: Tab[];
   active?: string;
   visible: boolean;
-  /** Share the navigation row when the divider reaches the workspace edge. */
-  onMaximize: (full: boolean) => void;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   renderTab: (tab: Tab) => ReactNode;
@@ -213,6 +237,7 @@ export default function SupportPane({
 }) {
   const { t: tr } = useTranslation();
 
+  const opener = useSidebarOpener();
   const [split, setSplit] = useState(false);
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
   const selectedTab = useRef<HTMLDivElement>(null);
@@ -243,51 +268,67 @@ export default function SupportPane({
       hidden={!supportVisible}
       aria-label={tr("Support pane")}
     >
-      {supportVisible && <SupportDivider onMaximize={onMaximize} />}
-      {projectTabs.length > 0 && (
-        <div className="support-header">
-          <TabsList className="tabs" aria-label={tr("Support pane tabs")}>
-            {projectTabs.map((tab) => {
-              const Icon = tabIcons[tab.kind];
-              const title = titleFor(tab);
-              return (
-                <div
-                  className={`tab ${active === tab.id ? "selected" : ""}`}
-                  key={tab.id}
-                  ref={active === tab.id ? selectedTab : undefined}
-                >
-                  <Tooltip delayDuration={400}>
-                    <TabsTrigger value={tab.id} asChild>
-                      <TooltipTrigger>
-                        <Icon size={14} aria-hidden="true" />
-                        <span>{title}</span>
-                      </TooltipTrigger>
-                    </TabsTrigger>
-                    <TooltipContent
-                      side="bottom"
-                      sideOffset={6}
-                      collisionPadding={8}
-                      className="max-w-[min(24rem,calc(100vw-1rem))] wrap-anywhere"
-                    >
-                      {title}
-                    </TooltipContent>
-                  </Tooltip>
-                  <Button
-                    variant="ghost"
-                    aria-label={tr("Close {{title}}", { title })}
-                    onClick={() => closeTab(tab.id)}
+      {supportVisible && (
+        <SupportDivider maximized={maximized} onMaximize={onMaximize} />
+      )}
+      {(projectTabs.length > 0 || maximized) && (
+        <header className="support-header">
+          {maximized && opener}
+          {projectTabs.length ? (
+            <TabsList className="tabs" aria-label={tr("Support pane tabs")}>
+              {projectTabs.map((tab) => {
+                const Icon = tabIcons[tab.kind];
+                const title = titleFor(tab);
+                return (
+                  <div
+                    className={`tab ${active === tab.id ? "selected" : ""}`}
+                    key={tab.id}
+                    ref={active === tab.id ? selectedTab : undefined}
                   >
-                    <IconX size={12} />
-                  </Button>
-                </div>
-              );
-            })}
-          </TabsList>
+                    <Tooltip delayDuration={400}>
+                      <TabsTrigger value={tab.id} asChild>
+                        <TooltipTrigger>
+                          <Icon size={14} aria-hidden="true" />
+                          <span>{title}</span>
+                        </TooltipTrigger>
+                      </TabsTrigger>
+                      <TooltipContent
+                        side="bottom"
+                        sideOffset={6}
+                        collisionPadding={8}
+                        className="max-w-[min(24rem,calc(100vw-1rem))] wrap-anywhere"
+                      >
+                        {title}
+                      </TooltipContent>
+                    </Tooltip>
+                    <Button
+                      variant="ghost"
+                      aria-label={tr("Close {{title}}", { title })}
+                      onClick={() => closeTab(tab.id)}
+                    >
+                      <IconX size={12} />
+                    </Button>
+                  </div>
+                );
+              })}
+            </TabsList>
+          ) : (
+            <span className="chat-heading">{tr("Support pane")}</span>
+          )}
           <div
             className="flex shrink-0 items-center empty:hidden"
             ref={setHeaderTarget}
           />
-        </div>
+          {maximized && (
+            <IconButton
+              label={tr("Exit full screen")}
+              side="bottom"
+              onClick={() => onMaximize(false)}
+            >
+              <IconArrowsMinimize />
+            </IconButton>
+          )}
+        </header>
       )}
       <div className={`support-content ${second ? "split" : ""}`}>
         {supportVisible && children && (

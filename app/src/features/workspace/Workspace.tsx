@@ -239,7 +239,7 @@ function WorkspaceContent({
   }
   /** Show the primary destination without closing project tabs. */
   function showPrimary() {
-    setSupportVisible(false);
+    setSupportMode("hidden");
     finishNavigation();
   }
 
@@ -395,13 +395,18 @@ function WorkspaceContent({
 
   const [refreshVersion, setRefreshVersion] = useState(0);
 
-  const [supportMaximized, setSupportMaximized] = useState(false);
-  const singlePane = useIsMobile(960) || supportMaximized;
-  const [supportOpen, setSupportVisible] = useState(false);
+  // A compact viewport shares navigation. An explicit desktop maximize gives
+  // the entire workspace, including the header, to the support pane.
+  const compact = useIsMobile(960);
+  const [supportMode, setSupportMode] = useState<"hidden" | "split" | "full">(
+    "hidden",
+  );
   const supportVisible =
     !!selectedProject &&
-    supportOpen &&
+    supportMode !== "hidden" &&
     (view === "notes" || view === "chats" || view === "textbook");
+  const maximized = supportVisible && !compact && supportMode === "full";
+  const singlePane = compact || maximized;
   /** Only a conversation or discussion beside its own source belongs in the
    * address. Other tabs never replace the selected note, chapter or search. */
   function addressTab(
@@ -414,7 +419,7 @@ function WorkspaceContent({
   }
   /** Hide the pane without closing its tabs, returning the URL to the parent view. */
   function collapseSupport() {
-    setSupportVisible(false);
+    setSupportMode("hidden");
     addressTab();
   }
   const confirmation = useConfirmation();
@@ -434,7 +439,7 @@ function WorkspaceContent({
     if (!id) {
       // Browser Back from a follow-up must reveal the draft on compact screens.
       if (root && active && threadCache[active]?.rootThreadId === root.id)
-        setSupportVisible(false);
+        setSupportMode("hidden");
       setRoot(null);
       setResolvedThread(null);
       setInitialMessage(undefined);
@@ -678,7 +683,7 @@ function WorkspaceContent({
   }, [related, tabs, refreshRelated, currentRoot?.id]);
   /** Tabs reference real objects; reopening selects an existing tab instead of duplicating business state. */
   function openTab(tab: Tab) {
-    setSupportVisible(true);
+    setSupportMode((mode) => (mode === "hidden" ? "split" : mode));
     setDrawerOpen(false);
     setTabs((current) =>
       current.some((t) => t.id === tab.id)
@@ -749,7 +754,7 @@ function WorkspaceContent({
   /** Preserve the originating chat or note in history, then replace subsequent search edits. */
   function searchLibrary(value: string) {
     const href = notesHref(projectId, value);
-    if (singlePane) setSupportVisible(false);
+    if (singlePane) setSupportMode("hidden");
     if (view === "notes" && !libraryNoteId)
       router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
@@ -819,7 +824,7 @@ function WorkspaceContent({
     }
     if (root?.id === id) {
       setRoot(null);
-      setSupportVisible(false);
+      setSupportMode("hidden");
       if (view === "chats")
         router.replace(chatsHref(null, projectId), { scroll: false });
     }
@@ -846,7 +851,7 @@ function WorkspaceContent({
       setInitialMessage(
         selectedProject.autoName ? { ...message, nameProject: true } : message,
       );
-      if (message.options?.learningRequest) setSupportVisible(false);
+      if (message.options?.learningRequest) setSupportMode("hidden");
       if (!preserveDraft) setNewPrompt({ text: "" });
       setRoot(t);
       setDrawerOpen(false);
@@ -958,7 +963,7 @@ function WorkspaceContent({
         );
         lastProject.current = next;
         lastWorkspace.current = chatsHref(null, next);
-        setSupportVisible(false);
+        setSupportMode("hidden");
         refreshNotes();
         refreshThreads();
         router.replace(chatsHref(null, next), { scroll: false });
@@ -1072,7 +1077,7 @@ function WorkspaceContent({
         const parent = threadCache[id] ?? (await api<Thread>(`/threads/${id}`));
         if (parent.id === parent.rootThreadId && !parent.annotation) {
           setFocus({ thread: id, target: { message, branch } });
-          setSupportVisible(false);
+          setSupportMode("hidden");
           router.push(chatsHref(parent.id, parent.projectId), {
             scroll: false,
           });
@@ -1169,7 +1174,7 @@ function WorkspaceContent({
     if (supportVisible) return collapseSupport();
     refreshNotes();
     if (view === "chats") refreshRelated();
-    setSupportVisible(true);
+    setSupportMode((mode) => (mode === "hidden" ? "split" : mode));
     if (activeTabId) addressTab(activeTabId);
   }
   const supportToggle = (
@@ -1722,7 +1727,8 @@ function WorkspaceContent({
           ))}
         <div
           className="working-panes"
-          data-single={(singlePane && supportVisible) || undefined}
+          data-single={(compact && supportVisible) || undefined}
+          data-maximized={maximized || undefined}
           hidden={view === "settings"}
           aria-label={
             projectPage
@@ -1960,7 +1966,8 @@ function WorkspaceContent({
             tabs={projectTabs}
             active={activeTabId}
             visible={supportVisible}
-            onMaximize={setSupportMaximized}
+            maximized={maximized}
+            onMaximize={(full) => setSupportMode(full ? "full" : "split")}
             onSelect={selectSupport}
             onClose={closeTab}
             titleFor={(tab) =>

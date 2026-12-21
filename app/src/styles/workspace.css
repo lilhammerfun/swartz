@@ -1356,7 +1356,30 @@ small {
     min-width: 0;
   }
 }
-/* Keep workspace controls available both on small screens and at the left drag limit. */
+/* Dock against the navigation border. Keep its drag target without drawing a second line. */
+.working-panes[data-maximized] {
+  > .primary-pane {
+    display: none;
+  }
+  > .support-pane {
+    margin-left: auto;
+    width: 100%;
+    border-left: 0;
+  }
+  .support-divider {
+    left: 0;
+  }
+  .support-divider:not(:hover, :active, :focus-visible) {
+    background: transparent;
+  }
+}
+/* Animate only the pull to the edge. Ordinary dragging must follow the pointer immediately. */
+@media (prefers-reduced-motion: no-preference) {
+  .working-panes[data-maximized] > .support-pane {
+    transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+/* Compact screens retain their shared navigation row and pane toggle. */
 .working-panes[data-single]:not([hidden]) {
   flex-direction: column;
   > .primary-pane {
@@ -1370,9 +1393,6 @@ small {
     min-height: 0;
     width: 100%;
     border-left: 0;
-  }
-  .support-divider {
-    left: 0;
   }
   /* Share the navigation row without cloning controls or moving the Radix tab list. */
   &:has(> .support-pane > .support-header) {
