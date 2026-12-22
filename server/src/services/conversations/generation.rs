@@ -354,6 +354,8 @@ async fn intervene(
 /// Advance the native machine until it needs a person or a terminal commit.
 /// Each dispatch follows a successful commit. The database connection is
 /// released before the network call, container, or learner can take time.
+#[tracing::instrument(skip_all, fields(run = %live.key.id, thread = %live.key.thread,
+    provider = ?input.provider_id, model = ?input.model_id))]
 pub(crate) async fn generate(
     state: &AppState,
     live: &LiveRun,
@@ -381,7 +383,7 @@ pub(crate) async fn generate(
         let step = checkpoint
             .agent
             .next_step()
-            .map_err(|e| Error::Invalid(llm::failure(&e).0))?;
+            .map_err(|e| Error::Invalid(llm::failure("chat_step", &e).0))?;
         // A saved provider response can still be finalized after a credential
         // was removed. No client is required until Rig actually requests work.
         if let AgentRunStep::Done(response) = step {

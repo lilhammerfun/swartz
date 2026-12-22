@@ -164,7 +164,8 @@ reason, impact and manuscript.
 
 For every revise, supply a nonempty reason for the version history. Summarize
 the concrete change and its benefit in one or two sentences. This field is separate from
-the manuscript. Only unchanged may omit it.
+the manuscript. For unchanged, give a short reason explaining why no edit is needed.
+Describe the editorial decision without quoting private material or personal details.
 
 For a new book without a plan or a later outline change, supply outline in full preorder with short unique keys.
 Reuse each existing key for the same topic, even on a move or rename. Use new keys like n1
@@ -184,11 +185,15 @@ async fn subject_notes(reader: AgentBuilder, records: Value) -> Result<String> {
         .stream();
     while let Some(item) = stream.next().await {
         if let MultiTurnStreamItem::FinalResponse(response) =
-            item.map_err(|e| Error::Invalid(llm::failure(&e).0))?
+            item.map_err(|e| Error::Invalid(llm::failure("textbook_extract", &e).0))?
         {
             return Ok(response.output());
         }
     }
+    tracing::warn!(
+        stage = "textbook_extract",
+        "Model stream ended without a final response"
+    );
     Err(Error::Invalid("incomplete_book_edit"))
 }
 
@@ -268,6 +273,8 @@ async fn illustrations(
 
 /// Use Rig's structured output and existing provider transport. A model without
 /// tools can still produce prompted JSON. No hidden model is substituted on failure.
+#[tracing::instrument(skip_all, fields(job = %job.id, run = %job.run_id, book = %job.book_id,
+    provider = tracing::field::Empty, model = tracing::field::Empty))]
 pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let source = jobs::source(&state.pool, job).await?;
     let base = jobs::base(&state.pool, job).await?;
@@ -311,6 +318,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let connection = connections::load(state, user, id)
         .await
         .map_err(|_| Error::Invalid("connection_unavailable"))?;
+    tracing::Span::current()
+        .record("provider", tracing::field::debug(&connection.provider_id))
+        .record("model", tracing::field::debug(model));
     let tools = llm::supports_tools(&connection.provider_id, model, None)?;
     let mut images = BTreeMap::new();
     if source.options.web {
@@ -395,7 +405,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let agent = builder.build();
     let mut stream = agent.prompt(material.to_string()).max_turns(6).stream();
     while let Some(item) = stream.next().await {
-        let item = item.map_err(|e| Error::Invalid(llm::failure(&e).0))?;
+        let item = item.map_err(|e| Error::Invalid(llm::failure("textbook_edit", &e).0))?;
         if let MultiTurnStreamItem::ToolResult { tool_result } = &item
             && tool_result.name.as_str() == "web_fetch"
             && !tool_result.is_error
@@ -408,7 +418,11 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         }
         if let MultiTurnStreamItem::FinalResponse(response) = item {
             let edit: Edit = serde_json::from_str(&response.output())
-                .map_err(|_| Error::Invalid("invalid_book_edit"))?;
+                .map_err(|error| {
+                    tracing::warn!(stage = "textbook_edit", line = error.line(), column = error.column(),
+                        detail = ?llm::diagnostic(&error.to_string()), "Cannot decode textbook edit");
+                    Error::Invalid("invalid_book_edit")
+                })?;
             let topics = edit
                 .topics
                 .iter()
@@ -434,12 +448,33 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                     next_question: None,
                 })
                 .collect::<Vec<_>>();
+            let unchanged = edit.action == crate::models::textbook::Action::Unchanged;
+            if unchanged {
+                let reason = edit.reason.trim();
+                let reason = if reason.is_empty() {
+                    "model supplied no reason".to_owned()
+                } else {
+                    llm::diagnostic(reason)
+                };
+                tracing::info!(
+                    action = "unchanged",
+                    ?reason,
+                    "Textbook editor chose no change"
+                );
+            }
             let change = Manuscript::edit(
                 previous,
                 edit,
                 generation.is_none().then_some(job.run_id),
                 prefs.outline_depth,
             )?;
+            if !unchanged && matches!(change, Change::Unchanged) {
+                tracing::info!(
+                    action = "unchanged",
+                    reason = "identical title and sections",
+                    "Textbook revision produced no change"
+                );
+            }
             if generation.is_some() && matches!(change, Change::Unchanged) {
                 return Err(Error::Invalid("missing_opening"));
             }
@@ -447,6 +482,10 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             return jobs::finish(&state.pool, job, &base, change, originals, &topics).await;
         }
     }
+    tracing::warn!(
+        stage = "textbook_edit",
+        "Model stream ended without a final response"
+    );
     Err(Error::Invalid("incomplete_book_edit"))
 }
 

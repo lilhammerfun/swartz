@@ -41,12 +41,16 @@ impl Connection {
         }
         Catalog::builtin()
             .connect_with(reference.as_str(), options)
-            .map_err(|_| Error::Invalid("unsupported_model"))
+            .map_err(|error| {
+                tracing::warn!(stage = "connect", detail = ?diagnostic(&error.to_string()), "Model connection failed");
+                Error::Invalid("unsupported_model")
+            })
     }
 }
 
 /// Probe the selected streaming chat route. Gateways need not expose vendor billing APIs.
 /// No user messages, tools or history are attached to this single metered prompt.
+#[tracing::instrument(skip_all, fields(provider = ?connection.provider_id, model = ?model))]
 pub(crate) async fn test_connection(
     connection: Connection,
     model: &str,
@@ -58,11 +62,12 @@ pub(crate) async fn test_connection(
     let mut stream = agent.prompt("Reply with OK.").stream();
     while let Some(item) = stream.next().await {
         if let MultiTurnStreamItem::FinalResponse(_) =
-            item.map_err(|e| Error::Invalid(failure(&e).0))?
+            item.map_err(|e| Error::Invalid(failure("probe", &e).0))?
         {
             return Ok(());
         }
     }
+    tracing::warn!("Model probe stream ended without a final response");
     Err(Error::Invalid("provider_error"))
 }
 
@@ -119,6 +124,7 @@ pub(crate) fn supports_tools(
 
 /// Ask the selected text model to pick a numbered alternative. Provider text
 /// cannot supply a document identifier, an arbitrary offset or replacement Markdown.
+#[tracing::instrument(skip_all, fields(provider = ?connection.provider_id, model = ?model_id))]
 pub(crate) async fn choose_location(
     connection: Connection,
     model_id: &str,
@@ -148,12 +154,19 @@ pub(crate) async fn choose_location(
     let response = agent
         .prompt(json!({"excerpt":excerpt, "choices": numbered}).to_string())
         .await
-        .map_err(|e| Error::Invalid(failure(&e).0))?;
+        .map_err(|e| Error::Invalid(failure("choose_location", &e).0))?;
     serde_json::from_str::<Choice>(&response.output())
-        .ok()
-        .filter(|choice| choice.index <= choices.len())
-        .map(|choice| choice.index)
-        .ok_or(Error::Invalid("invalid_suggestion"))
+        .map_err(|error| {
+            tracing::warn!(stage = "choose_location", detail = ?diagnostic(&error.to_string()), "Cannot decode model selection");
+            Error::Invalid("invalid_suggestion")
+        })
+        .and_then(|choice| {
+            if choice.index > choices.len() {
+                tracing::warn!(stage = "choose_location", index = choice.index, choices = choices.len(), "Model selected an unknown location");
+                return Err(Error::Invalid("invalid_suggestion"));
+            }
+            Ok(choice.index)
+        })
 }
 
 /// Build the live resources for one run without serializing credentials or tool instances.
@@ -266,7 +279,7 @@ pub(crate) async fn model_turn(
         run.streamed_turn(turn)
     }
     .await
-    .map_err(|error| failure(&error))
+    .map_err(|error| failure("chat_turn", &error))
 }
 
 /// Use the agent's registered tools and Rig's argument and result conversion.
@@ -282,13 +295,84 @@ pub(crate) async fn execute(
         .await
 }
 
-/// Return a public code and whether the provider definitely rejected the prompt.
+/// Bound untrusted diagnostic text and omit messages that appear to echo credentials,
+/// URLs or serialized payloads. Log the result with Debug to escape control characters.
+pub(crate) fn diagnostic(text: &str) -> String {
+    let text = text.trim().chars().take(512).collect::<String>();
+    let lower = text.to_ascii_lowercase();
+    if [
+        "bearer ",
+        "authorization",
+        "api_key",
+        "apikey",
+        "api key",
+        "api-key",
+        "sk-",
+        "token=",
+        "password",
+        "://",
+        "{",
+        "<html",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+    {
+        return "[redacted]".into();
+    }
+    text
+}
+
+/// Rig's Display may include the entire HTTP response. Select the provider's
+/// message only, or the transport cause when there was no response.
+fn report_detail(report: &rig::error::ErrorReport) -> String {
+    if report.provider_response.is_some() {
+        let body = report.provider_response_json().ok().flatten();
+        return body
+            .as_ref()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .or_else(|| v.pointer("/response/error/message"))
+                    .or_else(|| v.get("detail"))
+                    .or_else(|| v.get("message"))
+                    .or_else(|| v.get("error"))
+            })
+            .and_then(Value::as_str)
+            .map(diagnostic)
+            .unwrap_or_else(|| "provider returned no structured error message".into());
+    }
+    diagnostic(report.source_chain.last().unwrap_or(&report.message))
+}
+
+/// Log the failure at its call site and return the public code and rejection flag.
 /// Never include upstream bodies, headers or credentials in persisted chat errors.
-pub(crate) fn failure(error: &PromptError) -> (&'static str, bool) {
+pub(crate) fn failure(stage: &str, error: &PromptError) -> (&'static str, bool) {
     let report = match error {
         PromptError::Provider(error) => &error.report(),
         PromptError::Report(report) => report,
-        _ => return ("provider_error", false),
+        other => {
+            // Display for a schema mismatch includes a preview of the answer.
+            let detail = match other {
+                PromptError::OutputSchemaMismatch { problems, .. } => {
+                    let issues = problems
+                        .iter()
+                        .take(4)
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>();
+                    format!("output schema mismatch: {}", issues.join("; "))
+                }
+                PromptError::Memory { .. } => "conversation memory failed".into(),
+                PromptError::Cancelled { .. } => "run cancelled".into(),
+                PromptError::MaxTurns { max_turns, .. } => {
+                    format!("model turn limit reached ({max_turns})")
+                }
+                PromptError::UnknownToolCall { tool_name, .. } => {
+                    format!("unknown or disallowed tool: {tool_name}")
+                }
+                _ => "unclassified prompt failure".into(),
+            };
+            tracing::warn!(stage, detail = ?diagnostic(&detail), "Model call failed");
+            return ("provider_error", false);
+        }
     };
     let code = match report.http_status {
         Some(400 | 422) => "provider_invalid_request",
@@ -303,6 +387,13 @@ pub(crate) fn failure(error: &PromptError) -> (&'static str, bool) {
         _ if report.kind == ErrorKind::Http => "provider_network",
         _ => "provider_error",
     };
+    tracing::warn!(
+        stage, code, kind = ?report.kind, http_status = report.http_status,
+        provider_code = ?report.code.as_deref().map(diagnostic),
+        request_id = ?report.request_id.as_deref().map(diagnostic),
+        detail = ?report_detail(report),
+        "Model call failed"
+    );
     (
         code,
         matches!(
@@ -313,6 +404,7 @@ pub(crate) fn failure(error: &PromptError) -> (&'static str, bool) {
 }
 
 /// Summarize a single submitted question without attachments, chat history or tools.
+#[tracing::instrument(skip_all, fields(provider = ?connection.provider_id, model = ?model_id))]
 pub(crate) async fn project_title(
     connection: Connection,
     model_id: &str,
@@ -325,7 +417,7 @@ pub(crate) async fn project_title(
     let response = agent
         .prompt(question)
         .await
-        .map_err(|e| Error::Invalid(failure(&e).0))?;
+        .map_err(|e| Error::Invalid(failure("project_title", &e).0))?;
     let title = crate::models::conversation::preview_text(&response.output(), 40);
     crate::models::nonempty(&title)?;
     Ok(title)
@@ -333,33 +425,65 @@ pub(crate) async fn project_title(
 
 #[cfg(test)]
 mod tests {
-    //! Verify the local retry classification without provider or network access.
-    use super::failure;
+    //! Exercise diagnostic selection and retry classification without network access.
+    use super::{diagnostic, failure, report_detail};
+    use rig::error::{ErrorKind, ErrorReport};
+
+    /// Only the error message is useful to operators. Ignore adjacent echoed inputs
+    /// and never fall back to the raw response when a gateway sends HTML.
+    #[test]
+    fn provider_diagnostics_select_only_the_error_message() {
+        let mut report = ErrorReport::new(ErrorKind::ProviderResponse, "private raw reply");
+        report.provider_response = Some(rig::ProviderResponseError::without_status(
+            r#"{"error":{"message":"Unsupported parameter: temperature","input":"private"}}"#,
+        ));
+        assert_eq!(report_detail(&report), "Unsupported parameter: temperature");
+        report.provider_response = Some(rig::ProviderResponseError::without_status(
+            "<html>private</html>",
+        ));
+        assert_eq!(
+            report_detail(&report),
+            "provider returned no structured error message"
+        );
+    }
+
+    /// Transport reports may carry useful causes below a generic outer error.
+    #[test]
+    fn diagnostics_bound_and_filter_upstream_text() {
+        let mut report = ErrorReport::new(ErrorKind::Http, "request failed");
+        report.source_chain.push("connection reset by peer".into());
+        assert_eq!(report_detail(&report), "connection reset by peer");
+        for secret in [
+            "Bearer private",
+            "incorrect API key: private",
+            "https://host/?token=private",
+        ] {
+            assert_eq!(diagnostic(secret), "[redacted]");
+        }
+        assert_eq!(diagnostic(&"界".repeat(600)).chars().count(), 512);
+    }
 
     /// A transport timeout stays unknown; a definite provider rejection before output permits retry.
     #[test]
     fn distinguish_rejection_from_unknown_transport() {
-        use rig::{
-            completion::PromptError,
-            error::{ErrorKind, ErrorReport},
-        };
+        use rig::completion::PromptError;
         for status in [400, 401, 402, 403, 404, 422, 429] {
             let error = PromptError::Report(
                 ErrorReport::new(ErrorKind::ProviderResponse, "fixture").with_http_status(status),
             );
-            assert!(failure(&error).1);
+            assert!(failure("test", &error).1);
         }
         for status in [408, 500, 502, 503] {
             let error = PromptError::Report(
                 ErrorReport::new(ErrorKind::ProviderResponse, "fixture").with_http_status(status),
             );
-            assert!(!failure(&error).1);
+            assert!(!failure("test", &error).1);
         }
         assert_eq!(
-            failure(&PromptError::Report(ErrorReport::new(
-                ErrorKind::Timeout,
-                "fixture"
-            ))),
+            failure(
+                "test",
+                &PromptError::Report(ErrorReport::new(ErrorKind::Timeout, "fixture"))
+            ),
             ("provider_timeout", false)
         );
     }

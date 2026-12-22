@@ -216,8 +216,8 @@ pub(crate) struct Edit {
     initial_goal: Option<String>,
     /// Choose whether a revision would add value.
     pub action: Action,
-    /// Required for revise. Summarize the change and its
-    /// benefit for version history, separately from the book's prose.
+    /// Explain the revision for version history or why no edit is needed.
+    /// Missing unchanged reasons are logged without blocking completion.
     #[serde(default)]
     pub reason: String,
     /// Migration of explanations and possible loss of context for a restructure.
