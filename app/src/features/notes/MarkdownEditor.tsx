@@ -1,9 +1,16 @@
 "use client";
 /** CodeMirror keeps Markdown as the document; inactive syntax is styled in place for reading. */
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefCallback,
+} from "react";
 import dynamic from "next/dynamic";
-import { IconX } from "@tabler/icons-react";
+import { IconBrandWikipedia, IconX } from "@tabler/icons-react";
+import DocumentHeading from "@/components/DocumentHeading";
 import { Alert } from "@/components/ui/alert";
 import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
 import { EditorToolbar } from "./editor/EditorToolbar";
@@ -42,28 +49,104 @@ import {
 } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import type { Insertion } from "./note-store";
+import type { DocumentExcerpt } from "@/lib/types";
+import { editorExcerpt } from "./editor/excerpt";
+import { cellSource } from "./editor/table";
 const DrawingDialog = dynamic(() => import("./editor/DrawingDialog"), {
   ssr: false,
 });
 const externalReplacement = Annotation.define<boolean>();
 
+/** The file name lives above Markdown so it never changes source offsets or undo history. */
+type EditorHeading = {
+  /** Current name in the same draft as the body. */
+  title: string;
+  /** Link back to the collection, including its search filter. */
+  libraryHref: string;
+  /** Localized persistence status shared with the editor. */
+  status: string;
+  /** Queue a nonempty name in the existing autosave stream. */
+  onRename: (title: string) => void;
+};
+
+/** Preserve untrimmed input while typing. Only a single-line, nonempty name reaches
+ * the note API. Enter leaves the name and starts writing at the top of the body. */
+function NoteTitle({
+  heading,
+  onEnter,
+  onSave,
+}: {
+  heading: EditorHeading;
+  onEnter: () => void;
+  onSave: () => void;
+}) {
+  const { t: tr } = useTranslation();
+  const [input, setInput] = useState<string>();
+  const untitled = tr("Untitled note");
+  return (
+    <textarea
+      rows={1}
+      aria-label={tr("Note name")}
+      placeholder={untitled}
+      value={input ?? heading.title}
+      onFocus={(event) => {
+        if (event.currentTarget.value === untitled)
+          event.currentTarget.select();
+      }}
+      onChange={(event) => {
+        const value = event.currentTarget.value.replace(/[\r\n]+/g, " ");
+        setInput(value);
+        const title = value.trim() || untitled;
+        if (title !== heading.title) heading.onRename(title);
+      }}
+      onBlur={() => {
+        setInput(undefined);
+        onSave();
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onEnter();
+        } else if ((event.metaKey || event.ctrlKey) && event.key === "s") {
+          event.preventDefault();
+          onSave();
+        }
+      }}
+    />
+  );
+}
+
 /** Mount one editor per note view and update content only when an external replacement is requested. */
 export default function MarkdownEditor({
+  heading,
   value,
   onChange,
   onSave,
   onQuote,
+  onFollowUp,
+  busy = false,
+  scrollRef,
   onDownload,
   validateImage,
   focus,
   onFocused,
 }: {
+  /** A standalone document owns its title. A support tab supplies its own name. */
+  heading?: EditorHeading;
   /** Only the authored Markdown belongs to the editing surface. */
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
-  /** The host owns file naming and export. */
+  /** Side tabs insert the original Markdown into the open conversation. */
   onQuote?: (markdown: string) => void;
+  /** The standalone note opens a new conversation anchored to its saved revision. */
+  onFollowUp?: (excerpt: DocumentExcerpt) => void;
+  /** Wait for autosave before using source offsets from an edited note. */
+  busy?: boolean;
+  /** The workspace restores this scroll container once CodeMirror is mounted. */
+  scrollRef?: RefCallback<HTMLDivElement>;
+  /** The host owns file naming and export. */
   onDownload: (type: "md" | "docx") => Promise<void>;
   /** Check the proposed text against the host's upload limit before insertion. */
   validateImage: (markdown: string) => void;
@@ -79,6 +162,9 @@ export default function MarkdownEditor({
     range: Range;
     /** Source Markdown, including formatting hidden by live preview. */
     markdown: string;
+    /** UTF-16 start and exclusive end in the parent editor, including for table cells. */
+    from: number;
+    to: number;
   }>();
   const [diagram, setDiagram] = useState<DiagramPreview>();
   const [navigation, setNavigation] = useState<{
@@ -99,6 +185,7 @@ export default function MarkdownEditor({
   const [drawing, setDrawing] = useState(false);
   const [error, setError] = useState("");
   const container = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const change = useRef(onChange);
   change.current = onChange;
@@ -213,6 +300,7 @@ export default function MarkdownEditor({
           EditorView.updateListener.of((update) => {
             if (update.docChanged || update.selectionSet) {
               const { state, docChanged } = update;
+              if (docChanged) setSelection(undefined);
               setNavigation(
                 (current) =>
                   current && {
@@ -233,6 +321,10 @@ export default function MarkdownEditor({
       }),
     });
     editor.current = view;
+    // A blank standalone note is ready for typing. Opening a side tab or
+    // restoring a selection must not steal focus from an active composer.
+    if (heading && !value && !focus && document.activeElement === document.body)
+      view.focus();
     // Embedded images can exceed the initial parse budget on their own.
     // Complete the visible preview before painting a line of base64 text.
     if (!syntaxTreeAvailable(view.state, view.viewport.to))
@@ -313,7 +405,10 @@ export default function MarkdownEditor({
       setError(tr("Unable to download this note. Try again."));
     }
   }
-  const canQuote = !!onQuote;
+  useEffect(() => {
+    if (scroller.current && scrollRef) return scrollRef(scroller.current);
+  }, [scrollRef]);
+  const canQuote = !!onQuote || !!onFollowUp;
   useEffect(() => {
     if (!canQuote) return;
     /** Use the focused CodeMirror instance. A table cell owns its own selection. */
@@ -332,29 +427,55 @@ export default function MarkdownEditor({
       const view = EditorView.findFromDOM(
         node instanceof HTMLElement ? node : node.parentElement!,
       );
-      const main = view?.state.selection.main;
-      const markdown =
-        view && main && !main.empty
-          ? view.state.sliceDoc(main.from, main.to)
-          : range.toString();
-      setSelection(markdown.trim() ? { range, markdown } : undefined);
+      const parent = editor.current;
+      if (
+        !parent ||
+        !view ||
+        !view.contentDOM.contains(range.commonAncestorContainer)
+      ) {
+        setSelection(undefined);
+        return;
+      }
+      let from = view.posAtDOM(range.startContainer, range.startOffset);
+      let to = view.posAtDOM(range.endContainer, range.endOffset);
+      const markdown = view.state.sliceDoc(from, to);
+      if (view !== parent) {
+        // The nested editor decodes escaped pipes and line breaks. Resolve the
+        // table's current position since edits above it can move the widget.
+        const block = view.dom.closest<HTMLElement>(".md-block");
+        const cell = view.dom.closest<HTMLElement>("[data-cell-offset]");
+        if (!block || !cell) return setSelection(undefined);
+        const base = parent.posAtDOM(block) + Number(cell.dataset.cellOffset);
+        from = base + cellSource(view.state.sliceDoc(0, from)).length;
+        to = base + cellSource(view.state.sliceDoc(0, to)).length;
+      }
+      setSelection(markdown.trim() ? { range, markdown, from, to } : undefined);
     }
     document.addEventListener("selectionchange", readSelection);
     return () => document.removeEventListener("selectionchange", readSelection);
   }, [canQuote]);
   return (
     <>
-      {onQuote && selection && (
+      {canQuote && selection && (
         <SelectionToolbar
           label={tr("Selected passage actions")}
           value={{ kind: "text", ...selection }}
           onClear={() => setSelection(undefined)}
           onFollowUp={() => {
-            onQuote(selection.markdown);
+            if (onQuote) onQuote(selection.markdown);
+            else if (onFollowUp && editor.current) {
+              const excerpt = editorExcerpt(
+                editor.current.state,
+                selection.from,
+                selection.to,
+              );
+              if (excerpt) onFollowUp(excerpt);
+              else setError(tr("Select text in the note to follow up."));
+            }
             setSelection(undefined);
           }}
-          followUpLabel={tr("Quote in chat")}
-          busy={false}
+          followUpLabel={onQuote ? tr("Quote in chat") : undefined}
+          busy={busy}
         />
       )}
       <EditorToolbar
@@ -390,6 +511,8 @@ export default function MarkdownEditor({
         <div className="@container flex min-w-0 flex-1">
           <div
             className="markdown-editor"
+            data-selection-viewport=""
+            ref={scroller}
             onMouseDownCapture={focusEnd}
             onScroll={(event) => {
               const view = editor.current;
@@ -409,6 +532,26 @@ export default function MarkdownEditor({
               }
             }}
           >
+            {heading && (
+              <DocumentHeading
+                icon={IconBrandWikipedia}
+                title={
+                  <NoteTitle
+                    heading={heading}
+                    onSave={onSave}
+                    onEnter={() => {
+                      const view = editor.current;
+                      if (!view) return;
+                      view.dispatch({ selection: { anchor: 0 } });
+                      view.focus();
+                    }}
+                  />
+                }
+                ancestors={[{ label: tr("Notes"), href: heading.libraryHref }]}
+              >
+                <span role="status">{heading.status}</span>
+              </DocumentHeading>
+            )}
             <div
               className="markdown-body"
               ref={container}

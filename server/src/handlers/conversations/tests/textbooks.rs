@@ -321,12 +321,14 @@ async fn textbook_lifecycle(pool: PgPool) {
     let discussion = user.create(&discussions, quote).await;
     let chat = format!("/threads/{discussion}");
     let project_chats = format!("/threads?projectId={project}&limit=1");
-    for path in ["/threads", project_chats.as_str()] {
-        let page = user.get(path).await;
-        assert_eq!(page["items"].as_array().unwrap().len(), 1);
-        assert_eq!(page["items"][0]["id"], thread);
-        assert!(page["nextCursor"].is_null());
-    }
+    let roots = user.get("/threads").await;
+    assert_eq!(roots["items"].as_array().unwrap().len(), 2);
+    assert_eq!(roots["items"][0]["id"], discussion);
+    assert_eq!(roots["items"][1]["id"], thread);
+    let page = user.get(&project_chats).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["id"], discussion);
+    assert!(page["nextCursor"].is_string());
     let draft = user.get(&book).await;
     assert_eq!(draft["discussions"][0]["threadId"], discussion);
     assert!(draft["discussions"][0].get("questionPreview").is_none());
@@ -348,7 +350,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert_eq!(preview["answerPreview"], "Only one exclusive borrow.");
     assert_eq!(preview["quote"], "without moving");
     assert!(preview["createdAt"].is_string());
-    assert_eq!(user.get(&project_chats).await["items"][0]["id"], thread);
+    assert_eq!(user.get(&project_chats).await["items"][0]["id"], discussion);
     let learning = user.context(&pool, &project).await;
     let node = learning["plan"]["nodes"][0]["id"].as_str().unwrap();
     assert_eq!(learning["states"][node]["progress"], "not_started");

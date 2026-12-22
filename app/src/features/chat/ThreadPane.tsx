@@ -68,6 +68,10 @@ type ChatDraft = PromptDraft & {
   request?: SendRequest;
 };
 const drafts = new Map<string, ChatDraft>();
+/** Seed a newly created support composer before it mounts. Only an explicit send starts a run. */
+export function stageDiscussion(thread: string, text: string) {
+  if (!drafts.has(thread)) drafts.set(thread, { text });
+}
 const scrolls = new Map<string, number>();
 const scrollEdgeThreshold = 8;
 
@@ -683,6 +687,7 @@ function ThreadContent({
       )}
       <MessageScroller className="flex-1">
         <MessageScrollerViewport
+          data-selection-viewport=""
           aria-label={tr("Chat scroll area")}
           ref={viewport}
           onScroll={(event) => {

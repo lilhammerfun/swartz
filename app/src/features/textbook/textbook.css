@@ -2,22 +2,52 @@
 .book-reader {
   container: reader / inline-size;
 }
-.tab-content > .book-reader {
+.tab-content > .book-reader,
+.tab-content > .book-scroll {
   height: 100%;
-}
-.book-reader .workspace-toolbar :is(h1, h2) {
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--text-body);
-  font-weight: 600;
 }
 .book-contents-block {
   min-width: 0;
-  padding: 12px;
+  border-top: 1px solid var(--line);
 }
-.book-outline {
+.edition-meta {
+  margin-top: 0;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.edition-meta > button:first-child {
+  margin-inline-start: calc(-1.5 * var(--spacing));
+}
+.edition-meta > time:first-child::before {
+  content: none;
+}
+.book-page .document-meta > button {
+  flex: none;
+}
+.book-page .document-meta > button::before {
+  content: "·";
+  margin-inline-end: var(--spacing);
+  color: var(--disabled-ink);
+}
+/* The overview has room for chapter breaks. Keep the same outline compact in the picker. */
+.book-contents-block .book-outline button {
+  min-height: calc(var(--control-height) + var(--spacing));
+  gap: calc(3 * var(--spacing));
+  font-size: var(--text-body);
+}
+.book-contents-block .book-outline .book-chapter {
+  padding-block: calc(3 * var(--spacing));
+}
+.book-contents-block .book-outline .book-chapter:not(:first-child) {
+  margin-top: calc(2 * var(--spacing));
+  border-top: 1px solid var(--line);
+}
+.book-contents-block .book-chapter > span:first-child {
+  font-size: var(--text-body);
+  color: var(--muted);
+}
+/* Inline contents scroll with the library. Only height-limited popovers own a scrollbar. */
+[data-slot="popover-content"] > .book-outline {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -71,24 +101,8 @@
   scroll-padding-top: 60px;
 }
 .book-page {
-  padding-block: clamp(26px, 4cqw, 58px) 80px;
+  padding-block: var(--document-top-inset) calc(20 * var(--spacing));
   overflow-wrap: anywhere;
-}
-.book-page:has(.book-prose > .reading-zh) > h2 {
-  font-family: var(--font-reading-system);
-}
-.book-number {
-  color: var(--accent-ink);
-  font-size: var(--text-ui);
-  font-weight: 600;
-  margin-bottom: 0;
-}
-.book-page > h2 {
-  margin: 0 0 24px;
-  font-weight: 600;
-  font-size: clamp(23px, 2.8cqw, 32px);
-  line-height: 1.35;
-  text-wrap: balance;
 }
 .book-prose .prose:not(.reading-zh) {
   font-size: 16px;
@@ -147,21 +161,7 @@
   color: var(--negative);
 }
 @container reader (max-width: 550px) {
-  .book-reader .workspace-toolbar:has(.chat-heading) {
-    margin-inline: 5px;
-    padding-inline-start: 0;
-    gap: 0;
-  }
-  .book-reader .workspace-toolbar:has(.chat-heading) button {
-    padding-inline: 6px;
-  }
-  .book-page {
-    padding-block: 22px 60px;
-  }
   .book-prose .prose:not(.reading-zh) {
     font-size: 15px;
-  }
-  .book-page > h2 {
-    margin-bottom: 18px;
   }
 }

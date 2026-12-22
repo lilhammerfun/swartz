@@ -1,8 +1,8 @@
 "use client";
 /** Read a single section without turning the learning plan into a reading checklist. */
 import { useTranslation } from "react-i18next";
+import type { ReactNode, Ref } from "react";
 import { IconArrowLeft, IconArrowRight } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
 import DocumentBody from "@/features/chat/DocumentBody";
 import type { DocumentExcerpt } from "@/lib/types";
 import type { BookView, Discussion, Section } from "./book";
@@ -52,9 +52,11 @@ export function Contents({
   );
 }
 
-/** Render the section in reading order. Related threads live in the shared overview. */
+/** The section title, text and neighboring chapters scroll as one reading column. */
 export function Reading({
   book,
+  heading,
+  scrollRef,
   section,
   sections,
   origin,
@@ -65,6 +67,10 @@ export function Reading({
   busy,
 }: {
   book: BookView;
+  /** Keep the current title out of the selectable Markdown body. */
+  heading: ReactNode;
+  /** Only standalone chapters restore a previous reading position. */
+  scrollRef?: Ref<HTMLDivElement>;
   section: Numbered;
   sections: Numbered[];
   origin?: Discussion;
@@ -81,16 +87,9 @@ export function Reading({
   const previous = sections[index - 1],
     next = sections[index + 1];
   return (
-    <div className="book-scroll">
+    <div className="book-scroll" ref={scrollRef} data-selection-viewport="">
       <article className="book-page">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="book-number">
-            {section.level === 1
-              ? tr("Chapter {{number}}", { number: section.number })
-              : tr("Section {{number}}", { number: section.number })}
-          </p>
-        </div>
-        <h2>{section.title}</h2>
+        {heading}
         {section.markdown ? (
           <DocumentBody
             images={book.images}

@@ -1,7 +1,7 @@
 /** Public API views deliberately omit native context snapshots and model credentials. */
 /** The reader's support tab can target a complete outline or a passage in an immutable edition. */
 export type BookAnnotation = {
-  /** The target determines whether the main pane opens on the home page or a section. */
+  /** The source opens on the book home or on a specific section in the support pane. */
   kind: "contents" | "section";
   /** Private book originally being read. */
   bookId: string;
@@ -206,11 +206,15 @@ export type Connection = {
 };
 /** A primary page reads its position from the URL. A support tab owns its position. */
 export type BookRoute = {
+  /** "history" compares published editions. A job UUID targets only that draft. */
+  compare?: string | null;
+  /** Right-hand edition of a comparison opened alongside its discussion. */
+  comparedVersion?: number;
   /** Stable heading ID, or null for the book home. */
   bookSection: string | null;
   /** Stored revision number, or null to follow the latest edition. */
   version: number | null;
-  /** Thread to open alongside its source. */
+  /** Legacy document links identify a discussion to open in the main pane. */
   discussion: string | null;
   /** Source to highlight without opening a thread. */
   passage: string | null;
@@ -220,8 +224,6 @@ export type BookRoute = {
 export type Tab = {
   /** Note or thread UUID, or a project-scoped textbook key before the first edition exists. */
   id: string;
-  /** Discussion location inherited by its replies, independent of the active reader. */
-  origin?: Pick<BookAnnotation, "sectionId" | "version">;
   /** Initial label before live note and thread titles are available. */
   title: string;
 } & (

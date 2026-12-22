@@ -31,6 +31,29 @@ import {
 } from "./table.ts";
 import { imageData, imageMarkup, parseImage } from "./images.ts";
 import { imageCaptions } from "../image-captions.ts";
+import { editorExcerpt } from "./excerpt.ts";
+
+test("note follow-ups distinguish repeated text after headings, links and images", () => {
+  const doc =
+    "## 😀 Note\n\n[read](https://example.com) ![alt](image.png)\n\n- read **twice**";
+  const from = doc.lastIndexOf("read");
+  const start = "😀Noteread".length;
+  assert.deepEqual(editorExcerpt(draft(doc).state, from, doc.length), {
+    quote: "read twice",
+    sourceRanges: [{ start, end: start + "readtwice".length }],
+  });
+  assert.equal(editorExcerpt(draft(doc).state, 0, 2), undefined);
+});
+
+test("table selections count cell text without pipes or the separator row", () => {
+  const doc = "| Name | Value |\n| --- | --- |\n| A | x\\|y |\n| B | x\\|y |";
+  const from = doc.lastIndexOf("x");
+  const start = "NameValueAx|yB".length;
+  assert.deepEqual(editorExcerpt(draft(doc).state, from, from + 4), {
+    quote: "x|y",
+    sourceRanges: [{ start, end: start + 3 }],
+  });
+});
 
 /** Exercise toolbar commands with actual CodeMirror state, selection mapping and history. */
 function draft(doc: string, anchor = 0, head = anchor) {

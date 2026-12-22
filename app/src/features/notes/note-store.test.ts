@@ -30,6 +30,33 @@ test("renaming keeps the authored heading and the latest unsaved body intact", a
   store.clear();
 });
 
+test("inline title and body edits share a revision even when a previous save is in flight", async () => {
+  const writes: Note[] = [];
+  const store = new NoteStore(async (note) => {
+    writes.push(note);
+    return { ...note, version: note.version + 1 };
+  }, 60_000);
+  store.seed(initial);
+  store.edit(initial.id, { markdown: "First paragraph" });
+  const first = store.flush(initial.id);
+  store.edit(initial.id, { title: "Working title" });
+  store.edit(initial.id, { markdown: "Revised paragraph" });
+  await first;
+  assert.equal(store.get(initial.id)?.note.title, "Working title");
+  await store.flush(initial.id);
+  assert.deepEqual(writes, [
+    { ...initial, markdown: "First paragraph" },
+    {
+      ...initial,
+      title: "Working title",
+      markdown: "Revised paragraph",
+      version: 2,
+    },
+  ]);
+  assert.equal(store.hasUnsaved(), false);
+  store.clear();
+});
+
 test("a rejected rename cannot leak into the next body autosave", async () => {
   const store = new NoteStore(async (note) => {
     if (note.title !== initial.title) throw new Error("rename failed");

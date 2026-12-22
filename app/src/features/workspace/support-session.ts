@@ -21,13 +21,20 @@ type Layout = {
 /** Keep only explicit identifiers. A discussion origin can also carry answer previews. */
 export function saveSupportPane({ project, mode, active, tabs }: Layout) {
   const references = tabs.map((tab) => {
-    const { kind, id, origin } = tab;
+    const { kind, id } = tab;
     if (kind === "textbook") {
-      const { bookSection, version, passage } = tab.bookRoute;
-      return { kind, id, bookSection, version, passage };
+      const { bookSection, version, passage, compare, comparedVersion } =
+        tab.bookRoute;
+      return {
+        kind,
+        id,
+        bookSection,
+        version,
+        passage,
+        compare,
+        comparedVersion,
+      };
     }
-    if (kind === "thread" && origin)
-      return { kind, id, sectionId: origin.sectionId, version: origin.version };
     return { kind, id };
   });
   try {
@@ -66,7 +73,8 @@ export function readSupportPane(project: string | null): Layout | undefined {
       kind,
       id,
       bookSection,
-      sectionId,
+      compare,
+      comparedVersion,
       version,
       passage,
     } of saved.tabs) {
@@ -82,6 +90,13 @@ export function readSupportPane(project: string | null): Layout | undefined {
           bookRoute: {
             bookSection: isUuid(bookSection) ? bookSection : null,
             version: revision ? version : null,
+            compare: compare === "history" || isUuid(compare) ? compare : null,
+            ...(compare === "history" &&
+            revision &&
+            Number.isSafeInteger(comparedVersion) &&
+            comparedVersion > version
+              ? { comparedVersion }
+              : {}),
             discussion: null,
             passage: isUuid(passage) ? passage : null,
           },
@@ -91,12 +106,6 @@ export function readSupportPane(project: string | null): Layout | undefined {
           kind,
           id,
           title: "",
-          origin:
-            kind === "thread" &&
-            revision &&
-            (sectionId === null || isUuid(sectionId))
-              ? { sectionId, version }
-              : undefined,
         });
     }
     return { project, mode: saved.mode, active: saved.active, tabs };

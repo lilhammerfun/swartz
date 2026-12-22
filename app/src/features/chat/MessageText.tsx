@@ -2,14 +2,14 @@
 /** Render complete and partial Markdown through the renderer used by the official Message pattern. */
 import { useTranslation } from "react-i18next";
 import { createContext, useContext, useMemo } from "react";
-import type { ElementContent } from "hast";
+import type { ElementContent, Root, Element } from "hast";
 import {
   defaultComponents,
   defaultRehypePlugins,
   Streamdown,
   type Components,
 } from "streamdown";
-import type { Source } from "@/lib/types";
+import type { Source, SourceRange } from "@/lib/types";
 import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
 import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
@@ -139,6 +139,50 @@ const noteRenderers = { ...components, ...noteComponents };
 
 const plugins = { code, mermaid, math };
 
+/** Mark only source-aligned text after sanitization. Leave code, formulas and
+ * escaped entities intact when their rendered offsets differ from Markdown. */
+function highlightText(ranges: SourceRange[]) {
+  return () => {
+    /** Preserve existing Markdown elements and never parse a changed substring as HTML. */
+    function visit(parent: Root | Element) {
+      parent.children = parent.children.flatMap((node): Root["children"] => {
+        if (
+          node.type === "element" &&
+          !["code", "pre", "math", "svg"].includes(node.tagName)
+        )
+          visit(node);
+        if (node.type !== "text") return [node];
+        const start = node.position?.start.offset,
+          end = node.position?.end.offset;
+        if (start == null || end == null || end - start !== node.value.length)
+          return [node];
+        const result: ElementContent[] = [];
+        let pos = 0;
+        for (const range of ranges) {
+          if (range.start >= end) break;
+          if (range.end <= start) continue;
+          const from = Math.max(0, range.start - start);
+          const to = Math.min(end, range.end) - start;
+          if (pos < from)
+            result.push({ type: "text", value: node.value.slice(pos, from) });
+          result.push({
+            type: "element",
+            tagName: "mark",
+            properties: {},
+            children: [{ type: "text", value: node.value.slice(from, to) }],
+          });
+          pos = to;
+        }
+        if (!pos) return [node];
+        if (pos < node.value.length)
+          result.push({ type: "text", value: node.value.slice(pos) });
+        return result;
+      }) as typeof parent.children;
+    }
+    return (tree: Root) => visit(tree);
+  };
+}
+
 const icons = {
   CheckIcon: IconCheck,
   CopyIcon: IconCopy,
@@ -154,6 +198,7 @@ export default function MessageText({
   note = false,
   reading = false,
   selectable = false,
+  highlights,
 }: {
   children: string;
   streaming?: boolean;
@@ -165,6 +210,8 @@ export default function MessageText({
   /** Apply reading typography to lessons and book prose independently of column width. */
   reading?: boolean;
   selectable?: boolean;
+  /** Sorted source ranges for one static comparison fragment, outside selection mode. */
+  highlights?: SourceRange[];
 }) {
   const { t: tr } = useTranslation();
   const translations = useMemo(
@@ -189,6 +236,13 @@ export default function MessageText({
   );
 
   const links = useMemo(() => sourceIndex(sources), [sources]);
+  const marked = useMemo(
+    () =>
+      highlights?.length
+        ? [...Object.values(defaultRehypePlugins), highlightText(highlights)]
+        : undefined,
+    [highlights],
+  );
   // Detect the document language independently of the controls. Notes share
   // the reading typeface but keep their own block spacing.
   const chinese =
@@ -218,7 +272,7 @@ export default function MessageText({
                 : notePlugins
               : selectable
                 ? selectablePlugins
-                : undefined
+                : marked
           }
           mode={streaming ? "streaming" : "static"}
           isAnimating={streaming}

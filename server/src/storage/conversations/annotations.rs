@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// The source of a new sidebar session. Section and answer selections already
+/// The source of a new session. Section and answer selections already
 /// have dedicated admission routes with their own edition and message checks.
 #[derive(Deserialize)]
 #[serde(
@@ -60,11 +60,10 @@ pub(crate) async fn start(
     match origin {
         Origin::Chat { thread_id } => {
             lock_root(db, user, thread_id).await?;
+            // An attached document changes the root's context, not its ability to host children.
             sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,root_thread_id,source_thread_id)
                 SELECT $1,owner_id,title,id,id FROM swartz.threads
-                WHERE id=$2 AND owner_id=$3 AND project_id=$4 AND root_thread_id=id AND deleted_at IS NULL
-                 AND NOT EXISTS(SELECT FROM swartz.note_quotes WHERE thread_id=$2)
-                 AND NOT EXISTS(SELECT FROM swartz.textbook_quotes WHERE thread_id=$2) RETURNING id")
+                WHERE id=$2 AND owner_id=$3 AND project_id=$4 AND root_thread_id=id AND deleted_at IS NULL RETURNING id")
                 .bind(id).bind(thread_id).bind(user).bind(project).fetch_optional(db).await?.ok_or(Error::NotFound)?;
         }
         Origin::Note {
@@ -103,9 +102,7 @@ pub(crate) async fn resolve(
             }
             let (project, _) =
                 crate::storage::projects::chat_context(&mut *db, user, thread).await?;
-            let title:String=sqlx::query_scalar("SELECT title FROM swartz.threads WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND deleted_at IS NULL
-                AND NOT EXISTS(SELECT FROM swartz.note_quotes WHERE thread_id=$1)
-                AND NOT EXISTS(SELECT FROM swartz.textbook_quotes WHERE thread_id=$1)")
+            let title:String=sqlx::query_scalar("SELECT title FROM swartz.threads WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND root_thread_id=id AND deleted_at IS NULL")
               .bind(thread_id).bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
             let rows = sqlx::query_as::<_, (String, Value)>(
                 "SELECT kind,native_message FROM swartz.messages

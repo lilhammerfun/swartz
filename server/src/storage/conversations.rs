@@ -237,9 +237,9 @@ pub async fn list(
     );
     match scope {
         ThreadList::Roots | ThreadList::Project(_) => {
-            // Apply the boundary before pagination. A discussion moved to another
-            // project remains accessible there as an ordinary chat without a live book.
-            query.push(" AND t.id=t.root_thread_id AND b.id IS NULL AND nq.thread_id IS NULL");
+            // Document discussions open as main chats. Their quotations describe
+            // provenance, while only actual child threads belong in the side pane.
+            query.push(" AND t.id=t.root_thread_id");
             if let ThreadList::Project(id) = scope {
                 query.push(" AND t.project_id=").push_bind(id);
             }

@@ -33,6 +33,7 @@ import BackgroundTasks from "./BackgroundTasks";
 import ChatOverview from "./ChatOverview";
 import type { LearningActions } from "@/features/learning/LearningGoal";
 import Textbook from "@/features/textbook/Textbook";
+import type { ComparisonFeedback } from "@/features/textbook/Comparison";
 import { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
 
 import {
@@ -82,6 +83,7 @@ import {
   threadSubtree,
   workspaceLocation,
   supportHref,
+  documentSourceTab,
 } from "./navigation";
 import {
   IconBrandCodesandbox,
@@ -111,7 +113,10 @@ import {
   listRelatedThreads,
   subscribeToRun,
 } from "@/features/chat/api";
-import ThreadPane, { type ThreadFocus } from "@/features/chat/ThreadPane";
+import ThreadPane, {
+  stageDiscussion,
+  type ThreadFocus,
+} from "@/features/chat/ThreadPane";
 import ChatComposer, { type QuoteTarget } from "@/features/chat/ChatComposer";
 import { useNoteSearch } from "@/features/notes/useNoteSearch";
 import NotesHome from "@/features/notes/NotesHome";
@@ -181,6 +186,7 @@ function WorkspaceSession() {
   if (!session.data && !session.isPending && !unauthorized)
     return (
       <main className="loading">
+        <title>OpenSwartz</title>
         <Alert variant="destructive" className="error-bar">
           {tr("Unable to load workspace.")} {errorText(session.error)}
           <Button variant="ghost" onClick={() => void session.refetch()}>
@@ -191,6 +197,7 @@ function WorkspaceSession() {
     );
   return (
     <SidebarProvider>
+      {(!session.data || unauthorized) && <title>OpenSwartz</title>}
       {(session.isPending || unauthorized || waitingForProjects) && (
         <WorkspaceSkeleton />
       )}
@@ -285,11 +292,6 @@ function WorkspaceContent({
     ]);
   }
   const [movingProject, setMovingProject] = useState(false);
-  const [reading, setReading] = useState<{
-    title: string;
-    sectionId: string;
-    version: number;
-  } | null>(null);
   const [startingSession, setStartingSession] = useState(false);
   const [related, setRelated] = useState<Thread[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
@@ -347,31 +349,11 @@ function WorkspaceContent({
   const bookStatus = useTextbookStatus(selectedProject?.id);
   // Never fall back to another project while the requested project's metadata is loading.
   const projectId = requestedProject ?? selectedProject?.id ?? null;
-  // Resolve what the learner sees on each render, independently of the active tab.
-  // Fullscreen hides the primary surface without changing its logical identity.
-  const primary: PrimaryContent =
-    view === "chats" && currentRoot
-      ? { kind: "chat", threadId: currentRoot.id }
-      : view === "textbook" &&
-          reading &&
-          reading.sectionId === locationState.bookSection
-        ? {
-            kind: "section",
-            sectionId: reading.sectionId,
-            version: reading.version,
-          }
-        : view === "notes" && currentNote && currentNote.id === libraryNoteId
-          ? {
-              kind: "note",
-              noteId: currentNote.id,
-              version: currentNote.version,
-              ...(activeDraft && activeDraft.status !== "saved"
-                ? { draft: activeDraft.note.markdown }
-                : {}),
-            }
-          : { kind: "none" };
+  // A support session only accompanies a chat. Its live context follows that chat.
+  const primary: PrimaryContent = currentRoot
+    ? { kind: "chat", threadId: currentRoot.id }
+    : { kind: "none" };
   const relatedRoot = view === "chats" ? currentRoot?.id : undefined;
-  const relatedSection = view === "textbook" ? locationState.bookSection : null;
   const missingProject =
     !!requestedProject && !!projectsQuery.data && !selectedProject;
   const isHome =
@@ -408,7 +390,21 @@ function WorkspaceContent({
   const [routeMissing, setRouteMissing] = useState(false);
   const [routeAttempt, setRouteAttempt] = useState(0);
   const [resolvedThread, setResolvedThread] = useState<string | null>(null);
-  const listScroll = useRef(new Map<string, number>());
+  const scrollPositions = useRef(new Map<string, number>());
+  // Native history restores the URL but cannot restore an unmounted inner scroller.
+  // Remember the standalone chapter or editor, never an adjacent chat's source pane.
+  const readerScroll = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      const key = pathname + "?" + routeKey;
+      const positions = scrollPositions.current;
+      element.scrollTop = positions.get(key) ?? 0;
+      return () => {
+        positions.set(key, element.scrollTop);
+      };
+    },
+    [pathname, routeKey],
+  );
 
   const [renamingNote, setRenamingNote] = useState<Pick<
     Note,
@@ -440,10 +436,7 @@ function WorkspaceContent({
   const [pendingThreads, setPendingThreads] = useState(
     () =>
       initialPane?.tabs.filter(
-        (tab) =>
-          tab.kind === "thread" &&
-          tab.id !== locationState.thread &&
-          tab.id !== locationState.discussion,
+        (tab) => tab.kind === "thread" && tab.id !== locationState.thread,
       ) ?? [],
   );
   // Only the initial load needs extra metadata for tabs outside the current
@@ -489,33 +482,19 @@ function WorkspaceContent({
 
   const [refreshVersion, setRefreshVersion] = useState(0);
 
-  // A compact viewport shares navigation. An explicit desktop maximize gives
-  // the entire workspace, including the header, to the support pane.
-  const compact = useIsMobile(960);
+  // Keep a source beside its conversation while the pinned sidebar and both
+  // compact panes fit. Smaller windows share a single navigation row.
+  const compact = useIsMobile(216 + 2 * 300);
   const [supportMode, setSupportMode] = useState<SupportMode>(
     initialPane?.mode ?? "hidden",
   );
   const supportVisible =
-    !!selectedProject &&
-    supportMode !== "hidden" &&
-    (view === "notes" || view === "chats" || view === "textbook");
+    view === "chats" && !!selectedProject && supportMode !== "hidden";
   const maximized = supportVisible && supportMode === "full";
   const singlePane = compact || maximized;
-  /** Only a conversation or discussion beside its own source belongs in the
-   * address. Other tabs never replace the selected note, chapter or search. */
-  function addressTab(
-    id?: string,
-    thread = id ? threadCache[id] : undefined,
-    origin = tabs.find((tab) => tab.id === id)?.origin,
-  ) {
-    const anchor =
-      thread && (threadCache[thread.rootThreadId] ?? thread).annotation;
-    const href = supportHref(
-      locationState,
-      currentRoot?.id,
-      thread,
-      anchor?.kind === "note" ? anchor : origin,
-    );
+  /** Only a child of the active chat participates in its address. */
+  function addressTab(id?: string, thread = id ? threadCache[id] : undefined) {
+    const href = supportHref(locationState, currentRoot?.id, thread);
     if (href) router.replace(href, { scroll: false });
   }
   /** Hide the pane without closing its tabs, returning the URL to the parent view. */
@@ -563,38 +542,7 @@ function WorkspaceContent({
             ? thread
             : await api<Thread>(`/threads/${thread.rootThreadId}`, { signal });
         if (signal.aborted) return;
-        // Resolve bookmarked chats and learning links against the live root.
-        // A discussion remains in its book, including when opening a nested reply.
-        if (parent.annotation?.kind === "note") {
-          router.replace(
-            notesHref(
-              parent.projectId,
-              undefined,
-              parent.annotation.noteId,
-              thread.id,
-            ),
-            { scroll: false },
-          );
-          return;
-        }
-        if (
-          parent.annotation &&
-          "sectionId" in parent.annotation &&
-          parent.projectId
-        ) {
-          router.replace(
-            textbookHref(
-              parent.projectId,
-              parent.annotation.sectionId,
-              parent.annotation.kind === "contents"
-                ? null
-                : parent.annotation.version,
-              thread.id,
-            ),
-            { scroll: false },
-          );
-          return;
-        }
+        // The thread's annotation identifies its source, not its position in the UI.
         setRoot(parent);
         setResolvedThread(id);
         if (thread.id !== parent.id) {
@@ -626,6 +574,13 @@ function WorkspaceContent({
       else return;
     }
     if (locationState.invalid || pendingScope || !selectedProject) return;
+    if (locationState.discussion) {
+      // Old bookmarks resolve through the same authenticated thread as new follow-ups.
+      router.replace(chatsHref(locationState.discussion, selectedProject.id), {
+        scroll: false,
+      });
+      return;
+    }
     if (view === "chats") {
       const threadId = locationState.thread;
       if (
@@ -647,12 +602,7 @@ function WorkspaceContent({
       locationState.project !== selectedProject.id
     ) {
       router.replace(
-        notesHref(
-          selectedProject.id,
-          search,
-          libraryNoteId,
-          locationState.discussion,
-        ) + location.hash,
+        notesHref(selectedProject.id, search, libraryNoteId) + location.hash,
         { scroll: false },
       );
     }
@@ -713,20 +663,17 @@ function WorkspaceContent({
                   : locationState.compose
                     ? tr("Create new chat")
                     : (chatTitle ?? selectedProject?.title ?? tr("Home"));
-  useEffect(() => {
-    document.title = pageTitle || "OpenSwartz";
-  }, [pageTitle, routeKey]);
+  // The textbook reader resolves its own title from the displayed edition.
+  const readerOwnsTitle =
+    projectPage &&
+    !!selectedProject &&
+    !missingProject &&
+    !locationState.invalid;
   /** Ignore superseded root requests and distinguish failed reads from an empty related list. */
   const refreshRelated = useCallback(() => {
     relatedRequest.current?.abort();
     setRelatedError("");
-    const source =
-      relatedRoot ??
-      (projectId && libraryNoteId
-        ? { projectId, noteId: libraryNoteId }
-        : projectId && relatedSection
-          ? { projectId, sectionId: relatedSection }
-          : null);
+    const source = relatedRoot;
     if (!source) {
       setRelated([]);
       setRelatedLoading(false);
@@ -750,7 +697,7 @@ function WorkspaceContent({
       .finally(() => {
         if (!request.signal.aborted) setRelatedLoading(false);
       });
-  }, [relatedRoot, projectId, libraryNoteId, relatedSection]);
+  }, [relatedRoot]);
   useEffect(() => {
     setRelated([]);
     refreshRelated();
@@ -801,22 +748,6 @@ function WorkspaceContent({
     });
     return () => subscriptions.forEach((subscription) => subscription.close());
   }, [related, tabs, refreshRelated, currentRoot?.id]);
-  /** Restore a note discussion only when it belongs to this note's related list. */
-  useEffect(() => {
-    if (!libraryNoteId || !locationState.discussion) return;
-    const requested = related.find((t) => t.id === locationState.discussion);
-    const origin = related.find(
-      (t) => t.id === requested?.rootThreadId,
-    )?.annotation;
-    if (
-      requested &&
-      origin?.kind === "note" &&
-      origin.noteId === libraryNoteId &&
-      (active !== requested.id || supportMode === "hidden")
-    )
-      openTab({ id: requested.id, title: requested.title, kind: "thread" });
-  }, [libraryNoteId, locationState.discussion, related]);
-
   /** Tabs reference real objects; reopening selects an existing tab instead of duplicating business state. */
   function openTab(tab: Tab) {
     setSupportMode((mode) => (mode === "hidden" ? "split" : mode));
@@ -856,37 +787,21 @@ function WorkspaceContent({
     });
     addressTab();
   }
-  /** A textbook discussion is an ordinary thread tab. Its edition and
-   * section let nested replies retain the same stable reading address. */
-  function openBookThread(thread: Thread, origin: NonNullable<Tab["origin"]>) {
-    setThreadCache((cache) => ({ ...cache, [thread.id]: thread }));
-    openTab({
-      kind: "thread",
-      id: thread.id,
-      title:
-        thread.annotation?.kind === "contents"
-          ? tr("Revise contents")
-          : thread.title || tr("Discussion"),
-      origin,
-    });
-  }
-  /** Focus only on explicit opens, not when restoring tabs from the URL. */
+  /** Open a child thread beside its parent and focus the requested message or input. */
   function openThread(t: Thread, target: ThreadFocus = "composer") {
     if (t.projectId !== projectId) return;
-    const origin = projectTabs.find(
-      (tab) =>
-        tab.origin && threadCache[tab.id]?.rootThreadId === t.rootThreadId,
-    )?.origin;
-    if (origin) openBookThread(t, origin);
-    else {
-      setThreadCache((cache) => ({ ...cache, [t.id]: t }));
-      openTab({ kind: "thread", id: t.id, title: t.title });
-    }
+    setThreadCache((cache) => ({ ...cache, [t.id]: t }));
+    openTab({ kind: "thread", id: t.id, title: t.title });
     setFocus({ thread: t.id, target });
-    addressTab(t.id, t, origin);
+    addressTab(t.id, t);
   }
-  /** Note cards keep the library or search visible while the support tab owns editing. */
-  function openSupportNote(n: Pick<Note, "id" | "title">) {
+  /** Notes always open in the editor. Only chats host it in a side tab. */
+  function openNote(n: Pick<Note, "id" | "title">) {
+    if (view !== "chats") {
+      router.push(notesHref(projectId, search, n.id), { scroll: false });
+      finishNavigation();
+      return;
+    }
     openTab({ kind: "note", id: n.id, title: n.title });
     addressTab();
   }
@@ -936,7 +851,7 @@ function WorkspaceContent({
   /** Open the editor and highlight only the confirmed insertion, without reapplying it on save. */
   function excerptAdded(note: Note, range: Insertion) {
     setExcerpt(null);
-    openSupportNote(note);
+    openNote(note);
     setNoteFocus({ id: note.id, ...range });
     refreshActivity();
     refreshNotes();
@@ -953,78 +868,72 @@ function WorkspaceContent({
       if (!next && view === "chats") refreshRelated();
     }
   }
-  /** Restore a reading location only on explicit source navigation. A normal
-   * tab change never replaces the document the learner is looking at. */
+  /** Reopen the saved edition or note beside the conversation without changing its URL. */
   function revealSource(thread: Thread) {
-    const origin = thread.annotation;
-    const project = thread.projectId;
-    if (origin?.kind === "note")
-      router.push(notesHref(project, undefined, origin.noteId, thread.id), {
+    const tab = documentSourceTab(thread);
+    if (tab) openTab(tab);
+    else if (thread.sourceThreadId) {
+      showPrimary();
+      router.push(chatsHref(thread.sourceThreadId, thread.projectId), {
         scroll: false,
       });
-    else if (origin?.kind === "section" || origin?.kind === "contents")
-      router.push(
-        textbookHref(project, origin.sectionId, origin.version, thread.id),
-        { scroll: false },
-      );
-    else if (thread.sourceThreadId)
-      router.push(chatsHref(thread.sourceThreadId, project), { scroll: false });
-    if (singlePane) setSupportMode("hidden");
+    }
   }
-
-  /** Reopen a related session, retaining the edition of the initial selection. */
-  function openRelated(thread: Thread) {
-    const root =
-      related.find((item) => item.id === thread.rootThreadId) ?? thread;
-    const origin = root.annotation;
-    if (origin?.kind === "section" || origin?.kind === "contents") {
-      const anchor = { sectionId: origin.sectionId, version: origin.version };
-      openBookThread(thread, anchor);
-      setFocus({ thread: thread.id, target: "composer" });
-      addressTab(thread.id, thread, anchor);
-    } else openThread(thread);
+  /** Keep the prompt unsent. The main thread resolver opens its own source on navigation. */
+  function discussDocument(thread: string) {
+    if (!projectId) return;
+    setFocus({ thread, target: "composer" });
+    refreshThreads();
+    showPrimary();
+    router.push(chatsHref(thread, projectId), { scroll: false });
   }
-  /** The launcher creates a real session only after the learner chooses one.
-   * Its location groups replies without pinning the inference context. */
-  async function startSession(excerpt?: DocumentExcerpt) {
+  /** A selection creates a main chat. The support launcher still creates a child.
+   * A proposal has no published passage, so stage an editable quote beside the comparison. */
+  async function startSession(
+    excerpt?: DocumentExcerpt,
+    comparison?: ComparisonFeedback,
+  ) {
     if (!projectId || startingSession) return;
     setStartingSession(true);
     setError("");
     try {
-      let thread: Thread;
-      if (primary.kind === "section" && reading) {
-        const path = "/projects/" + projectId + "/textbook";
-        const { id } = await api<{ id: string }>(path + "/discussions", {
-          method: "POST",
-          body: JSON.stringify({
-            version: primary.version,
-            sectionId: primary.sectionId,
-            quote: reading.title,
-            occurrence: 0,
-            heading: true,
-          }),
-        });
-        thread = await api<Thread>("/threads/" + id);
-        await client.invalidateQueries({ queryKey: ["textbook", projectId] });
-      } else {
-        const origin =
-          primary.kind === "chat"
+      const origin =
+        excerpt && activeDraft
+          ? {
+              kind: "note",
+              noteId: activeDraft.note.id,
+              version: activeDraft.note.version,
+              ...excerpt,
+            }
+          : primary.kind === "chat"
             ? primary
-            : primary.kind === "note"
-              ? {
-                  kind: "note",
-                  noteId: primary.noteId,
-                  version: primary.version,
-                  ...excerpt,
-                }
-              : undefined;
-        thread = await api<Thread>("/threads", {
-          method: "POST",
-          body: JSON.stringify({ projectId, origin }),
-        });
+            : undefined;
+      const thread = await api<Thread>("/threads", {
+        method: "POST",
+        body: JSON.stringify({ projectId, origin }),
+      });
+      if (view === "chats") {
+        openThread(thread);
+        if (!thread.annotation) refreshThreads();
+        return;
       }
-      openRelated(thread);
-      if (!thread.annotation) refreshThreads();
+      if (comparison) {
+        const { text, ...position } = comparison;
+        stageDiscussion(thread.id, text);
+        openTab({
+          kind: "textbook",
+          id: "textbook-" + projectId,
+          title: tr("Textbook"),
+          bookRoute: {
+            compare: locationState.compare,
+            ...position,
+            passage: null,
+            discussion: null,
+          },
+        });
+        setSupportMode(compact ? "hidden" : "split");
+      }
+      discussDocument(thread.id);
     } catch (error) {
       setError(errorText(error));
     } finally {
@@ -1038,7 +947,10 @@ function WorkspaceContent({
   /** Keep independent notes even when their source conversation is deleted. */
   function deleted(id: string) {
     refreshActivity();
-    const removed = threadCache[id];
+    const removed =
+      root?.id === id
+        ? root
+        : (threadCache[id] ?? threads.find((t) => t.id === id));
     // A book discussion also appears beside its source in the reader.
     if (
       removed?.annotation?.kind === "section" ||
@@ -1211,16 +1123,16 @@ function WorkspaceContent({
       },
     });
   }
-  /** New and existing notes share the same editor without navigating away from the current page. */
+  /** Start with a localized name so an empty note is valid before the first keystroke. */
   async function createNote() {
     if (!projectId) return;
     try {
       const n = await api<Note>("/notes", {
         method: "POST",
-        body: JSON.stringify({ projectId }),
+        body: JSON.stringify({ projectId, title: tr("Untitled note") }),
       });
       notes.seed(n);
-      openSupportNote(n);
+      openNote(n);
       refreshActivity();
       refreshNotes();
     } catch (e) {
@@ -1252,7 +1164,8 @@ function WorkspaceContent({
           : tr(
               "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.",
             ),
-      label: t.annotation ? tr("Delete subthread") : tr("Delete chat"),
+      label:
+        t.id === t.rootThreadId ? tr("Delete chat") : tr("Delete subthread"),
       action: async () => {
         await api(`/threads/${t.id}`, { method: "DELETE" });
         deleted(t.id);
@@ -1316,7 +1229,7 @@ function WorkspaceContent({
         setFocus({ thread: id, target: { message, branch } });
       } else {
         const parent = threadCache[id] ?? (await api<Thread>(`/threads/${id}`));
-        if (parent.id === parent.rootThreadId && !parent.annotation) {
+        if (parent.id === parent.rootThreadId) {
           setFocus({ thread: id, target: { message, branch } });
           setSupportMode("hidden");
           router.push(chatsHref(parent.id, parent.projectId), {
@@ -1365,7 +1278,11 @@ function WorkspaceContent({
     if (tab.kind === "textbook") return tab.id === textbookTabId;
     if (tab.kind === "thread") {
       const thread = threadCache[tab.id];
-      return thread?.projectId === projectId && thread.id !== currentRoot?.id;
+      return (
+        thread?.projectId === projectId &&
+        thread.id !== currentRoot?.id &&
+        !(thread.id === thread.rootThreadId && thread.annotation)
+      );
     }
     const item =
       notes.get(tab.id)?.note ?? noteList.find((note) => note.id === tab.id);
@@ -1388,10 +1305,7 @@ function WorkspaceContent({
     (chatLoading ||
       (notesQuery.isPending &&
         tabs.some((tab) => tab.kind === "note" && tab.id === active)) ||
-      pendingThreads.some((tab) => tab.id === active) ||
-      (relatedLoading &&
-        !!locationState.discussion &&
-        !threadCache[locationState.discussion]));
+      pendingThreads.some((tab) => tab.id === active));
   const activeTabId = projectTabs.some((tab) => tab.id === active)
     ? active
     : restoringSelection
@@ -1401,7 +1315,7 @@ function WorkspaceContent({
   const persistPane = useEffectEvent(() => {
     if (
       !selectedProject ||
-      view === "settings" ||
+      view !== "chats" ||
       !notesQuery.data ||
       chatLoading ||
       (canRestore && pendingThreads.length) ||
@@ -1433,21 +1347,18 @@ function WorkspaceContent({
   const visibleTab = supportVisible
     ? projectTabs.find((tab) => tab.id === activeTabId)
     : undefined;
-  const noteThread =
-    visibleTab?.kind === "thread" ? threadCache[visibleTab.id] : undefined;
-  const noteAnchor =
-    noteThread && (threadCache[noteThread.rootThreadId] ?? noteThread);
-  const noteOrigin =
-    noteAnchor?.annotation?.kind === "note" &&
-    noteAnchor.annotation.noteId === libraryNoteId &&
-    noteAnchor.annotation.version === currentNote?.version &&
-    noteAnchor.selectedText &&
-    noteAnchor.sourceRanges
-      ? {
-          quote: noteAnchor.selectedText,
-          sourceRanges: noteAnchor.sourceRanges,
-        }
-      : undefined;
+  // Restore once on entering a main conversation. Switching or collapsing tabs
+  // must not fight a re-render or a background refetch.
+  const restoreSource = useEffectEvent(() => {
+    if (!currentRoot || currentRoot.id !== locationState.thread) return;
+    const tab = documentSourceTab(currentRoot);
+    if (!tab) return;
+    openTab(tab);
+    setSupportMode(compact ? "hidden" : "split");
+  });
+  useEffect(() => {
+    if (relatedRoot) restoreSource();
+  }, [relatedRoot]);
   const visitNote = useEffectEvent(recordNoteUse);
   const mainNoteId = view === "notes" ? currentNote?.id : undefined;
   useEffect(() => {
@@ -1455,7 +1366,6 @@ function WorkspaceContent({
   }, [mainNoteId]);
   const activeThread =
     visibleTab?.kind === "thread" ? visibleTab.id : undefined;
-  const mainThread = view === "chats" ? currentRoot?.id : undefined;
   const tabNoteId = visibleTab?.kind === "note" ? visibleTab.id : undefined;
   // Rank document and chat sessions only after the server has recorded the visit.
   // Read the latest scope if the learner changed pages during the request.
@@ -1470,8 +1380,8 @@ function WorkspaceContent({
       });
   });
   useEffect(() => {
-    if (mainThread) visitThread(mainThread, false);
-  }, [mainThread]);
+    if (relatedRoot) visitThread(relatedRoot, false);
+  }, [relatedRoot]);
   useEffect(() => {
     if (tabNoteId) visitNote(tabNoteId);
     if (activeThread) visitThread(activeThread, true);
@@ -1531,7 +1441,7 @@ function WorkspaceContent({
     onExcerpt: setExcerpt,
     // A child turn updates only that child, never the root's title or recency.
     onChanged: (thread: Thread) => {
-      if (!thread.annotation) refreshThreads();
+      if (thread.rootThreadId === thread.id) refreshThreads();
       else if (related.some((item) => item.id === thread.id)) refreshRelated();
       else {
         // The current document's related list may no longer include this open session.
@@ -1590,10 +1500,11 @@ function WorkspaceContent({
                 )
             : undefined
         }
-        onReading={tab ? undefined : setReading}
+        startingSession={startingSession}
+        onFeedback={(selection) => void startSession(undefined, selection)}
         onVisitError={(error) => setError(errorText(error))}
-        onQuote={tab && view === "chats" ? quoteInChat : undefined}
-        supportTools={tab ? undefined : supportTools}
+        onQuote={tab ? quoteInChat : undefined}
+        scrollRef={tab ? undefined : readerScroll}
         learningActions={learningActions}
         onNewChat={showPrimary}
         onAdd={(text) =>
@@ -1604,11 +1515,7 @@ function WorkspaceContent({
             modelId: newChatModel.value,
           })
         }
-        onAsk={(thread) => setFocus({ thread, target: "composer" })}
-        onDiscussion={(thread, { sectionId, version }) => {
-          openBookThread(thread, { sectionId, version });
-          if (tab) addressTab();
-        }}
+        onAsk={discussDocument}
       />
     );
   }
@@ -1706,7 +1613,7 @@ function WorkspaceContent({
                 onRetry: refreshNotes,
                 onOpen: (note) => {
                   dismiss?.();
-                  openSupportNote(note);
+                  openNote(note);
                 },
                 onCreate: () => {
                   dismiss?.();
@@ -1733,11 +1640,7 @@ function WorkspaceContent({
           loading: chatLoading || relatedLoading,
           error: relatedError,
           onRetry: refreshRelated,
-          creating:
-            startingSession ||
-            chatLoading ||
-            !!(relatedSection && primary.kind !== "section") ||
-            !!(libraryNoteId && activeDraft?.status !== "saved"),
+          creating: startingSession || chatLoading,
           onNew: () => {
             dismiss?.();
             void startSession();
@@ -1746,14 +1649,13 @@ function WorkspaceContent({
           onDelete: deleteThread,
           onOpen: (thread) => {
             dismiss?.();
-            openRelated(thread);
+            openThread(thread);
           },
         }}
       />
     );
   }
-  /** Select a real destination. A note opens alongside the current page, and
-   * the normal thread resolver follows book annotations to their edition. */
+  /** Open search results with the same source and editor behavior as normal navigation. */
   function openSearchHit(hit: SearchHit) {
     if (!selectedProject) return;
     setSearchBranch(hit.kind === "annotation" ? hit.id : undefined);
@@ -1764,12 +1666,13 @@ function WorkspaceContent({
     );
     if (hit.kind === "note") {
       refreshNotes();
-      openSupportNote(hit);
+      openNote(hit);
       return;
     }
     if (
       hit.kind === "annotation" &&
       hit.id === locationState.thread &&
+      hit.id !== currentRoot?.id &&
       threadCache[hit.id]
     ) {
       openTab({ kind: "thread", id: hit.id, title: hit.title });
@@ -2038,6 +1941,7 @@ function WorkspaceContent({
         {sidebarFooter}
       </Sidebar>
       <section className="main-workspace">
+        {!readerOwnsTitle && <title>{pageTitle || "OpenSwartz"}</title>}
         {error && (
           <Alert variant="destructive" className="error-bar">
             {error}
@@ -2047,7 +1951,7 @@ function WorkspaceContent({
           </Alert>
         )}
         {(view === "settings" ||
-          (projectPage &&
+          ((projectPage || (view === "notes" && !libraryNoteId)) &&
             (locationState.invalid || missingProject || !selectedProject))) && (
           <WorkspaceToolbar />
         )}
@@ -2082,6 +1986,7 @@ function WorkspaceContent({
           ))}
         <div
           className="working-panes"
+          data-compact={compact || undefined}
           data-single={(compact && supportVisible && !maximized) || undefined}
           data-maximized={maximized || undefined}
           hidden={view === "settings"}
@@ -2119,31 +2024,6 @@ function WorkspaceContent({
             ))}
           {view === "notes" && (
             <div className="primary-pane">
-              <WorkspaceToolbar>
-                {libraryNoteId ? (
-                  <div className="chat-heading flex items-center gap-2">
-                    <Button asChild variant="ghost" size="icon-sm">
-                      <Link
-                        href={notesHref(projectId, search)}
-                        scroll={false}
-                        aria-label={tr("Back to notes")}
-                        title={tr("Back to notes")}
-                      >
-                        <IconArrowLeft />
-                      </Link>
-                    </Button>
-                    <h1 className="truncate" title={noteTitle}>
-                      {noteTitle}
-                    </h1>
-                  </div>
-                ) : (
-                  <h1 className="sr-only">{tr("Notes")}</h1>
-                )}
-                {!locationState.invalid &&
-                  !missingProject &&
-                  selectedProject &&
-                  supportTools}
-              </WorkspaceToolbar>
               {locationState.invalid || missingProject ? (
                 <section className="page-state" role="alert">
                   <h1>
@@ -2172,17 +2052,23 @@ function WorkspaceContent({
                   </Button>
                 </section>
               ) : pendingScope ? (
-                <NoteSkeleton readOnly />
+                <NoteSkeleton standalone={!!libraryNoteId} />
               ) : !selectedProject ? (
                 projectsErrorState
               ) : libraryNoteId ? (
                 <NotePane
                   key={libraryNoteId}
                   id={libraryNoteId}
-                  readOnly
+                  libraryHref={notesHref(projectId, search)}
+                  onOpen={openNote}
+                  scrollRef={readerScroll}
                   onFollowUp={startSession}
                   busy={startingSession || activeDraft?.status !== "saved"}
-                  origin={noteOrigin}
+                  focus={
+                    noteFocus?.id === libraryNoteId ? noteFocus : undefined
+                  }
+                  onFocused={() => setNoteFocus(null)}
+                  onChanged={refreshNotes}
                 />
               ) : (
                 <NotesHome
@@ -2206,8 +2092,7 @@ function WorkspaceContent({
                         : ""
                   }
                   onRetry={search.trim() ? retrySearch : refreshNotes}
-                  onOpen={openSupportNote}
-                  scrollPositions={listScroll.current}
+                  scrollPositions={scrollPositions.current}
                   scrollKey={notesHref(selectedProject.id, search)}
                 />
               )}
@@ -2264,12 +2149,12 @@ function WorkspaceContent({
               </div>
             ) : !selectedProject ? (
               projectsErrorState
-            ) : root &&
-              !(view === "textbook" && locationState.discussion === root.id) ? (
+            ) : root ? (
               <ThreadPane
                 key={root.id}
                 thread={root}
                 quoteRef={mainComposer}
+                onDocumentSource={revealSource}
                 initialMessage={initialMessage}
                 onInitialMessageConsumed={() => setInitialMessage(undefined)}
                 {...shared}
@@ -2305,7 +2190,7 @@ function WorkspaceContent({
                     sections={sections.data}
                     busy={creatingThread}
                     onNavigate={showPrimary}
-                    onNote={openSupportNote}
+                    onNote={openNote}
                     onSection={openSupportBook}
                     onSuggest={suggestQuestion}
                   >
@@ -2324,59 +2209,80 @@ function WorkspaceContent({
             )}
           </div>
 
-          <SupportPane
-            tabs={projectTabs}
-            active={activeTabId}
-            visible={supportVisible}
-            maximized={maximized}
-            onMaximize={(full) => setSupportMode(full ? "full" : "split")}
-            onNew={newTab}
-            onSelect={selectSupport}
-            onClose={closeTab}
-            titleFor={(tab) => {
-              if (tab.kind === "empty") return tr("New tab");
-              if (tab.kind === "textbook")
-                return bookStatus.data?.title ?? tr("Textbook");
-              if (tab.kind === "note")
+          {view === "chats" && (
+            <SupportPane
+              tabs={projectTabs}
+              active={activeTabId}
+              visible={supportVisible}
+              maximized={maximized}
+              onMaximize={(full) => setSupportMode(full ? "full" : "split")}
+              onNew={newTab}
+              onSelect={selectSupport}
+              onClose={closeTab}
+              titleFor={(tab) => {
+                if (tab.kind === "empty") return tr("New tab");
+                if (tab.kind === "textbook")
+                  return bookStatus.data?.title ?? tr("Textbook");
+                if (tab.kind === "note")
+                  return (
+                    (noteList.find((n) => n.id === tab.id)?.title ??
+                      tab.title) ||
+                    tr("Untitled note")
+                  );
+                const thread = threadCache[tab.id];
+                if (thread?.annotation?.kind === "contents")
+                  return tr("Revise contents");
                 return (
-                  noteList.find((n) => n.id === tab.id)?.title ?? tab.title
+                  threads.find((t) => t.id === tab.id)?.title ??
+                  thread?.title ??
+                  tab.title
                 );
-              const thread = threadCache[tab.id];
-              if (thread?.annotation?.kind === "contents")
-                return tr("Revise contents");
-              return (
-                threads.find((t) => t.id === tab.id)?.title ??
-                thread?.title ??
-                tab.title
-              );
-            }}
-            renderTab={(tab) =>
-              tab.kind === "empty" ? (
-                renderSupportHome()
-              ) : tab.kind === "textbook" ? (
-                selectedProject && renderTextbook(selectedProject, tab)
-              ) : tab.kind === "note" ? (
-                <NotePane
-                  id={tab.id}
-                  onQuote={view === "chats" ? quoteInChat : undefined}
-                  focus={noteFocus?.id === tab.id ? noteFocus : undefined}
-                  onFocused={() => setNoteFocus(null)}
-                  onChanged={refreshNotes}
-                  onOpen={openSupportNote}
-                />
-              ) : (
-                threadCache[tab.id] && (
-                  <ThreadPane
-                    thread={threadCache[tab.id]}
-                    primary={primary}
-                    onDocumentSource={revealSource}
-                    focus={focus?.thread === tab.id ? focus.target : undefined}
-                    {...shared}
+              }}
+              renderTab={(tab) =>
+                tab.kind === "empty" ? (
+                  renderSupportHome()
+                ) : tab.kind === "textbook" ? (
+                  selectedProject && renderTextbook(selectedProject, tab)
+                ) : tab.kind === "note" &&
+                  currentRoot?.annotation?.kind === "note" &&
+                  currentRoot.annotation.noteId === tab.id &&
+                  currentRoot.selectedText &&
+                  currentRoot.sourceRanges ? (
+                  <NotePane
+                    id={tab.id}
+                    readOnly
+                    origin={{
+                      quote: currentRoot.selectedText,
+                      sourceRanges: currentRoot.sourceRanges,
+                      version: currentRoot.annotation.version,
+                    }}
+                    onFollowUp={({ quote }) => quoteInChat(quote)}
                   />
+                ) : tab.kind === "note" ? (
+                  <NotePane
+                    id={tab.id}
+                    onQuote={quoteInChat}
+                    focus={noteFocus?.id === tab.id ? noteFocus : undefined}
+                    onFocused={() => setNoteFocus(null)}
+                    onChanged={refreshNotes}
+                    onOpen={openNote}
+                  />
+                ) : (
+                  threadCache[tab.id] && (
+                    <ThreadPane
+                      thread={threadCache[tab.id]}
+                      primary={primary}
+                      onDocumentSource={revealSource}
+                      focus={
+                        focus?.thread === tab.id ? focus.target : undefined
+                      }
+                      {...shared}
+                    />
+                  )
                 )
-              )
-            }
-          />
+              }
+            />
+          )}
         </div>
       </section>
       {/* The drawer unmounts its children when closed. Keep search and its shortcut available. */}

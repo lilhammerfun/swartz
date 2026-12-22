@@ -10,6 +10,8 @@ async fn workspace_annotations(pool: PgPool) {
         answer("First reply"),
         answer("Second reply"),
         answer("Third reply"),
+        answer("Note discussion reply"),
+        answer("Child reply"),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
     let project = user.create("/projects", json!({"title":"Study"})).await;
@@ -46,6 +48,10 @@ async fn workspace_annotations(pool: PgPool) {
         .await;
     assert_eq!(listed["items"][0]["id"], quoted);
     assert_eq!(listed["items"][0]["selectedText"], "Note");
+    let chats = user.get(&format!("/threads?projectId={project}")).await;
+    assert_eq!(chats["items"].as_array().unwrap().len(), 2);
+    assert_eq!(chats["items"][0]["id"], quoted);
+    assert_eq!(chats["items"][1]["id"], root);
     let runs = format!("/threads/{session}/runs");
     for primary in [chat, reading.clone(), json!({"kind":"none"})] {
         let mut request = question(&connection, "Explain this");
@@ -62,6 +68,28 @@ async fn workspace_annotations(pool: PgPool) {
     assert!(payload(1).contains("Initial question") && payload(1).contains("History marker"));
     assert!(payload(2).contains("Note marker") && !payload(2).contains("History marker"));
     assert!(payload(3).contains("Second reply") && !payload(3).contains("Note marker"));
+    // A quoted note is a main chat. A new child can use that chat's history,
+    // without sending the unselected part of the note as a primary document.
+    user.ask(&quoted, &connection, "Explain the excerpt").await;
+    let origin = json!({"kind":"chat","threadId":quoted});
+    let child = user
+        .create("/threads", json!({"projectId":project,"origin":origin}))
+        .await;
+    let mut follow_up = question(&connection, "Continue");
+    follow_up["primary"] = origin;
+    let runs = format!("/threads/{child}/runs");
+    let accepted = user
+        .request(Method::POST, &runs, follow_up, StatusCode::ACCEPTED)
+        .await;
+    user.completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
+        .await;
+    let requests = model.requests();
+    let history = String::from_utf8_lossy(&requests[5].body);
+    assert!(history.contains("Note discussion reply") && !history.contains("Note marker"));
+    let related = user
+        .get(&format!("/threads/{quoted}/related-threads"))
+        .await;
+    assert_eq!(related["items"][0]["id"], child);
     reading["version"] = json!(2);
     let mut stale = question(&connection, "Stale note");
     stale["primary"] = reading;

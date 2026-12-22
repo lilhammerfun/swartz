@@ -1,11 +1,14 @@
 "use client";
-/** Read and edit one note through the same live, autosaved Markdown draft. */
+/** Edit one autosaved Markdown draft. A chat may also show its quoted source. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { checkImageSize } from "./editor/images";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
+import DocumentHeading from "@/components/DocumentHeading";
+import { IconBrandWikipedia } from "@tabler/icons-react";
 import {
+  type RefCallback,
   useDeferredValue,
   useEffect,
   useSyncExternalStore,
@@ -18,18 +21,26 @@ import type { DocumentExcerpt, Note } from "@/lib/types";
 import { notes, type Insertion } from "./note-store";
 import MarkdownEditor from "./MarkdownEditor";
 import { useConfirmation } from "@/components/ui/controls";
-/** The main document and its editor can mount together. Share the initial
- * request and leave all subsequent edits and conflict resolution to the store. */
+/** The note page and side tabs share one draft across navigation. Only a chat's
+ * original quotation needs the read-only rendering for its saved text offsets. */
 export default function NotePane(
   props: { id: string } & (
     | {
         readOnly: true;
         onFollowUp: (value: DocumentExcerpt) => void;
-        busy: boolean;
-        origin?: DocumentExcerpt;
+        origin: DocumentExcerpt & { version: number };
       }
     | {
         readOnly?: false;
+        /** Return to the original filtered list. Chat tabs already identify their note. */
+        libraryHref?: string;
+        /** Restore the standalone editor when returning from another page. */
+        scrollRef?: RefCallback<HTMLDivElement>;
+        /** Start a source-linked session from the standalone editor. */
+        onFollowUp?: (value: DocumentExcerpt) => void;
+        /** Prevent sending an excerpt before its version is saved. */
+        busy?: boolean;
+        /** A note beside a chat inserts the selected Markdown into that chat. */
         onQuote?: (markdown: string) => void;
         onChanged: () => void;
         onOpen: (note: Note) => void;
@@ -57,8 +68,8 @@ export default function NotePane(
   });
   const [error, setError] = useState("");
   const confirmation = useConfirmation();
-  // The workspace refreshes summaries after opens and metadata changes. Only
-  // an acknowledged body edit needs a refresh from the mounted editor.
+  // The workspace refreshes summaries after opens and library actions. Inline
+  // title and body edits refresh the list once the server acknowledges them.
   useEffect(() => {
     if (!props.readOnly && draft?.savedRevision && draft.status === "saved")
       props.onChanged();
@@ -66,14 +77,22 @@ export default function NotePane(
   if (!draft) {
     if (!read.error)
       return (
-        <>
-          <NoteSkeleton readOnly={props.readOnly} />
-        </>
+        <NoteSkeleton
+          readOnly={props.readOnly}
+          standalone={!props.readOnly && !!props.libraryHref}
+        />
       );
     const unavailable =
       read.error instanceof ApiError && read.error.status === 404;
     return (
-      <>
+      <div className="book-page">
+        {!props.readOnly && props.libraryHref && (
+          <DocumentHeading
+            title={tr("Note")}
+            icon={IconBrandWikipedia}
+            ancestors={[{ label: tr("Notes"), href: props.libraryHref }]}
+          />
+        )}
         <Alert variant="destructive" className="error-bar">
           {unavailable
             ? tr("This note no longer exists or is not accessible.")
@@ -86,15 +105,14 @@ export default function NotePane(
             </Button>
           )}
         </Alert>
-      </>
+      </div>
     );
   }
   if (props.readOnly)
     return (
-      <NoteReader
+      <NoteSource
         note={draft.note}
         onFollowUp={props.onFollowUp}
-        busy={props.busy}
         origin={props.origin}
       />
     );
@@ -150,19 +168,20 @@ export default function NotePane(
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
+  const status = {
+    saved: tr("Saved"),
+    saving: tr("Saving"),
+    pending: tr("Unsaved"),
+    error: tr("Save failed"),
+    conflict: tr("Version conflict"),
+  }[draft.status];
   return (
     <section className="note-pane">
-      <span className="sr-only" role="status">
-        {
-          {
-            saved: tr("Saved"),
-            saving: tr("Saving"),
-            pending: tr("Unsaved"),
-            error: tr("Save failed"),
-            conflict: tr("Version conflict"),
-          }[draft.status]
-        }
-      </span>
+      {!props.libraryHref && (
+        <span className="sr-only" role="status">
+          {status}
+        </span>
+      )}
       {(draft.error || error) && (
         <Alert variant="destructive" className="error-bar">
           {draft.error || error}
@@ -191,9 +210,22 @@ export default function NotePane(
         </Alert>
       )}
       <MarkdownEditor
+        heading={
+          props.libraryHref
+            ? {
+                title: note.title,
+                libraryHref: props.libraryHref,
+                status,
+                onRename: (title) => notes.edit(id, { title }),
+              }
+            : undefined
+        }
         focus={focus}
         onFocused={onFocused}
         value={note.markdown}
+        scrollRef={props.scrollRef}
+        onFollowUp={props.onFollowUp}
+        busy={props.busy}
         onQuote={props.onQuote}
         onDownload={download}
         validateImage={(markdown) => checkImageSize(note, markdown)}
@@ -205,30 +237,33 @@ export default function NotePane(
   );
 }
 
-/** Defer rich rendering so typing in the adjacent editor stays responsive. */
-function NoteReader({
+/** Highlight the chat's original excerpt only while the saved version still matches. */
+function NoteSource({
   note,
   onFollowUp,
-  busy,
   origin,
 }: {
   note: Note;
   onFollowUp: (value: DocumentExcerpt) => void;
-  busy: boolean;
-  origin?: DocumentExcerpt;
+  origin: DocumentExcerpt & { version: number };
 }) {
   const { t: tr } = useTranslation();
   const markdown = useDeferredValue(note.markdown);
   return (
-    <div className="book-scroll">
+    <div className="book-scroll" data-selection-viewport="">
       <article className="book-page">
         {markdown.trim() ? (
           <DocumentBody
             note
             markdown={markdown}
-            origin={origin && { ...origin, occurrence: 0 }}
+            origin={
+              origin.version === note.version
+                ? { ...origin, occurrence: 0 }
+                : undefined
+            }
+            quoteInChat
             onFollowUp={onFollowUp}
-            busy={busy || markdown !== note.markdown}
+            busy={markdown !== note.markdown}
           />
         ) : (
           <p className="text-muted-foreground">{tr("This note is empty.")}</p>

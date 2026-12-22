@@ -65,6 +65,12 @@
   --reading-inset-main: max(24px, calc((100cqi - var(--reading-width)) / 2));
   --reading-inset-support: 16px;
   --reading-inset: var(--reading-inset-main);
+  /* Lists and documents share a title scale and top rhythm. Text uses the chat measure. */
+  --document-title: clamp(23px, 3.5cqi, 28px);
+  --document-top-inset: clamp(24px, 5cqi, 52px);
+  --library-width: 960px;
+  --library-inset: clamp(16px, 5cqi, 56px);
+  --library-gap: 28px;
   /* Heading levels are shared by the note's live preview and its outline. */
   --note-heading-1: #2563eb;
   --note-heading-2: #be123c;

@@ -29,12 +29,9 @@ test("a reload keeps the selected tab, reading location and mode without persist
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
   });
-  const origin = {
-    sectionId: null,
-    version: 3,
-    answerPreview: "private preview",
-  };
   const bookRoute = {
+    compare: "history",
+    comparedVersion: 5,
     bookSection: null,
     version: 3,
     discussion: null,
@@ -47,7 +44,7 @@ test("a reload keeps the selected tab, reading location and mode without persist
       active: thread,
       tabs: [
         { kind: "note", id: note, title: "private title" },
-        { kind: "thread", id: thread, title: "private discussion", origin },
+        { kind: "thread", id: thread, title: "private discussion" },
         {
           kind: "textbook",
           id: "textbook-" + project,
@@ -63,7 +60,6 @@ test("a reload keeps the selected tab, reading location and mode without persist
       layout?.tabs.map((tab) => tab.id),
       [note, thread, "textbook-" + project],
     );
-    assert.deepEqual(layout?.tabs[1].origin, { sectionId: null, version: 3 });
     const reader = layout?.tabs[2];
     assert.ok(reader?.kind === "textbook");
     assert.deepEqual(reader.bookRoute, bookRoute);

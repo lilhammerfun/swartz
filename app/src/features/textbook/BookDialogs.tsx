@@ -1,15 +1,17 @@
 "use client";
 /** Project preferences and explicit reader decisions over immutable book versions. */
 import { useTranslation } from "react-i18next";
-import { IconChevronDown } from "@tabler/icons-react";
+import { IconChevronDown, IconVersions } from "@tabler/icons-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   SettingsActions,
   SettingRow,
@@ -17,19 +19,13 @@ import {
 } from "../settings/SettingsLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog } from "@/components/ui/controls";
+
 import { savedAt } from "@/components/RevisionStamp";
 import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/chat/ModelPicker";
-import MessageText from "@/features/chat/MessageText";
-import {
-  numbered,
-  type BookView,
-  type Job,
-  type Manuscript,
-  type Preferences,
-} from "./book";
+
+import { type BookView, type Preferences } from "./book";
 
 type Actions = {
   /** Do not dismiss the decision while its write is in flight. */
@@ -171,169 +167,84 @@ export function BookSettings({
   );
 }
 
-/** Switch the reader directly. Older snapshots use their original number and date. */
+/** Keep edition selection in the metadata line on both the overview and comparison. */
 export function EditionPicker({
   history,
   selected,
   onSelect,
+  onCompare,
+  label,
+  latest = history[0]?.version,
 }: {
+  /** Published editions available on this side, newest first. */
   history: BookView["history"];
+  /** Edition displayed in the trigger. */
   selected: BookView["history"][number];
+  /** Read the chosen saved edition without modifying it. */
   onSelect: (version: number) => void;
+  /** Only the overview opens a comparison. Restore focus to its persistent trigger on return. */
+  onCompare?: (trigger: HTMLButtonElement | null) => void;
+  /** Identify the side when two edition selectors share a toolbar. */
+  label?: string;
+  /** Filtered comparison menus can omit the newest edition. */
+  latest?: number;
 }) {
   const { t: tr } = useTranslation();
+  const trigger = useRef<HTMLButtonElement>(null);
+  // A single available edition is a label, including on either side of a comparison.
+  if (history.length === 1)
+    return <span className="tabular-nums">{selected.edition}</span>;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="outline"
-          aria-label={tr("Switch edition, reading {{edition}}", {
-            edition: selected.edition,
-          })}
+          ref={trigger}
+          variant="ghost"
+          size="sm"
+          aria-label={
+            label
+              ? label + " " + selected.edition
+              : tr("Switch edition, reading {{edition}}", {
+                  edition: selected.edition,
+                })
+          }
         >
+          {onCompare && <IconVersions data-icon="inline-start" />}
           {selected.edition}
           <IconChevronDown data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
+        {onCompare && (
+          <>
+            <DropdownMenuItem onSelect={() => onCompare(trigger.current)}>
+              <IconVersions />
+              {tr("Compare editions")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuRadioGroup
           value={String(selected.version)}
           onValueChange={(value) => {
             if (Number(value) !== selected.version) onSelect(Number(value));
           }}
         >
-          {history.map((entry, index) => (
+          {history.map((entry) => (
             <DropdownMenuRadioItem
               key={entry.version}
               value={String(entry.version)}
             >
               <span className="tabular-nums">{entry.edition}</span>
               <span className="ml-auto text-xs text-muted-foreground">
-                {index === 0 ? tr("Current edition") : savedAt(entry.createdAt)}
+                {entry.version === latest
+                  ? tr("Current edition")
+                  : savedAt(entry.createdAt)}
               </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** Compare the same chapter order and prose the reader will see after approval. */
-function Preview({
-  book,
-  other,
-  label,
-  images,
-}: {
-  book: Manuscript;
-  other: Manuscript;
-  label: string;
-  images: BookView["images"];
-}) {
-  const { t: tr } = useTranslation();
-
-  const sections = numbered(book);
-  const bodies = new Map(other.sections.map((s) => [s.id, s.markdown]));
-  return (
-    <section className="min-w-0 wrap-anywhere">
-      <h3 className="mb-2 text-sm font-semibold text-primary">{label}</h3>
-      <h4 className="mb-2 font-semibold">{book.title}</h4>
-      {sections.map((s) => (
-        <details
-          open={bodies.get(s.id) !== s.markdown}
-          key={s.id}
-          className="border-t py-1.5 text-sm"
-          style={{ marginInlineStart: Math.min(40, (s.level - 1) * 12) }}
-        >
-          <summary className="cursor-pointer">
-            {s.number} {s.title}
-          </summary>
-          <div className="my-3 min-w-0">
-            {s.markdown ? (
-              <MessageText reading images={images ?? {}}>
-                {s.markdown}
-              </MessageText>
-            ) : (
-              <p className="text-muted-foreground">{tr("Planned section")}</p>
-            )}
-          </div>
-        </details>
-      ))}
-    </section>
-  );
-}
-
-/** The decision targets only the immutable job ID. Closing leaves it pending. */
-export function Review({
-  book,
-  job,
-  decide,
-  busy,
-  error,
-  close,
-}: Actions & {
-  book: BookView;
-  job: Job;
-  decide: (decision: "approve" | "defer" | "decline") => void;
-}) {
-  const { t: tr } = useTranslation();
-
-  const proposal = job.proposal;
-  if (!proposal || !book.manuscript) return null;
-  return (
-    <Dialog
-      title={tr("Review textbook changes")}
-      onClose={close}
-      busy={busy}
-      className="!w-[min(70rem,calc(100vw-2rem))] !max-w-none grid-rows-[auto_minmax(0,1fr)_auto]"
-    >
-      <div
-        className="min-h-0 min-w-0 space-y-4 overflow-auto overscroll-contain text-sm wrap-anywhere"
-        tabIndex={0}
-      >
-        {proposal.release && (
-          <p className="font-semibold">
-            {tr("Textbook {{from}} → {{to}}", proposal.release)}
-          </p>
-        )}
-        <MessageText>{proposal.reason}</MessageText>
-        {proposal.impact && <MessageText>{proposal.impact}</MessageText>}
-        <div className="grid min-w-0 gap-6 md:grid-cols-2">
-          <Preview
-            images={book.images}
-            book={book.manuscript}
-            other={proposal.manuscript}
-            label={tr("Current textbook")}
-          />
-          <Preview
-            images={book.images}
-            book={proposal.manuscript}
-            other={book.manuscript}
-            label={tr("Proposed textbook")}
-          />
-        </div>
-      </div>
-      <div className="grid gap-2 border-t bg-background pt-3">
-        {error && <p role="alert">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button disabled={busy} onClick={() => decide("decline")}>
-            {tr("Decline")}
-          </Button>
-          {job.status !== "deferred" && (
-            <Button disabled={busy} onClick={() => decide("defer")}>
-              {tr("Defer")}
-            </Button>
-          )}
-          <Button
-            disabled={busy || book.version !== job.baseVersion}
-            variant="default"
-            onClick={() => decide("approve")}
-          >
-            {tr("Approve changes")}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
   );
 }

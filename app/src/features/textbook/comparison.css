@@ -1,0 +1,260 @@
+/* Leave the reader mounted while comparison occupies the same pane. */
+.reader-surface:not([hidden]) {
+  display: contents;
+}
+
+/* Keep decisions with the review title, navigation with the current change,
+   and edition pickers directly above the passages they identify. */
+.book-comparison {
+  --compare-padding: clamp(16px, 2.7cqi, 32px);
+  --compare-inset: max(
+    var(--library-inset),
+    (100cqi - 2 * var(--reading-width)) / 2 - var(--compare-padding)
+  );
+  --compare-columns: repeat(2, minmax(0, 1fr));
+  --compare-after: 2;
+  --compare-divider: block;
+  --compare-duplicate: block;
+  --compare-marker: none;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-inline: var(--compare-inset);
+  padding-block: var(--document-top-inset) calc(4 * var(--spacing));
+  font-size: var(--text-ui);
+}
+/* The section receives programmatic focus for Escape. Its controls keep their keyboard rings. */
+.book-comparison:focus {
+  outline: none;
+}
+.book-comparison .document-heading {
+  margin-bottom: calc(4 * var(--spacing));
+}
+.book-comparison .document-title > :is(h1, h2) {
+  /* Wrap the decision group as a unit before breaking the title. */
+  flex: 1 0 max-content;
+  max-width: 100%;
+}
+.book-comparison .document-title > div {
+  margin-inline-start: auto;
+}
+.comparison-view,
+.change-steps,
+.comparison-labels > div {
+  display: flex;
+  align-items: center;
+}
+.comparison-view {
+  margin-inline-start: auto;
+}
+.change-steps {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.change-steps::before {
+  content: "";
+  height: 1em;
+  margin-inline: var(--spacing);
+  border-inline-start: 1px solid var(--divider);
+}
+.comparison-surface {
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.comparison-surface::before {
+  content: "";
+  display: var(--compare-divider);
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  border-inline-start: 1px solid var(--line);
+  pointer-events: none;
+}
+.comparison-labels,
+.comparison-row {
+  display: grid;
+  grid-template-columns: var(--compare-columns);
+}
+.comparison-labels {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: none;
+  background: var(--panel);
+  border-block: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+/* Keep both columns aligned with their labels and the center line when
+   only some of the changes need a vertical scrollbar. */
+@container reader (width > 740px) {
+  .book-comparison[data-mode="split"] .comparison-labels {
+    overflow: hidden;
+    scrollbar-width: thin;
+  }
+  .book-comparison[data-mode="split"]
+    :is(.comparison-labels, .comparison-scroll) {
+    scrollbar-gutter: stable both-edges;
+  }
+}
+.comparison-labels > div {
+  flex-wrap: wrap;
+  min-height: calc(var(--control-height) + 2 * var(--spacing));
+  padding: var(--spacing) var(--compare-padding);
+  gap: calc(2 * var(--spacing));
+  font-weight: 500;
+}
+.comparison-labels > div > span:first-child {
+  color: var(--muted);
+  font-weight: 400;
+}
+.comparison-labels button[data-variant="ghost"] {
+  padding-inline: var(--spacing);
+  font-size: inherit;
+}
+.comparison-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-block: var(--compare-padding) calc(8 * var(--spacing));
+  overflow-wrap: anywhere;
+}
+.comparison-scroll > * + * {
+  margin-top: calc(4 * var(--spacing));
+}
+.comparison-row {
+  row-gap: calc(3 * var(--spacing));
+}
+.comparison-row > * {
+  min-width: 0;
+  margin-inline: var(--compare-padding);
+  position: relative;
+}
+.comparison-row > [data-side="before"] {
+  --compare-highlight: var(--negative-surface);
+  --compare-sign: "−";
+  --compare-ink: var(--negative);
+}
+.comparison-row > [data-side="after"] {
+  --compare-highlight: var(--positive-surface);
+  --compare-sign: "+";
+  --compare-ink: var(--positive);
+  grid-column: var(--compare-after);
+}
+.comparison-row[data-shared] > [data-side] {
+  --compare-marker: none;
+}
+.comparison-row[data-shared] > [data-side="after"],
+.absent-section {
+  display: var(--compare-duplicate);
+}
+.absent-section {
+  color: var(--muted);
+  font-size: var(--text-ui);
+  line-height: var(--leading-reading);
+}
+/* Code, formulas and large rewrites may have no inline marks. Keep a sign for
+   each changed block in those cases, including one-sided additions and removals. */
+.comparison-row:not([data-shared]):not(:has(mark)) > [data-side] {
+  --compare-marker: var(--compare-sign);
+}
+.comparison-row > [data-side]::before {
+  content: var(--compare-marker, none);
+  position: absolute;
+  inset-inline-end: calc(100% + var(--spacing));
+  color: var(--compare-ink);
+  font: 500 var(--text-body)/1.85 var(--font-mono);
+}
+.comparison-row mark {
+  background: var(--compare-highlight);
+  color: inherit;
+}
+.comparison-row .prose :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+.comparison-row .prose :is(h1, h2, h3, h4, h5, h6):only-child {
+  font-size: var(--reading-h3);
+  line-height: 1.5;
+  margin-bottom: 0;
+}
+.structural-change h2 {
+  font-size: var(--reading-h3);
+  line-height: 1.5;
+  font-weight: 600;
+}
+.structural-change h2 > span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-weight: 500;
+}
+.structural-change mark {
+  color: var(--compare-ink);
+  padding-inline: var(--spacing);
+}
+.context-block summary {
+  cursor: pointer;
+  text-align: center;
+  font-size: var(--text-detail);
+  color: var(--muted);
+  background: var(--panel);
+  position: relative;
+}
+.context-block summary:hover {
+  color: var(--ink);
+}
+.context-block[open] .comparison-row {
+  margin-top: calc(4 * var(--spacing));
+}
+.comparison-error {
+  padding-top: calc(2 * var(--spacing));
+  color: var(--negative);
+}
+.book-comparison[data-mode="unified"] {
+  --compare-inset: max(
+    var(--library-inset),
+    var(--reading-inset) - var(--compare-padding)
+  );
+  --compare-columns: minmax(0, 1fr);
+  --compare-after: auto;
+  --compare-divider: none;
+  --compare-duplicate: none;
+}
+.book-comparison[data-mode="unified"]
+  .comparison-row:not([data-shared])
+  > [data-side] {
+  --compare-marker: var(--compare-sign);
+}
+@container reader (max-width: 740px) {
+  .book-comparison {
+    --compare-inset: var(--reading-inset);
+    --compare-columns: minmax(0, 1fr);
+    --compare-after: auto;
+    --compare-divider: none;
+    --compare-duplicate: none;
+  }
+  .comparison-view .comparison-layout {
+    display: none;
+  }
+  .comparison-row:not([data-shared]) > [data-side] {
+    --compare-marker: var(--compare-sign);
+  }
+}
+@container reader (max-width: 620px) {
+  .book-comparison .document-meta {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .book-comparison .page-breadcrumbs:has(+ .change-steps) {
+    flex-basis: 100%;
+  }
+  .change-steps::before {
+    display: none;
+  }
+  .comparison-labels > div {
+    gap: var(--spacing);
+    padding-inline: calc(3 * var(--spacing));
+    font-size: var(--text-detail);
+  }
+}

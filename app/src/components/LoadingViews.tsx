@@ -40,7 +40,13 @@ export function NavigationSkeleton() {
 }
 
 /** Only the editable pane has a toolbar. The reader uses the book column. */
-export function NoteSkeleton({ readOnly = false }: { readOnly?: boolean }) {
+export function NoteSkeleton({
+  readOnly = false,
+  standalone = false,
+}: {
+  readOnly?: boolean;
+  standalone?: boolean;
+}) {
   const { t: tr } = useTranslation();
 
   return (
@@ -60,7 +66,8 @@ export function NoteSkeleton({ readOnly = false }: { readOnly?: boolean }) {
           readOnly ? "book-page skeleton-lines" : "note-skeleton skeleton-lines"
         }
       >
-        {readOnly && <Skeleton className="h-8 w-full" />}
+        {standalone && <Skeleton className="mb-6 h-8 w-1/2" />}
+        {standalone && <Skeleton className="mb-5 h-4 w-24" />}
         <Skeleton className="h-4 w-5/6" />
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-2/3" />
@@ -69,24 +76,15 @@ export function NoteSkeleton({ readOnly = false }: { readOnly?: boolean }) {
   );
 }
 
-/** Share the grid between the static notes entry and pending list or search results. */
-export function NoteCardsSkeleton() {
+/** Reserve the same rows for initial loading and filtered searches. */
+export function NoteListSkeleton() {
   const { t: tr } = useTranslation();
   return (
-    <div
-      className="note-card-grid"
-      role="status"
-      aria-label={tr("Loading notes")}
-    >
+    <div className="grid gap-5" role="status" aria-label={tr("Loading notes")}>
       {[0, 1, 2].map((index) => (
-        <div key={index} className="note-card" aria-hidden="true">
-          <div className="note-card-heading">
-            <Skeleton className="size-5" />
-            <Skeleton className="h-5 w-2/3" />
-          </div>
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-4/5" />
-          <Skeleton className="mt-auto h-3 w-16" />
+        <div key={index} className="grid gap-2 py-3" aria-hidden="true">
+          <Skeleton className="h-5 w-1/3" />
+          <Skeleton className="h-4 w-3/4" />
         </div>
       ))}
     </div>
@@ -106,9 +104,8 @@ export function TextbookSkeleton({ chapter }: { chapter: boolean }) {
         className={chapter ? "book-page skeleton-lines" : "skeleton-lines"}
         aria-hidden="true"
       >
-        {chapter && <Skeleton className="h-4 w-20" />}
         <Skeleton className="h-8 w-2/3" />
-        {!chapter && <Skeleton className="h-4 w-1/3" />}
+        <Skeleton className="h-4 w-1/3" />
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-11/12" />
         <Skeleton className="h-4 w-3/4" />
@@ -222,7 +219,7 @@ export function WorkspaceSkeleton() {
         </div>
       </div>
       <section className="main-workspace" aria-hidden="true">
-        {area !== "settings" && (
+        {area === "chat" && (
           <div className="workspace-toolbar">
             <Skeleton className="ml-auto h-7 w-16" />
           </div>
@@ -241,13 +238,11 @@ export function WorkspaceSkeleton() {
                 <TextbookSkeleton chapter={false} />
               ) : area === "notes" ? (
                 <div className="library-home">
-                  <div className="library-section">
-                    <div className="library-section-heading">
-                      <Skeleton className="h-8 w-24" />
-                      <Skeleton className="h-8 w-24" />
-                    </div>
-                    <NoteCardsSkeleton />
+                  <div className="library-heading">
+                    <Skeleton className="h-8 w-24" />
+                    <Skeleton className="h-8 w-24" />
                   </div>
+                  <NoteListSkeleton />
                 </div>
               ) : (
                 <ComposerSkeleton />
@@ -257,7 +252,7 @@ export function WorkspaceSkeleton() {
               {area === "textbook" ? (
                 <TextbookSkeleton chapter />
               ) : area === "notes" ? (
-                <NoteSkeleton readOnly />
+                <NoteSkeleton standalone />
               ) : (
                 <div className="messages-content">
                   <ConversationSkeleton />

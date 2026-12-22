@@ -155,6 +155,9 @@ function TableEditor({
           return (
             <Tag
               key={c}
+              data-cell-offset={
+                rows[r][c] ? table.offset + rows[r][c].from : undefined
+              }
               style={{ textAlign: columnAlignment(divider) }}
               onContextMenu={() => setSelected([r, c])}
               onPointerDown={(event) => {

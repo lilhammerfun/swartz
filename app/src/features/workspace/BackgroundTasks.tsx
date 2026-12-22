@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import type { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
-import { textbookHref } from "./navigation";
+import { textbookComparisonHref, textbookHref } from "./navigation";
 
 /** Keep job decisions in the textbook reader, where the learner can compare both editions. */
 export default function BackgroundTasks({
@@ -108,21 +108,26 @@ export default function BackgroundTasks({
             {status.isPending ? tr("Loading") : tr("No background tasks")}
           </p>
         ) : (
-          <>
-            <ul
-              aria-live="polite"
-              className="min-h-0 divide-y overflow-y-auto overscroll-contain border-y"
-            >
-              {jobs.map((job) => (
-                <li
-                  key={job.id}
-                  className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3"
-                >
+          <ul
+            aria-live="polite"
+            className="min-h-0 divide-y overflow-y-auto overscroll-contain border-t"
+          >
+            {jobs.map((job) => {
+              // A failed task leads to its retry controls. Work in progress
+              // has no manuscript to review yet.
+              const href =
+                job.status === "proposed" || job.status === "deferred"
+                  ? textbookComparisonHref(projectId, job.id)
+                  : job.status === "failed"
+                    ? textbookHref(projectId)
+                    : undefined;
+              const content = (
+                <>
                   <IconBook2
                     aria-hidden="true"
                     className="size-4 shrink-0 text-muted-foreground"
                   />
-                  <div className="grid min-w-0 gap-1">
+                  <span className="grid min-w-0 gap-1">
                     <span className="font-medium">{titles[job.source]}</span>
                     <time
                       dateTime={job.createdAt}
@@ -140,12 +145,15 @@ export default function BackgroundTasks({
                           tr("Not reported")}
                       </span>
                     )}
-                  </div>
+                  </span>
                   <span
-                    className="text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
                     data-status={job.status}
                   >
                     {states[job.status]}
+                    {href && (
+                      <IconArrowRight aria-hidden="true" className="size-3.5" />
+                    )}
                   </span>
                   {job.status === "writing" && (
                     <Progress
@@ -154,26 +162,29 @@ export default function BackgroundTasks({
                       className="col-span-3 bg-primary/15"
                     />
                   )}
+                </>
+              );
+              const row =
+                "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3";
+              return (
+                <li key={job.id}>
+                  {href ? (
+                    <Link
+                      className={`${row} hover:bg-accent focus-visible:bg-accent`}
+                      href={href}
+                      scroll={false}
+                      onClick={() => setOpen(false)}
+                      onNavigate={onNavigate}
+                    >
+                      {content}
+                    </Link>
+                  ) : (
+                    <div className={row}>{content}</div>
+                  )}
                 </li>
-              ))}
-            </ul>
-            <Button
-              asChild
-              size="sm"
-              variant="ghost"
-              className="m-1 justify-between"
-            >
-              <Link
-                href={textbookHref(projectId)}
-                scroll={false}
-                onClick={() => setOpen(false)}
-                onNavigate={onNavigate}
-              >
-                {tr("Open textbook")}
-                <IconArrowRight aria-hidden="true" />
-              </Link>
-            </Button>
-          </>
+              );
+            })}
+          </ul>
         )}
       </PopoverContent>
     </Popover>

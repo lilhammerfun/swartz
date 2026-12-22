@@ -2,10 +2,21 @@
 import { Suspense, type ReactNode } from "react";
 import Workspace from "@/features/workspace/Workspace";
 
+// Private page names come from the signed-in workspace. A static title here
+// would replace the visible object's name on client-side navigation.
+export const metadata = { title: null };
+
 /** Render the static page skeleton until the browser can read the URL and load the account. */
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <Suspense fallback={children}>
+    <Suspense
+      fallback={
+        <>
+          <title>OpenSwartz</title>
+          {children}
+        </>
+      }
+    >
       <Workspace />
     </Suspense>
   );

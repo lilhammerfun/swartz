@@ -131,8 +131,16 @@ export function SelectionToolbar({
       value.target.parentElement?.previousElementSibling?.hasAttribute(
         "data-selected",
       );
-    // The toolbar is outside the scroller. Use the selection's pane for both
-    // overflow checks, including when the block is taller than the viewport.
+    // Tables and code blocks have their own clipping boxes. Let the toolbar
+    // float outside those boxes within the reading viewport. Keep hide() and
+    // autoUpdate on the original range so they still follow inner scrolling.
+    const source =
+      reference instanceof Element ? reference : reference.contextElement;
+    const overflow = {
+      padding: 8,
+      altBoundary: true,
+      boundary: source?.closest("[data-selection-viewport]") ?? undefined,
+    };
     let active = true;
     element.style.visibility = "hidden";
     const stop = autoUpdate(reference, element, () => {
@@ -141,8 +149,8 @@ export function SelectionToolbar({
         strategy: "fixed",
         middleware: [
           offset(5),
-          flip({ padding: 8, crossAxis: false, altBoundary: true }),
-          shift({ padding: 8, altBoundary: true, crossAxis: true }),
+          flip({ ...overflow, crossAxis: false }),
+          shift({ ...overflow, crossAxis: true }),
           hide(),
         ],
       }).then(({ x, y, middlewareData }) => {

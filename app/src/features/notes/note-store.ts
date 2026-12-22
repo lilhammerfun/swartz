@@ -75,13 +75,14 @@ export class NoteStore {
       });
     }
   }
-  /** Only Markdown participates in debounced editing. Names and moves require an explicit save. */
-  edit(id: string, patch: Pick<Note, "markdown">) {
+  /** The inline title and body share one autosave. A move or a library rename still
+   * uses flush with explicit metadata, applied only after the server accepts it. */
+  edit(id: string, patch: Pick<Note, "markdown"> | Pick<Note, "title">) {
     const d = this.drafts.get(id);
     if (!d) return;
     this.put(id, {
       ...d,
-      note: { ...d.note, markdown: patch.markdown },
+      note: { ...d.note, ...patch },
       revision: d.revision + 1,
       status: d.status === "conflict" ? "conflict" : "pending",
     });
@@ -148,7 +149,7 @@ export class NoteStore {
     clearTimeout(this.timers.get(note.id));
     this.put(note.id, { note, revision: 0, savedRevision: 0, status: "saved" });
   }
-  /** Save the current body and apply a rename or move only after acknowledgement.
+  /** Save the current draft and apply a library rename or move only after acknowledgement.
    * A failed metadata change must never be replayed by a later autosave. */
   async flush(
     id: string,
@@ -179,7 +180,11 @@ export class NoteStore {
         note: {
           ...current.note,
           projectId: saved.projectId,
-          title: saved.title,
+          // A title typed during this request belongs to the next revision.
+          title:
+            current.note.title === d.note.title
+              ? saved.title
+              : current.note.title,
           version: saved.version,
         },
         savedRevision: d.revision,

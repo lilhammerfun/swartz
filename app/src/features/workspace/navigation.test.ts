@@ -7,6 +7,7 @@ import {
   newChatHref,
   notesHref,
   textbookHref,
+  textbookComparisonHref,
   settingsHref,
   settingsNavigation,
   settingsPages,
@@ -16,6 +17,7 @@ import {
   workspaceLocation,
   workspaceReturnHref,
   supportHref,
+  documentSourceTab,
 } from "./navigation.ts";
 import type { Thread } from "../../lib/types.ts";
 
@@ -39,6 +41,48 @@ test("textbook opens only for a named project and survives sign-in without selec
     assert.equal(invalid.invalid, true);
     assert.equal(invalid.project, null);
   }
+});
+
+test("a task targets only its own draft and preserves the reading position without a side chat", () => {
+  const path = textbookComparisonHref(projectId, threadId, {
+    bookSection: noteId,
+    version: 3,
+    discussion: threadId,
+    passage: null,
+  });
+  const url = new URL(path, "https://localhost");
+  assert.equal(workspaceReturnHref(path), path);
+  assert.equal(url.searchParams.has("discussion"), false);
+  const target = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(target.compare, threadId);
+  assert.equal(target.project, projectId);
+  assert.equal(target.bookSection, noteId);
+  assert.equal(target.version, 3);
+  assert.equal(supportHref(target, undefined, branch(threadId, "root")), null);
+  const direct = new URL(
+    textbookComparisonHref(projectId, threadId),
+    "https://localhost",
+  );
+  assert.equal(
+    workspaceLocation(direct.pathname, direct.searchParams).bookSection,
+    null,
+  );
+});
+
+test("published history and task comparisons are distinct and scoped to textbook pages", () => {
+  const url = new URL(
+    textbookComparisonHref(projectId, "history"),
+    "https://localhost",
+  );
+  assert.equal(
+    workspaceLocation(url.pathname, url.searchParams).compare,
+    "history",
+  );
+  assert.equal(workspaceLocation("/chat/", url.searchParams).compare, null);
+  url.searchParams.set("compare", "latest");
+  const malformed = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(malformed.invalid, true);
+  assert.equal(malformed.compare, null);
 });
 
 test("a textbook deep link preserves the selected edition and discussion without leaking the quote", () => {
@@ -86,21 +130,41 @@ function branch(id: string, parent: string, root = "main"): Thread {
   };
 }
 
-test("contents discussion leaves the live book home in the main pane", () => {
-  const home = workspaceLocation(
-    "/textbook/",
-    new URLSearchParams({ project: projectId }),
-  );
+test("a document chat restores its own edition, section and passage in a source tab", () => {
   const chat = {
-    ...branch(threadId, ""),
-    rootThreadId: threadId,
+    ...branch(threadId, "", threadId),
     sourceThreadId: null,
+    projectId,
   };
-  const href = supportHref(home, undefined, chat, {
-    sectionId: null,
-    version: 4,
-  });
-  assert.equal(href, textbookHref(projectId, null, null, threadId));
+  for (const kind of ["contents", "section"] as const) {
+    const sectionId = kind === "section" ? noteId : null;
+    const source = documentSourceTab({
+      ...chat,
+      annotation: {
+        kind,
+        sectionId,
+        version: 4,
+        bookId: "book",
+        occurrence: 0,
+      },
+    });
+    assert.equal(source?.kind, "textbook");
+    assert.equal(source.id, "textbook-" + projectId);
+    assert.deepEqual(source.bookRoute, {
+      bookSection: sectionId,
+      version: 4,
+      discussion: null,
+      passage: threadId,
+    });
+  }
+  assert.deepEqual(
+    documentSourceTab({
+      ...chat,
+      annotation: { kind: "note", noteId, version: 5 },
+    }),
+    { kind: "note", id: noteId, title: "" },
+  );
+  assert.equal(documentSourceTab(chat), undefined);
 });
 
 test("a branch address resolves to that thread, not the root or the Notes page", () => {
@@ -289,56 +353,19 @@ test("project preferences stay separate from account settings", () => {
   }
 });
 
-test("support tabs keep the selected note and only address discussions in their chapter", () => {
-  const child = { ...branch(threadId, "root"), projectId };
-  const origin = { sectionId: noteId, version: 4 };
-  const note = workspaceLocation(
-    "/notes/",
-    new URLSearchParams({ project: projectId, note: noteId, q: "sample" }),
-  );
-  assert.equal(supportHref(note, undefined, child, origin), null);
-  assert.equal(supportHref(note), null);
-  const home = workspaceLocation(
-    "/textbook/",
-    new URLSearchParams({ project: projectId }),
-  );
-  assert.equal(supportHref(home, undefined, child, origin), null);
-  const reader = { ...home, bookSection: noteId, version: 4 };
-  assert.equal(
-    supportHref(reader, undefined, child, origin),
-    textbookHref(projectId, noteId, 4, threadId),
-  );
-  assert.equal(
-    supportHref({ ...reader, discussion: threadId }),
-    textbookHref(projectId, noteId, 4),
-  );
-  assert.equal(
-    supportHref({ ...reader, version: 5 }, undefined, child, origin),
-    null,
-  );
-  assert.equal(
-    supportHref({ ...reader, bookSection: threadId }, undefined, child, origin),
-    null,
-  );
-});
-test("a note keeps its own subthreads and clears a stale follow-up on tab changes", () => {
-  const target = new URL(
+test("standalone documents accept saved discussion links without writing new tab addresses", () => {
+  for (const href of [
     notesHref(projectId, "topic", noteId, threadId),
-    "https://app.example",
-  );
-  const note = workspaceLocation(target.pathname, target.searchParams);
-  assert.equal(note.discussion, threadId);
-  assert.equal(supportHref(note), notesHref(projectId, "topic", noteId));
-  const child = branch(threadId, "parent");
-  assert.equal(supportHref(note, undefined, child, { noteId }), null);
-  assert.equal(
-    supportHref({ ...note, discussion: null }, undefined, child, { noteId }),
-    target.pathname + target.search,
-  );
-  assert.equal(
-    supportHref(note, undefined, child, { noteId: threadId }),
-    notesHref(projectId, "topic", noteId),
-  );
+    textbookHref(projectId, noteId, 4, threadId),
+  ]) {
+    const url = new URL(href, "https://app.example");
+    const location = workspaceLocation(url.pathname, url.searchParams);
+    assert.equal(location.discussion, threadId);
+    assert.equal(
+      supportHref(location, threadId, branch(threadId, "root")),
+      null,
+    );
+  }
 });
 
 test("a sibling editor returns the chat address to its root", () => {

@@ -13,7 +13,7 @@ export {
   type SettingsCategory,
   type ProjectCategory,
 };
-import type { Thread, Tab } from "../../lib/types.ts";
+import type { BookRoute, Thread, Tab } from "../../lib/types.ts";
 
 /** Remove cached views of a deleted root or branch and its descendants. The
  * server owns deletion. A missing intermediate tab must not orphan a root's children. */
@@ -144,6 +144,23 @@ export function textbookHref(
   return href("textbook", params);
 }
 
+/** A review link carries only the project and job IDs plus an optional reading position.
+ * A side conversation must not open over a comparison when the link is reloaded. */
+export function textbookComparisonHref(
+  project: string,
+  compare: string,
+  reader?: BookRoute,
+) {
+  const book = textbookHref(
+    project,
+    reader?.bookSection,
+    reader?.version,
+    null,
+    reader?.passage,
+  );
+  return book + "&compare=" + encodeURIComponent(compare);
+}
+
 /** Only restore local paths that Next exports. Fragments and encoded searches stay intact. */
 export function workspaceReturnHref(target: string | null) {
   if (!target) return null;
@@ -177,6 +194,7 @@ export function workspaceLocation(
   const note = view === "notes" ? params.get("note") : null;
   const thread = view === "chats" ? params.get("thread") : null;
   const bookSection = view === "textbook" ? params.get("section") : null;
+  const compare = view === "textbook" ? params.get("compare") : null;
   const discussion =
     view === "textbook" || note ? params.get("discussion") : null;
   const passage = view === "textbook" ? params.get("passage") : null;
@@ -186,6 +204,7 @@ export function workspaceLocation(
       ? !settingsPage && !projectSettingsPage
       : !area ||
         (view === "textbook" && !project) ||
+        (compare !== null && compare !== "history" && !isUuid(compare)) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||
         (passage !== null && !isUuid(passage)) ||
@@ -202,7 +221,8 @@ export function workspaceLocation(
     settingsPage,
     projectSettingsPage,
     bookSection: invalid ? null : (bookSection?.toLowerCase() ?? null),
-    discussion: invalid ? null : (discussion?.toLowerCase() ?? null),
+    compare: invalid ? null : (compare?.toLowerCase() ?? null),
+    discussion: invalid || compare ? null : (discussion?.toLowerCase() ?? null),
     passage: invalid ? null : (passage?.toLowerCase() ?? null),
     version: invalid || version === null ? null : Number(version),
     note: invalid ? null : (note?.toLowerCase() ?? null),
@@ -213,46 +233,36 @@ export function workspaceLocation(
   } as const;
 }
 
-/** Only identify a follow-up in its own parent URL. Selecting another tab
- * clears that reference but preserves the primary edition, note or search. */
+/** A document discussion is a main chat. Only the chat's child threads change its address. */
 export function supportHref(
   location: ReturnType<typeof workspaceLocation>,
   root?: string,
   thread?: Thread,
-  origin?: Tab["origin"] | { noteId: string },
 ) {
-  const { view, project, bookSection, version } = location;
-  if (view === "chats" && root) {
-    const target = thread?.rootThreadId === root ? thread.id : root;
-    return target === location.thread ? null : chatsHref(target, project);
-  }
-  if (view === "notes" && location.note) {
-    const source = origin ?? thread?.annotation;
-    const discussion =
-      source && "noteId" in source && source.noteId === location.note
-        ? (thread?.id ?? null)
-        : null;
-    if (discussion !== location.discussion)
-      return notesHref(project, location.query, location.note, discussion);
-  }
-  if (view === "textbook" && project) {
-    const source = origin && "sectionId" in origin ? origin : undefined;
-    const discussion =
-      thread &&
-      source &&
-      source.sectionId === bookSection &&
-      (!version || version === source.version)
-        ? thread.id
-        : null;
-    if (discussion !== location.discussion)
-      return textbookHref(
-        project,
-        bookSection,
-        discussion && bookSection ? source?.version : version,
-        discussion,
-      );
-  }
-  return null;
+  if (location.view !== "chats" || !root) return null;
+  const target = thread?.rootThreadId === root ? thread.id : root;
+  return target === location.thread
+    ? null
+    : chatsHref(target, location.project);
+}
+
+/** Resolve a source from the authenticated root, never from a potentially stale document URL. */
+export function documentSourceTab(thread: Thread): Tab | undefined {
+  const source = thread.annotation;
+  if (source?.kind === "note")
+    return { kind: "note", id: source.noteId, title: "" };
+  if (source?.kind === "section" || source?.kind === "contents")
+    return {
+      kind: "textbook",
+      id: "textbook-" + thread.projectId,
+      title: "",
+      bookRoute: {
+        bookSection: source.sectionId,
+        version: source.version,
+        discussion: null,
+        passage: thread.rootThreadId,
+      },
+    };
 }
 
 /** Select actual visits without changing the collection's native order or filling gaps with edits. */

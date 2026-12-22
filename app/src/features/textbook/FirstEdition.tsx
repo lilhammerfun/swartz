@@ -10,13 +10,13 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import LibrarySection from "@/features/workspace/LibrarySection";
+import { LibraryHeading } from "@/features/workspace/LibrarySection";
 import { newChatHref } from "@/features/workspace/navigation";
 
 /** Match the notes library layout while keeping the primary action tied to available material. */
 export default function FirstEdition({
   projectId,
-  heading,
+  embedded,
   working,
   failed,
   automatic,
@@ -26,7 +26,8 @@ export default function FirstEdition({
   onNewChat,
 }: {
   projectId: string;
-  heading: "h2" | "h3";
+  /** The support tab shares the main page with a conversation. */
+  embedded: boolean;
   working: boolean;
   failed: boolean;
   automatic: boolean;
@@ -55,7 +56,10 @@ export default function FirstEdition({
   );
 
   return (
-    <LibrarySection title={tr("Textbook")} heading={heading} actions={action}>
+    <>
+      <LibraryHeading title={tr("Textbook")} embedded={embedded}>
+        {action}
+      </LibraryHeading>
       <Empty className="page-empty">
         {working ? (
           <IconLoader2 className="animate-spin" size={32} aria-hidden="true" />
@@ -92,6 +96,6 @@ export default function FirstEdition({
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
-    </LibrarySection>
+    </>
   );
 }

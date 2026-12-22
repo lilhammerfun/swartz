@@ -85,14 +85,12 @@ small {
 }
 .workspace-toolbar,
 .support-header,
-.settings-heading,
-.page-breadcrumbs {
+.settings-heading {
   display: flex;
   align-items: center;
   flex: none;
 }
-.settings-heading,
-.page-breadcrumbs {
+.settings-heading {
   min-height: calc(var(--control-height) + 2 * var(--spacing));
   padding-block: var(--spacing);
 }
@@ -337,6 +335,7 @@ small {
 .messages-content,
 .book-page,
 .note-skeleton,
+.markdown-editor > .document-heading,
 .markdown-body .cm-editor .cm-content {
   padding-inline: var(--reading-inset)
     calc(var(--reading-inset) - (100cqi - 100%));
@@ -901,12 +900,11 @@ small {
   padding: 12px;
 }
 .note-skeleton {
-  padding-block: 12px;
+  padding-block: var(--document-top-inset);
 }
 
 /* Frame workspace controls separately from authored Markdown, including blockquotes. */
 .page-empty,
-.book-contents-block,
 .branch-block {
   border: 1px dashed var(--divider);
   background: transparent;
@@ -1435,7 +1433,7 @@ small {
     margin-block: 10px 16px;
   }
 }
-@media (max-width: 960px) {
+.working-panes[data-compact] {
   .support-divider {
     display: none;
   }
@@ -1777,15 +1775,48 @@ small {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding-block: 28px 48px;
+  padding-block: var(--document-top-inset) calc(12 * var(--spacing));
   scrollbar-width: thin;
+  background: var(--surface);
 }
 .library-home > * {
-  width: min(1080px, 100% - 2 * clamp(16px, 4cqw, 56px));
+  width: min(var(--library-width), 100% - 2 * var(--library-inset));
   margin-inline: auto;
 }
 .library-home > * + * {
-  margin-top: 28px;
+  margin-top: var(--library-gap);
+}
+/* Collection actions sit beside the heading and wrap together on narrow panes. */
+.library-heading,
+.library-title,
+.library-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: calc(2 * var(--spacing));
+}
+.library-heading {
+  justify-content: space-between;
+  column-gap: calc(4 * var(--spacing));
+}
+.library-title {
+  flex-wrap: nowrap;
+}
+.library-title > :is(h1, h2) {
+  display: flex;
+  align-items: center;
+  gap: calc(2 * var(--spacing));
+  min-width: 0;
+  font-family: var(--font-reading-system);
+  font-size: var(--document-title);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.library-heading .library-count {
+  font-size: var(--text-body);
 }
 .library-section {
   min-width: 0;
@@ -1809,84 +1840,163 @@ small {
   font-size: var(--text-detail);
   font-weight: 400;
 }
-/* Keep a single result the same width as a card in a full row. */
-.note-card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 12px;
-  padding: 0;
-  margin: 0;
+/* Row actions share a stable column with dates. Never displace the title on hover. */
+.note-list {
   list-style: none;
+  margin: 0;
+  padding: 0;
 }
-.note-card {
+.note-list > li {
   display: flex;
-  flex-flow: column nowrap;
-  align-items: stretch;
-  gap: 8px;
-  height: 100%;
-  padding: 12px 16px 16px;
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
-  overflow-wrap: anywhere;
+  align-items: center;
+  gap: calc(2 * var(--spacing));
+  border-bottom: 1px solid var(--frame-line);
 }
-a.note-card:hover {
-  border-color: var(--accent-ink);
+.note-list > li:first-child {
+  border-top: 1px solid var(--line);
+}
+.note-list > li:where(:hover, :focus-within, :has([aria-expanded="true"])) {
   background: var(--panel);
 }
-.note-card-heading {
+.note-row {
   display: flex;
+  min-width: 0;
+  flex: 1;
   align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  /* Reserve space for the separate actions button over the link. */
-  padding-right: 32px;
+  gap: calc(3 * var(--spacing));
+  padding: calc(4 * var(--spacing)) 0 calc(4 * var(--spacing))
+    calc(2 * var(--spacing));
 }
-.note-card-heading > svg {
-  flex-shrink: 0;
+.note-row svg {
+  flex: none;
+  width: 1.3em;
+  height: 1.3em;
+  color: var(--muted);
+}
+.note-row strong {
+  font: 600 var(--text-body)/1.6 var(--font-reading-system);
+}
+.note-row:hover :is(strong, svg) {
   color: var(--accent-ink);
 }
-.note-card strong {
-  font-family: var(--font-reading);
-  font-weight: 600;
-}
-.note-card [data-slot="item-description"] {
-  font-family: var(--font-reading);
-}
-.note-card time {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 4px;
-  font-size: var(--text-detail);
+.note-preview,
+.note-row time {
   color: var(--muted);
-}
-/* Location is secondary to the page title and contains only meaningful ancestor links. */
-.page-breadcrumbs {
   font-size: var(--text-ui);
-  color: var(--muted);
 }
-.page-breadcrumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
+.note-preview {
+  margin-top: var(--spacing);
 }
+.note-row time {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.recent-notes .note-preview {
+  display: none;
+}
+.recent-notes .note-row {
+  padding-block: calc(3 * var(--spacing));
+}
+@media (hover: hover) and (pointer: fine) {
+  .note-list
+    > li:not(:hover, :focus-within)
+    .note-actions:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+@container library (max-width: 460px) {
+  .note-row {
+    gap: calc(2 * var(--spacing));
+    padding-inline-start: 0;
+  }
+  .note-row time {
+    font-size: var(--text-detail);
+  }
+}
+/* The document name belongs to the reading column. Keep only its ancestors and
+   current state below it, outside selection, Markdown and the formatting toolbar. */
+.document-heading {
+  flex: none;
+  min-width: 0;
+  margin-bottom: calc(6 * var(--spacing));
+  color: var(--ink);
+}
+.document-title,
+.document-meta,
+.edition-meta,
+.page-breadcrumbs,
+.page-breadcrumbs ol,
 .page-breadcrumbs li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(2 * var(--spacing));
   min-width: 0;
 }
-.page-breadcrumbs a {
-  overflow-wrap: anywhere;
+.document-title {
+  flex-wrap: wrap;
 }
-.page-breadcrumbs a:hover {
-  color: var(--accent-ink);
+.document-title > :is(h1, h2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 700 var(--document-title)/1.35 var(--font-reading-system);
+}
+.document-meta,
+.edition-meta {
+  margin-top: calc(2 * var(--spacing));
+  font: 400 var(--text-ui)/1.5 var(--font-body);
+  color: var(--muted);
+}
+.document-meta {
+  min-height: var(--control-height);
+}
+.document-meta > [role="status"]::before,
+.edition-meta > time::before {
+  content: "·";
+  margin-inline-end: calc(2 * var(--spacing));
+}
+.document-meta button[data-variant="ghost"],
+.edition-meta button[data-variant="ghost"] {
+  padding-inline: calc(1.5 * var(--spacing));
+  font-size: inherit;
+}
+.document-meta button.icon-button[data-variant="ghost"] {
+  color: var(--muted);
+}
+.document-meta button[data-variant="ghost"]:hover,
+.edition-meta button[data-variant="ghost"]:hover,
+.page-breadcrumbs :is(a, button):hover {
+  color: var(--ink);
+}
+.page-breadcrumbs > button {
+  margin-inline-start: calc(-2 * var(--spacing));
+}
+.page-breadcrumbs li {
+  gap: var(--spacing);
+}
+.page-breadcrumbs svg {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+}
+.page-breadcrumbs li + li > svg {
+  color: var(--disabled-ink);
+}
+.page-breadcrumbs :is(a, button) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-breadcrumbs :is(a, button):hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container (max-width: 520px) {
+  /* The chapter picker retains the full hierarchy on compact screens. */
+  .page-breadcrumbs li:not(:first-child) {
+    display: none;
+  }
 }
 .page-state {
   padding: 24px;

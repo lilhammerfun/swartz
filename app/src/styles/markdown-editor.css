@@ -6,9 +6,9 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  min-height: 32px;
-  padding: 0 8px;
-  border-block: 1px solid var(--line);
+  min-height: calc(var(--control-height) + 3 * var(--spacing));
+  padding: var(--spacing) calc(2 * var(--spacing));
+  border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
 .editor-format-strip {
@@ -30,8 +30,8 @@
   margin-inline: 4px;
 }
 .editor-toolbar .icon-button[data-variant="ghost"] {
-  width: 24px;
-  height: 30px;
+  width: clamp(24px, 3.7cqi, var(--control-height));
+  height: var(--control-height);
   padding: 3px;
   color: var(--muted);
 }
@@ -94,6 +94,27 @@
   line-height: var(--leading-reading);
   font-synthesis: style;
   scrollbar-width: thin;
+}
+.markdown-editor:has(> .document-heading) {
+  padding-top: var(--document-top-inset);
+}
+.document-title textarea {
+  display: block;
+  field-sizing: content;
+  width: 100%;
+  min-height: 1lh;
+  resize: none;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  caret-color: var(--accent-ink);
+  overflow-wrap: anywhere;
+}
+.document-title textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 1px var(--divider);
 }
 .markdown-body {
   flex: 1 0 auto;
@@ -349,6 +370,11 @@
   min-width: 0;
   overflow: auto;
 }
+@media (hover: hover) and (pointer: fine) {
+  .md-table:not(:hover, :focus-within) > button[aria-expanded="false"] {
+    opacity: 0;
+  }
+}
 .md-table-menu {
   z-index: 50;
   padding: 4px;
@@ -412,6 +438,15 @@
   position: absolute;
   inset: 0 3px;
   background: var(--focus);
+}
+/* Interior grips straddle two cells. Keep the outermost grip inside the table
+   so a full-width table only scrolls when the content genuinely overflows. */
+.md-table th:last-child .md-resize-column {
+  right: 0;
+}
+.md-table th:last-child .md-resize-column::after {
+  inset-inline: auto 0;
+  width: 3px;
 }
 .md-table .md-cell,
 .md-table .md-cell-input .cm-editor .cm-content {
