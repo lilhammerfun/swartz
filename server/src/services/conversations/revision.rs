@@ -1,4 +1,4 @@
-//! Give the tutor current textbook task information and stage explicit edits in Rig.
+//! Stage explicit textbook edits in Rig until the answer succeeds.
 //! Only the completed answer transaction enqueues work for the separate author.
 use crate::models::textbook::RevisionRequest;
 use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
@@ -18,24 +18,6 @@ in the learner's language. Send only what the author needs, never chat history. 
 edits. Do not submit ordinary questions, criticism or hypothetical edits. A successful request
 is staged until this answer completes. Direct the learner to Textbook to review any proposal.
 A revision request alone is not a lesson and needs no record_learning call."#;
-
-/// Project the workspace status without job IDs, timestamps or user-authored titles.
-/// This snapshot belongs to the live agent, never to the durable conversation history.
-pub(super) fn task_context(status: &Value) -> String {
-    let jobs = status["jobs"].as_array().map(|jobs| {
-        jobs.iter()
-            .map(|job| json!({"source":job["source"],"status":job["status"]}))
-            .collect::<Vec<_>>()
-    });
-    let snapshot = json!({"edition":status["edition"],"jobs":jobs});
-    format!(
-        "Use this current textbook snapshot over earlier messages and tool receipts.\n{snapshot}\n\
-         An empty jobs list means no outstanding tasks. It cannot confirm a particular edit. \
-         Only queued means waiting to run. A writing job is running, proposed awaits review, \
-         deferred is postponed and failed has stopped. Job metadata alone cannot identify \
-         which edits a task covers."
-    )
-}
 
 /// The tool owns no database handle and cannot mutate a manuscript or approve an edit.
 pub(super) struct RequestTextbookRevision;

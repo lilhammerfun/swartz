@@ -152,34 +152,6 @@ pub(crate) async fn preferences(pool: &PgPool, user: Uuid, project: Uuid) -> Res
     Ok(json!({"settings":prefs,"changes":changes}))
 }
 
-/// List outstanding textbook tasks in queue order. Distinguish their sources
-/// without returning messages, excerpts, revision briefs or proposal contents.
-pub(crate) async fn status(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Value> {
-    sqlx::query_scalar(
-        "SELECT jsonb_build_object(
-           'version',r.version,'title',r.title,'edition',r.edition,
-           'jobs',coalesce((SELECT jsonb_agg(jsonb_build_object(
-                'id',id,'status',status,'createdAt',created_at,
-                'source',CASE WHEN generation IS NOT NULL THEN 'project'
-                              WHEN revision_requests IS NOT NULL THEN 'revision'
-                              WHEN excerpt IS NOT NULL THEN 'selection'
-                              ELSE 'automatic' END
-              ) ORDER BY created_at,id)
-              FROM swartz.textbook_jobs WHERE book_id=b.id AND status NOT IN ('done','declined')), '[]'))
-         FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
-         LEFT JOIN LATERAL (
-           SELECT version,manuscript->>'title' AS title,edition FROM swartz.textbook_revisions
-           WHERE book_id=b.id ORDER BY version DESC LIMIT 1
-         ) r ON true
-         WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL",
-    )
-    .bind(project)
-    .bind(user)
-    .fetch_optional(pool)
-    .await?
-    .ok_or(Error::NotFound)
-}
-
 /// List only current headings and their visits. Old identities cannot leak into a new outline.
 pub(crate) async fn sections(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Value> {
     sqlx::query_scalar(

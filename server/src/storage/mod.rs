@@ -5,6 +5,7 @@ pub mod auth;
 pub mod connections;
 pub mod conversations;
 pub(crate) mod goals;
+pub(crate) mod jobs;
 pub(crate) mod learning;
 pub mod notes;
 pub mod projects;

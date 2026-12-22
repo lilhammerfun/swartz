@@ -17,7 +17,7 @@ use crate::{
         learning::{Learning, LearningRequest},
         textbook::RevisionRequest,
     },
-    services::{connections, pedagogy, reading::ReadSections},
+    services::{connections, jobs::ListJobs, pedagogy, reading::ReadSections},
     storage::{self, conversations as store},
     workers::conversations::{Action, Control, LiveRun},
 };
@@ -45,7 +45,6 @@ fn can_request_revision(input: &RunInput, learning: &Learning) -> bool {
 }
 
 /// Freeze the project instructions and document baseline for this attempt.
-/// The live agent adds outstanding tasks separately when execution resumes.
 async fn resolve(
     state: &AppState,
     key: RunKey,
@@ -133,6 +132,7 @@ async fn resolve(
     }
     instructions.push_str("\nThe goal is the textbook description. The plan is its table of contents. Stages are chapters, units are sections. Preserve existing node IDs when renaming or moving them. A deleted topic leaves the current edition along with its prose; disclose removals in the approval question. Use the goal to guide the learning plan when available. Change an existing goal only in a general conversation. Confirm the intended outcome before a goal change and explain the old and new goals. Any change to the goal, including rephrasing, advances the major version. Any plan change (including a local addition, move or rename) advances minor unless the goal also changes. A prose-only change advances patch. Explain the effect, even on restoration. Never infer consent from a clarification. The server presents the exact edition and final confirmation. Preserve Background separately. When starting or continuing, exclude skipped items. Use the selected focus and prior explanations. With no focus, suggest an eligible next step without selecting it. If all items are skipped, ask the learner how to proceed. Always allow explicit questions about any topic, including skipped items, without changing focus or rewriting the plan. Explanation is not mastery.");
     if supported {
+        instructions.push_str("\nUse list_jobs before reporting background job status, progress or results. Earlier messages and tool receipts are historical. If the lookup fails, say the status is unknown.");
         instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested goal or plan creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if can_request_revision(input, &context) {
             instructions.push_str(revision::REVISION_INSTRUCTIONS);
@@ -170,9 +170,7 @@ async fn resolve(
     Ok(project)
 }
 
-/// Rebuild live resources on entry and after a user decision. Keep the approved
-/// document baseline in the checkpoint, but refresh jobs that can finish while
-/// the learner is reviewing a draft. Support chats retain their own view context.
+/// Rebuild tools against the authorized project on entry and after a user decision.
 async fn agent(
     state: &AppState,
     key: RunKey,
@@ -193,21 +191,18 @@ async fn agent(
         .await
         .map_err(|_| Error::Invalid("web_unavailable"))?;
     let project = resolve(state, key, input, checkpoint, supported).await?;
-    let tasks = if input.primary.is_none() {
-        Some(storage::textbooks::status(&state.pool, user, project).await?)
-    } else {
-        None
-    };
     llm::agent(
         input,
         checkpoint.instructions.as_deref().filter(|s| !s.is_empty()),
         connection,
         state.model_transport.clone(),
         |mut agent| {
-            if let Some(status) = tasks {
-                agent = agent.append_preamble(&revision::task_context(&status));
-            }
             if supported && let Some(context) = checkpoint.learning.as_ref() {
+                agent = agent.tool(ListJobs {
+                    pool: state.pool.clone(),
+                    user,
+                    project,
+                });
                 if let Some(passage) = &input.textbook {
                     agent = agent.tool(ReadSections::Reader {
                         pool: state.pool.clone(),
@@ -535,6 +530,7 @@ pub(crate) async fn generate(
                             call.name().as_str(),
                             AskUser::NAME
                                 | RecordLearning::NAME
+                                | ListJobs::NAME
                                 | NoteSearch::NAME
                                 | NoteRead::NAME
                                 | RequestTextbookRevision::NAME

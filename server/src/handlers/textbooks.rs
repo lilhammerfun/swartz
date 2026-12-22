@@ -7,7 +7,7 @@ use crate::{
         textbook::{Selection, Settings},
     },
     services::authoring,
-    storage::textbooks,
+    storage::{jobs, textbooks},
 };
 use axum::{
     Json,
@@ -64,7 +64,9 @@ async fn status(
     User(user): User,
     Path(project): Path<Uuid>,
 ) -> Result<Json<Value>> {
-    Ok(Json(textbooks::status(&s.pool, user, project).await?))
+    Ok(Json(
+        jobs::list(&s.pool, user, project, jobs::View::Workspace).await?,
+    ))
 }
 
 /// The message IDs belong to the visible answer. Optional quotes narrow it further.

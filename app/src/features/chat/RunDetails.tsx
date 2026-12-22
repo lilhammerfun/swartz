@@ -58,10 +58,11 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
       tool.status === "interrupted" || (!live && tool.status === "running"),
   );
   const elapsed = thinkingDuration(steps);
-  // A direct editorial handoff already has its own disclosure and status.
+  // Standalone job lookups and revision submissions carry their own labels.
   if (
     steps.length === 1 &&
-    tools[0]?.tool.name === "request_textbook_revision"
+    (tools[0]?.tool.name === "request_textbook_revision" ||
+      tools[0]?.tool.name === "list_jobs")
   ) {
     return (
       <Trace>

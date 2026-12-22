@@ -422,6 +422,7 @@ async fn automatic_chat_tools(pool: PgPool) {
         [
             "ask_user",
             "bash",
+            "list_jobs",
             "note_read",
             "note_search",
             "record_learning",
@@ -433,6 +434,7 @@ async fn automatic_chat_tools(pool: PgPool) {
         [
             "ask_user",
             "bash",
+            "list_jobs",
             "note_read",
             "note_search",
             "record_learning",
@@ -446,6 +448,7 @@ async fn automatic_chat_tools(pool: PgPool) {
         tool_names(&body(2)),
         [
             "ask_user",
+            "list_jobs",
             "note_read",
             "note_search",
             "record_learning",
@@ -1569,6 +1572,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         tool_names(&bodies[2]),
         [
             "ask_user",
+            "list_jobs",
             "note_read",
             "note_search",
             "record_learning",
@@ -1717,6 +1721,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
         tool_names(&body(0)),
         [
             "ask_user",
+            "list_jobs",
             "note_read",
             "note_search",
             "record_learning",

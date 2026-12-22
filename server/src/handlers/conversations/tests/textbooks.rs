@@ -949,7 +949,14 @@ async fn chat_revision(pool: PgPool) {
         learning_call("repeat", tool, brief.clone()),
         learning_call("expand", tool, correction.clone()),
         answer("Private acknowledgement."),
+        learning_call(
+            "history",
+            "list_jobs",
+            json!({"status":"completed","type":"textbook_revision"}),
+        ),
         answer("Support reply."),
+        learning_call("other-project", "list_jobs", json!({})),
+        answer("Nothing in this project."),
         learning_call("failed", tool, brief.clone()),
         MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "rejected".into()),
         learning_call("again", tool, correction.clone()),
@@ -1063,14 +1070,39 @@ async fn chat_revision(pool: PgPool) {
     );
 
     let runs = format!("/threads/{thread}/runs");
-    let support = user.request(Method::POST,&runs,json!({"text":"Explain it","connectionId":connection,
+    let support = user.request(Method::POST,&runs,json!({"text":"Did the revision finish?","connectionId":connection,
         "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),"primary":{"kind":"none"}}),StatusCode::ACCEPTED).await;
-    user.completed(&format!("{runs}/{}", support["id"].as_str().unwrap()))
+    let support_reply = user
+        .completed(&format!("{runs}/{}", support["id"].as_str().unwrap()))
         .await;
+    let history: Value =
+        serde_json::from_str(support_reply["tools"][0]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(history["jobs"].as_array().unwrap().len(), 1);
+    let approved = &history["jobs"][0];
+    assert_eq!(approved["id"], tasks["jobs"][0]["id"]);
+    assert_eq!(approved["type"], "textbook_revision");
+    assert_eq!(approved["status"], "completed");
+    assert_eq!(approved["result"]["edition"], "0.1.1");
+    assert!(
+        approved["title"]
+            .as_str()
+            .unwrap()
+            .contains("Spell out LIFO")
+    );
+    assert!(!history.to_string().contains("Push A"));
     let tutor = model.requests();
     let available =
         |i: usize| tool_names(&serde_json::from_slice(&tutor[i].body).unwrap()).contains(&tool);
     assert!(!available(0) && available(1) && !available(tutor.len() - 1));
+
+    // A different project belonging to this same learner has no job history.
+    let other = user.create("/projects", json!({"title":"Graphs"})).await;
+    let unrelated = user.create("/threads", json!({"projectId":other})).await;
+    let lookup = start_turn(&user, &unrelated, &connection, "Any background tasks?").await;
+    let result = user.completed(&lookup).await;
+    let empty: Value =
+        serde_json::from_str(result["tools"][0]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(empty, json!({"jobs":[],"nextOffset":null}));
 
     // A staged tool call alone does not authorize work after a failed answer.
     let failed = start_turn(&user, &thread, &connection, "Attempt an edit").await;
@@ -1102,13 +1134,21 @@ async fn chat_revision(pool: PgPool) {
     plan["nodes"][0]["title"] = json!("Stack operations");
     let update = json!({"target":"Stack operations","change":"Explain stack underflow."});
     let followup = SequencedHttpClient::new([
+        learning_call("active", "list_jobs", json!({"limit":1})),
         learning_call("clarify", "ask_user", json!({"question":"Which edit?"})),
+        learning_call("finished", "list_jobs", json!({"type":"textbook_revision"})),
         answer("No outstanding tasks."),
         learning_call(
             "rename",
             "ask_user",
             json!({"question":"Rename the section?","draft":{"plan":plan}}),
         ),
+        learning_call(
+            "past",
+            "list_jobs",
+            json!({"type":"textbook_revision","limit":1,"offset":1}),
+        ),
+        learning_call("waiting", "list_jobs", json!({"status":"queued"})),
         learning_call("underflow", tool, update.clone()),
         answer("The heading is saved and the prose revision requested."),
     ]);
@@ -1164,17 +1204,33 @@ async fn chat_revision(pool: PgPool) {
         .iter()
         .map(|r| serde_json::from_slice(&r.body).unwrap())
         .collect();
-    let running = system_text(&requests[0]);
-    assert!(
-        running.contains(r#""status":"writing""#) && running.contains(r#""source":"revision""#)
-    );
-    for request in &requests[1..] {
-        let system = system_text(request);
-        assert!(system.contains(r#""jobs":[]"#));
-        assert!(!system.contains(r#""status":"writing""#));
+    for request in &requests {
+        assert!(tool_names(request).contains(&"list_jobs"));
+        assert!(!system_text(request).contains(r#""jobs":"#));
     }
-    assert!(system_text(&requests[3]).contains(r#""edition":"0.2.0""#));
-    assert!(tool_names(&requests[3]).contains(&tool));
+    // Check the actual provider input after each tool call. A completed
+    // no-op must not claim the later edition created by the outline change.
+    let receipt = |index: usize| {
+        let message = requests[index]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(message["role"], "tool");
+        serde_json::from_str::<Value>(message["content"].as_str().unwrap()).unwrap()
+    };
+    let active = receipt(1);
+    assert_eq!(active["jobs"][0]["id"], explicit.id.to_string());
+    assert_eq!(active["jobs"][0]["status"], "running");
+    assert_eq!(active["nextOffset"], 1);
+    let finished = receipt(3);
+    assert_eq!(finished["jobs"][0]["status"], "completed");
+    assert_eq!(finished["jobs"][0]["result"], json!({"unchanged":true}));
+    assert_eq!(&finished["jobs"][1], approved);
+    assert_eq!(receipt(5)["edition"], "0.2.0");
+    assert_eq!(receipt(6), json!({"jobs":[approved],"nextOffset":null}));
+    assert_eq!(receipt(7)["jobs"], json!([]));
+    assert!(tool_names(&requests[7]).contains(&tool));
     let published = user.get(&book).await;
     assert_eq!(
         published["manuscript"]["sections"][0]["title"],

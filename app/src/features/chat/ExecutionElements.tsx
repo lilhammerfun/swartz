@@ -6,6 +6,7 @@ import type { ToolActivity } from "@/lib/types";
 import {
   IconBook2,
   IconRobot,
+  IconStack2,
   IconTerminal2,
   IconTool,
 } from "@tabler/icons-react";
@@ -149,11 +150,15 @@ export function Tool({
       </Step>
     );
   }
-  if (name === "read_sections") {
+  if (name === "list_jobs" || name === "read_sections") {
     return (
       <Step
-        icon={<IconBook2 />}
-        title={tr("Read textbook")}
+        icon={name === "list_jobs" ? <IconStack2 /> : <IconBook2 />}
+        title={
+          name === "list_jobs"
+            ? tr("Check background tasks")
+            : tr("Read textbook")
+        }
         description={label}
         status={tone}
       />
