@@ -12,6 +12,8 @@ OpenSwartz 是一个致力于知识平权的公益 AI 学习平台。我们的�
 
 [访问官网](https://openswartz.dev/) | [打开应用](https://app.openswartz.dev/)
 
+![在图论教材中选中一段话，并在旁边继续追问](.github/images/openswartz-zh.png)
+
 > [!NOTE]
 > OpenSwartz 仍在积极开发中，尚未发布稳定版。
 

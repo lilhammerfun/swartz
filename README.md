@@ -12,6 +12,8 @@ OpenSwartz is an AI learning platform built for the public good. Our mission is 
 
 [Website](https://openswartz.dev/en/) | [Open the app](https://app.openswartz.dev/)
 
+![A graph theory textbook with a follow-up discussion about a highlighted passage](.github/images/openswartz-en.png)
+
 > [!NOTE]
 > OpenSwartz is under active development. There is no stable release yet.
 
