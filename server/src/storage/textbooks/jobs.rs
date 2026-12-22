@@ -32,7 +32,7 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    /// Only automatic candidates supply a raw question and answer to the extractor.
+    /// Automatic candidates read one complete exchange without an explicit selection.
     pub(crate) fn automatic(&self) -> bool {
         self.excerpt.is_none() && self.generation.is_none() && self.revision_requests.is_none()
     }
@@ -193,10 +193,6 @@ pub(crate) struct Source {
     pub model: String,
     /// Root or nested conversation containing this question.
     pub thread: Uuid,
-    /// User prompt for automatic extraction only. All other paths return JSON null.
-    pub question: Value,
-    /// Visible assistant text for automatic evaluation only.
-    pub answer: Vec<Value>,
     /// Committed web page results only. The service extracts public image
     /// references without passing tool transcripts to the editor.
     pub pages: Vec<String>,
@@ -212,22 +208,17 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     sqlx::query_as(
         "SELECT (r.request_snapshot->>'connectionId')::uuid AS connection,
         r.request_snapshot->>'modelId' AS model,t.id AS thread,
-        CASE WHEN $4 THEN q.native_message ELSE 'null'::jsonb END AS question,
-        ARRAY(SELECT m.native_message FROM swartz.messages m
-           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' AND $4 ORDER BY m.seq) AS answer,
         ARRAY(SELECT item->>'output' FROM jsonb_array_elements(r.activity->'tools') item
-            WHERE $5 AND item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
+            WHERE $4 AND item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
         r.request_snapshot->'textbook' AS textbook, coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
         FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
         JOIN swartz.threads root ON root.id=t.root_thread_id
-        JOIN swartz.messages q ON q.id=r.user_message_id
         WHERE r.id=$1 AND t.owner_id=$2 AND root.project_id=$3
         AND t.deleted_at IS NULL AND root.deleted_at IS NULL",
     )
     .bind(job.run_id)
     .bind(job.owner_id)
     .bind(job.project_id)
-    .bind(job.automatic())
     .bind(job.revision_requests.is_none() && job.generation.is_none())
     .fetch_optional(pool)
     .await?

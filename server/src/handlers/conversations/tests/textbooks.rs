@@ -790,6 +790,53 @@ async fn illustrated_edition(pool: PgPool) {
     server.abort();
 }
 
+/// Reproduce a persisted correction followed by a clarification and another steer.
+/// Unrelated tool text and unused options must never enter the extraction request.
+async fn corrected_exchange(pool: &PgPool, run: &str) {
+    let activity = json!({
+        "steers":[
+            {"beforeTool":0,"text":"Corrected topic","reasoningText":"Private reasoning"},
+            {"beforeTool":0,"text":"Keep the examples"},
+            {"beforeTool":2,"text":"Final adjustment"}
+        ],
+        "tools":[
+            {"name":"bash","status":"completed","output":"Private command output"},
+            {"name":"ask_user","status":"completed",
+             "input":json!({"question":"Which framework?","options":["Unused option"]}).to_string(),
+             "output":json!({"decision":"answer","feedback":"Chosen framework"}).to_string()},
+            {"name":"ask_user","status":"failed","output":"Private failure"}
+        ]
+    });
+    sqlx::query("UPDATE swartz.runs SET activity=activity || $2 WHERE id=$1")
+        .bind(Uuid::parse_str(run.rsplit('/').next().unwrap()).unwrap())
+        .bind(activity)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Check the actual reader payload for both single-run and project authoring.
+fn assert_corrected_exchange(request: &str) {
+    let mut rest = request;
+    for text in [
+        "Corrected topic",
+        "Keep the examples",
+        "Which framework?",
+        "Chosen framework",
+        "Final adjustment",
+    ] {
+        rest = rest.split_once(text).unwrap().1;
+    }
+    for hidden in [
+        "Private reasoning",
+        "Private command output",
+        "Unused option",
+        "Private failure",
+    ] {
+        assert!(!request.contains(hidden));
+    }
+}
+
 /// A project without a plan starts with the chosen paragraphs. Automatic
 /// evaluation can skip an answer and leaves explicit selection available.
 #[sqlx::test]
@@ -864,6 +911,7 @@ async fn systematize_answers(pool: PgPool) {
         "automatic"
     );
     let automatic = jobs::claim(&pool).await.unwrap().unwrap();
+    corrected_exchange(&pool, &run).await;
     assert!(automatic.excerpt.is_none());
     user.request(
         Method::PUT,
@@ -885,6 +933,7 @@ async fn systematize_answers(pool: PgPool) {
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(writer.clone());
     authoring::write(&state, &automatic).await.unwrap();
+    assert_corrected_exchange(&String::from_utf8_lossy(&writer.requests()[0].body));
     let usage = user
         .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
         .await;
@@ -1105,7 +1154,7 @@ async fn chat_revision(pool: PgPool) {
     assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
     let job = jobs::claim(&pool).await.unwrap().unwrap();
     let source = jobs::source(&pool, &job).await.unwrap();
-    assert!(source.question.is_null() && source.answer.is_empty() && source.pages.is_empty());
+    assert!(source.pages.is_empty());
     authoring::write(&state, &job).await.unwrap();
     let sent = writer.requests();
     assert_eq!(sent.len(), 4);
@@ -1372,6 +1421,9 @@ async fn first_edition_from_project(pool: PgPool) {
         let thread = user.create("/threads", json!({"projectId":p})).await;
         let run = start_turn(&user, &thread, &connection, text).await;
         user.completed(&run).await;
+        if text == "Explain stacks" {
+            corrected_exchange(&pool, &run).await;
+        }
     }
     other
         .request(Method::POST, &generate, json!({}), StatusCode::NOT_FOUND)
@@ -1398,6 +1450,7 @@ async fn first_edition_from_project(pool: PgPool) {
     state.model_transport = ConnectOptions::new().http(writer.clone());
     authoring::write(&state, &job).await.unwrap();
     let extraction = String::from_utf8_lossy(&writer.requests()[0].body).into_owned();
+    assert_corrected_exchange(&extraction);
     assert!(
         extraction.contains("LIFO")
             && extraction.contains("FIFO")

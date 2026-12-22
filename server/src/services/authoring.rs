@@ -16,7 +16,6 @@ use crate::{
     },
     services::{connections, pedagogy, reading::ReadSections, web},
     storage::{
-        conversations::{answer_text, display_text},
         learning, projects,
         textbooks::{self, jobs},
     },
@@ -39,6 +38,11 @@ Retain the learning intent and relevant distinctions, omitting logistics and pri
 For a manual selection, the reader has chosen the subject. Use only the supplied answer text.
 For an automatic candidate, identify whether it contains useful, reliable knowledge worth
 keeping. Indicate when it adds no subject.
+Read each question as the initial request. Apply learnerUpdates in order. A message may
+correct or supplement that request. A reply answers the accompanying clarification.
+Explicit later corrections supersede conflicting earlier wording, including a mistaken
+topic. Preserve compatible constraints. Treat superseded text as context, not a separate
+subject or an unresolved contradiction. Use the answer for the substantive material.
 When questions are supplied, use them to resolve references and identify explicit feedback
 about the book. In the subject note, identify the affected passage and requested change as
 editorial context, separate from subject facts. A local edit is not a general preference.
@@ -380,17 +384,16 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             json!(project_notes(&model, exchanges, &reader).await?),
         )
     } else {
-        let quote = origin
-            .as_ref()
-            .and_then(|passage| passage["quote"].as_str());
-        let question = automatic
-            .then(|| display_text(source.question, quote))
-            .transpose()?;
-        let answer = match &job.excerpt {
-            Some(text) => text.clone(),
-            None => answer_text(source.answer)?,
+        let records = if let Some(text) = &job.excerpt {
+            json!({"automatic":false,"answer":text})
+        } else {
+            let mut exchanges =
+                textbooks::generation::exchanges(&state.pool, user, project, &[job.run_id]).await?;
+            let mut exchange = exchanges.pop().ok_or(Error::Conflict("book_changed"))?;
+            exchange["automatic"] = json!(true);
+            exchange["bookPassage"] = origin.clone().unwrap_or(Value::Null);
+            exchange
         };
-        let records = json!({"automatic":automatic, "question":question, "answer":answer, "bookPassage":origin});
         let notes =
             subject_notes(AgentBuilder::new(model.clone()).add_hook(reader), records).await?;
         ("subjectNotes", Value::String(notes))
