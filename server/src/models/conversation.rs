@@ -60,6 +60,26 @@ impl RunOptions {
     }
 }
 
+/// The picker identifies an object in the chat's project, never client-supplied text.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub(crate) enum Mention {
+    /// A saved project note.
+    Note(Uuid),
+    /// One heading in the current published textbook.
+    Section(Uuid),
+}
+
+/// Labels for the original question survive edits and explicit retries.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "title", rename_all = "camelCase")]
+pub(crate) enum MentionLabel {
+    /// The saved note title, possibly empty.
+    Note(String),
+    /// The section number and title at admission.
+    Section(String),
+}
+
 /// Fixed conversation input excludes credentials and project background.
 /// Retries preserve the original question and history while the worker reads current project settings.
 #[derive(Clone, Serialize, Deserialize)]
@@ -80,6 +100,9 @@ pub struct RunInput {
     /// Display labels only. File contents live in the native user message.
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Saved titles for the question's reference chips. Rig owns the original text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) mentions: Vec<MentionLabel>,
     /// Optional per-question anchor. The resolved excerpt lives in the session log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) textbook: Option<super::textbook::Selection>,

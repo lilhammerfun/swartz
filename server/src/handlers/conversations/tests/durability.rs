@@ -892,7 +892,7 @@ async fn legacy_execution_is_interrupted(pool: PgPool) {
 }
 
 /// A provider rejection before generation allows an explicit retry. The
-/// transcript, including file contents, must come from Rig rather than a
+/// transcript, including files, notes and textbook sections, must come from Rig rather than a
 /// second copy in the run options or the public message projection.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
@@ -902,21 +902,108 @@ async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
         MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private rejection".into()),
         answer("Accepted on retry."),
     ]);
-    let (server, user, _) = test_server(&pool, &model, None).await;
-    let (connection, _, thread) = course(&user).await;
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (connection, project, thread) = course(&user).await;
     let first = start_turn(&user, &thread, &connection, "Earlier question").await;
     user.completed(&first).await;
     let path = format!("/threads/{thread}/runs");
-    let run = user.request(Method::POST, &path, json!({
+    let note = user
+        .create(
+            "/notes",
+            json!({"projectId":project,"title":"Circle","markdown":"Original formula"}),
+        )
+        .await;
+    let second = user
+        .create(
+            "/notes",
+            json!({"projectId":project,"title":"Circle","markdown":"Second formula"}),
+        )
+        .await;
+    let book: Uuid =
+        sqlx::query_scalar("INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id")
+            .bind(project.parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let chapter = Uuid::new_v4();
+    let planned = Uuid::new_v4();
+    let publish = |version: i64, text: &'static str| {
+        let manuscript = json!({"title":"Geometry","guide":"Editor only","sections":[
+            {"id":chapter,"key":"c","level":1,"title":"Circles","markdown":text,
+             "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]},
+            {"id":Uuid::new_v4(),"key":"d","level":2,"title":"Radius","markdown":"Unselected child",
+             "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]},
+            {"id":planned,"key":"e","level":2,"title":"Diameter","markdown":"",
+             "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]}
+        ]});
+        sqlx::query("INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition) VALUES($1,$2,$3,'Draft',$4)")
+            .bind(book).bind(version).bind(manuscript).bind(format!("1.{version}.0")).execute(&pool)
+    };
+    publish(1, "Superseded prose").await.unwrap();
+    publish(2, "Chosen chapter prose").await.unwrap();
+    let note_ref = |id: &str| json!({"kind":"note","id":id});
+    let section_ref = |id: Uuid| json!({"kind":"section","id":id});
+    let mut request = json!({
         "requestKey":Uuid::new_v4(),"connectionId":connection,
         "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
         "text":"Read this file","attachments":[{"name":"lesson.md","text":"Measure the radius"}]
-    }), StatusCode::ACCEPTED).await;
+    });
+    for account in [&user, &other] {
+        let elsewhere = account.create("/projects", json!({"title":"Other"})).await;
+        let private = account
+            .create(
+                "/notes",
+                json!({"projectId":elsewhere,"markdown":"Private"}),
+            )
+            .await;
+        request["mentions"] = json!([note_ref(&note), note_ref(&private)]);
+        user.request(
+            Method::POST,
+            &path,
+            request.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
+    request["mentions"] = json!([section_ref(chapter), section_ref(Uuid::new_v4())]);
+    user.request(
+        Method::POST,
+        &path,
+        request.clone(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    request["mentions"] = json!([
+        note_ref(&second),
+        section_ref(chapter),
+        note_ref(&note),
+        section_ref(planned)
+    ]);
+    let run = user
+        .request(Method::POST, &path, request.clone(), StatusCode::ACCEPTED)
+        .await;
     let attempt = format!("{path}/{}", run["id"].as_str().unwrap());
     user.events(&attempt).await.text().await.unwrap();
     let failure = user.get(&attempt).await;
     assert_eq!(failure["errorCode"], "provider_auth");
     assert_eq!(failure["canRetry"], true);
+    user.request(
+        Method::PUT,
+        &format!("/notes/{note}"),
+        json!({
+            "projectId":project,"expectedVersion":1,"title":"Changed","markdown":"New formula"
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    publish(3, "Later chapter prose").await.unwrap();
+    let replay = user
+        .request(Method::POST, &path, request.clone(), StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(replay["id"], run["id"]);
+    request["mentions"] = json!([note_ref(&second), section_ref(planned), note_ref(&note)]);
+    user.request(Method::POST, &path, request, StatusCode::CONFLICT)
+        .await;
     let retry = user
         .request(
             Method::POST,
@@ -930,9 +1017,18 @@ async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
         .await;
     assert_eq!(result["userMessageId"], failure["userMessageId"]);
     assert_eq!(result["attachments"], json!(["lesson.md"]));
+    assert_eq!(
+        result["mentions"],
+        json!([
+            {"kind":"note","title":"Circle"},{"kind":"section","title":"1 Circles"},
+            {"kind":"note","title":"Circle"},{"kind":"section","title":"1.2 Diameter"}
+        ])
+    );
     let timeline = user.get(&format!("/threads/{thread}/messages")).await;
     assert_eq!(timeline["items"].as_array().unwrap().len(), 4);
     assert!(!timeline.to_string().contains("Measure the radius"));
+    assert!(!timeline.to_string().contains("Original formula"));
+    assert!(!timeline.to_string().contains("Chosen chapter prose"));
     let snapshots: Vec<Value> = sqlx::query_scalar("SELECT request_snapshot FROM swartz.runs")
         .fetch_all(&pool)
         .await
@@ -947,11 +1043,27 @@ async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
     for request in &requests[1..] {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let history = body["messages"].to_string();
+        for absent in [
+            "New formula",
+            "Superseded prose",
+            "Later chapter prose",
+            "Editor only",
+            "Unselected child",
+        ] {
+            assert!(!history.contains(absent), "{absent}");
+        }
+        assert!(
+            history.find("Second formula").unwrap() < history.find("Original formula").unwrap()
+        );
         for text in [
             "Earlier question",
             "Earlier answer.",
             "Read this file",
             "Measure the radius",
+            "Original formula",
+            "Chosen chapter prose",
+            "1.2 Diameter",
+            "Second formula",
         ] {
             assert_eq!(history.matches(text).count(), 1, "{history}");
         }

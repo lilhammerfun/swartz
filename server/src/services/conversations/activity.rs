@@ -232,6 +232,7 @@ mod tests {
                 ..Default::default()
             },
             attachments: vec![],
+            mentions: vec![],
             textbook: None,
         };
         let agent = crate::clients::llm::agent(

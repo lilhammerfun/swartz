@@ -226,6 +226,8 @@ export default {
   "Follow-up": "追问",
   "Open conversation": "打开对话",
   "Original text": "原文",
+  "Ask a question. Type @ to reference notes or textbook sections.":
+    "提问，输入 @ 引用笔记或教材章节",
   "Ask a question": "提问",
   "Show reply previews in follow-ups and textbook discussions":
     "显示追问和教材讨论的回答预览",
@@ -498,6 +500,14 @@ export default {
   "Clear search": "清除搜索",
   "Loading notes": "正在加载笔记",
   "Retry search": "重新搜索",
+  "A referenced note is unavailable in this project. Remove it or select it again.":
+    "引用的笔记在当前项目中不可用，请移除或重新选择。",
+  "Mention a note or textbook section": "引用笔记或教材章节",
+  "A referenced textbook section is unavailable. Remove it or select it again.":
+    "引用的教材章节已不可用，请移除或重新选择。",
+  "Search by note name, section number or title":
+    "输入笔记名、章节编号或标题搜索",
+  "Type @ to reference notes or textbook sections": "输入 @ 引用笔记或教材章节",
   "No matching notes": "没有匹配的笔记",
   "Try another keyword or clear the search.": "请更换关键词或清除搜索。",
   "Create a note or select text in a chat and choose Add to note.":

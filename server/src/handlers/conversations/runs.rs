@@ -37,6 +37,9 @@ pub(super) struct Send {
     /// Small UTF-8 files are additional text parts in the user message.
     #[serde(default)]
     pub(super) attachments: Vec<Attachment>,
+    /// Explicit mentions in selection order. The server supplies all titles and bodies.
+    #[serde(default)]
+    pub(super) mentions: Vec<crate::models::conversation::Mention>,
     /// A reference from the adjacent reader, scoped to this question only.
     #[serde(default)]
     pub(super) textbook: Option<crate::models::textbook::Selection>,

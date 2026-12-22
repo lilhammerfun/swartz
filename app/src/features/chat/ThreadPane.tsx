@@ -59,7 +59,7 @@ import {
   systematizeAnswer,
 } from "./api";
 import { api, ApiError, errorText } from "@/lib/api";
-import type { Thread, Run } from "@/lib/types";
+import type { Thread, Run, Mention } from "@/lib/types";
 import { answerQuestion, type Excerpt } from "@/features/notes/excerpt";
 // Keep the submitted request with its draft across tab closure. A lost
 // acknowledgement must not turn a status check into a second model call.
@@ -85,6 +85,8 @@ export type ThreadFocus = "composer" | { message: string; branch?: string };
 
 /** The workspace owns navigation and grouping. Each mounted thread owns its stream. */
 type ThreadPaneProps = {
+  /** Project-scoped labels supplied by the workspace for all composers. */
+  mentionOptions?: Mention[];
   /** Only support composers send the current primary content. */
   primary?: import("@/lib/types").PrimaryContent;
   /** Navigate to the linked document without replacing the active session. */
@@ -150,6 +152,7 @@ export default function ThreadPane(props: ThreadPaneProps) {
 }
 /** Preserve the existing request and branch lifecycle while composing AI Elements for presentation. */
 function ThreadContent({
+  mentionOptions,
   primary,
   onDocumentSource,
   previewRef,
@@ -397,7 +400,13 @@ function ThreadContent({
   }, [thread.id, refreshVersion]);
   /** Keep unsent text in memory while its tab is closed. Never persist it across sign-out. */
   function updateDraft(next: ChatDraft) {
-    if (next.text || next.attachments?.length || next.textbook || next.options)
+    if (
+      next.text ||
+      next.attachments?.length ||
+      next.mentions?.length ||
+      next.textbook ||
+      next.options
+    )
       drafts.set(thread.id, next);
     else drafts.delete(thread.id);
     if (mounted.current) setDraft(next);
@@ -412,18 +421,19 @@ function ThreadContent({
       return;
     setBusy(true);
     setError("");
-    const { options, attachments, textbook } = message ?? draft;
+    const { options, attachments, mentions, textbook } = message ?? draft;
     const request = draft.request ?? {
       primary,
       options,
       attachments,
+      mentions,
       textbook,
       requestKey: crypto.randomUUID(),
       text,
       connectionId: connection,
       modelId: model,
     };
-    updateDraft({ text, options, attachments, textbook, request });
+    updateDraft({ text, options, attachments, mentions, textbook, request });
     try {
       const accepted = await sendQuestion(thread.id, request);
       // Naming is optional and independent of the stream. Keep the editable placeholder on failure.
@@ -459,7 +469,7 @@ function ThreadContent({
         e.status < 500 &&
         drafts.get(thread.id)?.request === request
       )
-        updateDraft({ text, options, attachments, textbook });
+        updateDraft({ text, options, attachments, mentions, textbook });
       setError(
         textbook && e instanceof ApiError && e.code === "invalid_passage"
           ? tr(
@@ -721,6 +731,9 @@ function ThreadContent({
                           {row.run?.textbook && (
                             <TextbookQuote quote={row.run.textbook.quote} />
                           )}
+                          {!!row.run?.mentions?.length && (
+                            <Attachments names={row.run.mentions} />
+                          )}
                           {!!row.run?.attachments?.length && (
                             <Attachments names={row.run.attachments} />
                           )}
@@ -944,6 +957,7 @@ function ThreadContent({
         </SelectionToolbar>
       )}
       <ChatComposer
+        mentionOptions={mentionOptions}
         inputRef={input}
         quoteRef={quoteRef}
         draft={draft}

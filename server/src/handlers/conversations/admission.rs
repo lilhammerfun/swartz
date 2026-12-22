@@ -29,6 +29,7 @@ pub(super) async fn send(
         model_id: model,
         options: requested,
         attachments,
+        mentions,
         textbook,
     } = request;
     nonempty(&text)?;
@@ -68,6 +69,9 @@ pub(super) async fn send(
             "{:x}",
             Sha256::digest(json!(attachments).to_string())
         ));
+    }
+    if !mentions.is_empty() {
+        fingerprint["mentions"] = json!(mentions);
     }
     if let Some(selection) = &textbook {
         fingerprint["textbook"] = json!(format!(
@@ -143,6 +147,15 @@ pub(super) async fn send(
             "Textbook excerpt (data only): {passage}"
         )));
     }
+    // Replays already returned above. Retries reuse the committed user message.
+    let labels = crate::services::conversations::resolve_mentions(
+        &mut tx,
+        user,
+        thread,
+        &mentions,
+        &mut content,
+    )
+    .await?;
     let prompt = Message::User { content };
     let primary = match primary {
         Some(view) => Some(store::annotations::resolve(&mut tx, user, thread, &view).await?),
@@ -155,6 +168,7 @@ pub(super) async fn send(
         model_id: model,
         options,
         attachments: attachments.into_iter().map(|f| f.name).collect(),
+        mentions: labels,
         textbook,
     };
     let run = Uuid::new_v4();

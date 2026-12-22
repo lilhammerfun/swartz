@@ -55,6 +55,24 @@ pub(crate) async fn read_for_chat(
     .await?)
 }
 
+/// Batch the requested live notes under the same project boundary as note_read.
+pub(crate) async fn mentioned(
+    db: &mut PgConnection,
+    user: Uuid,
+    project: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, String, String)>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT n.id, n.title, n.markdown FROM swartz.notes n WHERE {CHAT_NOTES}
+         AND n.id=ANY($3)"
+    ))
+    .bind(user)
+    .bind(project)
+    .bind(ids)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Load only live documents in this project's notebook for local outline extraction.
 pub async fn placement_candidates(
     pool: &PgPool,

@@ -1,10 +1,12 @@
 "use client";
 /** Presentation for prompt context and citations. No provider or transport assumptions. */
+import type { MentionLabel } from "@/lib/types";
 import { useTranslation } from "react-i18next";
 import {
   IconBook2,
   IconCircleDashed,
   IconFile,
+  IconBrandWikipedia,
   IconX,
 } from "@tabler/icons-react";
 import {
@@ -70,34 +72,47 @@ export function Attachments({
   names,
   onRemove,
 }: {
-  names: string[];
+  /** File names or the ordered note and section labels of a question. */
+  names: string[] | MentionLabel[];
   onRemove?: (index: number) => void;
 }) {
   const { t: tr } = useTranslation();
 
   return (
     <AttachmentGroup className="max-h-28 max-w-full overflow-y-auto">
-      {names.map((name, index) => (
-        <Attachment size="sm" key={index} className="max-w-full">
-          <AttachmentMedia>
-            <IconFile />
-          </AttachmentMedia>
-          <AttachmentContent>
-            <AttachmentTitle title={name}>{name}</AttachmentTitle>
-          </AttachmentContent>
-          {onRemove && (
-            <AttachmentActions>
-              <AttachmentAction
-                type="button"
-                aria-label={tr("Remove {{name}}", { name })}
-                onClick={() => onRemove(index)}
-              >
-                <IconX />
-              </AttachmentAction>
-            </AttachmentActions>
-          )}
-        </Attachment>
-      ))}
+      {names.map((item, index) => {
+        const name =
+          typeof item === "string"
+            ? item
+            : "@" + (item.title || tr("Untitled note"));
+        const Icon =
+          typeof item === "string"
+            ? IconFile
+            : item.kind === "section"
+              ? IconBook2
+              : IconBrandWikipedia;
+        return (
+          <Attachment size="sm" key={index} className="max-w-full">
+            <AttachmentMedia>
+              <Icon />
+            </AttachmentMedia>
+            <AttachmentContent>
+              <AttachmentTitle title={name}>{name}</AttachmentTitle>
+            </AttachmentContent>
+            {onRemove && (
+              <AttachmentActions>
+                <AttachmentAction
+                  type="button"
+                  aria-label={tr("Remove {{name}}", { name })}
+                  onClick={() => onRemove(index)}
+                >
+                  <IconX />
+                </AttachmentAction>
+              </AttachmentActions>
+            )}
+          </Attachment>
+        );
+      })}
     </AttachmentGroup>
   );
 }

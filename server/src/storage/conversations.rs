@@ -558,6 +558,7 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
 const RUN_VIEW: &str = "
     SELECT r.activity || jsonb_build_object(
         'attachments', coalesce(r.request_snapshot->'attachments','[]'::jsonb),
+        'mentions', r.request_snapshot->'mentions',
         'textbook', r.request_snapshot->'textbook',
         'id', r.id, 'threadId', r.thread_id, 'userMessageId', r.user_message_id,
         'connectionId', r.request_snapshot->>'connectionId', 'modelId', r.request_snapshot->>'modelId',

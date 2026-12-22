@@ -94,6 +94,12 @@ export function errorText(error: unknown): string {
         invalid_preview_lines: translate(
           "Enter a positive whole number of lines.",
         ),
+        invalid_note_reference: translate(
+          "A referenced note is unavailable in this project. Remove it or select it again.",
+        ),
+        invalid_section_reference: translate(
+          "A referenced textbook section is unavailable. Remove it or select it again.",
+        ),
         invalid_passage: translate(
           "Select part of a single answer to follow up. Use the main chat for the whole answer.",
         ),

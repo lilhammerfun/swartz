@@ -54,3 +54,12 @@ export function modelEfforts(
   const model = group?.models.find((m) => m.id === modelId);
   return model?.efforts ?? [];
 }
+
+/** Identify a mention ending at the caret without treating email addresses as references.
+ * Chinese text commonly precedes @ without an intervening space. */
+export function mentionAtCaret(text: string, caret: number) {
+  const token = /(?<![\p{Script=Latin}\p{N}_.+%@＠-])[@＠]([^\s@＠]*)$/u.exec(
+    text.slice(0, caret),
+  );
+  return token && { start: token.index, end: caret, query: token[1] };
+}

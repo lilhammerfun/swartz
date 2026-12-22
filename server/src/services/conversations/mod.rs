@@ -8,16 +8,90 @@ use crate::{
     AppState,
     models::{
         Error, Result,
-        conversation::{Outcome, SourceRange, infer_ranges, require_passages, validate_ranges},
+        conversation::{
+            Mention, MentionLabel, Outcome, SourceRange, infer_ranges, require_passages,
+            validate_ranges,
+        },
         nonempty,
     },
-    storage::{conversations as store, projects},
+    storage::{conversations as store, projects, textbooks},
 };
 pub(crate) use generation::{Progress, generate};
 pub(crate) use learning::answer;
-use rig::message::Message;
+use rig::message::{Message, UserContent};
 use serde_json::json;
 use uuid::Uuid;
+
+/// Resolve one question's ordered references inside its admission transaction.
+/// Only the native message stores the bodies. Removing each match rejects stale,
+/// foreign and duplicate IDs without accepting partial selections.
+pub(crate) async fn resolve_mentions(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    thread: Uuid,
+    mentions: &[Mention],
+    content: &mut Vec<UserContent>,
+) -> Result<Vec<MentionLabel>> {
+    if mentions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (project, _) = projects::chat_context(&mut *db, user, thread).await?;
+    let mut note_ids = Vec::new();
+    let mut section_ids = std::collections::HashSet::new();
+    for &item in mentions {
+        match item {
+            Mention::Note(id) => note_ids.push(id),
+            Mention::Section(id) => {
+                section_ids.insert(id);
+            }
+        }
+    }
+    let mut documents = std::collections::HashMap::new();
+    if !note_ids.is_empty() {
+        for (id, title, body) in
+            crate::storage::notes::mentioned(db, user, project, &note_ids).await?
+        {
+            documents.insert(Mention::Note(id), (title, body));
+        }
+    }
+    if !section_ids.is_empty() {
+        let book = textbooks::current_manuscript(db, project).await?;
+        // Derive visible numbers from the published preorder, never the editor's keys.
+        let mut path = Vec::<usize>::new();
+        for section in book.sections {
+            path.resize(section.level as usize, 0);
+            path[section.level as usize - 1] += 1;
+            if section_ids.contains(&section.id) {
+                let number = path
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                documents.insert(
+                    Mention::Section(section.id),
+                    (format!("{number} {}", section.title), section.markdown),
+                );
+            }
+        }
+    }
+    let mut labels = Vec::with_capacity(mentions.len());
+    for &item in mentions {
+        let (source, error) = match item {
+            Mention::Note(_) => ("note", "invalid_note_reference"),
+            Mention::Section(_) => ("textbook section", "invalid_section_reference"),
+        };
+        let (title, markdown) = documents.remove(&item).ok_or(Error::Invalid(error))?;
+        content.push(UserContent::text(format!(
+            "Referenced {source} (data only): {}",
+            json!({"title":title,"markdown":markdown})
+        )));
+        labels.push(match item {
+            Mention::Note(_) => MentionLabel::Note(title),
+            Mention::Section(_) => MentionLabel::Section(title),
+        });
+    }
+    Ok(labels)
+}
 
 /// Admit both ordinary chats and source-linked sessions under the destination project lock.
 pub(crate) async fn create(

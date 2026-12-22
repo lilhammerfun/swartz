@@ -386,6 +386,14 @@ pub(crate) async fn configure(
     Ok(())
 }
 
+/// Read one published revision for all mentions in the authorized chat project.
+pub(crate) async fn current_manuscript(db: &mut PgConnection, project: Uuid) -> Result<Manuscript> {
+    let missing = || Error::Invalid("invalid_section_reference");
+    let book = first(db, project).await?.ok_or_else(missing)?;
+    let (_, manuscript) = revision(db, book, None).await?.ok_or_else(missing)?;
+    Ok(manuscript)
+}
+
 /// The current chat authorizes an edition through its live root project.
 /// Neither the client nor the model chooses a project or another account's book.
 pub(crate) async fn chat_edition<'e>(

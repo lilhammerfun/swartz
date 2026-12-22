@@ -1,7 +1,23 @@
 /** Draft boundaries must hold before the application creates a chat or starts a run. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachTextFiles, modelEfforts } from "./prompt-options.ts";
+import {
+  attachTextFiles,
+  modelEfforts,
+  mentionAtCaret,
+} from "./prompt-options.ts";
+
+test("a mention ends at the caret and leaves email addresses alone", () => {
+  assert.deepEqual(mentionAtCaret("请对比@栈和队列", 5), {
+    start: 3,
+    end: 5,
+    query: "栈",
+  });
+  assert.equal(mentionAtCaret("📘 ＠", 4)?.query, "");
+  for (const text of ["a@example.com", "user+tag@", "@first next", "@@"]) {
+    assert.equal(mentionAtCaret(text, text.length), null);
+  }
+});
 
 test("text selection preserves Unicode and never partially attaches a rejected batch", async () => {
   const first = await attachTextFiles([], [new File(["圆的半径"], "课本.md")]);

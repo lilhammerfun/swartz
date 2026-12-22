@@ -2,6 +2,7 @@
 import { api, apiUrl } from "../../lib/api.ts";
 import type {
   Message,
+  Mention,
   PrimaryContent,
   Thread,
   Run,
@@ -14,6 +15,8 @@ export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 /** The Learning panel may request project context, without granting any write permission. */
 export type PromptDraft = {
   text: string;
+  /** Selection labels stay with the draft. Only source kinds and IDs cross the request boundary. */
+  mentions?: Mention[];
   attachments?: { name: string; text: string }[];
   /** Only an explicitly quoted passage is included when the learner sends. */
   textbook?: TextbookSelection;
@@ -107,9 +110,13 @@ export function saveFeedback(
 
 /** Submit one question to the server. The UI owns key retention and explicit retries. */
 export function sendQuestion(thread: string, request: SendRequest) {
+  const { mentions, ...payload } = request;
   return api<Run>(`/threads/${thread}/runs`, {
     method: "POST",
-    body: JSON.stringify(request),
+    body: JSON.stringify({
+      ...payload,
+      mentions: mentions?.map(({ kind, id }) => ({ kind, id })),
+    }),
   });
 }
 

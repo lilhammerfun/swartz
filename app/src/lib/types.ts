@@ -104,6 +104,17 @@ export type DocumentExcerpt = {
   /** Offsets in the compact visible text of this revision. */
   sourceRanges: SourceRange[];
 };
+
+/** Display metadata captured when a question is accepted, without private bodies. */
+export type MentionLabel = {
+  /** Distinguishes a saved note from a single textbook heading. */
+  kind: "note" | "section";
+  /** Includes the display number for textbook sections. */
+  title: string;
+};
+/** Draft choices carry a stable ID independent of edits and renumbering. */
+export type Mention = MentionLabel & { id: string };
+
 export type Run = {
   /** Paused runs retain the active slot and can be continued after a reload. */
   paused?: boolean;
@@ -145,6 +156,8 @@ export type Run = {
   };
   context?: { used: number; limit: number };
   attachments?: string[];
+  /** Mention labels captured at admission, independent of later renames. */
+  mentions?: MentionLabel[] | null;
   /** A turn-specific textbook reference, independent of uploaded documents. */
   textbook?: TextbookSelection | null;
   resultMessageId?: string;

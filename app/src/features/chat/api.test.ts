@@ -129,6 +129,34 @@ test("an unavailable branch point surfaces the server rejection without resubmit
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("a question identifies notes and sections by ID in selection order", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      assert.deepEqual(body.mentions, [
+        { kind: "note", id: "b" },
+        { kind: "section", id: "s" },
+        { kind: "note", id: "a" },
+      ]);
+      assert.equal(body.text, "Compare these");
+      return Response.json({ id: "run" });
+    },
+  );
+  await sendQuestion("chat", {
+    requestKey: "key",
+    connectionId: "connection",
+    modelId: "model",
+    text: "Compare these",
+    mentions: [
+      { kind: "note", id: "b", title: "Same" },
+      { kind: "section", id: "s", title: "1.2 Details" },
+      { kind: "note", id: "a", title: "Same" },
+    ],
+  });
+});
+
 test("recovering a send reuses its key, while retry and save target an existing run", async (t) => {
   const requests: { path: string; body?: unknown }[] = [];
   t.mock.method(

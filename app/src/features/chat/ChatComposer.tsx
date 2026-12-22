@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { TextbookSelection, Thread } from "@/lib/types";
+import type { Mention, TextbookSelection, Thread } from "@/lib/types";
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
@@ -22,7 +22,6 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -33,6 +32,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import MentionInput from "./MentionInput";
 import { Attachments, ContextUsage, TextbookQuote } from "./ChatElements";
 import type { PromptDraft } from "./api";
 import { attachTextFiles, modelEfforts } from "./prompt-options";
@@ -43,6 +43,7 @@ export type QuoteTarget = (selection: TextbookSelection | string) => boolean;
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
 export default function ChatComposer({
+  mentionOptions,
   inputRef,
   quoteRef,
   draft,
@@ -59,6 +60,8 @@ export default function ChatComposer({
   modelSelection,
   context,
 }: {
+  /** Scope mentions to the same project as this chat. */
+  mentionOptions?: Mention[];
   /** Let the owning thread focus its own prompt without querying other panes. */
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   /** Only the main chat accepts quotes from the support pane. */
@@ -85,7 +88,6 @@ export default function ChatComposer({
 }) {
   const { t: tr } = useTranslation();
 
-  const form = useRef<HTMLFormElement>(null);
   const ownInput = useRef<HTMLTextAreaElement>(null);
   const input = inputRef ?? ownInput;
   const [reading, setReading] = useState(false);
@@ -155,6 +157,7 @@ export default function ChatComposer({
       ? runStatus === "running" &&
         !recovering &&
         !files.length &&
+        !draft.mentions?.length &&
         !draft.textbook
       : recovering ||
         (!!modelSelection.connectionId && !!modelSelection.value));
@@ -181,7 +184,6 @@ export default function ChatComposer({
   return (
     <form
       className="composer"
-      ref={form}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSend) onSend();
@@ -239,9 +241,29 @@ export default function ChatComposer({
             />
           </InputGroupAddon>
         )}
-        <InputGroupTextarea
-          ref={input}
-          aria-label={tr("Ask a question")}
+        {!!draft.mentions?.length && (
+          <InputGroupAddon align="block-start">
+            <Attachments
+              names={draft.mentions}
+              onRemove={
+                locked
+                  ? undefined
+                  : (index) =>
+                      onDraftChange({
+                        ...draft,
+                        mentions: draft.mentions?.filter((_, i) => i !== index),
+                      })
+              }
+            />
+          </InputGroupAddon>
+        )}
+        <MentionInput
+          input={input}
+          draft={draft}
+          onDraftChange={onDraftChange}
+          options={active ? undefined : mentionOptions}
+          disabled={busy || reading}
+          readOnly={recovering}
           placeholder={
             active
               ? sendLabel
@@ -249,26 +271,10 @@ export default function ChatComposer({
                 ? tr("How would you like to change the contents?")
                 : annotation
                   ? tr("Ask about this passage")
-                  : tr("Ask a question")
+                  : tr(
+                      "Ask a question. Type @ to reference notes or textbook sections.",
+                    )
           }
-          className="min-h-20 max-h-52 p-3"
-          value={value}
-          disabled={busy || reading}
-          readOnly={recovering}
-          onChange={(event) =>
-            onDraftChange({ ...draft, text: event.target.value })
-          }
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              event.keyCode !== 229
-            ) {
-              event.preventDefault();
-              form.current?.requestSubmit();
-            }
-          }}
         />
         <InputGroupAddon align="block-end" className="composer-toolbar gap-1.5">
           <InputGroupButton

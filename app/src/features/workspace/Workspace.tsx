@@ -20,6 +20,12 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import WorkspaceToolbar from "./WorkspaceToolbar";
 import SupportPane from "./SupportPane";
+import {
+  clearSupportPane,
+  readSupportPane,
+  saveSupportPane,
+  type SupportMode,
+} from "./support-session";
 import SupportHome, { useTextbookSections } from "./SupportHome";
 import SwartzGreeting, { resumeQuery, type Suggestion } from "./SwartzGreeting";
 import StudyOverview from "./StudyOverview";
@@ -92,6 +98,7 @@ import type {
   Thread,
   Note,
   NoteSummary,
+  Mention,
   Tab,
   Project,
   TextbookSelection,
@@ -375,7 +382,7 @@ function WorkspaceContent({
     !locationState.invalid;
   const sections = useTextbookSections(
     selectedProject?.id,
-    isHome ? bookStatus.data?.version : null,
+    view === "settings" ? null : bookStatus.data?.version,
   );
   const chats = useChatPages(
     projectId,
@@ -426,8 +433,51 @@ function WorkspaceContent({
     searchBranch && locationState.thread === searchBranch
       ? threadCache[searchBranch]
       : undefined;
-  const [tabs, setTabs] = useState<Tab[]>([]);
-  const [active, setActive] = useState<string>();
+  // Read once before the URL effects select an explicitly linked discussion.
+  const [initialPane] = useState(() => readSupportPane(locationState.project));
+  const [tabs, setTabs] = useState<Tab[]>(initialPane?.tabs ?? []);
+  const [active, setActive] = useState<string | undefined>(initialPane?.active);
+  const [pendingThreads, setPendingThreads] = useState(
+    () =>
+      initialPane?.tabs.filter(
+        (tab) =>
+          tab.kind === "thread" &&
+          tab.id !== locationState.thread &&
+          tab.id !== locationState.discussion,
+      ) ?? [],
+  );
+  // Only the initial load needs extra metadata for tabs outside the current
+  // source's related list. The URL handlers own their own thread requests.
+  const canRestore =
+    !!initialPane && projects.some((p) => p.id === initialPane.project);
+  useEffect(() => {
+    if (!canRestore || !pendingThreads.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void Promise.all(
+      pendingThreads.map(async ({ id }) => {
+        try {
+          const thread = await api<Thread>("/threads/" + id, { signal });
+          if (thread.projectId === initialPane.project) return thread;
+        } catch (error) {
+          if (
+            !signal.aborted &&
+            !(error instanceof ApiError && error.status === 404)
+          )
+            setError(errorText(error));
+        }
+      }),
+    ).then((items) => {
+      if (signal.aborted) return;
+      setThreadCache((cache) => {
+        const next = { ...cache };
+        for (const thread of items) if (thread) next[thread.id] ??= thread;
+        return next;
+      });
+      setPendingThreads([]);
+    });
+    return () => controller.abort();
+  }, [canRestore, initialPane, pendingThreads]);
   const [excerpt, setExcerpt] = useState<Excerpt | null>(null);
   const [noteFocus, setNoteFocus] = useState<
     (Insertion & { id: string }) | null
@@ -442,8 +492,8 @@ function WorkspaceContent({
   // A compact viewport shares navigation. An explicit desktop maximize gives
   // the entire workspace, including the header, to the support pane.
   const compact = useIsMobile(960);
-  const [supportMode, setSupportMode] = useState<"hidden" | "split" | "full">(
-    "hidden",
+  const [supportMode, setSupportMode] = useState<SupportMode>(
+    initialPane?.mode ?? "hidden",
   );
   const supportVisible =
     !!selectedProject &&
@@ -762,7 +812,7 @@ function WorkspaceContent({
       requested &&
       origin?.kind === "note" &&
       origin.noteId === libraryNoteId &&
-      active !== requested.id
+      (active !== requested.id || supportMode === "hidden")
     )
       openTab({ id: requested.id, title: requested.title, kind: "thread" });
   }, [libraryNoteId, locationState.discussion, related]);
@@ -1282,6 +1332,7 @@ function WorkspaceContent({
   async function performLogout() {
     await api("/auth/logout", { method: "POST" });
     notes.clear();
+    clearSupportPane();
     location.replace("/");
   }
   /** Leaving with unsaved text requires the same explicit confirmation as other destructive actions. */
@@ -1322,16 +1373,63 @@ function WorkspaceContent({
   });
   // A selection from another chat or project must not hide the remaining tabs.
   // The initial empty tab has no server identity. Keep it when a second launcher is requested.
-  if (!projectTabs.length && projectId)
+  const implicitLauncher = !projectTabs.length;
+  if (implicitLauncher && projectId)
     projectTabs.push({
       kind: "empty",
       id: "empty-" + projectId,
       projectId,
       title: tr("New tab"),
     });
+  // An unresolved tab is not a closed tab. Selecting a temporary fallback
+  // would record a visit to a different note or chat during a slow reload.
+  const restoringSelection =
+    initialPane?.project === projectId &&
+    (chatLoading ||
+      (notesQuery.isPending &&
+        tabs.some((tab) => tab.kind === "note" && tab.id === active)) ||
+      pendingThreads.some((tab) => tab.id === active) ||
+      (relatedLoading &&
+        !!locationState.discussion &&
+        !threadCache[locationState.discussion]));
   const activeTabId = projectTabs.some((tab) => tab.id === active)
     ? active
-    : projectTabs.at(-1)?.id;
+    : restoringSelection
+      ? undefined
+      : projectTabs.at(-1)?.id;
+  // Wait for live membership before overwriting the previous layout.
+  const persistPane = useEffectEvent(() => {
+    if (
+      !selectedProject ||
+      view === "settings" ||
+      !notesQuery.data ||
+      chatLoading ||
+      (canRestore && pendingThreads.length) ||
+      restoringSelection
+    )
+      return;
+    saveSupportPane({
+      project: selectedProject.id,
+      mode: supportMode,
+      active: implicitLauncher ? undefined : activeTabId,
+      tabs: implicitLauncher ? [] : projectTabs,
+    });
+  });
+  useEffect(() => {
+    persistPane();
+  }, [
+    selectedProject?.id,
+    view,
+    notesQuery.data,
+    chatLoading,
+    canRestore,
+    pendingThreads,
+    restoringSelection,
+    tabs,
+    activeTabId,
+    supportMode,
+    threadCache,
+  ]);
   const visibleTab = supportVisible
     ? projectTabs.find((tab) => tab.id === activeTabId)
     : undefined;
@@ -1399,7 +1497,31 @@ function WorkspaceContent({
       <IconBrandCodesandbox />
     </IconButton>
   );
+  const projectNotes = useMemo(
+    () => noteList.filter((note) => note.projectId === projectId),
+    [noteList, projectId],
+  );
+  // All composers use the same project outline, without fetching any prose.
+  const mentionOptions = useMemo<Mention[] | undefined>(
+    () =>
+      selectedProject
+        ? [
+            ...projectNotes.map(({ id, title }) => ({
+              kind: "note" as const,
+              id,
+              title,
+            })),
+            ...(sections.data ?? []).map(({ id, number, title }) => ({
+              kind: "section" as const,
+              id,
+              title: number + " " + title,
+            })),
+          ]
+        : undefined,
+    [selectedProject, projectNotes, sections.data],
+  );
   const shared = {
+    mentionOptions,
     refreshVersion,
     modelSelection,
     selectModel,
@@ -1490,10 +1612,6 @@ function WorkspaceContent({
       />
     );
   }
-  const projectNotes = useMemo(
-    () => noteList.filter((note) => note.projectId === projectId),
-    [noteList, projectId],
-  );
   // Keep deep-link, notes and model reads parallel with the first project read.
   // An ID in the URL alone cannot distinguish an existing project from an empty account.
   if (waitingForProjects) return null;
@@ -1543,6 +1661,7 @@ function WorkspaceContent({
   const composer = (
     <ChatComposer
       key={draftKey}
+      mentionOptions={mentionOptions}
       inputRef={newChatInput}
       quoteRef={mainComposer}
       draft={newPrompt}
@@ -2214,17 +2333,23 @@ function WorkspaceContent({
             onNew={newTab}
             onSelect={selectSupport}
             onClose={closeTab}
-            titleFor={(tab) =>
-              tab.kind === "textbook"
-                ? (bookStatus.data?.title ?? tab.title)
-                : tab.kind === "note"
-                  ? (noteList.find((n) => n.id === tab.id)?.title ?? tab.title)
-                  : threadCache[tab.id]?.annotation?.kind === "contents"
-                    ? tab.title
-                    : (threads.find((t) => t.id === tab.id)?.title ??
-                      threadCache[tab.id]?.title ??
-                      tab.title)
-            }
+            titleFor={(tab) => {
+              if (tab.kind === "empty") return tr("New tab");
+              if (tab.kind === "textbook")
+                return bookStatus.data?.title ?? tr("Textbook");
+              if (tab.kind === "note")
+                return (
+                  noteList.find((n) => n.id === tab.id)?.title ?? tab.title
+                );
+              const thread = threadCache[tab.id];
+              if (thread?.annotation?.kind === "contents")
+                return tr("Revise contents");
+              return (
+                threads.find((t) => t.id === tab.id)?.title ??
+                thread?.title ??
+                tab.title
+              );
+            }}
             renderTab={(tab) =>
               tab.kind === "empty" ? (
                 renderSupportHome()
