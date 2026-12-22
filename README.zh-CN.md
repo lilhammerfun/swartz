@@ -36,6 +36,10 @@ OpenSwartz 是一个致力于知识平权的公益 AI 学习平台。我们的�
 - **持续演进的个人教材**：基于学习计划与项目讨论自动编写和修订个人教材，支持章节内锚定讨论、版本历史、结构调整审阅与撤销。
 - **自带密钥（BYOK）与工具生态**：接入个人模型服务商 API 密钥或兼容 HTTPS 网关（服务端加密存储），支持笔记检索、联网搜索（DeepSeek 或 Tavily）、子智能体以及可选的隔离容器 Bash 终端。
 
+## Rig 在 OpenSwartz 中的应用
+
+Rust 服务端使用 [Rig](https://github.com/0xPlaygrounds/rig) 的 `AgentBuilder` [构建智能体](server/src/clients/llm.rs)。对话过程中，[`AgentRun`](server/src/services/conversations/generation.rs) 驱动模型调用和工具执行。OpenSwartz 通过 `rig-memory` 将[对话历史](server/src/storage/sessions.rs)保存到 PostgreSQL。
+
 ## 快速开始
 
 ### 前置环境

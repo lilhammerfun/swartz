@@ -36,6 +36,10 @@ We hope that one day you’ll share your drawing and your explanation with someo
 - **Evolving private textbooks**: Generate and revise a private textbook from your learning plan and project discussions, complete with section-anchored discussions, edition history, structural review, and undo.
 - **Bring Your Own Key (BYOK) & tools**: Connect your own model provider keys or compatible HTTPS gateways (encrypted on the server), with notebook search, web search (DeepSeek or Tavily), subagents, and an optional sandboxed Bash terminal.
 
+## Built with Rig
+
+The Rust backend uses [Rig](https://github.com/0xPlaygrounds/rig) to [build agents](server/src/clients/llm.rs) with `AgentBuilder`. During a conversation, [`AgentRun`](server/src/services/conversations/generation.rs) drives model and tool calls. OpenSwartz [stores conversation history](server/src/storage/sessions.rs) in PostgreSQL through `rig-memory`.
+
 ## Quick Start
 
 ### Prerequisites
