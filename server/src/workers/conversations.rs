@@ -192,6 +192,18 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
             }
             Err(_) => output.error = Some("interrupted".into()),
         }
+        // Preserve Rig's own counters when accounting is unavailable. A cancelled
+        // stream may have stopped before its final usage event was delivered.
+        match crate::storage::usage::chat_total(&state.pool, key.user, key.id).await {
+            Ok(Some(mut counts)) => {
+                if live.cancel.is_cancelled() || output.error.as_deref() == Some("interrupted") {
+                    counts["partial"] = json!(true);
+                }
+                output.activity.usage = Some(counts);
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(run=%key.id,%error,"Could not load task token totals"),
+        }
         output.activity.paused = false;
         for tool in &mut output.activity.tools {
             if tool.status == "running" {

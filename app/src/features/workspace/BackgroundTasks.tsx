@@ -130,6 +130,16 @@ export default function BackgroundTasks({
                     >
                       {savedAt(job.createdAt)}
                     </time>
+                    {job.usage && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {job.usage.partial
+                          ? tr("Tokens (partial)")
+                          : tr("Tokens")}{" "}
+                        ·{" "}
+                        {job.usage.total?.toLocaleString() ??
+                          tr("Not reported")}
+                      </span>
+                    )}
                   </div>
                   <span
                     className="text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"

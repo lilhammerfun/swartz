@@ -64,6 +64,8 @@ pub(crate) async fn list(
            'jobs',coalesce((
              SELECT jsonb_agg(jsonb_build_object(
                'id',j.id,'status',j.status,'createdAt',j.created_at,'source',j.source)
+               || coalesce((SELECT jsonb_build_object('usage',jsonb_build_object('total',sum(total_tokens),'partial',bool_or(total_tokens IS NULL)))
+                   FROM swartz.model_usage WHERE owner_id=$2 AND task_id=j.id HAVING count(*)>0),'{}'::jsonb)
                || CASE WHEN $3 THEN jsonb_strip_nulls(jsonb_build_object(
                  'title', (SELECT left(string_agg(concat_ws(' — ',item->>'target',item->>'change'),
                                                   E'\\n' ORDER BY n),240)

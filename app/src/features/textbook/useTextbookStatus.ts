@@ -20,6 +20,8 @@ type Status = {
     source: "project" | "revision" | "selection" | "automatic";
     /** Server timestamp of the submission, displayed in the reader's time zone. */
     createdAt: string;
+    /** Aggregate across reader, author and retries when calls have been recorded. */
+    usage?: { total: number | null; partial: boolean };
   })[];
 };
 

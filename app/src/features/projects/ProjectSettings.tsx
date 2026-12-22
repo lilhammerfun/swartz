@@ -14,6 +14,7 @@ import { RevisionStamp } from "@/components/RevisionStamp";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import MessageText from "@/features/chat/MessageText";
 import type { ProjectCategory } from "@/features/workspace/navigation";
+import { SettingsLayout } from "../settings/SettingsLayout";
 import ProjectForm from "./ProjectDialog";
 
 /** Project settings include published editions only, newest first. */
@@ -35,7 +36,7 @@ function EditionChanges({ changes }: Pick<TextbookSettings, "changes">) {
   const { t: tr } = useTranslation();
   return (
     <section
-      className="mt-10 min-w-0 border-t pt-6"
+      className="settings-block min-w-0"
       aria-labelledby="edition-changes"
     >
       <h2 id="edition-changes">{tr("Edition changes")}</h2>
@@ -130,43 +131,38 @@ export default function ProjectSettings({
 }) {
   const { t: tr } = useTranslation();
   return (
-    <section className="settings-page" aria-labelledby="settings-title">
-      <div className="settings-content">
-        <header className="settings-heading">
-          <h1 id="settings-title">{tr(page.title)}</h1>
-        </header>
-        {page.id === "general" && (
-          <ProjectForm project={project} onSaved={onSaved} />
-        )}
-        {page.id === "study" && (
-          <StudySettings base={"/projects/" + project.id} />
-        )}
-        {page.id === "textbook" && (
-          <TextbookPreferences project={project.id} model={model} />
-        )}
-        {page.id === "general" && (
-          <section
-            className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t pt-6"
-            aria-labelledby="delete-project"
+    <SettingsLayout page={page} project={project.id}>
+      {page.id === "general" && (
+        <ProjectForm project={project} onSaved={onSaved} />
+      )}
+      {page.id === "study" && (
+        <StudySettings base={"/projects/" + project.id} />
+      )}
+      {page.id === "textbook" && (
+        <TextbookPreferences project={project.id} model={model} />
+      )}
+      {page.id === "general" && (
+        <section
+          className="settings-block flex flex-wrap items-center justify-between gap-4"
+          aria-labelledby="delete-project"
+        >
+          <div className="min-w-0 flex-1 basis-72 space-y-1">
+            <h2 id="delete-project">{tr("Delete project")}</h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {tr(
+                "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.",
+              )}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            onClick={() => onDelete(project)}
           >
-            <div className="min-w-0 flex-1 basis-72 space-y-1">
-              <h2 id="delete-project">{tr("Delete project")}</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {tr(
-                  "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.",
-                )}
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              className="text-destructive hover:text-destructive"
-              onClick={() => onDelete(project)}
-            >
-              {tr("Delete project")}
-            </Button>
-          </section>
-        )}
-      </div>
-    </section>
+            {tr("Delete project")}
+          </Button>
+        </section>
+      )}
+    </SettingsLayout>
   );
 }

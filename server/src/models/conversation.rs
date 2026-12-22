@@ -386,11 +386,11 @@ pub(crate) struct Checkpoint {
 }
 
 impl Checkpoint {
-    /// Admission owns the frozen message prefix. Only tool-enabled agents need more than one turn.
-    pub fn new(prompt: Message, history: Vec<Arc<Message>>, tools: bool) -> Self {
+    /// Admission owns the frozen message prefix. Rig retains the account limit across pauses.
+    pub fn new(prompt: Message, history: Vec<Arc<Message>>, turns: usize) -> Self {
         let agent = AgentRun::new(prompt).with_history(history);
         Self {
-            agent: if tools { agent.max_turns(12) } else { agent },
+            agent: agent.max_turns(turns),
             project: None,
             learning: None,
             instructions: None,

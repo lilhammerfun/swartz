@@ -165,7 +165,7 @@ export default function SignInMethods({
         {again && (
           <Alert className="error-bar">
             {tr(
-              "Sign in again with your current method, then return to Profile within 15 minutes to link another one.",
+              "Sign in again with your current method, then return to Account within 15 minutes to link another one.",
             )}
             <Button variant="outline" onClick={() => void logout()}>
               {tr("Sign out")}

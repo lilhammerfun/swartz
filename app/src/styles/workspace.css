@@ -1192,13 +1192,15 @@ small {
 }
 /* Settings use the workspace sidebar and a single scrolling column for the selected category. */
 .settings-page {
+  min-width: 0;
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: clamp(16px, 3vw, 40px) clamp(16px, 4vw, 56px) 48px;
 }
 .settings-content {
-  max-width: 640px;
+  max-width: 720px;
+  container-type: inline-size;
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
@@ -1222,12 +1224,145 @@ small {
 .settings-content > p {
   margin-bottom: 20px;
 }
-.settings-row {
+/* Categories own their secondary navigation, independent of the mobile drawer. */
+.settings-tabs {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
+  gap: 4px 22px;
+  border-bottom: 1px solid var(--line);
+  margin: -8px 0 24px;
+}
+.settings-tabs a {
+  padding: 9px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  text-decoration: none;
+}
+.settings-tabs a:hover,
+.settings-tabs a[aria-current] {
+  color: var(--accent-ink);
+}
+.settings-tabs a[aria-current] {
+  border-color: currentColor;
+}
+.settings-block + .settings-block,
+.settings-content > form + .settings-block {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
+.settings-block > h2 + p {
+  margin-top: 4px;
+}
+.setting-field {
+  display: flex;
   align-items: center;
-  gap: 8px 24px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 18px 0;
+  font-size: var(--text-ui);
+}
+.setting-field > :first-child {
+  flex: 1 1 160px;
+}
+.setting-field + .setting-field {
+  border-top: 1px solid var(--line);
+}
+.setting-control {
+  display: grid;
+  justify-items: end;
+  gap: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+.settings-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  background: var(--control);
+}
+.settings-choices label {
+  cursor: pointer;
+  flex: auto;
+}
+.settings-choices span {
+  display: block;
+  padding: 6px 12px;
+  text-align: center;
+  font-size: var(--text-ui);
+  line-height: 18px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.settings-choices label:hover span {
+  color: var(--accent-ink);
+}
+.settings-choices input:checked + span {
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: 0 1px 3px #0002;
+}
+.settings-choices input:focus-visible + span {
+  outline: 2px solid var(--accent-ink);
+}
+.settings-choices input:disabled + span {
+  opacity: 0.6;
+  cursor: wait;
+}
+.settings-actions {
+  display: flex;
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.settings-actions [role="status"] {
+  color: var(--muted);
+  font-size: var(--text-ui);
+}
+.settings-actions [role="alert"],
+.settings-content p[role="alert"] {
+  color: var(--destructive);
+  font-size: var(--text-ui);
+}
+.settings-actions [role="alert"] {
+  flex: 1 1 200px;
+}
+.settings-tabs .tab-short {
+  display: none;
+}
+@container (max-width: 500px) {
+  .settings-tabs .tab-short {
+    display: inline;
+  }
+  .settings-tabs .tab-full {
+    display: none;
+  }
+
+  .setting-field > :first-child {
+    flex: none;
+  }
+  .setting-field {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .setting-control {
+    justify-items: start;
+  }
+  .settings-tabs {
+    gap: 0 12px;
+  }
+  .settings-choices span {
+    padding-inline: 8px;
+  }
 }
 .connection-form {
   display: grid;
@@ -1395,10 +1530,6 @@ small {
 @media (max-width: 640px) {
   .settings-heading h1 {
     font-size: 18px;
-  }
-  .settings-row {
-    flex-direction: column;
-    align-items: flex-start;
   }
   .workspace-toolbar,
   .support-header {

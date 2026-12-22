@@ -253,7 +253,8 @@ pub(crate) async fn transfer_secret(
 /// Messages, learning progress, textbook history and assets follow those IDs.
 pub(crate) async fn transfer(db: &mut PgConnection, current: Uuid, source: Uuid) -> Result<()> {
     sqlx::query(
-        "WITH projects AS (UPDATE swartz.projects SET owner_id=$1 WHERE owner_id=$2),
+        "WITH usage_rows AS (UPDATE swartz.model_usage SET owner_id=$1 WHERE owner_id=$2),
+              projects AS (UPDATE swartz.projects SET owner_id=$1 WHERE owner_id=$2),
               threads AS (UPDATE swartz.threads SET owner_id=$1 WHERE owner_id=$2),
               notes AS (UPDATE swartz.notes SET owner_id=$1 WHERE owner_id=$2),
               folders AS (UPDATE swartz.legacy_folders SET owner_id=$1 WHERE owner_id=$2)

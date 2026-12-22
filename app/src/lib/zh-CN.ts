@@ -1,5 +1,51 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
+  Account: "账户",
+  Connections: "连接",
+  Limits: "调用上限",
+  "Project details": "项目详情",
+  "Per learner turn": "每次提问",
+  "Per edit after extraction": "每次素材提取后的编辑",
+  Preferences: "偏好设置",
+  "AI and tools": "AI 与工具",
+  Learning: "学习",
+  "The model reached its call limit. Open AI and tools in Settings to adjust the limit.":
+    "模型已达到调用上限。请在设置的「AI 与工具」中调整调用上限。",
+  "Model limits": "模型调用上限",
+  "Token usage": "Token 用量",
+  Custom: "自定义",
+  "Maximum model calls": "最多调用次数",
+  "Each round is one model call, including the first. Higher limits allow more tool use and may increase token costs. The default is 100 for both tasks.":
+    "每轮代表一次模型调用，包含首次调用。提高上限可允许模型使用更多工具，也可能增加 Token 消耗。两项默认均为 100 轮。",
+  "Changes apply to new turns and edits on all devices.":
+    "保存后，在所有设备的新提问和新教材编辑中生效。",
+  "Loading…": "加载中…",
+  "Start date": "开始日期",
+  "End date": "结束日期",
+  "Select a valid date range.": "请选择有效的日期范围。",
+  "No model calls recorded for these dates.": "所选日期内没有模型调用记录。",
+  "Only recorded calls are included. Providers may omit counts. Cache reads are part of input and reasoning is part of output. Dates use your local time.":
+    "仅统计已记录的调用。供应商未上报的用量显示为 —。缓存读取已计入输入，推理已计入输出。日期按本地时间计算。",
+  Project: "项目",
+  Model: "模型",
+  Purpose: "用途",
+  "No project": "无项目",
+  "No calls match these filters.": "没有符合筛选条件的调用。",
+  "Model calls": "模型调用次数",
+  "Cache reads": "缓存读取",
+  "Reasoning tokens": "推理 Token",
+  "Incomplete usage for {{n}} calls.": "有 {{n}} 次调用的用量数据不完整。",
+  "Task details": "任务明细",
+  "Task ID": "任务 ID",
+  "Show more": "显示更多",
+  Chat: "聊天",
+  "Second opinion": "子 Agent",
+  "Textbook extraction": "教材素材提取",
+  "Textbook editing": "教材编辑",
+  "Project naming": "项目命名",
+  "Note placement": "笔记定位",
+  "Connection test": "连接测试",
+  "Not reported": "未上报",
   "Explore ideas with AI and organize what you learn in notes.":
     "用 AI 探索想法，用笔记整理所学。",
   "Page not found": "找不到页面",
@@ -608,8 +654,8 @@ export default {
     "暂时无法确认取消结果。合并请求会在验证后 5 分钟自动过期。",
   "Couldn’t confirm the merge. Refresh your profile to check your sign-in methods.":
     "暂时无法确认合并结果。请刷新个人资料，核对已绑定的登录方式。",
-  "Sign in again with your current method, then return to Profile within 15 minutes to link another one.":
-    "请使用当前方式重新登录，并在 15 分钟内返回个人资料绑定其他登录方式。",
+  "Sign in again with your current method, then return to Account within 15 minutes to link another one.":
+    "请使用当前方式重新登录，并在 15 分钟内返回「账户」绑定其他登录方式。",
   "Sign out": "退出登录",
   "Not configured": "未配置",
   "Add another email": "添加邮箱",

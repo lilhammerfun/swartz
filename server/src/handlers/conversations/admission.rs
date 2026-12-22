@@ -182,6 +182,7 @@ pub(super) async fn send(
         Some(&text.trim().chars().take(40).collect::<String>()),
     )
     .await?;
+    let turns = crate::storage::usage::limits(&mut tx, user).await?.chat;
     store::admit(
         &mut tx,
         &store::Admission {
@@ -192,7 +193,11 @@ pub(super) async fn send(
             fingerprint: &fingerprint,
             retry: None,
             input: json!(input),
-            checkpoint: Checkpoint::new(prompt, history, supports_tools),
+            checkpoint: Checkpoint::new(
+                prompt,
+                history,
+                if supports_tools { turns as usize } else { 1 },
+            ),
         },
     )
     .await?;
@@ -251,6 +256,7 @@ pub(super) async fn retry(
         &input.model_id,
         input.options.effort,
     )?;
+    let turns = crate::storage::usage::limits(&mut tx, user).await?.chat;
     store::admit(
         &mut tx,
         &store::Admission {
@@ -261,7 +267,11 @@ pub(super) async fn retry(
             fingerprint: &fingerprint,
             retry: Some(old),
             input: json!(input),
-            checkpoint: Checkpoint::new(prompt, history, supports_tools),
+            checkpoint: Checkpoint::new(
+                prompt,
+                history,
+                if supports_tools { turns as usize } else { 1 },
+            ),
         },
     )
     .await?;

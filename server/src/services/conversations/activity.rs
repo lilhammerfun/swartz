@@ -244,12 +244,13 @@ mod tests {
                 key: "fixture".into(),
             },
             ConnectOptions::new().http(mock.clone()),
+            rig::agent::HookStack::default(),
             |b| b,
         )
         .unwrap();
         let mut activity = Activity::default();
         use crate::models::conversation::Checkpoint;
-        let mut saved = Checkpoint::new(Message::user("What should I read?"), vec![], false);
+        let mut saved = Checkpoint::new(Message::user("What should I read?"), vec![], 1);
         let AgentRunStep::CallModel {
             prompt,
             history,

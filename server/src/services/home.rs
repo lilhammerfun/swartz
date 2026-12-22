@@ -141,10 +141,20 @@ pub(crate) async fn name_project(
         return Ok(());
     };
     let connection = super::connections::load(state, user, connection).await?;
+    let meter = crate::storage::usage::Meter::new(
+        &state.pool,
+        user,
+        Some(project),
+        run,
+        "title",
+        &connection.provider_id,
+        &model,
+    );
     let title = crate::clients::llm::project_title(
         connection,
         &model,
         state.model_transport.clone(),
+        meter,
         &preview_text(&question, 512),
     )
     .await?;

@@ -1,5 +1,18 @@
 /** Stable workspace addresses and local view membership for private resources. */
 import { validate as isUuid } from "uuid";
+import { accountGroups, projectGroups } from "../settings/catalog.ts";
+import {
+  settingsPages,
+  projectSettingsPages,
+  type SettingsCategory,
+  type ProjectCategory,
+} from "../settings/catalog.ts";
+export {
+  settingsPages,
+  projectSettingsPages,
+  type SettingsCategory,
+  type ProjectCategory,
+};
 import type { Thread, Tab } from "../../lib/types.ts";
 
 /** Remove cached views of a deleted root or branch and its descendants. The
@@ -52,24 +65,6 @@ export function notesHref(
 /** A note keeps its own identity when renamed or moved to another project. */
 export const noteHref = (id: string) => notesHref(null, undefined, id);
 
-/** The first category is the default landing page for account settings. */
-export const settingsPages = [
-  { id: "profile", title: "Profile" },
-  { id: "appearance", title: "Appearance" },
-  { id: "reading", title: "Reading" },
-  { id: "connections", title: "Model connections" },
-  { id: "web", title: "Web search" },
-] as const;
-export type SettingsCategory = (typeof settingsPages)[number];
-
-/** Project preferences share the settings shell without inheriting personal categories. */
-export const projectSettingsPages = [
-  { id: "general", title: "General" },
-  { id: "study", title: "Study time" },
-  { id: "textbook", title: "Textbook" },
-] as const;
-export type ProjectCategory = (typeof projectSettingsPages)[number];
-
 /** Include the project on every category so reloads cannot target the last active project. */
 export function projectSettingsHref(
   project: string,
@@ -85,6 +80,39 @@ export function settingsHref(
   const params = new URLSearchParams();
   if (section !== settingsPages[0].id) params.set("section", section);
   return href("settings", params);
+}
+
+/** Build both navigation levels from the same scoped catalog. Returning to an
+ * active group keeps its current deep link, including a saved reading URL. */
+export function settingsNavigation(
+  project: string | null,
+  current?: SettingsCategory | ProjectCategory,
+) {
+  const groups = project
+    ? projectGroups.map((group) => ({
+        ...group,
+        pages: group.pages.map((page) => ({
+          ...page,
+          href: projectSettingsHref(project, page.id),
+        })),
+      }))
+    : accountGroups.map((group) => ({
+        ...group,
+        pages: group.pages.map((page) => ({
+          ...page,
+          href: settingsHref(page.id),
+        })),
+      }));
+  return groups.map((group) => {
+    const active = group.pages.find((page) => page.id === current?.id);
+    return {
+      id: group.id,
+      title: group.title,
+      selected: !!active,
+      href: (active ?? group.pages[0]).href,
+      links: group.layout === "tabs" ? group.pages : [],
+    };
+  });
 }
 
 /** A missing thread leads to the project home. A branch inherits its root's project. */

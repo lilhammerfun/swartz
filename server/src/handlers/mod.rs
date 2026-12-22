@@ -7,6 +7,7 @@ mod notes;
 mod projects;
 mod study;
 mod textbooks;
+mod usage;
 use crate::models::Error;
 use axum::{
     Json,
@@ -49,6 +50,7 @@ pub(crate) fn router() -> axum::Router<crate::AppState> {
         .merge(projects::router())
         .merge(goals::router())
         .merge(study::router())
+        .merge(usage::router())
         .merge(textbooks::router())
         .merge(conversations::router())
         .merge(notes::router())

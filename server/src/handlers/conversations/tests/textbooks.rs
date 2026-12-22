@@ -54,6 +54,9 @@ async fn edit(pool: &PgPool, response: Value) {
     state.model_transport = ConnectOptions::new().http(model.clone());
     authoring::write(&state, &job).await.unwrap();
     let sent = model.requests();
+    let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM swartz.model_usage WHERE task_id=$1 AND purpose IN ('extract','edit')")
+        .bind(job.id).fetch_one(pool).await.unwrap();
+    assert_eq!(calls as usize, sent.len());
     let reader: Value = serde_json::from_slice(&sent[0].body).unwrap();
     let body: Value = serde_json::from_slice(&sent[1].body).unwrap();
     let draft: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
@@ -882,6 +885,22 @@ async fn systematize_answers(pool: PgPool) {
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(writer.clone());
     authoring::write(&state, &automatic).await.unwrap();
+    let usage = user
+        .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
+        .await;
+    for stage in ["extract", "edit"] {
+        let row = usage
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["task"] == json!(automatic.id) && r["purpose"] == stage)
+            .unwrap();
+        assert_eq!(row["calls"], 1);
+        if stage == "extract" {
+            assert_eq!(row["partial"], 1);
+            assert!(row["total"].is_null());
+        }
+    }
     assert!(user.get(&book).await["version"].is_null());
     let run = start_turn(&user, &thread, &connection, "Another question").await;
     user.completed(&run).await;
@@ -923,15 +942,76 @@ async fn systematize_answers(pool: PgPool) {
         )
         .await;
     assert_eq!(whole["queued"], true);
+    let full = jobs::claim(&pool).await.unwrap().unwrap();
     assert_eq!(
-        jobs::claim(&pool)
-            .await
-            .unwrap()
-            .unwrap()
-            .excerpt
-            .as_deref(),
+        full.excerpt.as_deref(),
         messages["items"][1]["text"].as_str()
     );
+
+    // The reader and editor have separate budgets. The first edit must stop
+    // after one tool call, and an explicit retry can finish on the seventh call.
+    user.request(
+        Method::PUT,
+        "/model-limits",
+        json!({"chat":100,"textbook":1}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let read = |id: usize| {
+        learning_call(
+            &format!("read{id}"),
+            "read_sections",
+            json!({"keys":["n1"]}),
+        )
+    };
+    let mut replies = vec![answer("Subject"), read(0), answer("Subject")];
+    replies.extend((1..=6).map(read));
+    replies.push(learning_call(
+        "skip",
+        "final_result",
+        json!({"action":"unchanged","reason":"Already covered"}),
+    ));
+    let model = SequencedHttpClient::new(replies);
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let error = authoring::write(&state, &full).await.unwrap_err();
+    assert_eq!(error.to_string(), "model_turn_limit");
+    assert_eq!(model.requests().len(), 2);
+    jobs::fail(&pool, full.id, &error.to_string())
+        .await
+        .unwrap();
+    let status = user.get(&format!("{book}/status")).await;
+    assert_eq!(
+        status["jobs"][0]["usage"],
+        json!({"total":110,"partial":true})
+    );
+    user.request(
+        Method::PUT,
+        "/model-limits",
+        json!({"chat":1,"textbook":7}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &format!("{book}/jobs/{}", full.id),
+        json!("retry"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let retry = jobs::claim(&pool).await.unwrap().unwrap();
+    authoring::write(&state, &retry).await.unwrap();
+    assert_eq!(model.requests().len(), 10);
+    let report = user
+        .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
+        .await;
+    let edits = report
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["task"] == json!(full.id) && r["purpose"] == "edit")
+        .unwrap();
+    assert_eq!(edits["calls"], 8);
+    assert_eq!(edits["total"], 880);
     server.abort();
 }
 

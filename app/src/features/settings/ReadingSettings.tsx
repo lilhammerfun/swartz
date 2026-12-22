@@ -4,6 +4,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { Account } from "@/features/auth/session";
+import { SettingRow, SettingChoices } from "./SettingsLayout";
 import { api, errorText } from "@/lib/api";
 
 /** Show only the last acknowledged preference, including after a failed write. */
@@ -31,43 +32,29 @@ export default function ReadingSettings({
   });
 
   return (
-    <>
-      <div className="settings-row">
-        <h2 id="diagram-color-label">{tr("Diagram color")}</h2>
-        <div
-          role="radiogroup"
-          aria-labelledby="diagram-color-label"
-          aria-describedby="reading-scope"
-          aria-busy={save.isPending}
-          className="flex flex-wrap gap-x-5"
-        >
-          {[
-            { label: tr("Fixed gray"), themedDiagrams: false },
-            { label: tr("Theme color (burgundy)"), themedDiagrams: true },
-          ].map(({ label, themedDiagrams }) => (
-            <label
-              key={label}
-              className="flex cursor-pointer items-center gap-2 py-2"
-            >
-              <input
-                type="radio"
-                name="diagram-color"
-                className="accent-primary"
-                disabled={save.isPending}
-                checked={reading.themedDiagrams === themedDiagrams}
-                onChange={() => save.mutate({ themedDiagrams })}
-              />
-              {label}
-            </label>
-          ))}
-        </div>
-      </div>
-      <p id="reading-scope" className="muted">
+    <section className="settings-block">
+      <h2>{tr("Reading")}</h2>
+      <p className="muted">
         {tr(
           "Applies to diagrams in chats, textbooks and notes on all your devices.",
         )}
       </p>
+      <SettingRow label={tr("Diagram color")}>
+        <SettingChoices
+          name="diagram-color"
+          label={tr("Diagram color")}
+          options={[
+            ["gray", tr("Fixed gray")],
+            ["theme", tr("Theme color (burgundy)")],
+          ]}
+          value={reading.themedDiagrams ? "theme" : "gray"}
+          disabled={save.isPending}
+          onChange={(v) =>
+            save.mutate({ ...reading, themedDiagrams: v === "theme" })
+          }
+        />
+      </SettingRow>
       {save.error && <p role="alert">{errorText(save.error)}</p>}
-    </>
+    </section>
   );
 }

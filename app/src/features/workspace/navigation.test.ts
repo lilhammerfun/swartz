@@ -8,6 +8,8 @@ import {
   notesHref,
   textbookHref,
   settingsHref,
+  settingsNavigation,
+  settingsPages,
   projectSettingsHref,
   projectSettingsPages,
   threadSubtree,
@@ -230,6 +232,32 @@ test("reading preferences have a personal destination independent of any project
     workspaceReturnHref(settingsHref("reading")),
     settingsHref("reading"),
   );
+});
+
+/** Deep links retain their scope and select just one parent in either sidebar. */
+test("settings routes select a group without promoting individual fields", () => {
+  for (const page of settingsPages) {
+    const groups = settingsNavigation(null, page);
+    const selected = groups.filter((g) => g.selected);
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].href, settingsHref(page.id));
+    if (page.id === "reading" || page.id === "appearance")
+      assert.equal(selected[0].id, "preferences");
+    if (page.id === "limits" || page.id === "usage")
+      assert.ok(selected[0].links.some((link) => link.id === page.id));
+  }
+  for (const page of projectSettingsPages) {
+    const selected = settingsNavigation(projectId, page).filter(
+      (g) => g.selected,
+    );
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].href, projectSettingsHref(projectId, page.id));
+    for (const link of selected[0].links)
+      assert.equal(
+        new URL(link.href, "https://localhost").searchParams.get("project"),
+        projectId,
+      );
+  }
 });
 
 test("project preferences stay separate from account settings", () => {

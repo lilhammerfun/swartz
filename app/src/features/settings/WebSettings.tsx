@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
+import { SettingsActions, SettingRow } from "./SettingsLayout";
 import ModelLogo from "@/features/chat/ModelLogo";
 import {
   connectionName,
@@ -249,48 +249,49 @@ export default function WebSettings({
                 </p>
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="submit"
-                disabled={
-                  disabled ||
-                  !changed ||
-                  missing ||
-                  (selected === "tavily" && !hasKey && !key.trim())
-                }
-              >
-                {busy && <Spinner />} {tr("Save changes")}
-              </Button>
-              <span className="muted" role="status">
-                {notice}
-              </span>
-            </div>
-            {error && <Alert variant="destructive">{error}</Alert>}
+            <SettingsActions
+              busy={busy}
+              notice={notice}
+              error={error}
+              disabled={
+                disabled ||
+                !changed ||
+                missing ||
+                (selected === "tavily" && !hasKey && !key.trim())
+              }
+            />
           </form>
         )}
         {hasKey && (
-          <div className="settings-row border-t pt-4">
-            <div>
-              <h2 className="flex items-center gap-2">
-                <ModelLogo providerId="tavily" className="size-5" />
-                {tr("Saved Tavily key")}
-              </h2>
-              <p className="muted flex flex-wrap gap-x-3">
-                <span>••••{suffix}</span>
-                <span>
-                  {saved?.provider === "tavily" ? tr("In use") : tr("Inactive")}
+          <div className="border-t">
+            <SettingRow
+              label={
+                <h2 className="flex items-center gap-2">
+                  <ModelLogo providerId="tavily" className="size-5" />
+                  {tr("Saved Tavily key")}
+                </h2>
+              }
+              hint={
+                <span className="flex flex-wrap gap-x-3">
+                  <span>••••{suffix}</span>
+                  <span>
+                    {saved?.provider === "tavily"
+                      ? tr("In use")
+                      : tr("Inactive")}
+                  </span>
                 </span>
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={removeKey}
+              }
             >
-              <IconTrash />
-              {tr("Remove key")}
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled}
+                onClick={removeKey}
+              >
+                <IconTrash />
+                {tr("Remove key")}
+              </Button>
+            </SettingRow>
           </div>
         )}
       </section>

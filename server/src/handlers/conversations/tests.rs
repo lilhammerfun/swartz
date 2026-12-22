@@ -1702,10 +1702,49 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     let saved = user
         .completed(&format!("{runs}/{}", accepted["id"].as_str().unwrap()))
         .await;
+    let report = "/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z";
+    let rows = user.get(report).await;
+    let totals = rows.as_array().unwrap();
+    assert_eq!(totals.len(), 2, "{rows}");
+    for (purpose, calls, total) in [("chat", 2, 150), ("subagent", 1, 10)] {
+        let row = totals.iter().find(|r| r["purpose"] == purpose).unwrap();
+        assert_eq!(row["task"], accepted["id"]);
+        assert_eq!(row["project"], project);
+        assert_eq!(row["calls"], calls);
+        assert_eq!(row["total"], total);
+        assert_eq!(row["partial"], 0);
+    }
+    assert_eq!(other.get(report).await, json!([]));
+    assert_eq!(
+        user.get("/model-limits").await,
+        json!({"chat":100,"textbook":100})
+    );
+    user.request(
+        Method::PUT,
+        "/model-limits",
+        json!({"chat":0,"textbook":10}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        "/model-limits",
+        json!({"chat":27,"textbook":45}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        user.get("/model-limits").await,
+        json!({"chat":27,"textbook":45})
+    );
+    assert_eq!(
+        other.get("/model-limits").await,
+        json!({"chat":100,"textbook":100})
+    );
     assert_eq!(saved["tools"][0]["input"], task);
     assert_eq!(saved["tools"][0]["output"], "The product is 42.", "{saved}");
     assert_eq!(saved["tools"][0]["status"], "completed");
-    assert_eq!(saved["usage"]["partial"], true);
+    assert_eq!(saved["usage"], json!({"input":137,"output":23,"total":160}));
     assert!(saved.get("leadIns").is_none());
     assert!(saved.get("reasoningSummary").is_none());
     assert!(saved["reasoningBeforeMs"]["0"].is_u64());

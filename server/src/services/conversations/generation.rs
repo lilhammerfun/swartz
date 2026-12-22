@@ -196,6 +196,15 @@ async fn agent(
         checkpoint.instructions.as_deref().filter(|s| !s.is_empty()),
         connection,
         state.model_transport.clone(),
+        storage::usage::Meter::new(
+            &state.pool,
+            user,
+            Some(project),
+            key.id,
+            "subagent",
+            &input.provider_id,
+            &input.model_id,
+        ),
         |mut agent| {
             if supported && let Some(context) = checkpoint.learning.as_ref() {
                 agent = agent.tool(ListJobs {
@@ -318,7 +327,18 @@ async fn intervene(
             messages.push(Arc::new(prompt.clone()));
             // A new learner turn gets its own Rig budget. Project scope, prior
             // decisions, learning links and editorial requests stay with this attempt.
-            checkpoint.agent = Checkpoint::new(prompt, history, supported).agent;
+            checkpoint.agent = Checkpoint::new(
+                prompt,
+                history,
+                if supported {
+                    storage::usage::limits(&mut *state.pool.acquire().await?, key.user)
+                        .await?
+                        .chat as usize
+                } else {
+                    1
+                },
+            )
+            .agent;
             output.activity.steers.push(Steer {
                 before_tool: output.activity.tools.len(),
                 partial,
@@ -434,6 +454,7 @@ pub(crate) async fn generate(
                     // superseded when Rig starts the same model turn again.
                     output.activity.reasoning_text.clear();
                 }
+                let before = checkpoint.agent.completion_calls().len();
                 let inference = llm::model_turn(
                     agent,
                     &mut checkpoint.agent,
@@ -498,6 +519,24 @@ pub(crate) async fn generate(
                     completion = inference => completion.map(|_| None),
                 };
                 output.finish_reasoning(Instant::now());
+                // This durable loop dispatches directly, outside Rig's agent hooks.
+                // Never count a prior completion again after a pause or stream failure.
+                let usage = checkpoint
+                    .agent
+                    .completion_calls()
+                    .get(before)
+                    .map(|call| call.usage);
+                storage::usage::Meter::new(
+                    &state.pool,
+                    key.user,
+                    checkpoint.project,
+                    key.id,
+                    "chat",
+                    &input.provider_id,
+                    &input.model_id,
+                )
+                .record(usage)
+                .await;
                 let instruction = result.map_err(|(code, rejected)| {
                     if output.generated.is_none() && rejected {
                         output.generated = Some(false);

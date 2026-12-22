@@ -193,6 +193,9 @@ export function errorText(error: unknown): string {
         provider_unavailable: translate(
           "The provider is unavailable. Try again later.",
         ),
+        model_turn_limit: translate(
+          "The model reached its call limit. Open AI and tools in Settings to adjust the limit.",
+        ),
         provider_error: translate(
           "The model request failed. Test the connection in Settings.",
         ),

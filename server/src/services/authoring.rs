@@ -214,6 +214,7 @@ fn collect_images(pages: &mut BTreeMap<String, Illustration>, mut result: Value)
 async fn project_notes(
     model: &rig::DynModel<rig::operation::Completion>,
     exchanges: Vec<Value>,
+    reader: &crate::storage::usage::Meter,
 ) -> Result<Vec<String>> {
     let mut notes = Vec::new();
     let mut batch = Vec::new();
@@ -222,7 +223,11 @@ async fn project_notes(
         let len = pair.to_string().len();
         if size + len > 48000 && !batch.is_empty() {
             notes.push(
-                subject_notes(AgentBuilder::new(model.clone()), json!({"exchanges":batch})).await?,
+                subject_notes(
+                    AgentBuilder::new(model.clone()).add_hook(reader.clone()),
+                    json!({"exchanges":batch}),
+                )
+                .await?,
             );
             batch.clear();
             size = 0;
@@ -232,7 +237,11 @@ async fn project_notes(
     }
     if !batch.is_empty() {
         notes.push(
-            subject_notes(AgentBuilder::new(model.clone()), json!({"exchanges":batch})).await?,
+            subject_notes(
+                AgentBuilder::new(model.clone()).add_hook(reader.clone()),
+                json!({"exchanges":batch}),
+            )
+            .await?,
         );
     }
     Ok(notes)
@@ -346,6 +355,19 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     } else {
         None
     };
+    let turns = crate::storage::usage::limits(&mut *state.pool.acquire().await?, user)
+        .await?
+        .textbook;
+    let editor = crate::storage::usage::Meter::new(
+        &state.pool,
+        user,
+        Some(project),
+        job.id,
+        "edit",
+        &connection.provider_id,
+        model,
+    );
+    let reader = editor.for_phase("extract");
     let model = connection.connect(model, state.model_transport.clone())?;
     let current_book = previous.map(|book| book.for_editor(!tools));
     let (field, payload) = if let Some(requests) = requests {
@@ -355,7 +377,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             textbooks::generation::exchanges(&state.pool, user, project, &g.runs).await?;
         (
             "subjectNotes",
-            json!(project_notes(&model, exchanges).await?),
+            json!(project_notes(&model, exchanges, &reader).await?),
         )
     } else {
         let quote = origin
@@ -369,7 +391,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             None => answer_text(source.answer)?,
         };
         let records = json!({"automatic":automatic, "question":question, "answer":answer, "bookPassage":origin});
-        let notes = subject_notes(AgentBuilder::new(model.clone()), records).await?;
+        let notes =
+            subject_notes(AgentBuilder::new(model.clone()).add_hook(reader), records).await?;
         ("subjectNotes", Value::String(notes))
     };
     // Preserve the exact selection and location. The manuscript itself
@@ -386,6 +409,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         (field):payload,"bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
     });
     let mut builder = AgentBuilder::new(model)
+        .add_hook(editor)
         .preamble(EDITOR)
         .append_preamble(pedagogy::EXPLANATION)
         .output_schema::<Edit>()
@@ -403,7 +427,10 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             .tool(WebFetch::new(state, key));
     }
     let agent = builder.build();
-    let mut stream = agent.prompt(material.to_string()).max_turns(6).stream();
+    let mut stream = agent
+        .prompt(material.to_string())
+        .max_turns(turns as usize)
+        .stream();
     while let Some(item) = stream.next().await {
         let item = item.map_err(|e| Error::Invalid(llm::failure("textbook_edit", &e).0))?;
         if let MultiTurnStreamItem::ToolResult { tool_result } = &item

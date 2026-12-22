@@ -10,6 +10,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useState } from "react";
+import {
+  SettingsActions,
+  SettingRow,
+  SettingChoices,
+} from "../settings/SettingsLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/controls";
@@ -67,7 +72,7 @@ export function BookSettings({
   return (
     <form
       onChange={onEdit}
-      className="grid min-w-0 gap-5 text-sm"
+      className="min-w-0 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         if (missing || busy) return;
@@ -79,51 +84,39 @@ export function BookSettings({
         });
       }}
     >
-      <fieldset className="grid min-w-0 gap-3 border-b pb-5">
-        <legend className="mb-3 font-medium">{tr("Systematize")}</legend>
-        <label className="flex items-baseline gap-2">
-          <input
-            type="radio"
-            name="systematize"
-            checked={!automatic}
-            onChange={() => setAutomatic(false)}
-          />
-          <span>
-            {tr("Manual (default)")}
-            <small className="mt-1 block text-muted-foreground">
-              {tr(
-                "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.",
-              )}
-            </small>
-          </span>
-        </label>
-        <label className="flex items-baseline gap-2">
-          <input
-            type="radio"
-            name="systematize"
-            checked={automatic}
-            onChange={() => setAutomatic(true)}
-          />
-          <span>
-            {tr("Automatic systematization")}
-            <small className="mt-1 block text-muted-foreground">
-              {tr(
+      <SettingRow
+        label={tr("Systematize")}
+        hint={
+          automatic
+            ? tr(
                 "AI decides which new answers to include. It may include unrelated material or miss something you value.",
-              )}
-            </small>
-          </span>
-        </label>
-      </fieldset>
-      <label className="flex items-center justify-between gap-4">
-        <span>
-          {tr("Maximum outline depth")}
-          <small className="mt-1 block text-muted-foreground">
-            {tr("Chapters count as level 1.")}
-          </small>
-        </span>
+              )
+            : tr(
+                "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.",
+              )
+        }
+      >
+        <SettingChoices
+          name="systematize"
+          label={tr("Systematize")}
+          disabled={busy}
+          options={[
+            ["manual", tr("Manual (default)")],
+            ["automatic", tr("Automatic")],
+          ]}
+          value={automatic ? "automatic" : "manual"}
+          onChange={(v) => setAutomatic(v === "automatic")}
+        />
+      </SettingRow>
+      <SettingRow
+        label={
+          <label htmlFor="outline-depth">{tr("Maximum outline depth")}</label>
+        }
+        hint={tr("Chapters count as level 1.")}
+      >
         <Input
-          aria-label={tr("Maximum outline depth")}
-          className="w-20"
+          id="outline-depth"
+          className="w-24"
           type="number"
           min={1}
           step={1}
@@ -131,27 +124,19 @@ export function BookSettings({
           value={depth}
           onChange={(e) => setDepth(e.target.value)}
         />
-      </label>
-      <fieldset className="grid min-w-0 gap-3 border-t pt-3">
-        <legend className="pr-3 font-medium">{tr("Editing model")}</legend>
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            name="editor"
-            checked={!dedicated}
-            onChange={() => setDedicated(false)}
-          />
-          {tr("Use each chat’s model")}
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            name="editor"
-            checked={dedicated}
-            onChange={() => setDedicated(true)}
-          />
-          {tr("Use a separate model")}
-        </label>
+      </SettingRow>
+      <SettingRow label={tr("Editing model")}>
+        <SettingChoices
+          name="editor"
+          label={tr("Editing model")}
+          disabled={busy}
+          options={[
+            ["chat", tr("Use each chat’s model")],
+            ["dedicated", tr("Use a separate model")],
+          ]}
+          value={dedicated ? "dedicated" : "chat"}
+          onChange={(v) => setDedicated(v === "dedicated")}
+        />
         {dedicated && (
           <div className="min-w-0">
             <ModelPicker
@@ -170,19 +155,18 @@ export function BookSettings({
             )}
           </div>
         )}
-        <p className="text-muted-foreground">
-          {tr(
-            "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.",
-          )}
-        </p>
-      </fieldset>
-      {error && <p role="alert">{error}</p>}
-      <div className="dialog-actions">
-        {updated && <span role="status">{tr("Updated")}</span>}
-        <Button type="submit" variant="default" disabled={busy || missing}>
-          {tr("Save settings")}
-        </Button>
-      </div>
+      </SettingRow>
+      <p className="muted pb-5">
+        {tr(
+          "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.",
+        )}
+      </p>
+      <SettingsActions
+        busy={busy}
+        disabled={missing}
+        saved={updated}
+        error={error}
+      />
     </form>
   );
 }

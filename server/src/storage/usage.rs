@@ -1,0 +1,157 @@
+//! Store provider-reported counters separately from chat and manuscript transactions.
+//! A missing footer remains unknown, including when a later turn fails.
+use crate::models::{Error, Result};
+use chrono::{DateTime, Utc};
+use rig::{
+    agent::{AgentHook, HookContext, OutcomeAction, OutcomeEvent},
+    completion::Usage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+/// Account budgets count model requests including the initial response.
+#[derive(sqlx::FromRow, Deserialize, Serialize)]
+pub(crate) struct Limits {
+    /// Positive call limit for a new tool-enabled learner turn.
+    pub chat: i32,
+    /// Positive call limit per editor pass, excluding source extraction.
+    pub textbook: i32,
+}
+
+/// Read within the caller's admission transaction or on a short-lived connection.
+pub(crate) async fn limits(db: &mut PgConnection, user: Uuid) -> Result<Limits> {
+    Ok(sqlx::query_as(
+        "SELECT chat_turns AS chat,textbook_turns AS textbook FROM swartz.users WHERE id=$1",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Save both limits together without changing already admitted turns.
+pub(crate) async fn save(pool: &PgPool, user: Uuid, limits: Limits) -> Result<()> {
+    if limits.chat < 1 || limits.textbook < 1 {
+        return Err(Error::Invalid("invalid_turn_limit"));
+    }
+    sqlx::query("UPDATE swartz.users SET chat_turns=$2,textbook_turns=$3 WHERE id=$1")
+        .bind(user)
+        .bind(limits.chat)
+        .bind(limits.textbook)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Per-operation attribution shared by the real model attempts in a Rig runner.
+#[derive(Clone)]
+pub(crate) struct Meter {
+    /// Writes use independent short transactions after each provider attempt.
+    pool: PgPool,
+    /// Authenticated owner of the model connection.
+    user: Uuid,
+    /// Project at call time, absent for connection tests.
+    project: Option<Uuid>,
+    /// Run or job ID, or a fresh ID for standalone calls.
+    task: Uuid,
+    /// Stable operation label, independent of the UI language.
+    purpose: &'static str,
+    /// Protocol selected by the saved connection, never its credentials.
+    provider: String,
+    /// Requested provider model identifier.
+    model: String,
+}
+
+impl Meter {
+    /// Bind a task without retaining its prompt, output or connection secrets.
+    pub(crate) fn new(
+        pool: &PgPool,
+        user: Uuid,
+        project: Option<Uuid>,
+        task: Uuid,
+        purpose: &'static str,
+        provider: &str,
+        model: &str,
+    ) -> Self {
+        Self {
+            pool: pool.clone(),
+            user,
+            project,
+            task,
+            purpose,
+            provider: provider.into(),
+            model: model.into(),
+        }
+    }
+
+    /// A child or reader shares the parent task but performs independent calls.
+    pub(crate) fn for_phase(&self, purpose: &'static str) -> Self {
+        Self {
+            purpose,
+            ..self.clone()
+        }
+    }
+
+    /// Never retry a paid call or discard its output because accounting failed.
+    pub(crate) async fn record(&self, usage: Option<Usage>) {
+        let u = usage.unwrap_or_default();
+        let result=sqlx::query("INSERT INTO swartz.model_usage
+            (owner_id,project_id,task_id,purpose,provider,model,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
+            .bind(self.user).bind(self.project).bind(self.task).bind(self.purpose).bind(&self.provider).bind(&self.model)
+            .bind(u.input_tokens.and_then(|v| i64::try_from(v).ok()))
+            .bind(u.output_tokens.and_then(|v| i64::try_from(v).ok()))
+            .bind(u.total_tokens.and_then(|v| i64::try_from(v).ok()))
+            .bind(u.cached_input_tokens.and_then(|v| i64::try_from(v).ok()))
+            .bind(u.reasoning_tokens.and_then(|v| i64::try_from(v).ok()))
+            .execute(&self.pool).await;
+        if let Err(error) = result {
+            tracing::warn!(task=%self.task,purpose=self.purpose,%error,"Token usage was not saved");
+        }
+    }
+}
+
+impl AgentHook for Meter {
+    /// Observe model outcomes before tool execution or schema validation.
+    /// A tool result itself consumes no additional model tokens.
+    async fn on_outcome(&self, _: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
+        if event.tool_name().is_none() {
+            self.record(event.completion().map(|response| response.usage))
+                .await;
+        }
+        OutcomeAction::proceed()
+    }
+}
+
+/// Fold all chat phases, including delegated answers and steered turns. Project
+/// naming uses the same run ID but is a separate task in the usage report.
+pub(crate) async fn chat_total(pool: &PgPool, user: Uuid, run: Uuid) -> Result<Option<Value>> {
+    Ok(sqlx::query_scalar("SELECT jsonb_strip_nulls(jsonb_build_object(
+        'input',sum(input_tokens),'output',sum(output_tokens),'total',sum(total_tokens),
+        'partial',CASE WHEN bool_or(input_tokens IS NULL OR output_tokens IS NULL OR total_tokens IS NULL) THEN true END))
+        FROM swartz.model_usage WHERE owner_id=$1 AND task_id=$2 AND purpose IN ('chat','subagent')
+        HAVING count(*)>0").bind(user).bind(run).fetch_optional(pool).await?)
+}
+
+/// Aggregate only the signed-in owner's calls in the half-open time range.
+/// Cache reads and reasoning are subsets of input and output respectively.
+pub(crate) async fn report(
+    pool: &PgPool,
+    user: Uuid,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object(
+        'task',u.task_id,'project',u.project_id,'title',p.title,
+        'purpose',u.purpose,'provider',u.provider,'model',u.model,
+        'time',max(u.recorded_at),'calls',count(*),
+        'partial',count(*) FILTER (WHERE input_tokens IS NULL OR output_tokens IS NULL OR total_tokens IS NULL),
+        'input',sum(input_tokens),'output',sum(output_tokens),'total',sum(total_tokens),
+        'cached',sum(cached_tokens),'reasoning',sum(reasoning_tokens))
+        FROM swartz.model_usage u LEFT JOIN swartz.projects p ON p.id=u.project_id AND p.owner_id=u.owner_id
+        WHERE u.owner_id=$1 AND u.recorded_at >= $2 AND u.recorded_at < $3
+        GROUP BY u.task_id,u.project_id,p.title,u.purpose,u.provider,u.model
+        ORDER BY max(u.recorded_at) DESC")
+        .bind(user).bind(start).bind(end).fetch_all(pool).await?)
+}

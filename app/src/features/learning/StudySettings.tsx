@@ -2,6 +2,7 @@
 /** Project time preferences and the current estimate share the study API. */
 import { useTranslation } from "react-i18next";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { SettingsActions, SettingRow } from "../settings/SettingsLayout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -59,8 +60,11 @@ export function StudySettings({ base }: { base: string }) {
         </p>
       </div>
       <form
-        className="grid gap-5"
+        className="min-w-0"
         key={JSON.stringify(study.settings)}
+        onChange={() => {
+          if (!change.isPending) change.reset();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
@@ -73,12 +77,21 @@ export function StudySettings({ base }: { base: string }) {
           });
         }}
       >
-        <div className="grid grid-cols-[1fr_6rem] items-center gap-x-4 gap-y-1">
-          <Label htmlFor="study-minutes">
-            {tr("Daily study time (minutes)")}
-          </Label>
+        <SettingRow
+          label={
+            <Label htmlFor="study-minutes">
+              {tr("Daily study time (minutes)")}
+            </Label>
+          }
+          hint={
+            <span id="study-minutes-help">
+              {tr("Daily study time is estimated in UTC.")}
+            </span>
+          }
+        >
           <Input
             id="study-minutes"
+            className="w-24"
             aria-describedby="study-minutes-help"
             name="minutes"
             type="number"
@@ -86,17 +99,20 @@ export function StudySettings({ base }: { base: string }) {
             required
             defaultValue={study.settings.dailyMinutes}
           />
-          <p
-            id="study-minutes-help"
-            className="col-span-full leading-relaxed text-muted-foreground"
-          >
-            {tr("Daily study time is estimated in UTC.")}
-          </p>
-        </div>
-        <div className="grid grid-cols-[1fr_6rem] items-center gap-x-4 gap-y-1">
-          <Label htmlFor="study-days">{tr("Pause after (days)")}</Label>
+        </SettingRow>
+        <SettingRow
+          label={<Label htmlFor="study-days">{tr("Pause after (days)")}</Label>}
+          hint={
+            <span id="study-days-help">
+              {tr(
+                "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.",
+              )}
+            </span>
+          }
+        >
           <Input
             id="study-days"
+            className="w-24"
             aria-describedby="study-days-help"
             name="days"
             type="number"
@@ -104,17 +120,12 @@ export function StudySettings({ base }: { base: string }) {
             required
             defaultValue={study.settings.pauseDays}
           />
-          <p
-            id="study-days-help"
-            className="col-span-full leading-relaxed text-muted-foreground"
-          >
-            {tr(
-              "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.",
-            )}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={change.isPending}>{tr("Save settings")}</Button>
+        </SettingRow>
+        <SettingsActions
+          busy={change.isPending}
+          saved={change.isSuccess}
+          error={change.error ? errorText(change.error) : undefined}
+        >
           {study.active && (
             <Button
               variant="ghost"
@@ -125,9 +136,7 @@ export function StudySettings({ base }: { base: string }) {
               {tr("Pause until next message")}
             </Button>
           )}
-        </div>
-        {change.error && <p role="alert">{errorText(change.error)}</p>}
-        {change.isSuccess && <span role="status">{tr("Updated")}</span>}
+        </SettingsActions>
       </form>
     </section>
   );

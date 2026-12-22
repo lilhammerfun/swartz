@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { Dialog } from "@/components/ui/controls";
+import { SettingsActions } from "../settings/SettingsLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -132,10 +133,17 @@ export default function ProjectForm({
           </Label>
         </div>
       )}
-      {error && <Alert variant="destructive">{error}</Alert>}
-      <footer className="dialog-actions">
-        {updated && <span role="status">{tr("Updated")}</span>}
-        {onClose && (
+      {onClose && error && <Alert variant="destructive">{error}</Alert>}
+      {!onClose ? (
+        <SettingsActions
+          error={error}
+          busy={busy}
+          disabled={!title.trim()}
+          saved={updated}
+        />
+      ) : (
+        <footer className="dialog-actions">
+          {updated && <span role="status">{tr("Updated")}</span>}
           <Button
             variant="outline"
             type="button"
@@ -144,15 +152,15 @@ export default function ProjectForm({
           >
             {tr("Cancel")}
           </Button>
-        )}
-        <Button
-          variant="default"
-          type="submit"
-          disabled={busy || !title.trim()}
-        >
-          {busy ? tr("Saving…") : tr("Save project")}
-        </Button>
-      </footer>
+          <Button
+            variant="default"
+            type="submit"
+            disabled={busy || !title.trim()}
+          >
+            {busy ? tr("Saving…") : tr("Save project")}
+          </Button>
+        </footer>
+      )}
     </form>
   );
   return onClose ? (

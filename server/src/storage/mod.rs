@@ -14,6 +14,7 @@ pub(crate) mod search;
 pub(crate) mod sessions;
 pub(crate) mod study;
 pub(crate) mod textbooks;
+pub(crate) mod usage;
 pub(crate) mod web;
 
 /// Keep migration bookkeeping in public even when the database role also names a business schema.

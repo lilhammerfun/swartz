@@ -132,10 +132,20 @@ pub(super) async fn suggest(
             )
         }
     };
+    let meter = storage::usage::Meter::new(
+        &state.pool,
+        user,
+        Some(project_id),
+        Uuid::new_v4(),
+        "notes",
+        &connection.provider_id,
+        &input.model_id,
+    );
     let index = llm::choose_location(
         connection,
         &input.model_id,
         state.model_transport,
+        meter,
         task,
         &input.excerpt,
         &choices,

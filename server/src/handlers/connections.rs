@@ -132,7 +132,16 @@ async fn test_connection(
     let model = input.model_id.trim();
     crate::models::nonempty(model)?;
     let connection = connections::load(&s, u, id).await?;
-    llm::test_connection(connection, model, s.model_transport).await?;
+    let meter = crate::storage::usage::Meter::new(
+        &s.pool,
+        u,
+        None,
+        Uuid::new_v4(),
+        "probe",
+        &connection.provider_id,
+        model,
+    );
+    llm::test_connection(connection, model, s.model_transport, meter).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
