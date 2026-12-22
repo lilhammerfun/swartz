@@ -2,7 +2,7 @@
 //! committed step at a time. The worker owns only the operation lifetime.
 use super::learning::{AskUser, Question, Record, RecordLearning};
 use super::notes::{NoteRead, NoteSearch};
-use super::revision::RequestTextbookRevision;
+use super::revision::{self, RequestTextbookRevision};
 use crate::{
     AppState,
     clients::{
@@ -44,8 +44,8 @@ fn can_request_revision(input: &RunInput, learning: &Learning) -> bool {
         )
 }
 
-/// Resolve project context once per attempt. A restart preserves the exact
-/// instructions and document versions already supplied to the model.
+/// Freeze the project instructions and document baseline for this attempt.
+/// The live agent adds outstanding tasks separately when execution resumes.
 async fn resolve(
     state: &AppState,
     key: RunKey,
@@ -135,7 +135,7 @@ async fn resolve(
     if supported {
         instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested goal or plan creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if can_request_revision(input, &context) {
-            instructions.push_str("\nWhen the learner explicitly asks you to edit existing textbook prose, call request_textbook_revision. Resolve references like 'that example' into a self-contained target, change and any necessary material in the learner's language. Send only what the author needs, never chat history. Ask for clarification only if the intended edit is ambiguous. Do not submit ordinary questions, criticism or hypothetical edits. Goal and outline changes still require ask_user. A successful request is queued when this answer completes. Direct the learner to Textbook to review any proposed changes. A revision request alone is not a lesson and needs no record_learning call.");
+            instructions.push_str(revision::REVISION_INSTRUCTIONS);
         }
         if !planning && context.plan.is_some() {
             instructions.push_str("\nBefore writing any part of an answer about a plan topic, call record_learning with every relevant node ID. Give the complete explanation after the call. Keep its practice suggestion in nextQuestion unless the learner requests practice. A skipped node is still a valid discussion link. When the user explicitly asks about it, link it without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions or mere choices of where to go next.");
@@ -167,7 +167,9 @@ async fn resolve(
     Ok(project)
 }
 
-/// Resolve the current credential without saving clients or keys in the checkpoint.
+/// Rebuild live resources on entry and after a user decision. Keep the approved
+/// document baseline in the checkpoint, but refresh jobs that can finish while
+/// the learner is reviewing a draft. Support chats retain their own view context.
 async fn agent(
     state: &AppState,
     key: RunKey,
@@ -188,12 +190,20 @@ async fn agent(
         .await
         .map_err(|_| Error::Invalid("web_unavailable"))?;
     let project = resolve(state, key, input, checkpoint, supported).await?;
+    let tasks = if input.primary.is_none() {
+        Some(storage::textbooks::status(&state.pool, user, project).await?)
+    } else {
+        None
+    };
     llm::agent(
         input,
         checkpoint.instructions.as_deref().filter(|s| !s.is_empty()),
         connection,
         state.model_transport.clone(),
         |mut agent| {
+            if let Some(status) = tasks {
+                agent = agent.append_preamble(&revision::task_context(&status));
+            }
             if supported && let Some(context) = checkpoint.learning.as_ref() {
                 if let Some(passage) = &input.textbook {
                     agent = agent.tool(ReadSections::Reader {

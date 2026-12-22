@@ -1096,6 +1096,96 @@ async fn chat_revision(pool: PgPool) {
     let explicit = jobs::claim(&pool).await.unwrap().unwrap();
     assert_eq!(json!(explicit.revision_requests), json!([correction]));
     server.abort();
+
+    // Use the actual published node ID for a rename that must retain the existing body.
+    let mut plan = user.context(&pool, &project).await["plan"].clone();
+    plan["nodes"][0]["title"] = json!("Stack operations");
+    let update = json!({"target":"Stack operations","change":"Explain stack underflow."});
+    let followup = SequencedHttpClient::new([
+        learning_call("clarify", "ask_user", json!({"question":"Which edit?"})),
+        answer("No outstanding tasks."),
+        learning_call(
+            "rename",
+            "ask_user",
+            json!({"question":"Rename the section?","draft":{"plan":plan}}),
+        ),
+        learning_call("underflow", tool, update.clone()),
+        answer("The heading is saved and the prose revision requested."),
+    ]);
+    let (server, user, _) = test_server(&pool, &followup, None).await;
+    user.request(
+        Method::PUT,
+        &format!("{book}/settings"),
+        json!({"outlineDepth":3,"autoSystematize":false}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let check = start_turn(&user, &thread, &connection, "Is it still running?").await;
+    let (question, _) = pending_question(&user, &check).await;
+    let base = jobs::base(&pool, &explicit).await.unwrap();
+    jobs::finish(
+        &pool,
+        &explicit,
+        &base,
+        crate::models::textbook::Change::Unchanged,
+        vec![],
+        &[],
+    )
+    .await
+    .unwrap();
+    user.request(
+        Method::POST,
+        &question,
+        json!({"decision":"answer","feedback":"The last revision."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&check).await;
+    let mixed = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Rename Stacks to Stack operations and explain underflow in the text.",
+    )
+    .await;
+    let (question, _) = pending_question(&user, &mixed).await;
+    assert_eq!(user.get(&overview).await["jobs"], json!([]));
+    user.request(
+        Method::POST,
+        &question,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&mixed).await;
+
+    let requests: Vec<Value> = followup
+        .requests()
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    let running = system_text(&requests[0]);
+    assert!(
+        running.contains(r#""status":"writing""#) && running.contains(r#""source":"revision""#)
+    );
+    for request in &requests[1..] {
+        let system = system_text(request);
+        assert!(system.contains(r#""jobs":[]"#));
+        assert!(!system.contains(r#""status":"writing""#));
+    }
+    assert!(system_text(&requests[3]).contains(r#""edition":"0.2.0""#));
+    assert!(tool_names(&requests[3]).contains(&tool));
+    let published = user.get(&book).await;
+    assert_eq!(
+        published["manuscript"]["sections"][0]["title"],
+        "Stack operations"
+    );
+    assert_eq!(published["manuscript"]["sections"][0]["markdown"], revised);
+    assert_eq!(published["jobs"].as_array().unwrap().len(), 1);
+    let fresh = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(fresh.run_id.to_string(), mixed.rsplit('/').next().unwrap());
+    assert_eq!(json!(fresh.revision_requests), json!([update]));
+    server.abort();
 }
 
 /// Publish the goal, plan and prose together and confirm every subsequent revision.
