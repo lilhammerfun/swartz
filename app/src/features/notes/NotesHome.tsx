@@ -1,6 +1,6 @@
 "use client";
 
-/** Present project notes and search results as a library. The workspace owns navigation and mutations. */
+/** Present project notes and search results as cards. The workspace owns navigation and mutations. */
 import { i18n } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
@@ -14,7 +14,7 @@ import {
   IconSearch,
   IconPlus,
   IconDots,
-  IconFileText,
+  IconClock,
   IconPencil,
   IconTrash,
 } from "@tabler/icons-react";
@@ -24,6 +24,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
+import { Item, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -32,7 +33,7 @@ import {
   EmptyDescription,
 } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
-import { NoteListSkeleton } from "@/components/LoadingViews";
+import { NoteCardsSkeleton } from "@/components/LoadingViews";
 import type { NoteSummary, Project } from "@/lib/types";
 import ProjectPicker from "@/features/projects/ProjectPicker";
 import { recentNotes } from "./NoteBrowser";
@@ -47,10 +48,10 @@ function usageDate(value: string) {
 }
 
 /** All library sections operate on the same project-scoped note summaries. */
-type NoteListProps = {
+type NoteCardGridProps = {
   /** Preserve the current search when returning via the library breadcrumb. */
   query: string;
-  /** Rows in library or search order. */
+  /** Cards in library or search order. */
   items: NoteSummary[];
   /** Available destinations for moving a note. */
   projects: Project[];
@@ -62,7 +63,7 @@ type NoteListProps = {
   onDelete: (note: NoteSummary) => void;
 };
 
-/** Show one line of readable context without nesting interactive Markdown inside the link. */
+/** Keep the excerpt readable without nesting interactive Markdown inside the card link. */
 function notePreview(markdown: string) {
   return imageCaptions(markdown)
     .trim()
@@ -71,51 +72,55 @@ function notePreview(markdown: string) {
     .replace(/\s+/g, " ");
 }
 
-/** The row opens the editor. The adjacent menu only manages that note. */
-function NoteList({
+/** Each card links directly to its editor. Its menu is a separate keyboard target. */
+function NoteCardGrid({
   query,
   items,
   projects,
   onRename,
   onMove,
   onDelete,
-}: NoteListProps) {
+}: NoteCardGridProps) {
   const { t: tr } = useTranslation();
 
   return (
-    <ul className="note-list">
+    <ul className="note-card-grid">
       {items.map((note) => {
         const title = note.title || tr("Untitled note");
         const preview = notePreview(note.preview);
         return (
-          <li key={note.id}>
-            <Link
-              className="note-row"
-              href={notesHref(note.projectId, query, note.id)}
-              scroll={false}
-            >
-              <IconFileText aria-hidden="true" />
-              <span className="min-w-0">
-                <strong className="block truncate" title={title}>
-                  {title}
-                </strong>
+          <li key={note.id} className="relative">
+            <Item variant="outline" asChild className="note-card">
+              <Link
+                href={notesHref(note.projectId, query, note.id)}
+                scroll={false}
+              >
+                <ItemTitle className="note-card-heading w-full text-base">
+                  <IconBrandWikipedia size={20} aria-hidden="true" />
+                  <strong className="truncate" title={title}>
+                    {title}
+                  </strong>
+                </ItemTitle>
                 {preview && (
-                  <span className="note-preview block truncate">{preview}</span>
+                  <ItemDescription className="line-clamp-3">
+                    {preview}
+                  </ItemDescription>
                 )}
-              </span>
-              {note.lastUsedAt && (
-                <time dateTime={note.lastUsedAt} title={tr("Last used")}>
-                  <span className="sr-only">{tr("Last used")} </span>
-                  {usageDate(note.lastUsedAt)}
-                </time>
-              )}
-            </Link>
+                {note.lastUsedAt && (
+                  <time dateTime={note.lastUsedAt} title={tr("Last used")}>
+                    <IconClock size={14} aria-hidden="true" />
+                    <span className="sr-only">{tr("Last used")} </span>
+                    {usageDate(note.lastUsedAt)}
+                  </time>
+                )}
+              </Link>
+            </Item>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="note-actions"
+                  className="absolute top-2 right-2"
                   aria-label={tr("Actions for {{title}}", { title })}
                 >
                   <IconDots size={16} />
@@ -160,7 +165,7 @@ export default function NotesHome({
   scrollKey,
   scrollPositions,
   ...noteActions
-}: NoteListProps & {
+}: NoteCardGridProps & {
   onCreate: () => void;
   onClearSearch: () => void;
   results: NoteSummary[];
@@ -181,7 +186,7 @@ export default function NotesHome({
   }, [scrollKey, searching, items.length]);
   const term = query.trim();
   const recent = recentNotes(items).slice(0, 3);
-  // Skip shortcuts that would simply repeat the first rows of the library.
+  // Skip shortcuts that would simply repeat the first cards of the library.
   const showRecent = !term && recent.some((note, i) => note.id !== items[i].id);
   const visible = term ? results : items;
   const count = !searching && !error ? visible.length : undefined;
@@ -207,9 +212,7 @@ export default function NotesHome({
       </LibraryHeading>
       {showRecent && (
         <LibrarySection title={tr("Recently used")}>
-          <div className="recent-notes">
-            <NoteList items={recent} query={query} {...noteActions} />
-          </div>
+          <NoteCardGrid items={recent} query={query} {...noteActions} />
         </LibrarySection>
       )}
 
@@ -226,7 +229,7 @@ export default function NotesHome({
         }
       >
         {searching ? (
-          <NoteListSkeleton />
+          <NoteCardsSkeleton />
         ) : error ? (
           <Alert variant="destructive" className="error-bar">
             {error}
@@ -235,7 +238,7 @@ export default function NotesHome({
             </Button>
           </Alert>
         ) : visible.length > 0 ? (
-          <NoteList items={visible} query={query} {...noteActions} />
+          <NoteCardGrid items={visible} query={query} {...noteActions} />
         ) : (
           <Empty className="page-empty">
             {term ? <IconSearch size={28} /> : <IconBrandWikipedia size={32} />}

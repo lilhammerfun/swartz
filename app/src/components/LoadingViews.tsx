@@ -76,15 +76,24 @@ export function NoteSkeleton({
   );
 }
 
-/** Reserve the same rows for initial loading and filtered searches. */
-export function NoteListSkeleton() {
+/** Share the grid between the static notes entry and pending list or search results. */
+export function NoteCardsSkeleton() {
   const { t: tr } = useTranslation();
   return (
-    <div className="grid gap-5" role="status" aria-label={tr("Loading notes")}>
+    <div
+      className="note-card-grid"
+      role="status"
+      aria-label={tr("Loading notes")}
+    >
       {[0, 1, 2].map((index) => (
-        <div key={index} className="grid gap-2 py-3" aria-hidden="true">
-          <Skeleton className="h-5 w-1/3" />
-          <Skeleton className="h-4 w-3/4" />
+        <div key={index} className="note-card" aria-hidden="true">
+          <div className="note-card-heading">
+            <Skeleton className="size-5" />
+            <Skeleton className="h-5 w-2/3" />
+          </div>
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-3 w-4/5" />
+          <Skeleton className="mt-auto h-3 w-16" />
         </div>
       ))}
     </div>
@@ -242,7 +251,7 @@ export function WorkspaceSkeleton() {
                     <Skeleton className="h-8 w-24" />
                     <Skeleton className="h-8 w-24" />
                   </div>
-                  <NoteListSkeleton />
+                  <NoteCardsSkeleton />
                 </div>
               ) : (
                 <ComposerSkeleton />

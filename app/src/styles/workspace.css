@@ -1840,79 +1840,58 @@ small {
   font-size: var(--text-detail);
   font-weight: 400;
 }
-/* Row actions share a stable column with dates. Never displace the title on hover. */
-.note-list {
-  list-style: none;
-  margin: 0;
+.note-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: calc(3 * var(--spacing));
   padding: 0;
+  margin: 0;
+  list-style: none;
 }
-.note-list > li {
+.note-card {
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: stretch;
+  gap: calc(2 * var(--spacing));
+  height: 100%;
+  padding: calc(3 * var(--spacing)) calc(4 * var(--spacing))
+    calc(4 * var(--spacing));
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+a.note-card:hover {
+  border-color: var(--accent-ink);
+  background: var(--panel);
+}
+.note-card-heading {
   display: flex;
   align-items: center;
   gap: calc(2 * var(--spacing));
-  border-bottom: 1px solid var(--frame-line);
+  min-height: 24px;
+  /* Reserve space for the separate actions button over the link. */
+  padding-right: var(--control-height);
 }
-.note-list > li:first-child {
-  border-top: 1px solid var(--line);
-}
-.note-list > li:where(:hover, :focus-within, :has([aria-expanded="true"])) {
-  background: var(--panel);
-}
-.note-row {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: calc(3 * var(--spacing));
-  padding: calc(4 * var(--spacing)) 0 calc(4 * var(--spacing))
-    calc(2 * var(--spacing));
-}
-.note-row svg {
-  flex: none;
-  width: 1.3em;
-  height: 1.3em;
-  color: var(--muted);
-}
-.note-row strong {
-  font: 600 var(--text-body)/1.6 var(--font-reading-system);
-}
-.note-row:hover :is(strong, svg) {
+.note-card-heading > svg {
+  flex-shrink: 0;
   color: var(--accent-ink);
 }
-.note-preview,
-.note-row time {
+.note-card strong {
+  font-family: var(--font-reading);
+  font-weight: 600;
+}
+.note-card [data-slot="item-description"] {
+  font-family: var(--font-reading);
+}
+.note-card time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: var(--spacing);
+  font-size: var(--text-detail);
   color: var(--muted);
-  font-size: var(--text-ui);
-}
-.note-preview {
-  margin-top: var(--spacing);
-}
-.note-row time {
-  margin-inline-start: auto;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.recent-notes .note-preview {
-  display: none;
-}
-.recent-notes .note-row {
-  padding-block: calc(3 * var(--spacing));
-}
-@media (hover: hover) and (pointer: fine) {
-  .note-list
-    > li:not(:hover, :focus-within)
-    .note-actions:not([aria-expanded="true"]) {
-    opacity: 0;
-  }
-}
-@container library (max-width: 460px) {
-  .note-row {
-    gap: calc(2 * var(--spacing));
-    padding-inline-start: 0;
-  }
-  .note-row time {
-    font-size: var(--text-detail);
-  }
 }
 /* The document name belongs to the reading column. Keep only its ancestors and
    current state below it, outside selection, Markdown and the formatting toolbar. */

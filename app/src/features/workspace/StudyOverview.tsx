@@ -1,15 +1,15 @@
 /** Project home shows daily activity independently of the narrator and the draft. */
-import { cloneElement, memo, useState, type KeyboardEvent } from "react";
+import {
+  cloneElement,
+  memo,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { ActivityCalendar } from "react-activity-calendar";
 import { useTranslation } from "react-i18next";
 import { useRead } from "@/features/learning/useRead";
-
-/** The server supplies inclusive UTC date keys and omits inactive dates. */
-type ProjectActivity = {
-  start: string;
-  end: string;
-  days: { date: string; questions: number; notes: number }[];
-};
+import { isProjectActivity, type ProjectActivity } from "./study-activity";
 
 const colors = ["var(--control)", "var(--action)"];
 
@@ -108,11 +108,16 @@ const DayGrid = memo(function DayGrid({
   );
 });
 
-/** Reserve the same height as the initial home skeleton while the query resolves. */
+/** Keep activity failures local so the project home composer remains available. */
 export default function StudyOverview({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
-  const activity = useRead<ProjectActivity>(
+  const activity = useRead<unknown>(
     "/projects/" + projectId + "/study/activity",
+  );
+  // Inspecting a different day should not recheck the entire year.
+  const data = useMemo(
+    () => (isProjectActivity(activity.data) ? activity.data : null),
+    [activity.data],
   );
   const [detail, inspect] = useState<string | null>(null);
   return (
@@ -124,22 +129,22 @@ export default function StudyOverview({ projectId }: { projectId: string }) {
     >
       <header>
         <h2>{t("Study activity")}</h2>
-        {activity.data ? (
+        {data ? (
           <span aria-live="polite" data-detail={detail ? "" : undefined}>
             {detail ??
               t("Active days in the past year: {{days}}", {
-                days: activity.data.days.length,
+                days: data.days.length,
               })}
           </span>
         ) : (
-          activity.isError && (
+          !activity.isPending && (
             <button type="button" onClick={() => void activity.refetch()}>
               {t("Retry loading activity")}
             </button>
           )
         )}
       </header>
-      {activity.data && <DayGrid activity={activity.data} inspect={inspect} />}
+      {data && <DayGrid activity={data} inspect={inspect} />}
     </section>
   );
 }
