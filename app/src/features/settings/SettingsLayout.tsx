@@ -90,7 +90,7 @@ export function SettingChoices({
 }: {
   name: string;
   label: string;
-  options: readonly (readonly [string, string])[];
+  options: readonly (readonly [string, ReactNode])[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;

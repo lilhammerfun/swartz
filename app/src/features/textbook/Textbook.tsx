@@ -543,11 +543,9 @@ export default function Textbook({
                         entry.questionPreview ? (
                           <IconButton
                             key={entry.threadId}
-                            label={
-                              tr("Contents discussion") +
-                              " · " +
-                              entry.questionPreview
-                            }
+                            label={tr("Discuss contents ({{question}})", {
+                              question: entry.questionPreview,
+                            })}
                             onClick={() => onAsk(entry.threadId)}
                           >
                             <IconMessagePlus />

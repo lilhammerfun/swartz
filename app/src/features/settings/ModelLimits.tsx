@@ -45,7 +45,16 @@ function Budget({
         label={label}
         options={[
           ...presets.map(
-            ([n, key]) => [String(n), t(key) + " · " + n] as const,
+            ([n, key]) =>
+              [
+                String(n),
+                <>
+                  {t(key)}{" "}
+                  <small className="ms-0.5 text-xs font-normal tabular-nums">
+                    {n}
+                  </small>
+                </>,
+              ] as const,
           ),
           ["custom", t("Custom")],
         ]}

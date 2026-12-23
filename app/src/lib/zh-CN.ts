@@ -777,7 +777,7 @@ export default {
   "Open this edition": "打开此版本",
   Contents: "目录",
   Modify: "修改",
-  "Contents discussion": "目录讨论",
+  "Discuss contents ({{question}})": "讨论目录（{{question}}）",
   "Change your learning goal in a main chat.": "请在主对话中修改学习目标。",
   "Confirm the change to your learning goal first.": "请先确认修改学习目标。",
   "The textbook has changed. Ask for an updated proposal.":

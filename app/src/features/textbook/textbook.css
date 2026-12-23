@@ -18,16 +18,8 @@
 .edition-meta > button:first-child {
   margin-inline-start: calc(-1.5 * var(--spacing));
 }
-.edition-meta > time:first-child::before {
-  content: none;
-}
 .book-page .document-meta > button {
   flex: none;
-}
-.book-page .document-meta > button::before {
-  content: "·";
-  margin-inline-end: var(--spacing);
-  color: var(--disabled-ink);
 }
 /* The overview has room for chapter breaks. Keep the same outline compact in the picker. */
 .book-contents-block .book-outline button {

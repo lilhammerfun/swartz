@@ -193,18 +193,7 @@
   color: var(--compare-ink);
   padding-inline: var(--spacing);
 }
-.context-block summary {
-  cursor: pointer;
-  text-align: center;
-  font-size: var(--text-detail);
-  color: var(--muted);
-  background: var(--panel);
-  position: relative;
-}
-.context-block summary:hover {
-  color: var(--ink);
-}
-.context-block[open] .comparison-row {
+.context-block .comparison-row {
   margin-top: calc(4 * var(--spacing));
 }
 .comparison-error {

@@ -8,17 +8,22 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconColumns2,
-  IconFileText,
-  IconFileDiff,
+  IconArrowsVertical,
+  IconFold,
   IconListTree,
   IconLayoutList,
   IconMessagePlus,
-  IconFileDescription,
+  IconBulb,
   IconBook2,
 } from "@tabler/icons-react";
 import DocumentHeading from "@/components/DocumentHeading";
 import { SelectionToolbar } from "../chat/SelectionToolbar";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { IconButton } from "@/components/ui/controls";
 import {
   Popover,
@@ -250,7 +255,7 @@ export default function Comparison({
               range: sel.getRangeAt(0),
               markdown: value,
               quote: side
-                ? (side === "before" ? left.edition : target) + " · " + value
+                ? (side === "before" ? left.edition : target) + "\n\n" + value
                 : value,
             }
           : undefined,
@@ -279,7 +284,8 @@ export default function Comparison({
           if (!heading) return "";
           const edition = side === "before" ? left.edition : target;
           return [
-            edition + " · " + heading.number + " " + heading.title,
+            edition,
+            [heading.number, heading.title].filter(Boolean).join(" "),
             ...blocks.map((row) => row[side]),
           ]
             .filter(Boolean)
@@ -386,8 +392,10 @@ export default function Comparison({
                         >
                           <span>{heading.number}</span>
                           <span>{heading.title}</span>
-                          <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                            {change.kinds.map((k) => tr(k)).join(" · ")}
+                          <span className="ml-auto flex shrink-0 gap-2 text-xs text-muted-foreground">
+                            {change.kinds.map((kind) => (
+                              <span key={kind}>{tr(kind)}</span>
+                            ))}
                           </span>
                         </button>
                       );
@@ -417,7 +425,7 @@ export default function Comparison({
                 <Popover>
                   <PopoverTrigger asChild>
                     <IconButton label={tr("Editor’s rationale")}>
-                      <IconFileDescription />
+                      <IconBulb />
                     </IconButton>
                   </PopoverTrigger>
                   <PopoverContent
@@ -440,7 +448,7 @@ export default function Comparison({
                   label={contextLabel}
                   onClick={() => setExpanded(!expanded)}
                 >
-                  {expanded ? <IconFileDiff /> : <IconFileText />}
+                  {expanded ? <IconFold /> : <IconArrowsVertical />}
                 </IconButton>
               )}
               <IconButton
@@ -616,14 +624,26 @@ function Differences({
         // toggle restores leading and trailing context without extra controls.
         if (i === 0 || i === rows.length - 1) return null;
         return (
-          <details key={i} className="context-block">
-            <summary>
-              {row.unchanged === 1
-                ? tr("1 unchanged block")
-                : tr("{{blocks}} unchanged blocks", { blocks: row.unchanged })}
-            </summary>
-            {pair}
-          </details>
+          <Collapsible key={i} className="context-block">
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="group relative w-full bg-[var(--panel)] text-muted-foreground"
+              >
+                <IconChevronRight
+                  aria-hidden="true"
+                  className="group-data-[state=open]:rotate-90"
+                />
+                {row.unchanged === 1
+                  ? tr("1 unchanged block")
+                  : tr("{{blocks}} unchanged blocks", {
+                      blocks: row.unchanged,
+                    })}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>{pair}</CollapsibleContent>
+          </Collapsible>
         );
       })}
     </>

@@ -1930,11 +1930,6 @@ a.note-card:hover {
 .document-meta {
   min-height: var(--control-height);
 }
-.document-meta > [role="status"]::before,
-.edition-meta > time::before {
-  content: "·";
-  margin-inline-end: calc(2 * var(--spacing));
-}
 .document-meta button[data-variant="ghost"],
 .edition-meta button[data-variant="ghost"] {
   padding-inline: calc(1.5 * var(--spacing));

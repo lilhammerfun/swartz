@@ -15,6 +15,7 @@ import { InputGroupTextarea } from "@/components/ui/input-group";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { Mention } from "@/lib/types";
 import type { PromptDraft } from "./api";
+import { MentionIcon } from "./ChatElements";
 import { mentionAtCaret } from "./prompt-options";
 
 /** Keep the pending token local. Only an explicit choice changes the draft's references.
@@ -178,11 +179,12 @@ export default function MentionInput({
                 role="option"
                 aria-selected={current === item}
                 title={item.title || untitled}
-                className="cursor-pointer truncate rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
                 onPointerMove={() => setIndex(i)}
                 onClick={() => choose(item)}
               >
-                {item.title || untitled}
+                <MentionIcon kind={item.kind} />
+                <span className="truncate">{item.title || untitled}</span>
               </div>
             </Fragment>
           ))

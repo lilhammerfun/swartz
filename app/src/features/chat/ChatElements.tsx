@@ -67,6 +67,12 @@ export function TextbookQuote({
   );
 }
 
+/** Use the same source icon in the picker, draft and sent message. */
+export function MentionIcon({ kind }: Pick<MentionLabel, "kind">) {
+  const Icon = kind === "section" ? IconBook2 : IconBrandWikipedia;
+  return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+}
+
 /** Only show metadata. Reading and transferring files belong to the caller. */
 export function Attachments({
   names,
@@ -85,16 +91,14 @@ export function Attachments({
           typeof item === "string"
             ? item
             : "@" + (item.title || tr("Untitled note"));
-        const Icon =
-          typeof item === "string"
-            ? IconFile
-            : item.kind === "section"
-              ? IconBook2
-              : IconBrandWikipedia;
         return (
           <Attachment size="sm" key={index} className="max-w-full">
             <AttachmentMedia>
-              <Icon />
+              {typeof item === "string" ? (
+                <IconFile />
+              ) : (
+                <MentionIcon kind={item.kind} />
+              )}
             </AttachmentMedia>
             <AttachmentContent>
               <AttachmentTitle title={name}>{name}</AttachmentTitle>
