@@ -19,18 +19,17 @@ import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
 import {
-  learningOutcome,
+  approvalNotice,
   planSections,
   type LearningReply,
   type Plan,
   type Question,
 } from "./types";
 
-/** Keep the user's words separate from the server's actual save result.
- * Completed decisions have no interactive approval controls. */
+/** Render live and replayed replies alike. Only exceptional outcomes need a notice. */
 export function UserReply({ reply }: { reply: LearningReply }) {
   const { t: tr } = useTranslation();
-  const outcome = reply.decision === "approve" ? learningOutcome(reply) : null;
+  const notice = approvalNotice(reply);
   const text = {
     answer: reply.feedback,
     approve: tr("Approve and save"),
@@ -44,11 +43,10 @@ export function UserReply({ reply }: { reply: LearningReply }) {
           <div className="prose whitespace-pre-wrap">{text}</div>
         </BubbleContent>
       </Bubble>
-      {outcome && (
-        <div className="self-end text-xs text-muted-foreground">
-          {outcome.title}
-          <span className="ml-2">{outcome.description}</span>
-        </div>
+      {notice && (
+        <p role="status" className="self-end text-xs text-muted-foreground">
+          {notice}
+        </p>
       )}
       {reply.studyTimeUpdated === false && (
         <p role="status" className="self-end text-xs text-muted-foreground">

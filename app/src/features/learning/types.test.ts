@@ -1,47 +1,40 @@
-/** Verify the review and history outline shares stable identities at any depth. */
+/** Check approval notices and the shared numbering of review and history outlines. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { learningOutcome, outline, planSections } from "./types.ts";
+import { approvalNotice, outline, planSections } from "./types.ts";
 
-test("answer wording and approval without a new revision cannot indicate a save", () => {
-  for (const decision of ["answer", "decline", "defer", "approve"] as const) {
+test("successful goal, plan and joint approvals need no extra label", () => {
+  for (const saved of [
+    { goalVersion: 2, planVersion: null },
+    { goalVersion: null, planVersion: 8 },
+    { goalVersion: 3, planVersion: 5 },
+  ]) {
     assert.equal(
-      learningOutcome({ decision, feedback: "确认", status: "not_saved" })
-        .description,
-      "No changes saved",
+      approvalNotice({
+        decision: "approve",
+        feedback: "",
+        status: "saved",
+        saved,
+      }),
+      null,
+    );
+  }
+});
+
+test("only approvals without a new revision show a save notice", () => {
+  for (const decision of ["answer", "decline", "defer"] as const) {
+    assert.equal(
+      approvalNotice({ decision, feedback: "确认", status: "not_saved" }),
+      null,
     );
   }
   assert.equal(
-    learningOutcome({ decision: "approve", feedback: "", status: "unchanged" })
-      .description,
+    approvalNotice({ decision: "approve", feedback: "", status: "not_saved" }),
+    "No changes saved",
+  );
+  assert.equal(
+    approvalNotice({ decision: "approve", feedback: "", status: "unchanged" }),
     "Already current",
-  );
-  assert.deepEqual(
-    learningOutcome({
-      decision: "approve",
-      feedback: "",
-      status: "saved",
-      saved: { goalVersion: 2, planVersion: null },
-    }),
-    { title: "Learning goal", description: "Saved" },
-  );
-  assert.deepEqual(
-    learningOutcome({
-      decision: "approve",
-      feedback: "",
-      status: "saved",
-      saved: { goalVersion: 3, planVersion: 5 },
-    }),
-    { title: "Goal and plan", description: "Saved" },
-  );
-  assert.deepEqual(
-    learningOutcome({
-      decision: "approve",
-      feedback: "",
-      status: "saved",
-      saved: { goalVersion: null, planVersion: 8 },
-    }),
-    { title: "Learning plan", description: "Saved" },
   );
 });
 

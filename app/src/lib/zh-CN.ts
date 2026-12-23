@@ -468,12 +468,8 @@ export default {
   "In New chat, choose a model that supports tools to start a learning chat.":
     "请在「新建对话」中选择支持工具调用的模型，再开始学习对话。",
   Outline: "大纲",
-  "Learning goal": "学习目标",
   "Set learning goal": "设定学习目标",
-  "Goal and plan": "目标与计划",
-  Feedback: "反馈",
   Deferred: "已暂缓",
-  Reviewed: "已审阅",
   "Already current": "已是当前版本",
   "No changes saved": "未保存更改",
   "Suggested location": "建议位置",

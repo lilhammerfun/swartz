@@ -61,34 +61,12 @@ export type LearningReply = {
   studyTimeUpdated?: boolean;
 };
 
-/** Keep the visible outcome tied to committed revisions even if model prose differs. */
-export function learningOutcome(reply: LearningReply) {
-  if (reply.decision === "approve" && reply.status === "saved") {
-    const goal = reply.saved?.goalVersion;
-    const plan = reply.saved?.planVersion;
-    if (goal || plan)
-      return {
-        title:
-          goal && plan
-            ? translate("Goal and plan")
-            : goal
-              ? translate("Learning goal")
-              : translate("Learning plan"),
-        description: translate("Saved"),
-      };
-  }
-  return {
-    title: {
-      answer: translate("Feedback"),
-      defer: translate("Deferred"),
-      decline: translate("Declined"),
-      approve: translate("Reviewed"),
-    }[reply.decision],
-    description:
-      reply.status === "unchanged"
-        ? translate("Already current")
-        : translate("No changes saved"),
-  };
+/** Explain why an approval did not write a new version. Other replies need no save label. */
+export function approvalNotice(reply: LearningReply) {
+  if (reply.decision !== "approve" || reply.status === "saved") return null;
+  return reply.status === "unchanged"
+    ? translate("Already current")
+    : translate("No changes saved");
 }
 
 export type Study = {
