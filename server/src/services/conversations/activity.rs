@@ -121,7 +121,12 @@ impl Activity {
     }
 
     /// Cumulative billing counts and the last input size have different meanings on multi-call runs.
-    pub(super) fn finish(&mut self, input: &RunInput, response: &PromptResponse) {
+    pub(super) fn finish(
+        &mut self,
+        input: &RunInput,
+        response: &PromptResponse,
+        catalog: &Catalog,
+    ) {
         let usage = response.usage;
         let mut counts = serde_json::Map::new();
         for (name, value) in [
@@ -148,7 +153,7 @@ impl Activity {
             .completion_calls
             .last()
             .and_then(|c| c.usage.input_tokens)
-            && let Some(limit) = Catalog::builtin()
+            && let Some(limit) = catalog
                 .resolve(&reference)
                 .ok()
                 .and_then(|m| m.spec.input_limit())
@@ -239,6 +244,7 @@ mod tests {
             &input,
             None,
             crate::clients::llm::Connection {
+                catalog: Catalog::builtin().clone(),
                 provider_id: input.provider_id.clone(),
                 base_url: None,
                 key: "fixture".into(),
@@ -276,7 +282,7 @@ mod tests {
         let AgentRunStep::Done(response) = restored.agent.next_step().unwrap() else {
             panic!()
         };
-        activity.finish(&input, &response);
+        activity.finish(&input, &response, Catalog::builtin());
         assert_eq!(mock.requests().len(), 1);
         let request: Value = serde_json::from_slice(&mock.requests()[0].body).unwrap();
         assert_eq!(request["reasoning"]["summary"], "auto");

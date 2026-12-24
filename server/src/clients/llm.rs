@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 
 /// A single owner's model settings, decrypted only for the current operation.
 pub(crate) struct Connection {
+    /// Model metadata used for both option checks and the resulting Rig client.
+    pub catalog: Catalog,
     /// Rig provider determining the wire protocol and default endpoint.
     pub provider_id: String,
     /// API root including any gateway path prefix. None uses the provider default.
@@ -39,7 +41,7 @@ impl Connection {
         if let Some(url) = self.base_url {
             options = options.base_url(url);
         }
-        Catalog::builtin()
+        self.catalog
             .connect_with(reference.as_str(), options)
             .map_err(|error| {
                 tracing::warn!(stage = "connect", detail = ?diagnostic(&error.to_string()), "Model connection failed");
@@ -82,8 +84,8 @@ pub fn validate_provider(provider: &str) -> Result<()> {
     Ok(())
 }
 /// Derive provider choices from the installed Catalog instead of duplicating a vendor registry.
-pub fn providers() -> Vec<Value> {
-    Catalog::builtin()
+pub fn providers(catalog: &Catalog) -> Vec<Value> {
+    catalog
         .iter()
         .map(|m| m.provider.vendor())
         .filter(|p| validate_provider(p).is_ok())
@@ -92,12 +94,23 @@ pub fn providers() -> Vec<Value> {
         .map(|id| json!({"id":id,"label":id}))
         .collect()
 }
-/// Offer current text models with their native IDs. Retired aliases remain
-/// usable in saved requests and as explicit custom IDs, never as defaults.
-pub fn models(provider: &str) -> Vec<Value> {
-    Catalog::builtin()
+/// Offer chat models with their native IDs. The picker defaults to the first row, so prefer
+/// confirmed text outputs over legacy entries with no output metadata. Retired aliases
+/// remain usable in saved requests and as explicit custom IDs.
+pub fn models(catalog: &Catalog, provider: &str) -> Vec<Value> {
+    let mut choices: Vec<_> = catalog
         .iter()
-        .filter(|m| m.provider.vendor() == provider && m.input.text && !m.deprecated)
+        .filter(|m| {
+            m.provider.vendor() == provider
+                && m.input.text
+                && !m.deprecated
+                && matches!(m.details.kind.as_deref(), None | Some("chat"))
+                && m.details.output.is_none_or(|output| output.text)
+        })
+        .collect();
+    choices.sort_by_key(|m| m.details.output.is_none());
+    choices
+        .into_iter()
         .map(|m| {
             json!({"id":m.id,"label":m.display_name,"tools":m.tools,
             "efforts":m.reasoning.levels().unwrap_or_default()})
@@ -107,11 +120,11 @@ pub fn models(provider: &str) -> Vec<Value> {
 /// Check an explicit effort and resolve tool support together from Rig's catalog.
 /// Unlisted gateway models remain usable for ordinary text chat.
 pub(crate) fn supports_tools(
+    catalog: &Catalog,
     provider: &str,
     model: &str,
     effort: Option<rig::completion::Effort>,
 ) -> Result<bool> {
-    let catalog = Catalog::builtin();
     let resolved = catalog.resolve(&format!("{provider}/{model}")).ok();
     if let Some(level) = effort
         && !resolved

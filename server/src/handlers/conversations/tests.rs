@@ -178,7 +178,7 @@ async fn pause_execution(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Post
 fn question(connection: &str, text: &str) -> Value {
     json!({
         "requestKey": Uuid::new_v4(), "text": text,
-        "connectionId": connection, "modelId": llm::models("groq")[0]["id"]
+        "connectionId": connection, "modelId": llm::models(rig::catalog::Catalog::builtin(), "groq")[0]["id"]
     })
 }
 
@@ -201,6 +201,21 @@ async fn test_server(
     model: &(impl rig::http_client::HttpClientExt + Clone + 'static),
     terminal_image: Option<&str>,
 ) -> (tokio::task::JoinHandle<()>, Account, Account) {
+    let (server, user, other, _) = server_with_catalog(pool, model, terminal_image).await;
+    (server, user, other)
+}
+
+/// Expose the running server's snapshot publisher for testing refreshes between HTTP requests.
+async fn server_with_catalog(
+    pool: &PgPool,
+    model: &(impl rig::http_client::HttpClientExt + Clone + 'static),
+    terminal_image: Option<&str>,
+) -> (
+    tokio::task::JoinHandle<()>,
+    Account,
+    Account,
+    tokio::sync::watch::Sender<rig::catalog::Catalog>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mut config = Config::test(&origin);
@@ -210,12 +225,90 @@ async fn test_server(
     crate::workers::conversations::recover(&state)
         .await
         .unwrap();
+    let catalog = state.catalog.clone();
     let server = tokio::spawn(async move {
         axum::serve(listener, crate::router(state)).await.unwrap();
     });
     let user = Account::new(pool, &origin, 1).await;
     let other = Account::new(pool, &origin, 2).await;
-    (server, user, other)
+    (server, user, other, catalog)
+}
+
+/// Refresh an existing connection, then use its new tools and reasoning settings in a real run.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn refreshed_model_in_chat(pool: PgPool) {
+    let event = json!({"type":"response.completed","sequence_number":1,"response":{
+        "id":"resp_1","object":"response","created_at":0,"status":"completed","model":"gpt-fixture","tools":[],
+        "usage":{"input_tokens":240,"output_tokens":10,"total_tokens":250},
+        "output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed",
+        "content":[{"type":"output_text","text":"Hi","annotations":[]}]}]
+    }});
+    let model = SequencedHttpClient::new([MockHttpResponse::success_typed(
+        format!("event: response.completed\ndata: {event}\n\n"),
+        "text/event-stream",
+    )]);
+    let (server, user, _, catalog) = server_with_catalog(&pool, &model, None).await;
+    let id = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"openai","apiKey":"fixture"}),
+        )
+        .await;
+    let path = format!("/model-connections/{id}/capabilities");
+    let before = user.get(&path).await;
+    assert!(
+        !before["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == "gpt-fixture")
+    );
+    catalog.send_replace(
+        crate::clients::catalog::merge(
+            r#"{"openai":{"models":{"gpt-fixture":{
+        "name":"Test model","tool_call":true,"reasoning":true,
+        "reasoning_options":[{"type":"effort","values":["low","high"]}],
+        "limit":{"input":922000,"context":1050000},"modalities":{"input":["text"],"output":["text"]}
+    }}}}"#,
+        )
+        .unwrap(),
+    );
+    let after = user.get(&path).await;
+    let choice = after["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "gpt-fixture")
+        .unwrap();
+    assert_eq!(choice["tools"], true);
+    assert_eq!(choice["efforts"], json!(["low", "high"]));
+    let project = user
+        .create("/projects", json!({"title":"Study","background":""}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let runs = format!("/threads/{thread}/runs");
+    let mut input = question(&id, "Hi");
+    input["modelId"] = choice["id"].clone();
+    input["options"] = json!({"effort":"high","notebook":true});
+    let run = user
+        .request(Method::POST, &runs, input, StatusCode::ACCEPTED)
+        .await;
+    let saved = user
+        .completed(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(saved["context"], json!({"used":240,"limit":922000}));
+    let body: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    assert_eq!(body["model"], "gpt-fixture");
+    assert_eq!(body["reasoning"]["effort"], "high");
+    assert!(
+        body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "note_read")
+    );
+    server.abort();
 }
 
 /// Admit a tool-capable learner question and return its actual run path.
@@ -1078,7 +1171,7 @@ async fn excerpt_placement(pool: PgPool) {
             json!({"title":"Private note", "projectId":foreign_project}),
         )
         .await;
-    let mut input = json!({"connectionId":connection, "modelId":llm::models("groq")[0]["id"],
+    let mut input = json!({"connectionId":connection, "modelId":llm::models(rig::catalog::Catalog::builtin(), "groq")[0]["id"],
         "projectId":project,"step":"note","excerpt":"Diameter is twice the radius.",
         "drafts":{&note:{"title":"Unsaved title","preview":"Draft","headings":["## Radius"]},
                   &unrelated:{"title":"Outside","preview":"Hidden draft","headings":[]}}});

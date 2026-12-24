@@ -334,7 +334,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     tracing::Span::current()
         .record("provider", tracing::field::debug(&connection.provider_id))
         .record("model", tracing::field::debug(model));
-    let tools = llm::supports_tools(&connection.provider_id, model, None)?;
+    let tools = llm::supports_tools(&connection.catalog, &connection.provider_id, model, None)?;
     let mut images = BTreeMap::new();
     if source.options.web {
         for page in source.pages {

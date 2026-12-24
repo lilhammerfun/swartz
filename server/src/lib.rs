@@ -24,6 +24,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Credential-free, DNS-filtered HTTPS pool for public articles and their illustrations.
     pub(crate) public_web: reqwest::Client,
+    /// Shared Rig snapshot. Clone the cheap catalog handle before crossing an await point.
+    pub(crate) catalog: tokio::sync::watch::Sender<rig::catalog::Catalog>,
     /// Credential-free Rig transport options. Each turn supplies the owner's key on a clone.
     pub model_transport: rig::providers::registry::ConnectOptions,
     /// Short-lived OAuth attempts bound to the initiating browser.
@@ -55,6 +57,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         config: Arc::new(config),
         pool,
         public_web: clients::images::client()?,
+        catalog: tokio::sync::watch::Sender::new(rig::catalog::Catalog::builtin().clone()),
         model_transport: rig::providers::registry::ConnectOptions::new()
             .http(rig::http_client::ReqwestClient::from(models)),
         http: client().build()?,

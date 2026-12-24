@@ -40,8 +40,8 @@ struct Update {
     pub api_key: Option<String>,
 }
 /// Return registered API-key providers from Rig's catalog, not an application-maintained model list.
-async fn providers(_user: User) -> Json<Value> {
-    Json(json!({"items":llm::providers()}))
+async fn providers(State(s): State<AppState>, _user: User) -> Json<Value> {
+    Json(json!({"items":llm::providers(&s.catalog.borrow())}))
 }
 /// Return only masked connection summaries.
 async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value>> {
@@ -110,7 +110,7 @@ async fn capabilities(
         tools.extend(["web_search", "web_fetch"]);
     }
     Ok(Json(
-        json!({"models":llm::models(&c.provider_id),"tools":tools,"webConnection":web}),
+        json!({"models":llm::models(&s.catalog.borrow(), &c.provider_id),"tools":tools,"webConnection":web}),
     ))
 }
 

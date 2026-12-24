@@ -63,8 +63,8 @@ export type ModelPickerProps = {
   disabled?: boolean;
   /** Select both identifiers atomically without submitting a prompt. */
   onSelect: (choice: ModelChoice) => void;
-  /** Refresh just one catalog. */
-  onReload: (id: string) => void;
+  /** Refresh stale catalogs on open, or retry a specific connection by ID. */
+  onReload: (id?: string) => void;
 };
 
 /** Group choices by provider and connection in both surfaces, including duplicate model IDs. */
@@ -127,7 +127,13 @@ export default function ModelPicker({
   }
   return (
     <div className="model-picker">
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) onReload();
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <InputGroupButton
             variant="outline"

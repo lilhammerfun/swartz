@@ -27,6 +27,8 @@ export function useModelSelection() {
   const catalogs = useQueries({
     queries: ordered.map(({ id }) => ({
       queryKey: ["catalog", id],
+      staleTime: 15_000,
+      refetchOnWindowFocus: true,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api<Pick<ModelGroup, "models">>(
           "/model-connections/" + id + "/capabilities",
@@ -39,7 +41,7 @@ export function useModelSelection() {
     return {
       connection,
       models: catalog.data?.models ?? [],
-      loading: catalog.isFetching,
+      loading: catalog.isLoading,
       error: catalog.error ? errorText(catalog.error) : undefined,
     };
   });
@@ -49,9 +51,14 @@ export function useModelSelection() {
     void client.invalidateQueries({ queryKey: ["catalog"] });
     void client.invalidateQueries({ queryKey: ["web-settings"] });
   }
-  /** Retry only the failed catalog, preserving other choices. */
-  function readCatalog(id: string) {
-    void client.invalidateQueries({ queryKey: ["catalog", id] });
+  /** Reopen against the server's current snapshot, or retry one failed connection immediately. */
+  function readCatalog(id?: string) {
+    void client.refetchQueries(
+      id
+        ? { queryKey: ["catalog", id] }
+        : { queryKey: ["catalog"], type: "active", stale: true },
+      { cancelRefetch: false },
+    );
   }
 
   /** Take a copy at creation so selecting another model in the child cannot change the parent. */

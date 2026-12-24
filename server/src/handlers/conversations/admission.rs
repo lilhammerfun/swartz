@@ -96,8 +96,12 @@ pub(super) async fn send(
     }
     let c = connections::credential(&mut *tx, user, connection).await?;
     crate::clients::llm::validate_provider(&c.provider_id)?;
-    let supports_tools =
-        crate::clients::llm::supports_tools(&c.provider_id, &model, requested.effort)?;
+    let supports_tools = crate::clients::llm::supports_tools(
+        &state.catalog.borrow(),
+        &c.provider_id,
+        &model,
+        requested.effort,
+    )?;
     let has_terminal = state.config.terminal_image.is_some();
     let web_connection = if supports_tools && requested.web != Some(false) {
         crate::services::web::resolve(&mut *tx, user, &c, connection).await?
@@ -252,6 +256,7 @@ pub(super) async fn retry(
     let id = Uuid::new_v4();
     let (prompt, history) = store::retry_input(&mut tx, &row, original.user_message_id).await?;
     let supports_tools = crate::clients::llm::supports_tools(
+        &state.catalog.borrow(),
         &input.provider_id,
         &input.model_id,
         input.options.effort,

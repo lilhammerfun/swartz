@@ -172,6 +172,7 @@ pub(crate) async fn load(state: &AppState, user: Uuid, id: Uuid) -> Result<llm::
         &credential.encrypted_api_key,
     )?;
     Ok(llm::Connection {
+        catalog: state.catalog.borrow().clone(),
         provider_id: credential.provider_id,
         base_url,
         key,

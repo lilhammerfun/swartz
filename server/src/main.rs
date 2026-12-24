@@ -26,6 +26,7 @@ async fn main() -> anyhow::Result<()> {
     let instance = storage::acquire_executor_lock(&pool).await?;
     let addr = config.listen_addr.clone();
     let state = swartz_server::state(config, pool)?;
+    swartz_server::workers::catalog::start(&state);
     swartz_server::workers::authoring::start(state.clone()).await?;
     swartz_server::workers::conversations::recover(&state).await?;
     let app = swartz_server::router(state);

@@ -22,6 +22,7 @@ use crate::{
     workers::conversations::{Action, Control, LiveRun},
 };
 use rig::{
+    catalog::Catalog,
     conversation::{Aside, Author},
     message::{AssistantContent, Message},
     run::{AgentRunStep, PendingToolCall},
@@ -171,12 +172,13 @@ async fn resolve(
 }
 
 /// Rebuild tools against the authorized project on entry and after a user decision.
+/// Keep the connection's snapshot for reporting context usage even across a catalog refresh.
 async fn agent(
     state: &AppState,
     key: RunKey,
     input: &RunInput,
     checkpoint: &mut Checkpoint,
-) -> Result<rig::Agent> {
+) -> Result<(rig::Agent, Catalog)> {
     let user = key.user;
     let connection = connections::load(state, user, input.connection_id)
         .await
@@ -185,13 +187,19 @@ async fn agent(
         return Err(Error::Invalid("connection_unavailable"));
     }
     let options = &input.options;
-    let supported = llm::supports_tools(&input.provider_id, &input.model_id, options.effort)?;
+    let supported = llm::supports_tools(
+        &connection.catalog,
+        &input.provider_id,
+        &input.model_id,
+        options.effort,
+    )?;
     options.validate_tools(supported, state.config.terminal_image.is_some())?;
     let web_key = crate::services::web::key(state, user, input, &connection)
         .await
         .map_err(|_| Error::Invalid("web_unavailable"))?;
     let project = resolve(state, key, input, checkpoint, supported).await?;
-    llm::agent(
+    let catalog = connection.catalog.clone();
+    let agent = llm::agent(
         input,
         checkpoint.instructions.as_deref().filter(|s| !s.is_empty()),
         connection,
@@ -254,7 +262,8 @@ async fn agent(
             }
             agent
         },
-    )
+    )?;
+    Ok((agent, catalog))
 }
 
 /// A waiting run has no future holding a user response, credential or transaction.
@@ -313,8 +322,12 @@ async fn intervene(
         Action::Pause => output.activity.paused = true,
         Action::Resume => output.activity.paused = false,
         Action::Steer { text } => {
-            let supported =
-                llm::supports_tools(&input.provider_id, &input.model_id, input.options.effort)?;
+            let supported = llm::supports_tools(
+                &state.catalog.borrow(),
+                &input.provider_id,
+                &input.model_id,
+                input.options.effort,
+            )?;
             let agent = &checkpoint.agent;
             let saved = agent.input_chat_history().len() + agent.messages().len();
             let mut history: Vec<_> = agent.full_history().into_iter().map(Arc::new).collect();
@@ -385,7 +398,7 @@ pub(crate) async fn generate(
     controls: &mut mpsc::Receiver<Control>,
 ) -> Result<Progress> {
     let key = live.key;
-    let mut resources = None;
+    let mut resources: Option<(rig::Agent, Catalog)> = None;
     loop {
         // Let Rig materialize an accepted response first. An executing tool
         // always finishes and checkpoints its result before we observe input.
@@ -408,7 +421,11 @@ pub(crate) async fn generate(
         // was removed. No client is required until Rig actually requests work.
         if let AgentRunStep::Done(response) = step {
             output.text = response.output();
-            output.activity.finish(input, &response);
+            let catalog = resources
+                .as_ref()
+                .map(|(_, catalog)| catalog.clone())
+                .unwrap_or_else(|| state.catalog.borrow().clone());
+            output.activity.finish(input, &response, &catalog);
             output.generated = Some(true);
             output.messages = checkpoint.agent.messages()[previous..].to_vec();
             if let Some(project) = checkpoint.project {
@@ -422,10 +439,10 @@ pub(crate) async fn generate(
             }
             return Ok(Progress::Finished);
         }
-        let agent = match &resources {
-            Some(agent) => agent,
+        let (agent, _) = match &resources {
+            Some(pair) => pair,
             None => {
-                let agent = agent(state, key, input, &mut checkpoint)
+                let pair = agent(state, key, input, &mut checkpoint)
                     .await
                     .inspect_err(|_| {
                         if output.generated.is_none() {
@@ -435,7 +452,7 @@ pub(crate) async fn generate(
                 if input.options.notebook {
                     output.activity.notebook_id = checkpoint.project;
                 }
-                resources.insert(agent)
+                resources.insert(pair)
             }
         };
         match step {

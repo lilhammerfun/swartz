@@ -72,9 +72,7 @@ async fn get(
         .send()
         .await
         .ok()?;
-    if response.status() != reqwest::StatusCode::OK
-        || response.content_length().is_some_and(|n| n > limit as u64)
-    {
+    if response.status() != reqwest::StatusCode::OK {
         return None;
     }
     let mime = response
@@ -89,13 +87,7 @@ async fn get(
     if !accepted.contains(&mime.as_str()) {
         return None;
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > limit {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = super::bounded_body(&mut response, limit).await.ok()?;
     Some((response.url().clone(), mime, bytes))
 }
 
