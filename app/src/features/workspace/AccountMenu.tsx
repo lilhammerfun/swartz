@@ -118,7 +118,9 @@ export default function AccountMenu({
               {tr("Settings")}
             </Link>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => theme.applyTheme(!theme.dark)}>
+          <DropdownMenuItem
+            onSelect={() => theme.applyTheme(theme.dark ? "light" : "dark")}
+          >
             {theme.dark ? <IconSun /> : <IconMoon />}
             {theme.dark
               ? tr("Switch to light mode")

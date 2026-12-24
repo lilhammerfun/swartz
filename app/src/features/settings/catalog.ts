@@ -1,6 +1,4 @@
-/** Navigation follows ownership and user goals. A page is a stable deep link,
- * not a sidebar entry. Related immediate preferences share one view, while
- * independent forms and reports get their own address within a category. */
+/** Each account category owns a single view. Existing section URLs select the relevant settings. */
 export const accountGroups = [
   {
     layout: "inline",
@@ -18,15 +16,25 @@ export const accountGroups = [
     ],
   },
   {
-    layout: "tabs",
-    id: "ai",
-    title: "AI and tools",
+    layout: "inline",
+    id: "models",
+    title: "Models",
+    pages: [{ id: "connections", title: "Models" }],
+  },
+  {
+    layout: "inline",
+    id: "agent",
+    title: "Agent",
     pages: [
-      { id: "connections", title: "Model connections", compact: "Connections" },
+      { id: "limits", title: "Model call limits" },
       { id: "web", title: "Web search" },
-      { id: "limits", title: "Model limits", compact: "Limits" },
-      { id: "usage", title: "Token usage" },
     ],
+  },
+  {
+    layout: "inline",
+    id: "usage",
+    title: "Usage",
+    pages: [{ id: "usage", title: "Token usage" }],
   },
 ] as const;
 

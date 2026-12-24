@@ -20,13 +20,43 @@ pub struct Credential {
 pub async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,'providerId',provider_id,'label',label,
-        'baseUrl',base_url,'keySuffix',key_suffix,'updatedAt',updated_at)
+        'baseUrl',base_url,'keySuffix',key_suffix,'updatedAt',updated_at,
+        'visibleModelIds',visible_model_ids)
         FROM swartz.model_connections WHERE owner_id=$1 ORDER BY coalesce(transferred_at,created_at),created_at,id",
     )
     .bind(user)
     .fetch_all(pool)
     .await?)
 }
+/// Return only defaults whose connection still belongs to this account.
+pub async fn default_model(pool: &PgPool, user: Uuid) -> Result<Option<Value>> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_build_object('connectionId',d.connection_id,'modelId',d.model_id)
+         FROM swartz.default_chat_models d JOIN swartz.model_connections c
+         ON c.id=d.connection_id AND c.owner_id=d.owner_id WHERE d.owner_id=$1",
+    )
+    .bind(user)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Choose an owned connection without requiring custom gateway IDs to be in the catalog.
+pub async fn set_default_model(pool: &PgPool, user: Uuid, id: Uuid, model: &str) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO swartz.default_chat_models(owner_id,connection_id,model_id)
+         SELECT owner_id,id,$3 FROM swartz.model_connections WHERE owner_id=$1 AND id=$2
+         ON CONFLICT(owner_id) DO UPDATE SET connection_id=excluded.connection_id,
+         model_id=excluded.model_id RETURNING connection_id",
+    )
+    .bind(user)
+    .bind(id)
+    .bind(model)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::NotFound)?;
+    Ok(())
+}
+
 /// Read an owned connection. Admission uses its existing transaction so concurrent
 /// questions never wait for a second pool slot while holding a thread lock.
 pub async fn credential(db: impl sqlx::PgExecutor<'_>, user: Uuid, id: Uuid) -> Result<Credential> {
@@ -84,6 +114,26 @@ pub async fn update(
     }
     Ok(())
 }
+/// Store a picker preference without reading or rotating the owner's credential.
+pub async fn set_visible_models(
+    pool: &PgPool,
+    user: Uuid,
+    id: Uuid,
+    models: Option<&[String]>,
+) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "UPDATE swartz.model_connections SET visible_model_ids=$3, updated_at=now()
+         WHERE owner_id=$1 AND id=$2 RETURNING id",
+    )
+    .bind(user)
+    .bind(id)
+    .bind(models)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::NotFound)?;
+    Ok(())
+}
+
 /// Remove the credential without cascading into conversations or notes.
 pub async fn delete(pool: &PgPool, user: Uuid, id: Uuid) -> Result<()> {
     sqlx::query("DELETE FROM swartz.model_connections WHERE owner_id=$1 AND id=$2")

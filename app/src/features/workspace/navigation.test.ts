@@ -307,8 +307,11 @@ test("settings routes select a group without promoting individual fields", () =>
     assert.equal(selected[0].href, settingsHref(page.id));
     if (page.id === "reading" || page.id === "appearance")
       assert.equal(selected[0].id, "preferences");
-    if (page.id === "limits" || page.id === "usage")
-      assert.ok(selected[0].links.some((link) => link.id === page.id));
+    if (page.id === "limits" || page.id === "web")
+      assert.equal(selected[0].id, "agent");
+    if (page.id === "connections") assert.equal(selected[0].id, "models");
+    if (page.id === "usage") assert.equal(selected[0].id, "usage");
+    assert.deepEqual(selected[0].links, []);
   }
   for (const page of projectSettingsPages) {
     const selected = settingsNavigation(projectId, page).filter(

@@ -19,7 +19,7 @@ import {
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
+import { DatePicker } from "@/components/ui/date-picker";
 import { api, errorText } from "@/lib/api";
 import { localDay, period, purposes, summarize, type UsageRow } from "./usage";
 
@@ -38,27 +38,23 @@ export default function TokenUsage() {
   });
   return (
     <div className="grid gap-5">
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="grid min-w-0 flex-1 gap-1 text-xs">
-          {t("Start date")}
-          <Input
-            type="date"
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-          />
-        </label>
-        <label className="grid min-w-0 flex-1 gap-1 text-xs">
-          {t("End date")}
-          <Input
-            type="date"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-          />
-        </label>
+      <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+        <DatePicker
+          label={t("Start date")}
+          value={start}
+          max={end}
+          onChange={setStart}
+        />
+        <DatePicker
+          label={t("End date")}
+          value={end}
+          min={start}
+          onChange={setEnd}
+        />
         <Button
           type="button"
           variant="outline"
-          size="icon"
+          size="icon-sm"
           aria-label={t("Refresh")}
           disabled={!range || query.isFetching}
           onClick={() => void query.refetch()}

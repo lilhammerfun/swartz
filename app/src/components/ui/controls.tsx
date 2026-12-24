@@ -243,24 +243,45 @@ export function useConfirmation() {
   };
 }
 
-/** Share the active theme between the quick toggle and this browser's settings. */
+type ThemePreference = "system" | "light" | "dark";
+
+/** Keep the saved choice separate from the palette used by the quick toggle. */
 export function useTheme() {
+  const [preference, setPreference] = useState<ThemePreference>("light");
   const [dark, setDark] = useState(false);
   useEffect(() => {
+    const saved = document.documentElement.dataset.preference;
+    setPreference(saved === "system" || saved === "dark" ? saved : "light");
     setDark(document.documentElement.dataset.theme === "dark");
   }, []);
-  /** Apply the choice immediately, even when the browser blocks local storage. */
-  function applyTheme(next: boolean) {
-    const theme = next ? "dark" : "light";
-    document.documentElement.dataset.theme = theme;
+  /** Update theme consumers without replacing the user's system preference. */
+  function renderTheme(next: boolean) {
+    document.documentElement.dataset.theme = next ? "dark" : "light";
     setDark(next);
+  }
+  useEffect(() => {
+    if (preference !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    /** Follow OS changes only until a fixed palette is selected. */
+    function sync() {
+      renderTheme(media.matches);
+    }
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, [preference]);
+  /** Apply the choice immediately, even when the browser blocks local storage. */
+  function applyTheme(theme: ThemePreference) {
+    document.documentElement.dataset.preference = theme;
+    setPreference(theme);
+    if (theme !== "system") renderTheme(theme === "dark");
     try {
       localStorage.setItem("swartz-theme", theme);
     } catch {
       /* Appearance remains usable when storage is unavailable. */
     }
   }
-  return { dark, applyTheme };
+  return { dark, preference, applyTheme };
 }
 
 /** Let visitors switch themes before signing in. */
@@ -270,7 +291,7 @@ export function ThemeButton({ dark, applyTheme }: ReturnType<typeof useTheme>) {
   return (
     <IconButton
       label={dark ? tr("Switch to light mode") : tr("Switch to dark mode")}
-      onClick={() => applyTheme(!dark)}
+      onClick={() => applyTheme(dark ? "light" : "dark")}
     >
       {dark ? <IconSun size={17} /> : <IconMoon size={17} />}
     </IconButton>

@@ -4,14 +4,16 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import {
-  IconChevronDown,
-  IconPencil,
-  IconPlus,
-  IconSearch,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconSearch } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { Dialog as RadixDialog } from "radix-ui";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,19 +32,29 @@ import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
-import { IconButton, useConfirmation } from "@/components/ui/controls";
+import { useConfirmation } from "@/components/ui/controls";
 import ModelLogo from "@/features/chat/ModelLogo";
-import { providerName, type ModelGroup } from "@/features/chat/model-options";
+import ModelPicker, {
+  type ModelPickerProps,
+} from "@/features/chat/ModelPicker";
+import { SettingRow } from "./SettingsLayout";
+import {
+  pickerGroups,
+  providerName,
+  type ModelGroup,
+} from "@/features/chat/model-options";
 import type { Connection } from "@/lib/types";
 
 /** Show connected providers first. The server decides which new connections are supported. */
 export default function Connections({
+  defaultPicker,
   items,
   groups,
   onChanged,
   refreshError,
   refreshing,
 }: {
+  defaultPicker: ModelPickerProps;
   items: Connection[];
   groups: ModelGroup[];
   onChanged: () => void;
@@ -57,7 +69,7 @@ export default function Connections({
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<{
     provider: string;
-    item?: Connection;
+    connectionId?: string;
   }>();
   const [saving, setSaving] = useState(false);
   const confirmation = useConfirmation();
@@ -91,6 +103,11 @@ export default function Connections({
       },
     });
   }
+  /** Refresh masked connection details after the write-only editor closes. */
+  function savedConnection() {
+    setEditor(undefined);
+    onChanged();
+  }
   const configured = Array.from(new Set(items.map((item) => item.providerId)));
   const available =
     refreshing || refreshError
@@ -113,6 +130,14 @@ export default function Connections({
   const busy = refreshing || saving;
   return (
     <>
+      {items.length > 0 && (
+        <SettingRow
+          label={tr("Default chat model")}
+          hint={tr("Changing models in a chat only affects that chat.")}
+        >
+          <ModelPicker {...defaultPicker} inSettings />
+        </SettingRow>
+      )}
       <p className="muted">
         {tr(
           "Connect a provider to use its models in chat. API keys are encrypted on the server. Each provider bills you directly.",
@@ -172,109 +197,124 @@ export default function Connections({
         {visible.map((id) => {
           const name = providerName(id);
           const connections = items.filter((item) => item.providerId === id);
-          const editing = editor?.provider === id;
-          const adding = editing && !editor.item;
+          const adding = editor?.provider === id && !editor.connectionId;
           return (
-            <li key={id} className="py-3">
-              <div className="flex min-h-8 items-center justify-between gap-3">
-                <h2 className="flex items-center gap-2">
+            <li key={id}>
+              <div className="flex min-h-14 items-center justify-between gap-3 py-3">
+                <h2 className="flex min-w-0 items-center gap-2">
                   <ModelLogo providerId={id} className="size-5" />
                   {name}
                 </h2>
-                {providers?.includes(id) && !adding && (
+                {!connections.length && !adding && providers?.includes(id) && (
                   <Button
                     size="sm"
-                    variant={connections.length ? "ghost" : "outline"}
-                    aria-label={
-                      connections.length
-                        ? tr("Add another {{name}} key", { name })
-                        : tr("Configure {{name}}", { name })
-                    }
-                    disabled={busy}
+                    variant="outline"
+                    disabled={busy || !!editor}
                     onClick={() => setEditor({ provider: id })}
                   >
-                    {connections.length ? (
-                      <>
-                        <IconPlus />
-                        {tr("Add key")}
-                      </>
-                    ) : (
-                      tr("Configure")
-                    )}
+                    {tr("Configure")}
                   </Button>
                 )}
               </div>
-              {connections.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center gap-1 py-1 pl-7 text-sm"
-                >
-                  <span className="min-w-0 basis-full sm:flex-1">
-                    <span className="block truncate" title={item.label}>
-                      {item.label}
-                    </span>
-                    {item.baseUrl && (
-                      <span
-                        className="block truncate text-xs text-muted-foreground"
-                        title={item.baseUrl}
-                      >
-                        {item.baseUrl}
-                      </span>
-                    )}
-                  </span>
-                  <span className="mr-auto text-muted-foreground tabular-nums sm:mr-2">
-                    ••••{item.keySuffix}
-                  </span>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy || editing}
-                        aria-label={tr("Test {{name}}", { name: item.label })}
-                      >
-                        {tr("Test")}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" collisionPadding={12}>
-                      <ConnectionTest
-                        item={item}
-                        models={
-                          groups.find((g) => g.connection.id === item.id)
-                            ?.models ?? []
-                        }
-                      />
-                    </PopoverContent>
-                  </Popover>
-                  <IconButton
-                    label={tr("Edit {{name}}", { name: item.label })}
-                    disabled={busy}
-                    onClick={() => setEditor({ provider: id, item })}
-                  >
-                    <IconPencil />
-                  </IconButton>
-                  <IconButton
-                    label={tr("Remove {{name}}", { name: item.label })}
-                    disabled={busy}
-                    onClick={() => remove(item)}
-                  >
-                    <IconTrash />
-                  </IconButton>
+              {(adding || connections.length > 0) && (
+                <div className="pb-4 sm:pl-7">
+                  {adding && (
+                    <ConnectionForm
+                      provider={id}
+                      busy={saving}
+                      setBusy={setSaving}
+                      onClose={() => setEditor(undefined)}
+                      onSaved={savedConnection}
+                    />
+                  )}
+
+                  <div className="divide-y">
+                    {connections.map((item) => {
+                      const group = groups.find(
+                        (g) => g.connection.id === item.id,
+                      );
+                      const alias = item.label !== name && item.label !== id;
+                      const editing = editor?.connectionId === item.id;
+                      return (
+                        <section
+                          key={item.id}
+                          className="grid min-w-0 gap-3 py-4 first:pt-0 last:pb-0"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+                            <div className="min-w-0">
+                              <h3 className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                                {alias ? item.label : tr("API key")}
+                                <span className="font-normal text-muted-foreground tabular-nums">
+                                  ••••{item.keySuffix}
+                                </span>
+                              </h3>
+                              {item.baseUrl && (
+                                <p className="text-xs text-muted-foreground">
+                                  {item.baseUrl}
+                                </p>
+                              )}
+                            </div>
+                            {!editing && (
+                              <div className="flex items-center gap-2">
+                                <Popover>
+                                  <PopoverTrigger asChild>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busy || !!editor}
+                                    >
+                                      {tr("Test")}
+                                    </Button>
+                                  </PopoverTrigger>
+                                  <PopoverContent
+                                    align="end"
+                                    collisionPadding={12}
+                                  >
+                                    <ConnectionTest
+                                      item={item}
+                                      models={group?.models ?? []}
+                                    />
+                                  </PopoverContent>
+                                </Popover>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy || !!editor}
+                                  onClick={() =>
+                                    setEditor({
+                                      provider: id,
+                                      connectionId: item.id,
+                                    })
+                                  }
+                                >
+                                  {tr("Edit")}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                          {editing && (
+                            <ConnectionForm
+                              provider={id}
+                              item={item}
+                              busy={saving}
+                              setBusy={setSaving}
+                              onClose={() => setEditor(undefined)}
+                              onSaved={savedConnection}
+                              onRemove={() => remove(item)}
+                            />
+                          )}
+                          {group && (
+                            <ModelVisibility
+                              group={group}
+                              disabled={busy || !!editor}
+                              onChanged={onChanged}
+                            />
+                          )}
+                        </section>
+                      );
+                    })}
+                  </div>
                 </div>
-              ))}
-              {editing && (
-                <ConnectionForm
-                  key={editor.item?.id ?? id}
-                  provider={id}
-                  item={editor.item}
-                  busy={saving}
-                  setBusy={setSaving}
-                  onClose={() => setEditor(undefined)}
-                  onSaved={() => {
-                    setEditor(undefined);
-                    onChanged();
-                  }}
-                />
               )}
             </li>
           );
@@ -282,6 +322,192 @@ export default function Connections({
       </ul>
       {confirmation.dialog}
     </>
+  );
+}
+
+/** Show only saved chat choices. Each opening starts a fresh draft for this key. */
+function ModelVisibility({
+  group,
+  disabled,
+  onChanged,
+}: {
+  group: ModelGroup;
+  disabled: boolean;
+  onChanged: () => void;
+}) {
+  const { t: tr } = useTranslation();
+  const { connection, models } = group;
+  const [open, setOpen] = useState(false);
+  const visible = pickerGroups([group])[0]?.models ?? [];
+  if (group.loading) return <Skeleton className="h-8" />;
+  if (group.error) return <p role="alert">{group.error}</p>;
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2 border-t pt-3 text-sm">
+      <div className="min-w-0 flex-1 basis-48">
+        <h3 className="font-medium">{tr("Show in chat")}</h3>
+        <p className="mt-1 max-h-24 overflow-y-auto text-muted-foreground wrap-anywhere">
+          {!visible.length
+            ? tr("No visible models")
+            : connection.visibleModelIds == null && models.length > 6
+              ? tr("All {{total}} models", { total: models.length })
+              : visible.map((m) => m.id).join(", ")}
+        </p>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <RadixDialog.Trigger asChild>
+          <Button size="sm" variant="outline" disabled={disabled}>
+            {tr("Choose models")}
+          </Button>
+        </RadixDialog.Trigger>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader className="pr-6">
+            <DialogTitle>{tr("Choose models")}</DialogTitle>
+            <DialogDescription>
+              {tr(
+                "Choose which {{name}} models appear in chat for the key ending in {{suffix}}.",
+                {
+                  name: providerName(connection.providerId),
+                  suffix: connection.keySuffix,
+                },
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <ModelSelectionForm
+            group={group}
+            onClose={() => setOpen(false)}
+            onSaved={() => {
+              setOpen(false);
+              onChanged();
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** Keep search and unsaved choices inside the dialog so dismissal discards them. */
+function ModelSelectionForm({
+  group,
+  onClose,
+  onSaved,
+}: {
+  group: ModelGroup;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t: tr } = useTranslation();
+  const { connection, models } = group;
+  const saved = connection.visibleModelIds;
+  const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<Set<string> | null>(() =>
+    saved ? new Set(saved) : null,
+  );
+  const dirty = selection
+    ? !saved ||
+      selection.size !== saved.length ||
+      saved.some((id) => !selection.has(id))
+    : saved != null;
+  const save = useMutation({
+    mutationFn: () =>
+      api<void>("/model-connections/" + connection.id + "/visible-models", {
+        method: "PUT",
+        body: JSON.stringify({ modelIds: selection ? [...selection] : null }),
+      }),
+    onSuccess: onSaved,
+  });
+  /** The first exclusion switches from following the catalog to a fixed list. */
+  function toggle(id: string) {
+    const next = new Set(selection ?? models.map((m) => m.id));
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelection(next);
+  }
+  const filter = query.trim().toLowerCase();
+  const matches = models.filter((m) =>
+    (m.id + " " + m.label).toLowerCase().includes(filter),
+  );
+  return (
+    <fieldset disabled={save.isPending} className="grid min-w-0 gap-2 text-sm">
+      <legend className="sr-only">{tr("Show in chat")}</legend>
+      <Input
+        type="search"
+        placeholder={tr("Search models")}
+        aria-label={tr("Search models")}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="text-xs text-muted-foreground">
+          {selection
+            ? tr("{{total}} selected", { total: selection.size })
+            : tr("All models, including new ones")}
+        </span>
+        <div className="flex gap-3 text-xs">
+          {selection && (
+            <Button
+              size="sm"
+              variant="link"
+              className="h-auto px-0 text-xs"
+              onClick={() => setSelection(null)}
+            >
+              {tr("Show all")}
+            </Button>
+          )}
+          {(!selection || selection.size > 0) && (
+            <Button
+              size="sm"
+              variant="link"
+              className="h-auto px-0 text-xs"
+              onClick={() => setSelection(new Set())}
+            >
+              {tr("Clear selection")}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="max-h-[min(40dvh,22rem)] overflow-y-auto border-y py-1">
+        {!matches.length && (
+          <p className="p-2 text-muted-foreground">
+            {tr("No matching models")}
+          </p>
+        )}
+        {matches.map(({ id }) => (
+          <label
+            key={id}
+            className="flex cursor-pointer items-center gap-2 p-2 hover:bg-accent"
+          >
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              disabled={save.isPending}
+              checked={!selection || selection.has(id)}
+              onChange={() => toggle(id)}
+            />
+            <span className="wrap-anywhere">{id}</span>
+          </label>
+        ))}
+      </div>
+      {save.isError && (
+        <p role="alert" className="text-destructive">
+          {errorText(save.error)}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          {tr("Cancel")}
+        </Button>
+        <Button
+          size="sm"
+          variant="default"
+          disabled={!dirty}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending && <Spinner />}
+          {tr("Save changes")}
+        </Button>
+      </div>
+    </fieldset>
   );
 }
 
@@ -329,7 +555,7 @@ function ConnectionTest({
           <Input
             id={inputId}
             required
-            className="px-9"
+            className="pl-9 pr-20"
             value={model}
             disabled={test.isPending}
             onChange={(event) => changeModel(event.target.value)}
@@ -340,12 +566,12 @@ function ConnectionTest({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="sm"
                   className="absolute right-0"
                   aria-label={tr("Choose a test model")}
                   disabled={test.isPending}
                 >
-                  <IconChevronDown />
+                  {tr("Models")}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -409,12 +635,14 @@ function ConnectionForm({
   setBusy,
   onClose,
   onSaved,
+  onRemove,
 }: {
   provider: string;
   item?: Connection;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onSaved: () => void;
+  onRemove?: () => void;
   onClose: () => void;
 }) {
   const { t: tr } = useTranslation();
@@ -451,7 +679,7 @@ function ConnectionForm({
   }
   return (
     <form
-      className="connection-form pt-3 pb-1"
+      className="connection-form pt-1 pb-3"
       aria-label={tr("{{name}} connection", { name })}
       onSubmit={save}
     >
@@ -475,7 +703,6 @@ function ConnectionForm({
       <Label>
         {tr("API key")}
         <Input
-          autoFocus
           disabled={busy}
           type="password"
           autoComplete="off"
@@ -506,17 +733,30 @@ function ConnectionForm({
         </Alert>
       )}
       <div className="form-actions">
-        <Button disabled={busy} type="button" onClick={onClose}>
-          {tr("Cancel")}
-        </Button>
-        <Button
-          variant="default"
-          type="submit"
-          disabled={busy || (needsKey && !key.trim())}
-        >
-          {busy && <Spinner aria-hidden="true" />}
-          {busy ? tr("Saving…") : tr("Save connection")}
-        </Button>
+        {onRemove && (
+          <Button
+            className="mr-auto text-destructive"
+            variant="ghost"
+            type="button"
+            disabled={busy}
+            onClick={onRemove}
+          >
+            {tr("Remove connection")}
+          </Button>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button disabled={busy} type="button" onClick={onClose}>
+            {tr("Cancel")}
+          </Button>
+          <Button
+            variant="default"
+            type="submit"
+            disabled={busy || (needsKey && !key.trim())}
+          >
+            {busy && <Spinner aria-hidden="true" />}
+            {busy ? tr("Saving…") : tr("Save connection")}
+          </Button>
+        </div>
       </div>
     </form>
   );

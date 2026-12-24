@@ -1,22 +1,22 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
   Account: "账户",
-  Connections: "连接",
-  Limits: "调用上限",
   "Project details": "项目详情",
-  "Per learner turn": "每次提问",
-  "Per edit after extraction": "每次素材提取后的编辑",
+  "Per question": "每次提问",
+  "Per edit, excluding source extraction": "每次编辑，不含素材提取",
+  "{{limit}} (default)": "{{limit}}（默认）",
   Preferences: "偏好设置",
-  "AI and tools": "AI 与工具",
   Learning: "学习",
-  "The model reached its call limit. Open AI and tools in Settings to adjust the limit.":
-    "模型已达到调用上限。请在设置的「AI 与工具」中调整调用上限。",
-  "Model limits": "模型调用上限",
+  Agent: "Agent",
+  Usage: "用量统计",
+  "The model reached its call limit. Open Settings → Agent → Model call limits to adjust it.":
+    "模型已达到调用上限。请前往「设置 → Agent → 模型调用上限」调整。",
+  "Model call limits": "模型调用上限",
   "Token usage": "Token 用量",
   Custom: "自定义",
   "Maximum model calls": "最多调用次数",
-  "Each round is one model call, including the first. Higher limits allow more tool use and may increase token costs. The default is 100 for both tasks.":
-    "每轮代表一次模型调用，包含首次调用。提高上限可允许模型使用更多工具，也可能增加 Token 消耗。两项默认均为 100 轮。",
+  "The first model call and each follow-up after tool use count toward the limit. If the agent reaches the limit, it stops even if the task is unfinished.":
+    "首次请求模型和使用工具后再次请求模型都计入上限。达到上限后，即使任务尚未完成，Agent 也会停止调用模型。",
   "Changes apply to new turns and edits on all devices.":
     "保存后，在所有设备的新提问和新教材编辑中生效。",
   "Loading…": "加载中…",
@@ -115,14 +115,14 @@ export default {
   "I couldn’t load your study progress.": "暂时读不到学习进度。",
   "Continue reading <chapter/>.": "教材可以从 <chapter/> 接着读。",
   "Revisit your note <noteLink/>.": "也可以翻翻笔记 <noteLink/>。",
-  "By the way, you can switch models below. To add another provider, go to <connection>Model connections</connection>.":
-    "哦，对了，想换个模型，点下面的模型名就行。要添加新的服务商，可以去<connection>模型连接</connection>。",
-  "I couldn’t load your <connection>Model connections</connection>. Open the page to retry.":
-    "暂时无法加载<connection>模型连接</connection>，请打开设置页重试。",
-  "Oh, and before you ask, remember to choose a provider and save your API key in <connection>Model connections</connection>. Then come back here and we can get started.":
-    "哦，对了，别忘了先去<connection>模型连接</connection>选个服务商，填好 API 密钥。保存后回来，我们就能开始了。",
-  "Choose a model below before sending. If none are available, check <connection>Model connections</connection>.":
-    "请先在下方选择模型。如果没有可用的模型，请检查<connection>模型连接</connection>。",
+  "By the way, you can switch models below. To add another provider, go to <connection>Models</connection>.":
+    "哦，对了，想换个模型，点下面的模型名就行。要添加新的服务商，可以去<connection>模型</connection>。",
+  "I couldn’t load your <connection>Models</connection>. Open the page to retry.":
+    "暂时无法加载<connection>模型</connection>，请打开设置页重试。",
+  "Oh, and before you ask, remember to choose a provider and save your API key in <connection>Models</connection>. Then come back here and we can get started.":
+    "哦，对了，别忘了先去<connection>模型</connection>选个服务商，填好 API 密钥。保存后回来，我们就能开始了。",
+  "Choose a model below before sending. If none are available, check <connection>Models</connection>.":
+    "请先在下方选择模型。如果没有可用的模型，请检查<connection>模型</connection>。",
   "Your plan was “{{overview}}”": "当时的计划是「{{overview}}」",
   "We could pick up with “{{topic}}”. ": "可以从「{{topic}}」接着学。",
   "Your plan has one topic.": "计划里有 1 项内容。",
@@ -185,8 +185,8 @@ export default {
   "Enter the API key for the new address.": "请输入新地址对应的 API 密钥。",
   "This model does not support the requested tools.": "此模型不支持所需工具。",
   "The Bash sandbox is unavailable.": "Bash 沙箱不可用。",
-  "The search connection is unavailable. Check Web search in Settings.":
-    "搜索连接不可用，请在设置中检查联网搜索。",
+  "The search connection is unavailable. Check Settings → Agent → Web search.":
+    "搜索连接不可用，请在「设置 → Agent → 联网搜索」中检查连接。",
   "Enter a valid Tavily API key.": "请输入有效的 Tavily API 密钥。",
   "Choose Auto or an effort supported by this model.":
     "请选择自动或此模型支持的推理强度。",
@@ -343,10 +343,25 @@ export default {
   "Open external link": "打开外部链接",
   "Open link": "打开链接",
   "Choose model": "选择模型",
+  "Default chat model": "默认聊天模型",
+  "Changing models in a chat only affects that chat.":
+    "在聊天中切换模型仅对当前聊天生效。",
   "Loading models…": "正在加载模型…",
   "Models unavailable": "模型不可用",
   "Retry connections": "重新加载连接",
   "Search or enter model ID": "搜索或输入模型 ID",
+  Models: "模型",
+  Edit: "编辑",
+  "Choose models": "选择模型",
+  "All {{total}} models": "全部 {{total}} 个模型",
+  "Choose which {{name}} models appear in chat for the key ending in {{suffix}}.":
+    "选择使用尾号为 {{suffix}} 的密钥时，输入框中显示的 {{name}} 模型。",
+  "Show in chat": "在输入框中显示",
+  "Search models": "搜索模型",
+  "Show all": "显示全部",
+  "No visible models": "没有可显示的模型",
+  "{{total}} selected": "已选 {{total}} 个",
+  "All models, including new ones": "全部模型，含后续新增",
   "Retry loading models": "重新加载模型",
   "No catalog models": "暂无可选模型",
   "Connect a provider to choose a model.": "请先连接服务商，再选择模型。",
@@ -591,7 +606,6 @@ export default {
   "No matching providers.": "没有匹配的服务商。",
   "No providers available.": "暂无可用服务商。",
   "Model providers": "模型服务商",
-  "Add key": "添加密钥",
   Configure: "配置",
   Test: "测试",
   "Model ID": "模型 ID",
@@ -616,6 +630,7 @@ export default {
   "Theme color (burgundy)": "主题色（酒红）",
   "Applies to this browser only.": "仅对当前浏览器生效。",
   Light: "浅色",
+  System: "跟随系统",
   Dark: "深色",
   "Sign-in method linked.": "已绑定登录方式。",
   "Linking was cancelled or expired. Try again.":
@@ -662,16 +677,16 @@ export default {
     "新问题将无法使用此密钥，模型连接和对话记录不受影响。",
   "Remove key": "移除密钥",
   "Tavily key removed.": "已移除 Tavily 密钥。",
-  "Models that support tools can search and read public pages automatically. Searches and page reads use your provider’s quota.":
-    "支持工具调用的模型可以自动搜索并读取公开网页。搜索和读取会使用服务商的配额。",
-  "Direct DeepSeek connections": "直连 DeepSeek",
-  "Search uses your chat’s DeepSeek connection automatically.":
-    "搜索会自动使用当前对话的 DeepSeek 连接。",
-  "Gateways and other models": "网关及其他模型",
-  "Search and page reading": "搜索和网页读取",
+  "Allow the agent to search the web": "允许 Agent 联网搜索",
+  "Search source": "搜索来源",
+  "Current model": "当前模型",
+  "External service": "外部服务",
+  "Search provider": "搜索服务商",
+  "Models with tool support use this service. Searches count toward its quota.":
+    "支持工具调用的模型统一使用该服务，搜索会消耗其配额。",
+  "Use the current provider’s search when available. No external service is used as a fallback.":
+    "使用当前模型服务商提供的搜索能力。不支持时不会自动改用外部服务。",
   "Connection removed": "连接已移除",
-  "To use DeepSeek here, <connection>add a model connection</connection>.":
-    "要使用 DeepSeek 联网，请先<connection>添加模型连接</connection>。",
   "Tavily API key": "Tavily API 密钥",
   "Leave blank to keep your saved key": "留空则保留已保存的密钥",
   "Your key is encrypted and saved to your account.":
@@ -1072,10 +1087,6 @@ export default {
   "Image unavailable: {{label}}": "无法显示图片“{{label}}”",
   "After “{{snippet}}”": "在“{{snippet}}”之后",
   "Remove “{{name}}”?": "移除“{{name}}”？",
-  "Add another {{name}} key": "再添加一个 {{name}} 密钥",
-  "Configure {{name}}": "配置 {{name}}",
-  "Test {{name}}": "测试 {{name}}",
-  "Edit {{name}}": "编辑 {{name}}",
   "{{name}} connection": "{{name}} 连接",
   "Default {{name}} endpoint": "使用 {{name}} 默认地址",
   "{{name}} API key": "{{name}} API 密钥",

@@ -151,6 +151,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         answer("More"),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
+    enable_model_search(&user).await;
     let connection = user
         .create(
             "/model-connections",

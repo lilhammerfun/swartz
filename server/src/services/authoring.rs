@@ -4,10 +4,7 @@
 //! A direct request bypasses the reader and carries no conversation transcript.
 use crate::{
     AppState,
-    clients::{
-        llm,
-        web::{WebFetch, WebSearch},
-    },
+    clients::llm,
     models::{
         Error, Result,
         learning::{Coverage, LearningRequest},
@@ -146,7 +143,7 @@ fact or a requested public original. Never search for a private source. Never se
 project text, private examples or credentials to external tools. Use only public subject terms.
 Cite only sources actually consulted with their URLs. Never invent a citation or treat a model
 reply alone as evidence. Include the important conditions and how a reader can check them.
-When public original illustrations are requested, use images or call web_fetch with include_images=true
+When public original illustrations are requested, use images or, if available, call web_fetch with include_images=true
 on the public official page. Place relevant verified originals in the explanation
 as ![caption](exact-image-url) and cite the page. Use only the returned image URLs. The app
 downloads and stores these illustrations for this private book. If no originals are available,
@@ -349,7 +346,12 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     if let Some(excerpt) = &job.excerpt {
         images.retain(|url, _| excerpt.contains(url.as_str()));
     }
-    let web_key = if generation.is_none() && tools && source.options.web {
+    let same_host = id == source.connection
+        || !matches!(
+            source.options.web_connection,
+            Some(crate::models::web::WebConnection::Native(_))
+        );
+    let web_access = if generation.is_none() && tools && source.options.web && same_host {
         // Web access follows the source's own grant, not an independent editor's credentials.
         let separate;
         let chat = if id == source.connection {
@@ -427,10 +429,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));
     }
-    if let Some(key) = web_key {
-        builder = builder
-            .tool(WebSearch::new(state.http.clone(), key.clone()))
-            .tool(WebFetch::new(state, key));
+    if let Some(access) = web_access {
+        builder = access.attach(builder, state);
     }
     let agent = builder.build();
     let mut stream = agent

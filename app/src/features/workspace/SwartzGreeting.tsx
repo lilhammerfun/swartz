@@ -204,15 +204,15 @@ export default function SwartzGreeting({
   function modelReminder() {
     if (model.connectionId && model.value)
       return welcome
-        ? "By the way, you can switch models below. To add another provider, go to <connection>Model connections</connection>."
+        ? "By the way, you can switch models below. To add another provider, go to <connection>Models</connection>."
         : null;
     if (model.connectionsLoading || model.groups.some((group) => group.loading))
       return null;
     if (model.connectionsError)
-      return "I couldn’t load your <connection>Model connections</connection>. Open the page to retry.";
+      return "I couldn’t load your <connection>Models</connection>. Open the page to retry.";
     if (!model.groups.length)
-      return "Oh, and before you ask, remember to choose a provider and save your API key in <connection>Model connections</connection>. Then come back here and we can get started.";
-    return "Choose a model below before sending. If none are available, check <connection>Model connections</connection>.";
+      return "Oh, and before you ask, remember to choose a provider and save your API key in <connection>Models</connection>. Then come back here and we can get started.";
+    return "Choose a model below before sending. If none are available, check <connection>Models</connection>.";
   }
   const reminder = modelReminder();
   return (

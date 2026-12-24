@@ -199,6 +199,8 @@ export type Connection = {
   label: string;
   /** Rig catalog vendor that determines the request format. */
   providerId: string;
+  /** Null follows the full catalog. An empty selection hides this connection in pickers. */
+  visibleModelIds?: string[] | null;
   /** Public HTTPS gateway root. Direct connections use the provider default. */
   baseUrl?: string | null;
   /** Masked identifier. The full credential is write-only. */

@@ -376,8 +376,9 @@ function WorkspaceContent({
   );
   const threads = chats.data?.pages.flatMap((page) => page.items) ?? [];
   const scopeKey = projectId ?? "none";
-  const newChatModel = modelSelection("new:" + scopeKey);
   const draftKey = locationState.compose ? "compose:" + scopeKey : scopeKey;
+  const draftModelKey = "draft:" + draftKey;
+  const newChatModel = modelSelection(draftModelKey);
   const newPrompt = prompts[draftKey] ?? { text: "" };
   /** Preserve an unfinished home question when opening the project's blank composer. */
   function setNewPrompt(prompt: PromptDraft) {
@@ -1004,7 +1005,10 @@ function WorkspaceContent({
         selectedProject.autoName ? { ...message, nameProject: true } : message,
       );
       if (message.options?.learningRequest) setSupportMode("hidden");
-      if (!preserveDraft) setNewPrompt({ text: "" });
+      if (!preserveDraft) {
+        setNewPrompt({ text: "" });
+        selectModel(draftModelKey, undefined);
+      }
       setRoot(t);
       setDrawerOpen(false);
       refreshThreads();
@@ -1511,8 +1515,8 @@ function WorkspaceContent({
           setExcerpt({
             text,
             projectId: project.id,
-            connectionId: newChatModel.connectionId,
-            modelId: newChatModel.value,
+            connectionId: connectionSettings.defaultPicker.connectionId,
+            modelId: connectionSettings.defaultPicker.value,
           })
         }
         onAsk={discussDocument}
@@ -1962,7 +1966,7 @@ function WorkspaceContent({
                 key={selectedProject.id + projectSettingsPage.id}
                 project={selectedProject}
                 page={projectSettingsPage}
-                model={newChatModel}
+                model={connectionSettings.defaultPicker}
                 onSaved={projectSaved}
                 onDelete={deleteProject}
               />

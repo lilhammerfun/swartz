@@ -46,7 +46,8 @@ async fn providers(State(s): State<AppState>, _user: User) -> Json<Value> {
 /// Return only masked connection summaries.
 async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value>> {
     Ok(Json(
-        json!({"items":storage::connections::list(&s.pool,u).await?}),
+        json!({"items":storage::connections::list(&s.pool,u).await?,
+            "defaultModel":storage::connections::default_model(&s.pool,u).await?}),
     ))
 }
 /// Persist a new user-owned key and return its public identity.
@@ -84,6 +85,25 @@ async fn update(
     .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+/// Display preferences do not change which models may execute.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Visibility {
+    /// Null follows catalog updates, while [] hides all models.
+    model_ids: Option<Vec<String>>,
+}
+
+/// Replace the owner's picker selection independently of credential edits.
+async fn visible_models(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Visibility>,
+) -> Result<StatusCode> {
+    storage::connections::set_visible_models(&s.pool, u, id, input.model_ids.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Remove a connection; saved learning content remains accessible.
 async fn delete(
     State(s): State<AppState>,
@@ -106,7 +126,9 @@ async fn capabilities(
         tools.push("bash");
     }
     let web = crate::services::web::resolve(&s.pool, u, &c, id).await?;
-    if web.is_some() {
+    if matches!(web, Some(crate::models::web::WebConnection::Native(_))) {
+        tools.push("web_search");
+    } else if web.is_some() {
         tools.extend(["web_search", "web_fetch"]);
     }
     Ok(Json(
@@ -117,9 +139,22 @@ async fn capabilities(
 /// A user-selected chat model, including IDs only known to their gateway.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TestModel {
-    /// The native provider model ID sent in the probe.
+struct ModelId {
+    /// Native ID on the connection identified by the request path.
     model_id: String,
+}
+
+/// Set the account's route for new chats without changing existing threads.
+async fn default_model(
+    State(s): State<AppState>,
+    User(u): User,
+    Path(id): Path<Uuid>,
+    Json(input): Json<ModelId>,
+) -> Result<StatusCode> {
+    let model = input.model_id.trim();
+    crate::models::nonempty(model)?;
+    storage::connections::set_default_model(&s.pool, u, id, model).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// An explicit test uses the saved endpoint and key only. It never creates a thread.
@@ -127,7 +162,7 @@ async fn test_connection(
     State(s): State<AppState>,
     User(u): User,
     Path(id): Path<Uuid>,
-    Json(input): Json<TestModel>,
+    Json(input): Json<ModelId>,
 ) -> Result<StatusCode> {
     let model = input.model_id.trim();
     crate::models::nonempty(model)?;
@@ -150,6 +185,14 @@ pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/model-providers", axum::routing::get(providers))
         .route("/model-connections", axum::routing::get(list).post(create))
+        .route(
+            "/model-connections/{id}/default-model",
+            axum::routing::put(default_model),
+        )
+        .route(
+            "/model-connections/{id}/visible-models",
+            axum::routing::put(visible_models),
+        )
         .route(
             "/model-connections/{id}/test",
             axum::routing::post(test_connection),

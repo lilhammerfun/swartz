@@ -16,7 +16,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `try { document.documentElement.dataset.theme = localStorage.getItem("swartz-theme") === "dark" ? "dark" : "light"; } catch {}`,
+            __html: `try {
+              const saved = localStorage.getItem("swartz-theme");
+              const root = document.documentElement;
+              root.dataset.preference = saved === "system" || saved === "dark" ? saved : "light";
+              root.dataset.theme = saved === "dark" || (saved === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+            } catch {}`,
           }}
         />
       </head>

@@ -291,7 +291,7 @@ export default function ChatComposer({
           {context && <ContextUsage {...context} />}
           <ModelPicker
             {...modelSelection}
-            disabled={locked || active}
+            disabled={locked || active || modelSelection.disabled}
             onSelect={(choice) => {
               const next = modelEfforts(
                 modelSelection.groups,

@@ -159,7 +159,7 @@ export function errorText(error: unknown): string {
         ),
         terminal_unavailable: translate("The Bash sandbox is unavailable."),
         web_unavailable: translate(
-          "The search connection is unavailable. Check Web search in Settings.",
+          "The search connection is unavailable. Check Settings → Agent → Web search.",
         ),
         tavily_key_required: translate("Enter a valid Tavily API key."),
         effort_unsupported: translate(
@@ -194,7 +194,7 @@ export function errorText(error: unknown): string {
           "The provider is unavailable. Try again later.",
         ),
         model_turn_limit: translate(
-          "The model reached its call limit. Open AI and tools in Settings to adjust the limit.",
+          "The model reached its call limit. Open Settings → Agent → Model call limits to adjust it.",
         ),
         provider_error: translate(
           "The model request failed. Test the connection in Settings.",

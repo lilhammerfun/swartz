@@ -2,10 +2,12 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// The server selects one owned connection for both search and page reading.
+/// The server selects one owned connection for this turn’s web access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "provider", content = "connectionId", rename_all = "lowercase")]
 pub enum WebConnection {
+    /// Provider-hosted search on this model connection, without a local fetch tool.
+    Native(Uuid),
     /// An existing model connection, including the active DeepSeek chat connection.
     DeepSeek(Uuid),
     /// A personal, encrypted search-only key. Replacing it changes its ID.

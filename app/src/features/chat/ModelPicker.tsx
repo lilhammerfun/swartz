@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   connectionName,
+  pickerGroups,
   type ModelChoice,
   type ModelGroup,
 } from "./model-options";
@@ -61,6 +62,8 @@ export type ModelPickerProps = {
   value: string;
   /** Disallow changes during request admission or recovery. */
   disabled?: boolean;
+  /** Omit the navigation link when already inside connection settings. */
+  inSettings?: boolean;
   /** Select both identifiers atomically without submitting a prompt. */
   onSelect: (choice: ModelChoice) => void;
   /** Refresh stale catalogs on open, or retry a specific connection by ID. */
@@ -76,6 +79,7 @@ export default function ModelPicker({
   connectionId,
   value,
   disabled,
+  inSettings,
   onSelect,
   onReload,
 }: ModelPickerProps) {
@@ -88,6 +92,7 @@ export default function ModelPicker({
   const [query, setQuery] = useState("");
   const custom = query.trim();
   const connections = groups.map((group) => group.connection);
+  const visible = pickerGroups(groups);
   const selected = connections.find(
     (connection) => connection.id === connectionId,
   );
@@ -103,6 +108,7 @@ export default function ModelPicker({
   function options(group: ModelGroup) {
     if (
       group.connection.id === connectionId &&
+      group.connection.visibleModelIds == null &&
       value &&
       !group.models.some((model) => model.id === value)
     )
@@ -191,7 +197,12 @@ export default function ModelPicker({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <div className="max-h-[min(45vh,22rem)] overflow-y-auto">
-                {groups.map((group) => {
+                {!visible.length && (
+                  <DropdownMenuLabel className="text-muted-foreground">
+                    {tr("No visible models")}
+                  </DropdownMenuLabel>
+                )}
+                {visible.map((group) => {
                   const { connection, loading, error } = group;
                   const name = connectionName(connection, connections);
                   return (
@@ -260,7 +271,7 @@ export default function ModelPicker({
                   );
                 })}
               </div>
-              <DropdownMenuSeparator />
+              {!inSettings && <DropdownMenuSeparator />}
             </>
           ) : (
             !connectionsError && (
@@ -269,12 +280,14 @@ export default function ModelPicker({
               </DropdownMenuLabel>
             )
           )}
-          <DropdownMenuItem asChild>
-            <Link href={settingsHref("connections")} scroll={false}>
-              <IconSettings />
-              {tr("Manage connections")}
-            </Link>
-          </DropdownMenuItem>
+          {!inSettings && (
+            <DropdownMenuItem asChild>
+              <Link href={settingsHref("connections")} scroll={false}>
+                <IconSettings />
+                {tr("Manage connections")}
+              </Link>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
@@ -311,7 +324,7 @@ export default function ModelPicker({
             />
             <CommandList>
               <CommandEmpty>{tr("No matching models")}</CommandEmpty>
-              {groups.map((group) => {
+              {visible.map((group) => {
                 const name = connectionName(group.connection, connections);
                 const id = group.connection.id;
                 return (

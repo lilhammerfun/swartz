@@ -6,6 +6,7 @@ import {
   connectionName,
   currentModel,
   groupConnections,
+  pickerGroups,
   type ModelGroup,
 } from "./model-options.ts";
 import type { Run } from "../../lib/types.ts";
@@ -50,6 +51,28 @@ const last: Run = {
   modelId: "gateway/custom",
 };
 
+test("new chats use the account default without overriding a thread or changing its billing route", () => {
+  const preferred = { connectionId: "second", modelId: "shared-model" };
+  const pending = { connectionId: "first", modelId: "draft" };
+  assert.deepEqual(
+    currentModel(groups, pending, undefined, preferred),
+    pending,
+  );
+  assert.deepEqual(
+    currentModel(groups, undefined, undefined, preferred),
+    preferred,
+  );
+  assert.deepEqual(currentModel(groups, undefined, last, preferred), {
+    connectionId: "second",
+    modelId: "gateway/custom",
+  });
+  assert.deepEqual(currentModel(groups, pending, last, preferred), pending);
+  assert.equal(
+    currentModel(groups.slice(0, 1), undefined, undefined, preferred),
+    undefined,
+  );
+});
+
 test("a new composer uses stable order, while saved and explicit choices use their own connection", () => {
   const root = { connectionId: "first", modelId: "shared-model" };
   const child = { connectionId: "second", modelId: "gateway/custom" };
@@ -66,6 +89,45 @@ test("a new composer uses stable order, while saved and explicit choices use the
       child,
     ),
     child,
+  );
+});
+
+test("picker visibility is per key, preserves capabilities and excludes new catalog entries", () => {
+  const first = {
+    ...groups[0],
+    connection: { ...groups[0].connection, visibleModelIds: ["chosen"] },
+    models: [
+      ...groups[0].models,
+      { id: "chosen", label: "Chosen", tools: true },
+    ],
+  };
+  const visible = pickerGroups([first, groups[1]]);
+  assert.deepEqual(visible[0].models, [first.models[1]]);
+  assert.deepEqual(visible[1], groups[1]);
+  assert.deepEqual(currentModel([first, groups[1]]), {
+    connectionId: "first",
+    modelId: "chosen",
+  });
+  assert.deepEqual(
+    pickerGroups([
+      { ...first, connection: { ...first.connection, visibleModelIds: null } },
+    ])[0].models,
+    first.models,
+  );
+});
+
+test("hiding a connection changes new defaults without rerouting a thread", () => {
+  const hidden = {
+    ...groups[0],
+    connection: { ...groups[0].connection, visibleModelIds: [] },
+  };
+  assert.deepEqual(pickerGroups([hidden]), []);
+  assert.equal(currentModel([hidden]), undefined);
+  assert.equal(currentModel([hidden, groups[1]])?.connectionId, "second");
+  const choice = { connectionId: "first", modelId: "shared-model" };
+  assert.deepEqual(
+    currentModel([hidden, groups[1]], undefined, { ...last, ...choice }),
+    choice,
   );
 });
 

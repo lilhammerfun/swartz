@@ -40,14 +40,7 @@ export function SettingsLayout({
                 scroll={false}
                 aria-current={page.id === item.id ? "page" : undefined}
               >
-                {"compact" in item ? (
-                  <>
-                    <span className="tab-full">{t(item.title)}</span>
-                    <span className="tab-short">{t(item.compact)}</span>
-                  </>
-                ) : (
-                  t(item.title)
-                )}
+                {t(item.title)}
               </Link>
             ))}
           </nav>

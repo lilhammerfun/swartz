@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Select a personal credential for models other than DeepSeek.
+/// Choose the active model, a specific external credential, or no search.
 #[derive(Deserialize)]
 #[serde(
     tag = "provider",
@@ -19,8 +19,10 @@ use uuid::Uuid;
     deny_unknown_fields
 )]
 enum Selection {
-    /// Disable use by other models without deleting any saved credential.
+    /// Disable search for every model without deleting any saved credential.
     None,
+    /// Use search supplied by the current model provider.
+    Model,
     /// Refer to an existing, owned connection. Never copy the model key.
     DeepSeek { connection_id: Uuid },
     /// An omitted key reselects the previously saved Tavily credential.
@@ -31,7 +33,7 @@ enum Selection {
 async fn read(State(state): State<AppState>, User(user): User) -> Result<Json<Value>> {
     let settings = web::settings(&state.pool, user).await?;
     Ok(Json(
-        json!({"selected": settings.selected(), "tavilyKeySuffix":settings.tavily_key_suffix}),
+        json!({"selected": if settings.model_search { json!({"provider":"model"}) } else { json!(settings.selected()) }, "tavilyKeySuffix":settings.tavily_key_suffix}),
     ))
 }
 
@@ -42,7 +44,9 @@ async fn save(
     Json(input): Json<Selection>,
 ) -> Result<StatusCode> {
     match input {
-        Selection::None => web::disable(&state.pool, user).await?,
+        Selection::None | Selection::Model => {
+            web::set_model_search(&state.pool, user, matches!(input, Selection::Model)).await?
+        }
         Selection::DeepSeek { connection_id } => {
             web::select_deepseek(&state.pool, user, connection_id).await?
         }

@@ -1,9 +1,8 @@
 "use client";
 
-/** Only direct DeepSeek connections can supply credentials to its official web APIs. */
-import { Trans, useTranslation } from "react-i18next";
+/** Choose a search source for all model connections. */
+import { useTranslation } from "react-i18next";
 import { useState, type ComponentProps, type FormEvent } from "react";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { IconChevronDown, IconTrash } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
@@ -19,23 +18,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SettingsActions, SettingRow } from "./SettingsLayout";
+import { SettingsActions, SettingRow, SettingChoices } from "./SettingsLayout";
 import ModelLogo from "@/features/chat/ModelLogo";
 import {
   connectionName,
   type WebConnection,
 } from "@/features/chat/model-options";
-import { settingsHref } from "@/features/workspace/navigation";
 import { api, errorText } from "@/lib/api";
 import type Connections from "./Connections";
 
 /** The encrypted key stays on the server even when another selection is active. */
 type Preferences = {
-  selected: WebConnection | null;
+  selected: WebConnection | { provider: "model" } | null;
   tavilyKeySuffix: string | null;
 };
 
-/** Use one select for saved model connections, the independent key, and no access. */
+/** Show external credentials only when a separate search service is selected. */
 export default function WebSettings({
   items,
   refreshing,
@@ -69,7 +67,6 @@ export default function WebSettings({
     selected !== current || (selected === "tavily" && !!key.trim());
   const disabled = busy || refreshing || settings.isFetching;
   const choices = [
-    { id: "none", label: tr("Off"), providerId: null },
     ...deepseek.map((item) => ({
       id: item.id,
       label: connectionName(item, deepseek),
@@ -78,7 +75,18 @@ export default function WebSettings({
     { id: "tavily", label: "Tavily", providerId: "tavily" },
   ];
   const choice = choices.find((item) => item.id === selected);
-  const missing = !choice;
+  const external = selected !== "none" && selected !== "model";
+  const missing = external && !choice;
+  const previousExternal =
+    current === "none" || current === "model" ? "tavily" : current;
+
+  /** Drop unsaved secret material whenever its destination changes. */
+  function select(id: string) {
+    setSelection(id);
+    setKey("");
+    setNotice("");
+    setError("");
+  }
 
   /** Discard plaintext after a successful write and refresh the capabilities of open chats. */
   function refresh(message: string) {
@@ -99,8 +107,8 @@ export default function WebSettings({
     const input =
       selected === "tavily"
         ? { provider: "tavily", apiKey: key.trim() || undefined }
-        : selected === "none"
-          ? { provider: "none" }
+        : selected === "none" || selected === "model"
+          ? { provider: selected }
           : { provider: "deepseek", connectionId: selected };
     try {
       await api("/web-settings", {
@@ -132,22 +140,7 @@ export default function WebSettings({
 
   return (
     <>
-      <p className="muted">
-        {tr(
-          "Models that support tools can search and read public pages automatically. Searches and page reads use your provider’s quota.",
-        )}
-      </p>
-      <div className="grid gap-1 border-b pb-5">
-        <h2 className="flex items-center gap-2">
-          <ModelLogo providerId="deepseek" className="size-5" />
-          {tr("Direct DeepSeek connections")}
-        </h2>
-        <p className="muted">
-          {tr("Search uses your chat’s DeepSeek connection automatically.")}
-        </p>
-      </div>
-      <section className="grid gap-4 pt-5" aria-labelledby="other-models">
-        <h2 id="other-models">{tr("Gateways and other models")}</h2>
+      <div className="grid gap-4">
         {settings.error || refreshError ? (
           <Alert variant="destructive" className="error-bar">
             {settings.error ? errorText(settings.error) : refreshError}
@@ -162,69 +155,94 @@ export default function WebSettings({
             <Skeleton className="h-8 w-24" />
           </div>
         ) : (
-          <form className="connection-form" onSubmit={save}>
-            <div className="grid min-w-0 gap-2">
-              <Label id="web-provider-label" htmlFor="web-provider">
-                {tr("Search and page reading")}
-              </Label>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    id="web-provider"
-                    aria-labelledby="web-provider-label web-provider-value"
-                    type="button"
-                    disabled={disabled}
-                    className="h-9 min-w-0 justify-start font-normal"
-                  >
-                    {choice?.providerId && (
-                      <ModelLogo providerId={choice.providerId} />
-                    )}
-                    <span id="web-provider-value" className="truncate">
-                      {choice?.label ?? tr("Connection removed")}
-                    </span>
-                    <IconChevronDown className="ml-auto" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  className="w-(--radix-dropdown-menu-trigger-width)"
-                >
-                  <DropdownMenuRadioGroup
-                    aria-label={tr("Search and page reading")}
-                    value={selected}
-                    onValueChange={(id) => {
-                      if (id === selected) return;
-                      setSelection(id);
-                      setKey("");
-                      setNotice("");
-                      setError("");
-                    }}
-                  >
-                    {choices.map(({ id, label, providerId }) => (
-                      <DropdownMenuRadioItem key={id} value={id}>
-                        {providerId && <ModelLogo providerId={providerId} />}
-                        <span className="truncate">{label}</span>
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {!deepseek.length && (
+          <form className="grid min-w-0 gap-4" onSubmit={save}>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                disabled={disabled}
+                checked={selected !== "none"}
+                onChange={(event) =>
+                  select(
+                    event.target.checked
+                      ? current === "none"
+                        ? "model"
+                        : current
+                      : "none",
+                  )
+                }
+              />
+              {tr("Allow the agent to search the web")}
+            </label>
+            {selected !== "none" && (
+              <div className="grid justify-items-start gap-2">
+                <SettingChoices
+                  name="web-source"
+                  label={tr("Search source")}
+                  disabled={disabled}
+                  options={[
+                    ["model", tr("Current model")],
+                    ["external", tr("External service")],
+                  ]}
+                  value={external ? "external" : "model"}
+                  onChange={(value) =>
+                    select(value === "external" ? previousExternal : "model")
+                  }
+                />
                 <p className="muted">
-                  <Trans
-                    i18nKey="To use DeepSeek here, <connection>add a model connection</connection>."
-                    components={{
-                      connection: (
-                        <Link
-                          className="underline"
-                          href={settingsHref("connections")}
-                        />
-                      ),
-                    }}
-                  />
+                  {external
+                    ? tr(
+                        "Models with tool support use this service. Searches count toward its quota.",
+                      )
+                    : tr(
+                        "Use the current provider’s search when available. No external service is used as a fallback.",
+                      )}
                 </p>
-              )}
-            </div>
+              </div>
+            )}
+            {external && (
+              <div className="grid min-w-0 gap-2">
+                <Label id="web-provider-label" htmlFor="web-provider">
+                  {tr("Search provider")}
+                </Label>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      id="web-provider"
+                      aria-labelledby="web-provider-label web-provider-value"
+                      type="button"
+                      disabled={disabled}
+                      className="h-9 min-w-0 justify-start font-normal"
+                    >
+                      {choice?.providerId && (
+                        <ModelLogo providerId={choice.providerId} />
+                      )}
+                      <span id="web-provider-value" className="truncate">
+                        {choice?.label ?? tr("Connection removed")}
+                      </span>
+                      <IconChevronDown className="ml-auto" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-(--radix-dropdown-menu-trigger-width)"
+                  >
+                    <DropdownMenuRadioGroup
+                      aria-label={tr("Search provider")}
+                      value={selected}
+                      onValueChange={select}
+                    >
+                      {choices.map(({ id, label, providerId }) => (
+                        <DropdownMenuRadioItem key={id} value={id}>
+                          {providerId && <ModelLogo providerId={providerId} />}
+                          <span className="truncate">{label}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
             {selected === "tavily" && (
               <div className="grid gap-2">
                 <Label htmlFor="web-tavily">{tr("Tavily API key")}</Label>
@@ -266,10 +284,10 @@ export default function WebSettings({
           <div className="border-t">
             <SettingRow
               label={
-                <h2 className="flex items-center gap-2">
+                <h3 className="font-medium flex items-center gap-2">
                   <ModelLogo providerId="tavily" className="size-5" />
                   {tr("Saved Tavily key")}
-                </h2>
+                </h3>
               }
               hint={
                 <span className="flex flex-wrap gap-x-3">
@@ -294,7 +312,7 @@ export default function WebSettings({
             </SettingRow>
           </div>
         )}
-      </section>
+      </div>
       {confirmation.dialog}
     </>
   );

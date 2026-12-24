@@ -361,6 +361,7 @@ async fn gateway_connection(pool: PgPool) {
         MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "private upstream body".into()),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
+    enable_model_search(&user).await;
     let base = "https://gateway.example.com/infer/v1";
     let id = user
         .create(
@@ -375,6 +376,50 @@ async fn gateway_connection(pool: PgPool) {
     let request = json!({"modelId":"company/deepseek"});
     let saved = user.get("/model-connections").await;
     assert_eq!(saved["items"][0]["baseUrl"], base);
+    assert!(saved["defaultModel"].is_null());
+    let default_path = format!("{path}/default-model");
+    other
+        .request(
+            Method::PUT,
+            &default_path,
+            request.clone(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    user.request(
+        Method::PUT,
+        &default_path,
+        request.clone(),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        user.get("/model-connections").await["defaultModel"],
+        json!({"connectionId":id,"modelId":"company/deepseek"})
+    );
+    assert!(other.get("/model-connections").await["defaultModel"].is_null());
+    let visibility = format!("{path}/visible-models");
+    other
+        .request(
+            Method::PUT,
+            &visibility,
+            json!({"modelIds":[]}),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    for ids in [json!(["deepseek-v4-pro"]), json!([]), Value::Null] {
+        user.request(
+            Method::PUT,
+            &visibility,
+            json!({"modelIds":ids}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert_eq!(
+            user.get("/model-connections").await["items"][0]["visibleModelIds"],
+            ids
+        );
+    }
     assert!(!saved.to_string().contains("gateway-fixture"));
     assert!(user.get(&format!("{path}/capabilities")).await["webConnection"].is_null());
     user.request(
@@ -450,6 +495,8 @@ async fn gateway_connection(pool: PgPool) {
         user.get(&format!("{path}/capabilities")).await["webConnection"]["connectionId"],
         id
     );
+    user.delete(&path).await;
+    assert!(user.get("/model-connections").await["defaultModel"].is_null());
     server.abort();
 }
 
@@ -551,6 +598,74 @@ async fn automatic_chat_tools(pool: PgPool) {
     server.abort();
 }
 
+/// Opt in before exercising search in chat and textbook workflows.
+async fn enable_model_search(user: &Account) {
+    user.request(
+        Method::PUT,
+        "/web-settings",
+        json!({"provider":"model"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
+/// Inspect actual provider payloads without making a paid search request.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn hosted_search(pool: PgPool) {
+    let model = SequencedHttpClient::new(
+        (0..2).map(|_| MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "fixture".into())),
+    );
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    enable_model_search(&user).await;
+    let project = user
+        .create("/projects", json!({"title":"Search","background":""}))
+        .await;
+    for (provider, kind) in [
+        ("openai", "web_search"),
+        ("anthropic", "web_search_20250305"),
+    ] {
+        let id = user
+            .create(
+                "/model-connections",
+                json!({"providerId":provider,"apiKey":"fixture"}),
+            )
+            .await;
+        let caps = user
+            .get(&format!("/model-connections/{id}/capabilities"))
+            .await;
+        assert_eq!(caps["webConnection"]["provider"], "native");
+        assert!(
+            !caps["tools"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("web_fetch"))
+        );
+        let model_id = &caps["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["tools"] == true)
+            .unwrap()["id"];
+        let thread = user.create("/threads", json!({"projectId":project})).await;
+        let runs = format!("/threads/{thread}/runs");
+        let run = user.request(Method::POST,&runs,json!({"requestKey":Uuid::new_v4(),"connectionId":id,"modelId":model_id,"text":"Research this"}),StatusCode::ACCEPTED).await;
+        user.events(&format!("{runs}/{}", run["id"].as_str().unwrap()))
+            .await
+            .text()
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
+        let tools = body["tools"].as_array().unwrap();
+        assert!(
+            tools.iter().any(|tool| tool["type"] == kind),
+            "{provider} {tools:?}"
+        );
+        assert!(tools.iter().any(|tool| tool["name"] == "note_read"));
+    }
+    server.abort();
+}
+
 /// Web access is account scoped and an explicitly pinned connection cannot be silently replaced.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
@@ -579,6 +694,12 @@ async fn personal_web_settings(pool: PgPool) {
     let settings = "/web-settings";
     let model_caps = format!("/model-connections/{groq}/capabilities");
     let ds_caps = format!("/model-connections/{deepseek}/capabilities");
+    assert!(user.get(&ds_caps).await["webConnection"].is_null());
+    enable_model_search(&user).await;
+    assert_eq!(
+        user.get(settings).await["selected"],
+        json!({"provider":"model"})
+    );
     assert_eq!(
         user.get(&ds_caps).await["webConnection"],
         json!({"provider":"deepseek","connectionId":deepseek})
@@ -645,10 +766,7 @@ async fn personal_web_settings(pool: PgPool) {
         user.get(&model_caps).await["webConnection"],
         saved["selected"]
     );
-    assert_eq!(
-        user.get(&ds_caps).await["webConnection"]["connectionId"],
-        deepseek
-    );
+    assert_eq!(user.get(&ds_caps).await["webConnection"], saved["selected"]);
     let encrypted: Vec<u8> =
         sqlx::query_scalar("SELECT encrypted_tavily_key FROM swartz.web_settings")
             .fetch_one(&pool)
@@ -663,10 +781,7 @@ async fn personal_web_settings(pool: PgPool) {
     user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
         .await;
     assert_eq!(user.get(&model_caps).await["webConnection"], pick);
-    assert_eq!(
-        user.get(&ds_caps).await["webConnection"]["connectionId"],
-        deepseek
-    );
+    assert_eq!(user.get(&ds_caps).await["webConnection"], pick);
     let stale = user
         .request(
             Method::POST,
@@ -703,6 +818,7 @@ async fn personal_web_settings(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
+    assert!(user.get(&ds_caps).await["webConnection"].is_null());
     assert!(user.get(&model_caps).await["webConnection"].is_null());
     user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
         .await;
@@ -1308,6 +1424,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         answer("After deletion"),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
+    enable_model_search(&user).await;
     let connection = user
         .create(
             "/model-connections",
@@ -1763,6 +1880,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
         ),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
+    enable_model_search(&user).await;
     let connection = user
         .create(
             "/model-connections",
@@ -1810,7 +1928,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     assert_eq!(other.get(report).await, json!([]));
     assert_eq!(
         user.get("/model-limits").await,
-        json!({"chat":100,"textbook":100})
+        json!({"chat":50,"textbook":100})
     );
     user.request(
         Method::PUT,
@@ -1832,7 +1950,7 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
     );
     assert_eq!(
         other.get("/model-limits").await,
-        json!({"chat":100,"textbook":100})
+        json!({"chat":50,"textbook":100})
     );
     assert_eq!(saved["tools"][0]["input"], task);
     assert_eq!(saved["tools"][0]["output"], "The product is 42.", "{saved}");

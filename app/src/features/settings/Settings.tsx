@@ -6,12 +6,15 @@ import Link from "next/link";
 import type { ComponentProps } from "react";
 import {
   IconUser,
+  IconCheck,
   IconAdjustments,
-  IconCpu,
+  IconStack2,
+  IconRoute,
+  IconChartBar,
   IconFolder,
   IconSchool,
 } from "@tabler/icons-react";
-import { SettingsLayout, SettingRow, SettingChoices } from "./SettingsLayout";
+import { SettingsLayout, SettingRow } from "./SettingsLayout";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
@@ -37,7 +40,9 @@ import {
 const icons = {
   account: IconUser,
   preferences: IconAdjustments,
-  ai: IconCpu,
+  models: IconStack2,
+  agent: IconRoute,
+  usage: IconChartBar,
   project: IconFolder,
   learning: IconSchool,
 };
@@ -121,28 +126,78 @@ export function SettingsPage({
         <SignInMethods account={account} logout={logout} />
       )}
       {page.id === "connections" && <Connections {...connections} />}
-      {page.id === "limits" && <ModelLimits />}
-      {page.id === "usage" && <TokenUsage />}
-      {page.id === "web" && <WebSettings {...connections} />}
+      {(page.id === "limits" || page.id === "web") && (
+        <>
+          {/* Keep the requested section first when following a saved deep link. */}
+          {(page.id === "web" ? ["web", "limits"] : ["limits", "web"]).map(
+            (section) => (
+              <section key={section} className="settings-block">
+                {section === "limits" ? (
+                  <>
+                    <h2 className="pb-2">{tr("Model call limits")}</h2>
+                    <ModelLimits />
+                  </>
+                ) : (
+                  <>
+                    <h2>{tr("Web search")}</h2>
+                    <WebSettings {...connections} />
+                  </>
+                )}
+              </section>
+            ),
+          )}
+        </>
+      )}
+      {page.id === "usage" && (
+        <>
+          <h2 className="pb-3">{tr("Token usage")}</h2>
+          <TokenUsage />
+        </>
+      )}
       {(page.id === "appearance" || page.id === "reading") && (
         <>
           <section className="settings-block">
             <h2>{tr("Appearance")}</h2>
             <p className="muted">{tr("Applies to this browser only.")}</p>
+            <div
+              className="theme-previews"
+              role="radiogroup"
+              aria-label={tr("Theme")}
+            >
+              {(["system", "light", "dark"] as const).map((mode) => (
+                <label key={mode} data-mode={mode}>
+                  <input
+                    type="radio"
+                    className="sr-only"
+                    name="theme"
+                    value={mode}
+                    checked={theme.preference === mode}
+                    onChange={() => theme.applyTheme(mode)}
+                  />
+                  <span className="theme-preview" aria-hidden="true">
+                    <span className="theme-window">
+                      <i />
+                      <i />
+                    </span>
+                  </span>
+                  <span className="relative">
+                    {mode === "system"
+                      ? tr("System")
+                      : mode === "light"
+                        ? tr("Light")
+                        : tr("Dark")}
+                    {theme.preference === mode && (
+                      <IconCheck
+                        aria-hidden="true"
+                        className="absolute top-1/2 left-full ml-1 size-3.5 -translate-y-1/2 text-primary"
+                      />
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
             <SettingRow label={tr("Language")}>
               <LanguagePicker />
-            </SettingRow>
-            <SettingRow label={tr("Theme")}>
-              <SettingChoices
-                name="theme"
-                label={tr("Theme")}
-                options={[
-                  ["light", tr("Light")],
-                  ["dark", tr("Dark")],
-                ]}
-                value={theme.dark ? "dark" : "light"}
-                onChange={(v) => theme.applyTheme(v === "dark")}
-              />
             </SettingRow>
           </section>
           <ReadingSettings reading={account.reading} />

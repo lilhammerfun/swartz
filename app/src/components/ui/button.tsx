@@ -77,4 +77,4 @@ function ButtonGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-export { Button, ButtonGroup };
+export { Button, ButtonGroup, buttonVariants };

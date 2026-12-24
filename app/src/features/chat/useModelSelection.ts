@@ -1,7 +1,12 @@
 "use client";
 /** Share masked catalogs across composers while keeping each thread's selection independent. */
 import { useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api, errorText } from "@/lib/api";
 import type { Connection, Run } from "@/lib/types";
 import {
@@ -12,17 +17,62 @@ import {
 } from "./model-options";
 import type { ModelPickerProps } from "./ModelPicker";
 
-/** Keep account configuration separate from the choices made while composing messages. */
-export function useModelSelection() {
+/** Masked connection data and the account's explicit choice for new chats. */
+type CatalogSettings = {
+  /** Only connections owned by the signed-in account. */
+  items: Connection[];
+  /** Null until the user selects a default or after that connection is deleted. */
+  defaultModel: ModelChoice | null;
+};
+
+/** Recover this tab's choice for one draft or existing conversation. */
+function sessionChoice(scope: string): ModelChoice | undefined {
+  try {
+    const saved = JSON.parse(
+      sessionStorage.getItem("swartz-model:" + scope) ?? "null",
+    );
+    if (
+      typeof saved?.connectionId === "string" &&
+      typeof saved.modelId === "string"
+    )
+      return saved;
+  } catch {
+    // Restricted storage must not prevent chatting.
+  }
+}
+
+/** Only the settings picker can write the account default. */
+export function useModelSelection(onError: (message: string) => void) {
   const client = useQueryClient();
   const [choices, setChoices] = useState<Record<string, ModelChoice>>({});
   const connections = useQuery({
     queryKey: ["model-connections"],
-    queryFn: async ({ signal }) =>
-      (await api<{ items: Connection[] }>("/model-connections", { signal }))
-        .items,
+    queryFn: ({ signal }) =>
+      api<CatalogSettings>("/model-connections", { signal }),
   });
-  const items = connections.data ?? [];
+  const saveDefault = useMutation({
+    mutationFn: (choice: ModelChoice) =>
+      api<void>(
+        "/model-connections/" + choice.connectionId + "/default-model",
+        {
+          method: "PUT",
+          keepalive: true,
+          body: JSON.stringify({ modelId: choice.modelId }),
+        },
+      ),
+    async onSuccess(_, choice) {
+      await client.cancelQueries({ queryKey: ["model-connections"] });
+      client.setQueryData<CatalogSettings>(
+        ["model-connections"],
+        (previous) => previous && { ...previous, defaultModel: choice },
+      );
+    },
+    onError: (failure) => onError(errorText(failure)),
+  });
+  const preferred = saveDefault.isPending
+    ? saveDefault.variables
+    : connections.data?.defaultModel;
+  const items = connections.data?.items ?? [];
   const ordered = groupConnections(items);
   const catalogs = useQueries({
     queries: ordered.map(({ id }) => ({
@@ -61,13 +111,27 @@ export function useModelSelection() {
     );
   }
 
-  /** Take a copy at creation so selecting another model in the child cannot change the parent. */
-  function selectModel(scope: string, choice: ModelChoice) {
-    setChoices((previous) => ({ ...previous, [scope]: choice }));
+  /** Keep a local override until its draft is consumed or the tab closes. */
+  function selectModel(scope: string, choice?: ModelChoice) {
+    setChoices((previous) => {
+      const next = { ...previous };
+      if (choice) next[scope] = choice;
+      else delete next[scope];
+      return next;
+    });
+    try {
+      const key = "swartz-model:" + scope;
+      if (choice) sessionStorage.setItem(key, JSON.stringify(choice));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // The in-memory choice remains usable when storage is restricted.
+    }
   }
-  /** Resolve a saved choice before offering a default for a new conversation. */
-  function modelSelection(scope: string, last?: Run): ModelPickerProps {
-    const current = currentModel(groups, choices[scope], last);
+  /** Share catalog controls while keeping the write destination explicit. */
+  function picker(
+    current: ModelChoice | undefined,
+    onSelect: ModelPickerProps["onSelect"],
+  ): ModelPickerProps {
     return {
       groups,
       connectionsLoading: connections.isPending,
@@ -77,11 +141,28 @@ export function useModelSelection() {
       onRetryConnections: () => void connections.refetch(),
       connectionId: current?.connectionId ?? "",
       value: current?.modelId ?? "",
-      onSelect: (choice) => selectModel(scope, choice),
+      onSelect,
       onReload: readCatalog,
     };
   }
+  /** A draft or thread can override the saved default without changing it. */
+  function modelSelection(scope: string, last?: Run): ModelPickerProps {
+    const selected = choices[scope] ?? sessionChoice(scope);
+    const current = currentModel(
+      groups,
+      selected,
+      last,
+      connections.data?.defaultModel,
+    );
+    return picker(current, (choice) => selectModel(scope, choice));
+  }
   const connectionSettings = {
+    defaultPicker: {
+      ...picker(currentModel(groups, preferred ?? undefined), (choice) =>
+        saveDefault.mutate(choice),
+      ),
+      disabled: saveDefault.isPending,
+    },
     items,
     groups,
     onChanged: refreshConnections,

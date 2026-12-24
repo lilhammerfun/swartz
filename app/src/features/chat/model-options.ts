@@ -80,24 +80,39 @@ export function groupConnections(connections: Connection[]) {
   ).flat();
 }
 
+/** Filter suggestions only. Keep full capability metadata for active conversations. */
+export function pickerGroups(groups: ModelGroup[]): ModelGroup[] {
+  return groups.flatMap((group) => {
+    const ids = group.connection.visibleModelIds;
+    if (ids == null) return [group];
+    if (!ids.length) return [];
+    const selected = new Set(ids);
+    const models = group.models.filter(({ id }) => selected.has(id));
+    return models.length || group.loading || group.error
+      ? [{ ...group, models }]
+      : [];
+  });
+}
+
 /** Restore a thread's own route, including custom IDs. A removed credential
  * requires a new choice instead of billing another connection automatically. */
 export function currentModel(
   groups: ModelGroup[],
   selected?: ModelChoice,
   last?: Run,
+  defaultModel?: ModelChoice | null,
 ): ModelChoice | undefined {
   const choice =
     selected ??
     (last?.connectionId && last.modelId
       ? { connectionId: last.connectionId, modelId: last.modelId }
-      : undefined);
+      : defaultModel);
   if (choice) {
     return groups.some((group) => group.connection.id === choice.connectionId)
       ? choice
       : undefined;
   }
-  const first = groups[0];
+  const first = pickerGroups(groups)[0];
   return first?.models.length
     ? { connectionId: first.connection.id, modelId: first.models[0].id }
     : undefined;

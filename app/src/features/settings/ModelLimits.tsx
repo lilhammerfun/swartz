@@ -14,11 +14,12 @@ type Limits = {
   /** Maximum calls in one editing pass after extraction. */
   textbook: number;
 };
-const presets = [
-  [10, "Low"],
-  [30, "Medium"],
-  [100, "High"],
-] as const;
+
+/** The middle choice is the new-account default. Editors may read several sections before submitting. */
+const presets = {
+  chat: [5, 50, 200],
+  textbook: [20, 100, 500],
+} as const;
 
 /** Keep the exact number visible when switching between presets and custom input. */
 function Budget({
@@ -32,28 +33,28 @@ function Budget({
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState(String(initial));
-  const [custom, setCustom] = useState(!presets.some(([n]) => n === initial));
+  const choices = presets[name];
+  const [custom, setCustom] = useState(!choices.some((n) => n === initial));
   return (
     <SettingRow
       label={label}
       hint={
-        name === "chat" ? t("Per learner turn") : t("Per edit after extraction")
+        name === "chat"
+          ? t("Per question")
+          : t("Per edit, excluding source extraction")
       }
     >
       <SettingChoices
         name={name + "-preset"}
         label={label}
         options={[
-          ...presets.map(
-            ([n, key]) =>
+          ...choices.map(
+            (n) =>
               [
                 String(n),
-                <>
-                  {t(key)}{" "}
-                  <small className="ms-0.5 text-xs font-normal tabular-nums">
-                    {n}
-                  </small>
-                </>,
+                n === choices[1]
+                  ? t("{{limit}} (default)", { limit: n })
+                  : String(n),
               ] as const,
           ),
           ["custom", t("Custom")],
@@ -122,7 +123,7 @@ export default function ModelLimits() {
     >
       <p className="muted pb-2">
         {t(
-          "Each round is one model call, including the first. Higher limits allow more tool use and may increase token costs. The default is 100 for both tasks.",
+          "The first model call and each follow-up after tool use count toward the limit. If the agent reaches the limit, it stops even if the task is unfinished.",
         )}
       </p>
       <fieldset className="min-w-0" disabled={save.isPending}>

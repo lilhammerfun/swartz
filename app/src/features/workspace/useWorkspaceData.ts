@@ -61,7 +61,7 @@ export function useWorkspaceData() {
     queryFn: async ({ signal }) =>
       (await api<{ items: NoteSummary[] }>("/notes", { signal })).items,
   });
-  const model = useModelSelection();
+  const model = useModelSelection(setError);
 
   /** Apply the authoritative result of a project write without a second request. */
   function setProjects(change: (items: Project[]) => Project[]) {
