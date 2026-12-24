@@ -42,6 +42,8 @@ fn can_request_revision(input: &RunInput, learning: &Learning) -> bool {
 }
 
 /// Freeze the project instructions and document baseline for this attempt.
+/// Planning designs a path without giving a lesson. Ordinary and resumed teaching
+/// turns use that plan alongside the learner's actual performance in the conversation.
 async fn resolve(
     state: &AppState,
     key: RunKey,
@@ -106,10 +108,11 @@ async fn resolve(
         }
     }
     if planning {
-        instructions.push_str("\nThis turn is only for planning. After the decision, briefly report the actual outcome, mention how to start when ready, and stop. Do not begin a lesson, mark topics or choose a focus. Approving a plan does not start a textbook.");
+        instructions.push_str(pedagogy::PLANNING);
+        instructions.push_str("\nThis turn is only for planning. After a decision state the outcome briefly, without repeating the preview. To start learning, the learner can ask about a topic. Stop there. Do not begin a lesson, mark topics or choose a focus. Plan approval does not start a textbook.");
     } else {
         instructions.push_str(pedagogy::TUTOR);
-        instructions.push_str(pedagogy::EXPLANATION);
+        instructions.push_str(pedagogy::DESIGN);
     }
     // A reading origin remains navigable, but does not override what the
     // learner sees now. Outline revision still has its explicit planning role.
@@ -129,13 +132,14 @@ async fn resolve(
     }
     instructions.push_str("\nThe goal is the textbook description. The plan is its table of contents. Stages are chapters, units are sections. Preserve existing node IDs when renaming or moving them. A deleted topic leaves the current edition along with its prose; disclose removals in the approval question. Use the goal to guide the learning plan when available. Change an existing goal only in a general conversation. Confirm the intended outcome before a goal change and explain the old and new goals. Any change to the goal, including rephrasing, advances the major version. Any plan change (including a local addition, move or rename) advances minor unless the goal also changes. A prose-only change advances patch. Explain the effect, even on restoration. Never infer consent from a clarification. The server presents the exact edition and final confirmation. Preserve Background separately. When starting or continuing, exclude skipped items. Use the selected focus and prior explanations. With no focus, suggest an eligible next step without selecting it. If all items are skipped, ask the learner how to proceed. Always allow explicit questions about any topic, including skipped items, without changing focus or rewriting the plan. Explanation is not mastery.");
     if supported {
+        instructions.push_str("\nChat has no tool to generate a first edition on demand. If asked, explain that with eligible material the learner can use Generate textbook in Textbook. Never suggest sending a chat command to start generation.");
         instructions.push_str("\nUse list_jobs before reporting background job status, progress or results. Earlier messages and tool receipts are historical. If the lookup fails, say the status is unknown.");
         instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested goal or plan creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if can_request_revision(input, &context) {
             instructions.push_str(revision::REVISION_INSTRUCTIONS);
         }
         if !planning && context.plan.is_some() {
-            instructions.push_str("\nBefore writing any part of an answer about a plan topic, call record_learning with every relevant node ID. Give the complete explanation after the call. Keep its practice suggestion in nextQuestion unless the learner requests practice. A skipped node is still a valid discussion link. When the user explicitly asks about it, link it without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions or mere choices of where to go next.");
+            instructions.push_str("\nBefore teaching a plan topic or responding to an attempt, call record_learning with the relevant node IDs. Keep the learner's work in evidence separate from your own explanation progress. Give the explanation after the call. Keep a practice suggestion in nextQuestion unless practice is requested. A skipped topic can be linked without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions, editorial requests or mere choices of where to go next.");
         }
     } else {
         instructions.push_str(

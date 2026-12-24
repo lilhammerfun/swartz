@@ -47,9 +47,10 @@ pub(super) async fn snapshot(
         .bind(project).bind(ids).fetch_one(&mut *db).await?;
     let last_discussion = if let Some(node) = focus.filter(|_| include_discussion) {
         use crate::models::conversation::preview_text;
-        let row:Option<(Value,Vec<Value>)>=sqlx::query_as(
+        let row:Option<(Value,Vec<Value>,Option<Value>)>=sqlx::query_as(
             "SELECT q.native_message,ARRAY(SELECT m.native_message FROM swartz.messages m
-             WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq)
+             WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq),
+             l.evidence
              FROM swartz.learning_links l
              JOIN swartz.runs r ON r.id=l.run_id JOIN swartz.threads t ON t.id=r.thread_id
              JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -57,10 +58,11 @@ pub(super) async fn snapshot(
              WHERE l.project_id=$1 AND l.node_id=$2 AND root.project_id=$1 AND t.owner_id=$3
              AND t.deleted_at IS NULL AND root.deleted_at IS NULL ORDER BY r.finished_at DESC LIMIT 1")
             .bind(project).bind(node).bind(user).fetch_optional(&mut *db).await?;
-        if let Some((question, answer)) = row {
+        if let Some((question, answer, evidence)) = row {
             Some(
                 json!({"question":preview_text(&super::conversations::display_text(question,None)?,120),
-                "answer":preview_text(&super::conversations::answer_text(answer)?,900)}),
+                "answer":preview_text(&super::conversations::answer_text(answer)?,900),
+                "evidence":evidence}),
             )
         } else {
             None
@@ -189,7 +191,8 @@ pub(super) async fn append_plan(
     Ok(next)
 }
 
-/// Commit links and explanation progress only with an actual saved answer.
+/// Commit links, observations and explanation progress only with a saved answer.
+/// An observation stays on its source link. It never changes the topic's progress.
 /// Stable IDs retain their history even when a later revision removes a topic.
 pub(crate) async fn record(
     db: &mut PgConnection,
@@ -198,8 +201,22 @@ pub(crate) async fn record(
     items: &[Coverage],
 ) -> Result<()> {
     for item in items {
-        sqlx::query("INSERT INTO swartz.learning_links(project_id,node_id,run_id,next_question) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING")
-            .bind(project).bind(item.id).bind(run).bind(item.next_question.as_deref().map(str::trim).filter(|q| !q.is_empty())).execute(&mut *db).await?;
+        sqlx::query(
+            "INSERT INTO swartz.learning_links(project_id,node_id,run_id,next_question,evidence)
+             VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+        )
+        .bind(project)
+        .bind(item.id)
+        .bind(run)
+        .bind(
+            item.next_question
+                .as_deref()
+                .map(str::trim)
+                .filter(|q| !q.is_empty()),
+        )
+        .bind(item.evidence.as_ref().map(Json))
+        .execute(&mut *db)
+        .await?;
         if let Some(progress) = &item.progress {
             let status = match progress {
                 Progress::Explaining => "explaining",

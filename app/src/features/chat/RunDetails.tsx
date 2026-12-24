@@ -58,10 +58,11 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
       tool.status === "interrupted" || (!live && tool.status === "running"),
   );
   const elapsed = thinkingDuration(steps);
-  // Standalone job lookups and revision submissions carry their own labels.
+  // A single learning record, job lookup or revision has a more specific label than research.
   if (
     steps.length === 1 &&
     (tools[0]?.tool.name === "request_textbook_revision" ||
+      tools[0]?.tool.name === "record_learning" ||
       tools[0]?.tool.name === "list_jobs")
   ) {
     return (

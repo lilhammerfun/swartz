@@ -1,5 +1,31 @@
-/** Web projections of immutable learning documents and separate project facts. */
+/** Web projections of immutable learning documents and separate project facts.
+ * The plan describes intentions. Discussion progress is tracked independently. */
 import { translate } from "../../lib/i18n.ts";
+
+/** A teaching choice in an approved or proposed learning plan. All text is learner-facing. */
+export type InstructionalDesign = {
+  /** Ability this topic is intended to develop. */
+  objective: string;
+  /** Relevant experience the learner has shared, without personal details. */
+  priorKnowledge?: string;
+  /** Prior knowledge required by the explanation, if relevant. */
+  prerequisite?: string;
+  /** A reasoning step to explain, without attributing a misconception to the reader. */
+  difficulty?: string;
+  /** Example or representation that makes the essential idea visible. */
+  demonstration?: string;
+  /** A changed situation for independent application, not a completed activity. */
+  transfer?: string;
+};
+
+/** A tutor's description of one attempt, separate from the plan and teaching progress. */
+export type LearningEvidence = {
+  /** What the learner actually predicted, explained or tried in this turn. */
+  work: string;
+  /** Known hints or support. Missing information does not establish independence. */
+  support?: string;
+};
+
 export type PlanNode = {
   /** Stable across renames, moves and restoration. */
   id: string;
@@ -9,6 +35,8 @@ export type PlanNode = {
   title: string;
   /** Full learning material. */
   markdown: string;
+  /** Absent for outline-only topics and older plans. */
+  design?: InstructionalDesign;
 };
 export type Plan = { overview: string; nodes: PlanNode[] };
 export type Goal = { version: number; createdAt: string; markdown: string };

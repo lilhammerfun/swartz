@@ -5,7 +5,7 @@ use crate::models::{
     learning::{Coverage, Impact},
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgPool, types::Json};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -230,6 +230,17 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     .ok_or(Error::NotFound)
 }
 
+/// Outstanding review metadata stays on the publication side of the handoff.
+/// Only the effective manuscript needs to go back to the author.
+struct PendingReview {
+    /// Exact job being extended, invalidated atomically on replacement.
+    id: Uuid,
+    /// Notes describing the still unapproved work.
+    reason: String,
+    /// Consequences for the reviewer, including moved or removed content.
+    impact: String,
+}
+
 /// Input snapshot retained until the final compare-and-append.
 pub(crate) struct Base {
     /// Goal and outline used by the writer, including any pre-book revisions.
@@ -238,12 +249,10 @@ pub(crate) struct Base {
     pub settings: Settings,
     /// Published version and effective body. Version zero denotes an unpublished draft.
     pub head: Option<(i64, Arc<Manuscript>)>,
-    /// Exact preview being extended. Its ID expires atomically when a replacement is saved.
-    pub draft: Option<Uuid>,
+    /// A cumulative draft awaiting a decision, absent for an ordinary published base.
+    draft: Option<PendingReview>,
     /// Proposed goal carried through edits until the first publication.
     pub initial_goal: Option<String>,
-    /// Recent changes, so the editor respects prior decisions.
-    pub history: Vec<Value>,
 }
 
 /// Read the approved context and the latest draft under the same short project lock.
@@ -252,13 +261,6 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     let mut db = pool.begin().await?;
     let learning = learning::snapshot(&mut db, job.owner_id, job.project_id, false).await?;
     let prefs = settings(&mut db, job.project_id).await?;
-    let mut history: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('edition',edition,'reason',reason)
-        FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC LIMIT 5",
-    )
-    .bind(job.book_id)
-    .fetch_all(&mut *db)
-    .await?;
     let preview: Option<(Uuid, i64, Json<Proposal>)> = sqlx::query_as(
         "SELECT id,base_version,proposal FROM swartz.textbook_jobs
          WHERE book_id=$1 AND status IN ('proposed','deferred')",
@@ -272,11 +274,11 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         if !base_is_current(&mut db, job.project_id, job.book_id, version, &p).await? {
             return Err(Error::Conflict("book_changed"));
         }
-        history.insert(
-            0,
-            json!({"pending":true,"reason":p.reason,"impact":p.impact}),
-        );
-        draft = Some(id);
+        draft = Some(PendingReview {
+            id,
+            reason: p.reason,
+            impact: p.impact,
+        });
         initial_goal = p.initial_goal;
         Some((version, Arc::new(p.manuscript)))
     } else {
@@ -291,7 +293,6 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         head,
         draft,
         initial_goal,
-        history,
     })
 }
 
@@ -386,7 +387,20 @@ pub(crate) async fn finish(
             return Err(Error::Conflict("book_changed"));
         }
         let mut reverted = false;
-        if let Some(id) = base.draft {
+        if let Some(pending) = &base.draft {
+            // Keep the reviewer's record of earlier edits without making the author
+            // imitate or summarize conversations from previous writing sessions.
+            for (prior, current) in [
+                (&pending.reason, &mut p.reason),
+                (&pending.impact, &mut p.impact),
+            ] {
+                if !prior.is_empty() && prior != current {
+                    if !current.is_empty() {
+                        current.insert_str(0, "\n\n");
+                    }
+                    current.insert_str(0, prior);
+                }
+            }
             // A later prose-only edit must retain a pending change to the outline.
             if let Some((_, published)) = revision(&mut tx, job.book_id, None).await? {
                 p.bump = Impact::of(false, published.plan(None) != p.manuscript.plan(None));
@@ -396,7 +410,7 @@ pub(crate) async fn finish(
                 "UPDATE swartz.textbook_jobs SET status='done',proposal=NULL,superseded_by=$2
                 WHERE id=$1 AND status IN ('proposed','deferred')",
             )
-            .bind(id)
+            .bind(pending.id)
             .bind(job.id)
             .execute(&mut *tx)
             .await?;

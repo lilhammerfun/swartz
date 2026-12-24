@@ -2332,12 +2332,19 @@ async fn learning_collaboration(pool: PgPool) {
     assert_eq!(user.get(&study).await["active"], true);
     server.abort();
 
-    // A new chat in the same project uses the approved identity and the prior focus.
+    // The learner's attempt is separate from which parts the tutor actually explains.
+    let circle = preview["draft"]["plan"]["nodes"][0]["id"].as_str().unwrap();
+    let work =
+        json!({"work":"Rearranged sectors into a near rectangle","support":"Sector diagram"});
     let model = SequencedHttpClient::new([
         notebook_turn(
             json!({"role":"assistant","content":"Compare the original circle with its sectors.",
                 "tool_calls":[{"id":"lesson","type":"function","index":0,
-                 "function":{"name":"record_learning","arguments":json!({"items":[{"id":node,"progress":"explained","nextQuestion":"Can I derive the area from sectors?"}]}).to_string()}}]}),
+                 "function":{"name":"record_learning","arguments":json!({"items":[
+                     {"id":circle, "evidence":{"work":"Identified the radius"}},
+                     {"id":node,"progress":"explained","evidence":work,
+                      "nextQuestion":"Can I derive the area from sectors?"}
+                 ]}).to_string()}}]}),
             "tool_calls",
             100,
         ),
@@ -2372,6 +2379,9 @@ async fn learning_collaboration(pool: PgPool) {
     let second = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{second}/runs");
     let mut resume = request();
+    resume["text"] = json!(
+        "I used the sector diagram to make a near rectangle of height r, the radius. What is its width?"
+    );
     resume["options"] = json!({"learningRequest":"continue"});
     let run = user
         .request(Method::POST, &runs, resume, StatusCode::ACCEPTED)
@@ -2385,6 +2395,8 @@ async fn learning_collaboration(pool: PgPool) {
     );
     let state = user.context(&pool, &project).await;
     assert_eq!(state["states"][node]["progress"], "explained");
+    assert_eq!(state["states"][circle]["progress"], "not_started");
+    assert_eq!(state["lastDiscussion"]["evidence"], work);
     let resume_path = format!("{root}/resume");
     let home = user.get(&resume_path).await;
     assert_eq!(home["goal"], "Area");
@@ -2449,6 +2461,8 @@ async fn learning_collaboration(pool: PgPool) {
             let requests = model.requests();
             let prompt = String::from_utf8_lossy(&requests.last().unwrap().body);
             assert!(prompt.contains("selected revision 1 for restoration"));
+            assert!(prompt.contains("evidenceByTopic"));
+            assert!(prompt.contains("Identified the radius"));
             assert_eq!(preview["restorePlan"], 1);
             assert!(preview["restorePlanAt"].is_string());
             assert_eq!(preview["restoreGoalAt"], current["goal"]["createdAt"]);

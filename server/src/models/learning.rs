@@ -1,5 +1,8 @@
-//! Learning drafts use a preorder list so arbitrary depth does not require recursive model schemas.
+//! Learning plans carry the intended teaching sequence and the learner's approved objectives.
+//! A topic's design can guide both a live lesson and a book. Only actual exchanges supply
+//! observations about the learner. Neither a design nor explanation progress measures mastery.
 use super::{Error, Result, goals::GoalRevision, nonempty};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -13,6 +16,31 @@ pub(crate) enum LearningRequest {
     Goal,
     Plan,
     Continue,
+}
+
+/// A teachable outcome and the means of making it observable. A chapter can provide
+/// the shared case for its sections. A short factual topic needs no separate design.
+/// Examples and tasks describe possible instruction, never a record of a learner's work.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct InstructionalDesign {
+    /// What a reader should be able to explain, decide or do under the given conditions.
+    pub objective: String,
+    /// A relevant skill or example the reader has actually supplied, without personal details.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prior_knowledge: String,
+    /// Knowledge the reasoning depends on, if any. It may still need to be taught.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prerequisite: String,
+    /// A distinction or reasoning step worth making visible, never a diagnosis of the reader.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub difficulty: String,
+    /// A concrete representation or example that reveals the difficult distinction.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub demonstration: String,
+    /// A changed situation and what an independent explanation or action would demonstrate.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub transfer: String,
 }
 
 /// One whole proposed or saved plan. Array order fixes the order of siblings.
@@ -36,8 +64,11 @@ pub(crate) struct Node {
     pub depth: usize,
     /// Short display name for the subject.
     pub title: String,
-    /// Markdown describing what to learn here.
+    /// Reader-facing scope, including any topic details beyond the teaching design.
     pub markdown: String,
+    /// An approved teaching choice for this subject. Older plans and outline-only topics omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<InstructionalDesign>,
 }
 
 impl Plan {
@@ -160,6 +191,19 @@ pub(crate) struct Draft {
     pub plan: Option<Plan>,
 }
 
+/// A tutor's observation about a single learner attempt, attached to the originating
+/// discussion. It describes the work and available help, never a proficiency rating.
+/// The learner's actual words remain in the linked conversation.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LearningEvidence {
+    /// Specific reasoning, prediction or action supplied by the learner in this turn.
+    pub work: String,
+    /// A relevant hint or worked step already given. Absence does not establish independence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub support: String,
+}
+
 /// A run can address multiple nodes independently of the selected focus.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +212,9 @@ pub(crate) struct Coverage {
     pub id: Uuid,
     /// Omit for a related question without further explanation.
     pub progress: Option<Progress>,
+    /// Omitted for questions, editorial feedback, reading and tutor-only demonstrations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<LearningEvidence>,
     /// Optional learner-facing prompt for a later visit. Older checkpoints omit it.
     #[serde(
         default,
@@ -223,6 +270,7 @@ mod tests {
                     depth,
                     title: format!("Part {depth}"),
                     markdown: "Content".into(),
+                    design: None,
                 })
                 .collect(),
         };

@@ -43,12 +43,21 @@ async fn approve_edit(user: &Account, book: &str, expected: &str) {
     .await;
 }
 
+/// Supply the structured subject material at the model transport boundary.
+fn brief_response(material: &str) -> MockHttpResponse {
+    answer(&json!({"subject":"Data structures", "material":material}).to_string())
+}
+
 /// Only the extractor sees the exchange. Only the writer reads the current edition.
 async fn edit(pool: &PgPool, response: Value) {
     let job = jobs::claim(pool).await.unwrap().unwrap();
     let head = jobs::base(pool, &job).await.unwrap().head;
-    let notes = "Borrowing and the scope of exclusive access.";
-    let extraction = answer(notes);
+    let notes = json!({
+        "subject":"Borrowing", "material":"The scope of exclusive access.",
+        "audience":"Familiar with Python",
+        "design":{"objective":"Explain which accesses overlap","demonstration":"Two uses of a mutable slice"}
+    });
+    let extraction = answer(&notes.to_string());
     let result = learning_call("draft", "final_result", response);
     let model = if head.is_some() {
         SequencedHttpClient::new([
@@ -76,17 +85,26 @@ async fn edit(pool: &PgPool, response: Value) {
     let records = input(&reader);
     let material = input(&body);
     assert!(!system_text(&reader).contains(pedagogy::TUTOR));
-    assert!(!system_text(&reader).contains(pedagogy::EXPLANATION));
+    assert!(!system_text(&reader).contains(pedagogy::DESIGN));
     assert!(!system_text(&body).contains(pedagogy::TUTOR));
-    assert!(system_text(&body).contains(pedagogy::EXPLANATION));
+    assert!(system_text(&body).contains(pedagogy::DESIGN));
     assert!(records.get("currentBook").is_none());
     assert!(records.get("earlierDiscussions").is_none());
-    assert!(tool_names(&reader).is_empty());
+    assert_eq!(tool_names(&reader), ["final_result"]);
     assert_eq!(material["automatic"], job.excerpt.is_none());
-    assert_eq!(material["subjectNotes"], notes);
+    assert_eq!(material["subjectNotes"], json!([notes]));
     assert_eq!(material["goal"], "Build a Rust CLI");
     assert_eq!(material["plan"]["overview"], "Read Rust");
-    assert_eq!(material["background"], "I know Python.");
+    assert_eq!(records["background"], "I know Python.");
+    assert!(material.get("background").is_none());
+    assert!(material.get("recentRevisions").is_none());
+    let ownership = material["plan"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["title"] == "Ownership")
+        .unwrap();
+    assert_eq!(ownership["design"]["transfer"], "Review disjoint fields");
     assert!(records["answer"].is_string());
     assert!(material.get("answer").is_none());
     assert!(material.get("question").is_none());
@@ -138,7 +156,8 @@ async fn textbook_lifecycle(pool: PgPool) {
             "plan",
             "ask_user",
             json!({"question":"Start?","draft":{"goal":"Build a Rust CLI","plan":{"overview":"Read Rust",
-            "nodes":[{"depth":0,"title":"Ownership","markdown":"Study access rules"},
+            "nodes":[{"depth":0,"title":"Ownership","markdown":"Study access rules",
+                      "design":{"objective":"Recognize a conflicting borrow","transfer":"Review disjoint fields"}},
                         {"depth":1,"title":"Borrowing","markdown":""},{"depth":0,"title":"Strings","markdown":""}]}}}),
         ),
         answer("Plan saved"),
@@ -197,7 +216,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     let (approval, _) = pending_question(&user, &run).await;
     let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
     assert!(!system_text(&request).contains(pedagogy::TUTOR));
-    assert!(!system_text(&request).contains(pedagogy::EXPLANATION));
+    assert!(!system_text(&request).contains(pedagogy::DESIGN));
+    assert!(system_text(&request).contains(pedagogy::PLANNING));
     assert!(tool_names(&request).contains(&"ask_user"));
     assert!(!tool_names(&request).contains(&"record_learning"));
     assert!(jobs::claim(&pool).await.unwrap().is_none());
@@ -214,7 +234,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     user.completed(&run).await;
     let lesson: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
     assert!(system_text(&lesson).contains(pedagogy::TUTOR));
-    assert!(system_text(&lesson).contains(pedagogy::EXPLANATION));
+    assert!(system_text(&lesson).contains(pedagogy::DESIGN));
+    assert!(system_text(&lesson).contains("Review disjoint fields"));
     let messages = user.get(&format!("/threads/{thread}/messages")).await;
     let id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
     user.request(
@@ -480,6 +501,11 @@ async fn textbook_lifecycle(pool: PgPool) {
         reordered["plan"]["nodes"][1]["markdown"],
         "Study access rules"
     );
+    assert_eq!(
+        reordered["plan"]["nodes"][1]["design"],
+        learning["plan"]["nodes"][0]["design"]
+    );
+    assert!(reordered["plan"]["nodes"][0].get("design").is_none());
     assert_eq!(
         latest["manuscript"]["sections"][1]["id"],
         v1["manuscript"]["sections"][0]["id"]
@@ -965,9 +991,9 @@ async fn systematize_answers(pool: PgPool) {
     )
     .await;
     let writer = SequencedHttpClient::new([
-        answer("No subject."),
+        brief_response("No subject."),
         learning_call("skip", "final_result", json!({"action":"unchanged"})),
-        answer("Two concepts."),
+        brief_response("Two concepts."),
         learning_call(
             "draft",
             "final_result",
@@ -1069,7 +1095,11 @@ async fn systematize_answers(pool: PgPool) {
             json!({"keys":["n1"]}),
         )
     };
-    let mut replies = vec![answer("Subject"), read(0), answer("Subject")];
+    let mut replies = vec![
+        brief_response("Subject"),
+        read(0),
+        brief_response("Subject"),
+    ];
     replies.extend((1..=6).map(read));
     replies.push(learning_call(
         "skip",
@@ -1126,7 +1156,8 @@ async fn systematize_answers(pool: PgPool) {
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn chat_revision(pool: PgPool) {
     let tool = "request_textbook_revision";
-    let brief = json!({"target":"Stacks","change":"Add the example.","material":"Push A then B. Pop returns B."});
+    let brief = json!({"target":"Stacks","change":"Add the example.","material":"Push A then B. Pop returns B.",
+        "design":{"objective":"Predict removal order","transfer":"Trace three pushes"}});
     let correction = json!({"target":"Stacks","change":"Spell out LIFO."});
     let model = SequencedHttpClient::new([
         answer("A stack uses LIFO. Private chat detail."),
@@ -1175,7 +1206,7 @@ async fn chat_revision(pool: PgPool) {
     let original = "A stack uses LIFO.";
     let revised = "A stack uses last in, first out. Push A then B. Pop returns B.";
     let writer = SequencedHttpClient::new([
-        answer("LIFO."),
+        brief_response("LIFO."),
         learning_call(
             "opening",
             "final_result",
@@ -1228,7 +1259,13 @@ async fn chat_revision(pool: PgPool) {
     .unwrap();
     assert_eq!(material["revisionRequests"], json!([brief, correction]));
     assert_eq!(material["automatic"], false);
-    for field in ["subjectNotes", "question", "answer"] {
+    for field in [
+        "subjectNotes",
+        "question",
+        "answer",
+        "background",
+        "recentRevisions",
+    ] {
         assert!(material.get(field).is_none());
     }
     for request in &sent[2..] {
@@ -1513,7 +1550,7 @@ async fn first_edition_from_project(pool: PgPool) {
     assert_eq!(model.requests().len(), 3);
     let job = jobs::claim(&pool).await.unwrap().unwrap();
     let writer = SequencedHttpClient::new([
-        answer("LIFO and FIFO"),
+        brief_response("LIFO and FIFO"),
         learning_call(
             "book",
             "final_result",
@@ -1751,11 +1788,13 @@ async fn rolling_review(pool: PgPool) {
             .await;
         }
         let writer = SequencedHttpClient::new([
-            answer("Containers"),
+            brief_response("Containers"),
             learning_call("draft", "final_result", edit),
         ]);
-        state.model_transport = ConnectOptions::new().http(writer);
+        state.model_transport = ConnectOptions::new().http(writer.clone());
         authoring::write(&state, &job).await.unwrap();
+        let input: Value = serde_json::from_slice(&writer.requests()[1].body).unwrap();
+        assert!(!input["messages"].to_string().contains("Introduce stacks"));
         let view = user.get(&path).await;
         assert!(view["version"].is_null() && view["description"].is_null());
         assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
@@ -1769,6 +1808,14 @@ async fn rolling_review(pool: PgPool) {
         }
         assert_eq!(view["jobs"][0]["id"], json!(job.id));
         if index > 0 {
+            assert_eq!(
+                view["jobs"][0]["proposal"]["reason"],
+                if index == 3 {
+                    "Introduce stacks\n\nCompare removal order\n\nExplain FIFO"
+                } else {
+                    "Introduce stacks\n\nCompare removal order"
+                }
+            );
             user.request(
                 Method::POST,
                 &previous,
@@ -1820,7 +1867,7 @@ async fn rolling_review(pool: PgPool) {
         }
         let job = send("Improve the book").await;
         state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
-            answer("Details"),
+            brief_response("Details"),
             learning_call("update", "final_result", edit),
         ]));
         authoring::write(&state, &job).await.unwrap();
@@ -1850,7 +1897,7 @@ async fn rolling_review(pool: PgPool) {
         "Stacks"
     );
     state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
-        answer("Details"),
+        brief_response("Details"),
         learning_call("update", "final_result", update),
     ]));
     authoring::write(&state, &direct).await.unwrap();

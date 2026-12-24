@@ -2,6 +2,8 @@
 /** AI Elements disclosures for public activity, tool results and code diagnostics. */
 import { useTranslation } from "react-i18next";
 import type { ComponentProps, ReactNode } from "react";
+import { TeachingDetails } from "@/features/learning/TeachingDetails";
+import type { LearningEvidence } from "@/features/learning/types";
 import type { ToolActivity } from "@/lib/types";
 import {
   IconBook2,
@@ -143,6 +145,16 @@ export function Tool({
                 <dd>{request.material}</dd>
               </>
             )}
+            {request.design && (
+              <>
+                <dt className="mt-1 text-xs text-muted-foreground">
+                  {tr("Teaching approach")}
+                </dt>
+                <dd>
+                  <TeachingDetails design={request.design} />
+                </dd>
+              </>
+            )}
           </dl>
         ) : failed && output ? (
           <span className="whitespace-pre-wrap wrap-anywhere">{output}</span>
@@ -166,10 +178,20 @@ export function Tool({
   }
   if (name === "record_learning" && status === "completed" && output) {
     const result = (JSON.parse(output) as { status: string }).status;
+    // Show an observation only after the answer and its topic links have been saved.
+    const evidence: LearningEvidence[] =
+      result === "linked"
+        ? JSON.parse(input).items.flatMap(
+            (item: { evidence?: LearningEvidence }) =>
+              item.evidence ? [item.evidence] : [],
+          )
+        : [];
     return (
       <Step
         icon={<IconTool />}
-        title={tr("Learning plan")}
+        title={
+          evidence.length ? tr("Evidence of learning") : tr("Learning plan")
+        }
         description={
           result === "linked"
             ? tr("Answer linked")
@@ -177,7 +199,28 @@ export function Tool({
               ? tr("Not recorded")
               : tr("Waiting for answer")
         }
-      />
+      >
+        {evidence.length ? (
+          <dl className="grid gap-2 whitespace-pre-wrap wrap-anywhere">
+            {evidence.map(({ work, support }, index) => (
+              <div key={index} className="grid gap-1">
+                <dt className="text-xs text-muted-foreground">
+                  {tr("What you tried")}
+                </dt>
+                <dd>{work}</dd>
+                {support && (
+                  <>
+                    <dt className="mt-1 text-xs text-muted-foreground">
+                      {tr("Hints and examples provided")}
+                    </dt>
+                    <dd>{support}</dd>
+                  </>
+                )}
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </Step>
     );
   }
   if (name === "subagent") {

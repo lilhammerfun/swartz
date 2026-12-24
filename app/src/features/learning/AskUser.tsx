@@ -18,6 +18,7 @@ import type { Run } from "@/lib/types";
 import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
+import { TeachingDetails } from "./TeachingDetails";
 import {
   approvalNotice,
   planSections,
@@ -156,7 +157,7 @@ function PlanPreview({ plan, item }: { plan: Plan; item?: Question }) {
           );
           // A new plan can contain title-only topics with nothing else to review.
           const hasRootDetails =
-            root.markdown.trim() || item?.draft?.planVersion;
+            root.markdown.trim() || root.design || item?.draft?.planVersion;
           if (section.length === 1 && !hasRootDetails) {
             return (
               <h4
@@ -202,6 +203,7 @@ function PlanPreview({ plan, item }: { plan: Plan; item?: Question }) {
                       {node.markdown && (
                         <MessageText>{node.markdown}</MessageText>
                       )}
+                      {node.design && <TeachingDetails design={node.design} />}
                       {(previous ||
                         item?.restorePlan ||
                         item?.draft?.planVersion) && (

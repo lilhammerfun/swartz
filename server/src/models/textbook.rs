@@ -4,7 +4,7 @@
 use super::{
     Error, Result,
     conversation::visible_blocks,
-    learning::{Impact, Node, Plan},
+    learning::{Impact, InstructionalDesign, Node, Plan},
     nonempty,
 };
 use pulldown_cmark::TagEnd;
@@ -140,6 +140,10 @@ pub(crate) struct RevisionRequest {
     /// Only the facts, examples or references needed to resolve conversational shorthand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// Local teaching intent when a requested explanation needs a different approach.
+    /// The brief does not amend the approved plan or authorize changes elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<InstructionalDesign>,
 }
 
 /// All completed sources included when the reader chose to generate a textbook.
@@ -321,24 +325,28 @@ impl Manuscript {
         Ok(())
     }
 
-    /// Materialize the shared learning order from the current manuscript.
-    /// Teaching notes stay with the subject, independent of chapter prose.
+    /// Rebuild the reading order without overwriting the plan's teaching decisions.
+    /// A moved subject keeps its approved design. A new heading has no approved design yet.
     pub fn plan(&self, previous: Option<&Plan>) -> Plan {
         let notes: HashMap<_, _> = previous
             .into_iter()
             .flat_map(|p| &p.nodes)
-            .filter_map(|node| Some((node.id?, &node.markdown)))
+            .filter_map(|node| Some((node.id?, node)))
             .collect();
         Plan {
             overview: previous.map(|p| p.overview.clone()).unwrap_or_default(),
             nodes: self
                 .sections
                 .iter()
-                .map(|s| Node {
-                    id: Some(s.id),
-                    depth: (s.level - 1) as usize,
-                    title: s.title.clone(),
-                    markdown: notes.get(&s.id).copied().cloned().unwrap_or_default(),
+                .map(|s| {
+                    let prior = notes.get(&s.id);
+                    Node {
+                        id: Some(s.id),
+                        depth: (s.level - 1) as usize,
+                        title: s.title.clone(),
+                        markdown: prior.map(|n| n.markdown.clone()).unwrap_or_default(),
+                        design: prior.and_then(|n| n.design.clone()),
+                    }
                 })
                 .collect(),
         }

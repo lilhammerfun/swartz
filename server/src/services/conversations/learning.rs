@@ -5,13 +5,17 @@ use crate::{
         Error, Result as BusinessResult,
         approval::{Decision as Approval, Review, Subject},
         conversation::{Checkpoint, RunKey},
-        learning::{Coverage, Decision, Draft, Impact, Learning, Plan, Release, Reply},
+        learning::{
+            Coverage, Decision, Draft, Impact, InstructionalDesign, Learning, LearningEvidence,
+            Plan, Release, Reply,
+        },
         nonempty,
     },
     storage::{goals, learning, study},
 };
 use chrono::{DateTime, Utc};
 use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -162,12 +166,16 @@ impl Tool for AskUser {
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
     fn parameters(&self) -> Value {
-        let plan = json!({"type":"object","required":["overview","nodes"],"additionalProperties":false,"properties":{
-            "overview":{"type":"string"},"nodes":{"type":"array","description":"One flat preorder array. Use depth for nesting. Never use a children field.","minItems":1,"items":{
+        let plan = json!({"type":"object","required":["overview","nodes"],"additionalProperties":false,
+            "description":"The complete learning path. Use design at the level of a meaningful outcome, usually a chapter. Keep relevant existing designs when moving topics. Let the example reveal the difficult step for this audience.",
+            "properties":{
+            "overview":{"type":"string","description":"The overall ability and why this path fits the reader's starting point."},"nodes":{"type":"array","description":"One flat preorder array. Use depth for nesting. Never use a children field.","minItems":1,"items":{
                 "type":"object","additionalProperties":false,"required":["depth","title","markdown"],"properties":{
                     "id":{"type":"string","description":"Copy existing ID for moves, edits or renames. Omit for new or replacement subjects."},
                     "depth":{"type":"integer","minimum":0,"description":"Preorder. Roots are 0, children one deeper."},
-                    "title":{"type":"string"},"markdown":{"type":"string"}
+                    "title":{"type":"string","description":"An enduring textbook heading without numbering or editorial history."},
+                    "markdown":{"type":"string","description":"What is covered and how it connects. Avoid repeating design fields."},
+                    "design":InstructionalDesign::json_schema(&mut Default::default())
                 }
             }}
         }});
@@ -177,7 +185,7 @@ impl Tool for AskUser {
             "draft":{"type":"object","additionalProperties":false,
                 "description":"Required for approval. Include only the documents to change. For a goal-only edit supply draft.goal and omit plan.",
                 "properties":{
-                    "goal":{"type":"string","description":"Complete free-form Markdown goal."},
+                    "goal":{"type":"string","description":"Complete reader-facing Markdown. State the desired ability, context and scope in the learner's language."},
                     "plan":plan,
                     "restoreGoal":{"type":"integer","description":"Exact goal version to restore instead of providing goal."},
                     "restorePlan":{"type":"integer","description":"Exact plan version to restore instead of providing plan."}
@@ -420,15 +428,20 @@ impl Tool for RecordLearning {
     type Output = Value;
     type Error = ToolExecutionError;
 
-    /// A link alone is appropriate for a related follow-up.
+    /// Progress describes teaching. A separate observation requires actual learner work.
     fn description(&self) -> String {
-        "Link this answer to relevant current plan nodes. Include progress only for actual teaching in this answer: explaining or explained. Omit progress for a related question. Never infer mastery. For the main topic, include one short, self-contained nextQuestion in the learner's language to practice or extend this lesson. Changes commit with the final answer.".into()
+        "Link this answer to relevant current plan nodes. Record explaining or explained only for teaching in this answer. Omit progress for a related question. Include evidence only when the learner actually attempted the task in this turn. Describe the work briefly in their language, excluding personal details. Never infer mastery or count your own work. For the main topic suggest a short, self-contained nextQuestion to resolve the next difficulty or apply the idea elsewhere. Omit it if practice was declined. Changes commit with the final answer.".into()
     }
 
     /// Node IDs are scoped to this project's approved tree.
     fn parameters(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{
-            "type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"progress":{"type":"string","enum":["explaining","explained"]},"nextQuestion":{"type":"string","description":"One concrete follow-up question the learner can ask in a new chat."}}
+            "type":"object","required":["id"],"additionalProperties":false,"properties":{
+                "id":{"type":"string"},
+                "progress":{"type":"string","enum":["explaining","explained"]},
+                "evidence":LearningEvidence::json_schema(&mut Default::default()),
+                "nextQuestion":{"type":"string","description":"One concrete follow-up question the learner can ask in a new chat."}
+            }
         }}}})
     }
 

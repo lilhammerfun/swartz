@@ -441,18 +441,20 @@ pub async fn answer_feedback(
     Ok(())
 }
 
-/// Give an explicit Learning request or private editor a small window into
-/// earlier, completed discussions in this project. Only visible question and
-/// answer excerpts travel across chats, never attachments or tool transcripts.
+/// Give an explicit learning request the recent exchanges and any topic-specific
+/// learner work observed in those turns. Only live discussions in this project
+/// qualify. The textbook author never receives this conversational history.
 pub(crate) async fn recent_discussions(
     db: impl sqlx::PgExecutor<'_>,
     project: Uuid,
     user: Uuid,
     run: Uuid,
 ) -> Result<Vec<Value>> {
-    let rows: Vec<(Value, Vec<Value>)> = sqlx::query_as(
+    let rows: Vec<(Value, Vec<Value>, Option<Value>)> = sqlx::query_as(
         "SELECT q.native_message, ARRAY(SELECT m.native_message FROM swartz.messages m
-           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq)
+           WHERE m.thread_id=r.thread_id AND m.run_id=r.id AND m.kind='assistant' ORDER BY m.seq),
+           (SELECT jsonb_object_agg(l.node_id, l.evidence) FROM swartz.learning_links l
+            WHERE l.project_id=$1 AND l.run_id=r.id AND l.evidence IS NOT NULL)
          FROM swartz.runs r
          JOIN swartz.threads t ON t.id=r.thread_id
          JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -462,9 +464,13 @@ pub(crate) async fn recent_discussions(
          ORDER BY r.finished_at DESC LIMIT 5",
     ).bind(project).bind(user).bind(run).fetch_all(db).await?;
     let mut discussions = Vec::new();
-    for (q, a) in rows.into_iter().rev() {
-        discussions.push(json!({"question":preview_text(&display_text(q,None)?,400),
-            "answer":preview_text(&answer_text(a)?,900)}));
+    for (q, a, evidence) in rows.into_iter().rev() {
+        let mut discussion = json!({"question":preview_text(&display_text(q,None)?,400),
+            "answer":preview_text(&answer_text(a)?,900)});
+        if let Some(evidence) = evidence {
+            discussion["evidenceByTopic"] = evidence;
+        }
+        discussions.push(discussion);
     }
     Ok(discussions)
 }
