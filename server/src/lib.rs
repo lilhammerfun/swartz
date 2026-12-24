@@ -30,6 +30,8 @@ pub struct AppState {
     pub model_transport: rig::providers::registry::ConnectOptions,
     /// Short-lived OAuth attempts bound to the initiating browser.
     pub attempts: Arc<Mutex<services::auth::Attempts>>,
+    /// Short-lived requests pairing an unauthenticated desktop with a browser session.
+    pub(crate) desktop_logins: Arc<Mutex<services::desktop_login::Requests>>,
     /// Browser-bound login proofs and delivery limits for the single active executor.
     pub codes: Arc<Mutex<services::email::Codes>>,
     /// In-flight conversation runs and unsaved results owned by this process.
@@ -62,6 +64,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
             .http(rig::http_client::ReqwestClient::from(models)),
         http: client().build()?,
         attempts: Arc::default(),
+        desktop_logins: Arc::default(),
         codes: Arc::default(),
         runs: Arc::default(),
         editor: Arc::default(),

@@ -10,6 +10,8 @@ import { LanguagePicker } from "@/components/Language";
 import { ThemeButton, useTheme } from "@/components/ui/controls";
 import { apiUrl } from "@/lib/api";
 import EmailAccess from "./EmailAccess";
+import DesktopSignIn from "./DesktopSignIn";
+import { isDesktop } from "./session";
 
 /** Render only enabled actions. No authentication request runs until the visitor acts. */
 export default function Login({
@@ -21,9 +23,11 @@ export default function Login({
 }) {
   const { t: tr } = useTranslation();
   const [failed, setFailed] = useState(false);
+  const [desktop, setDesktop] = useState(false);
   const theme = useTheme();
 
   useEffect(() => {
+    setDesktop(isDesktop());
     setFailed(new URLSearchParams(location.search).has("error"));
   }, []);
   return (
@@ -49,51 +53,57 @@ export default function Login({
           OpenSwartz
         </a>
         <h1>{tr("Sign in or sign up")}</h1>
-        {failed && (
-          <Alert variant="destructive" className="error-bar">
-            {tr("Sign-in was not completed. Try again.")}
-          </Alert>
-        )}
-        <div className="grid gap-3">
-          {google && (
-            <Button
-              asChild
-              className="login-button google-button"
-              variant="ghost"
-            >
-              <a href={apiUrl("/auth/google/start")}>
-                {/* Google's official neutral web icon includes its own padding. */}
-                <img
-                  src="/google-signin.png"
-                  className="h-full w-auto"
-                  width="40"
-                  height="40"
-                  alt=""
-                />
-                {tr("Continue with Google")}
-              </a>
-            </Button>
-          )}
-
-          <Button asChild className="login-button" variant="outline">
-            <a href={apiUrl("/auth/github/start")}>
-              <IconBrandGithub className="size-5" />
-              {tr("Continue with GitHub")}
-            </a>
-          </Button>
-        </div>
-        {email && (
+        {desktop ? (
+          <DesktopSignIn />
+        ) : (
           <>
-            {" "}
-            <div
-              className="flex items-center gap-3 text-xs text-muted-foreground"
-              aria-hidden="true"
-            >
-              <span className="h-px flex-1 bg-border" />
-              {tr("or")}
-              <span className="h-px flex-1 bg-border" />
+            {failed && (
+              <Alert variant="destructive" className="error-bar">
+                {tr("Sign-in was not completed. Try again.")}
+              </Alert>
+            )}
+            <div className="grid gap-3">
+              {google && (
+                <Button
+                  asChild
+                  className="login-button google-button"
+                  variant="ghost"
+                >
+                  <a href={apiUrl("/auth/google/start")}>
+                    {/* Google's official neutral web icon includes its own padding. */}
+                    <img
+                      src="/google-signin.png"
+                      className="h-full w-auto"
+                      width="40"
+                      height="40"
+                      alt=""
+                    />
+                    {tr("Continue with Google")}
+                  </a>
+                </Button>
+              )}
+
+              <Button asChild className="login-button" variant="outline">
+                <a href={apiUrl("/auth/github/start")}>
+                  <IconBrandGithub className="size-5" />
+                  {tr("Continue with GitHub")}
+                </a>
+              </Button>
             </div>
-            <EmailAccess />
+            {email && (
+              <>
+                {" "}
+                <div
+                  className="flex items-center gap-3 text-xs text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <span className="h-px flex-1 bg-border" />
+                  {tr("or")}
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+                <EmailAccess />
+              </>
+            )}
           </>
         )}
         <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:whitespace-nowrap [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">

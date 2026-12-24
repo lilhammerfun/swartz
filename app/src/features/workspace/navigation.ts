@@ -73,6 +73,11 @@ export function projectSettingsHref(
   return href("settings", new URLSearchParams({ project, section }));
 }
 
+/** Keep edition history under the project's textbook preferences, including on reload. */
+export function editionChangesHref(project: string) {
+  return projectSettingsHref(project, "textbook") + "&detail=editions";
+}
+
 /** Settings URLs never include form values or account identifiers. */
 export function settingsHref(
   section: SettingsCategory["id"] = settingsPages[0].id,
@@ -168,6 +173,20 @@ export function workspaceReturnHref(target: string | null) {
   return workspaceAreas.some((area) => path === `/${area}/`) ? target : null;
 }
 
+/** A refreshed settings page may resume only an internal workspace, never another settings page. */
+export function settingsReturnHref(
+  target: string | null,
+  project: string | null,
+) {
+  const href = workspaceReturnHref(target);
+  if (href && !href.startsWith("/settings/")) {
+    const url = new URL(href, "https://localhost");
+    const route = workspaceLocation(url.pathname, url.searchParams);
+    if (!route.invalid && (!project || route.project === project)) return href;
+  }
+  return chatsHref(null, project);
+}
+
 /** Select the view from its path. Reject malformed identifiers before they can be
  * interpolated into API paths, and let the server decide access to real resources. */
 export function workspaceLocation(
@@ -191,6 +210,9 @@ export function workspaceLocation(
     view === "settings" && !projectScope
       ? settingsPages.find((page) => page.id === section)
       : undefined;
+  const detail = view === "settings" ? params.get("detail") : null;
+  const editions =
+    projectSettingsPage?.id === "textbook" && detail === "editions";
   const note = view === "notes" ? params.get("note") : null;
   const thread = view === "chats" ? params.get("thread") : null;
   const bookSection = view === "textbook" ? params.get("section") : null;
@@ -201,7 +223,8 @@ export function workspaceLocation(
   const version = view === "textbook" ? params.get("version") : null;
   const invalid =
     view === "settings"
-      ? !settingsPage && !projectSettingsPage
+      ? (!settingsPage && !projectSettingsPage) ||
+        (detail !== null && !editions)
       : !area ||
         (view === "textbook" && !project) ||
         (compare !== null && compare !== "history" && !isUuid(compare)) ||
@@ -218,8 +241,9 @@ export function workspaceLocation(
     view,
     compose:
       !invalid && view === "chats" && !thread && params.get("new") === "1",
-    settingsPage,
-    projectSettingsPage,
+    settingsPage: invalid ? undefined : settingsPage,
+    projectSettingsPage: invalid ? undefined : projectSettingsPage,
+    editions,
     bookSection: invalid ? null : (bookSection?.toLowerCase() ?? null),
     compare: invalid ? null : (compare?.toLowerCase() ?? null),
     discussion: invalid || compare ? null : (discussion?.toLowerCase() ?? null),

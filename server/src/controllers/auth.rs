@@ -1,4 +1,4 @@
-//! Passwordless email and provider redirects share one host-only session cookie.
+//! Passwordless email, browser OAuth and desktop pairing issue host-only sessions.
 //! Linking is a separate same-origin POST and cannot be requested via callback parameters.
 use crate::{
     AppState,
@@ -7,7 +7,7 @@ use crate::{
     services::{
         account_merge,
         auth::{self, Completion},
-        email,
+        desktop_login, email,
     },
     storage,
 };
@@ -37,6 +37,109 @@ fn set_cookie(state: &AppState, name: &str, value: &str, age: u32) -> String {
 /// Never expose bearer credentials to the redirect target or the JavaScript client.
 fn session_hash(headers: &HeaderMap) -> Option<Vec<u8>> {
     cookie(headers, "swartz_session").map(|token| auth::digest(&token))
+}
+
+/// Keep the proof of possession in the WebView's cookie jar, outside the browser link.
+fn desktop_hash(headers: &HeaderMap) -> Option<Vec<u8>> {
+    cookie(headers, "swartz_desktop").map(|token| auth::digest(&token))
+}
+
+/// Start one sign-in per desktop profile. A public UUID identifies the pending request.
+async fn start_desktop(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let token = auth::token();
+    let id = state
+        .desktop_logins
+        .lock()
+        .await
+        .start(desktop_hash(&headers).as_deref(), auth::digest(&token));
+    (
+        [(
+            header::SET_COOKIE,
+            set_cookie(
+                &state,
+                "swartz_desktop",
+                &token,
+                desktop_login::LIFETIME_SECONDS,
+            ),
+        )],
+        Json(json!({"id":id, "code":desktop_login::comparison_code(id)})),
+    )
+        .into_response()
+}
+
+/// Only present the confirmation for a live request to a signed-in account.
+async fn preview_desktop(
+    State(state): State<AppState>,
+    _user: User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let code = state.desktop_logins.lock().await.preview(id)?;
+    Ok(Json(json!({"code":code})))
+}
+
+/// The browser must still hold the account displayed when the user made their decision.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DesktopDecision {
+    /// Compare with the authenticated user to catch account changes in other tabs.
+    account_id: Uuid,
+    /// Only an explicit approval may create a desktop session.
+    approve: bool,
+}
+
+/// Record one browser decision without disclosing the browser session to the desktop.
+async fn decide_desktop(
+    State(state): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(decision): Json<DesktopDecision>,
+) -> Result<axum::http::StatusCode> {
+    if user != decision.account_id {
+        return Err(Error::Conflict("desktop_account_changed"));
+    }
+    let browser = if decision.approve {
+        Some(session_hash(&headers).ok_or(Error::Unauthorized)?)
+    } else {
+        None
+    };
+    state.desktop_logins.lock().await.decide(id, browser)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Stop the originating desktop's pending sign-in without affecting a browser login.
+async fn cancel_desktop(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let desktop = desktop_hash(&headers).ok_or(Error::Unauthorized)?;
+    state.desktop_logins.lock().await.cancel(id, &desktop)?;
+    let mut response = axum::http::StatusCode::NO_CONTENT.into_response();
+    clear_cookie(&state, &mut response, "swartz_desktop");
+    Ok(response)
+}
+
+/// The desktop polls with its HttpOnly proof. Only the successful exchange sets a session.
+async fn exchange_desktop(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let desktop = desktop_hash(&headers).ok_or(Error::Unauthorized)?;
+    let Some(token) = desktop_login::exchange(&state, id, &desktop).await? else {
+        return Ok(Json(json!({"signedIn":false})).into_response());
+    };
+    let mut response = (
+        [(
+            header::SET_COOKIE,
+            set_cookie(&state, "swartz_session", &token, 30 * 24 * 3600),
+        )],
+        Json(json!({"signedIn":true})),
+    )
+        .into_response();
+    clear_cookie(&state, &mut response, "swartz_desktop");
+    Ok(response)
 }
 
 /// Both link transports require the same recently authenticated browser session.
@@ -274,7 +377,12 @@ async fn logout(
         storage::auth::revoke(&state.pool, &hash).await?;
     }
     let mut response = Json(json!({"ok":true})).into_response();
-    for name in ["swartz_session", "swartz_oauth", "swartz_code"] {
+    for name in [
+        "swartz_session",
+        "swartz_oauth",
+        "swartz_code",
+        "swartz_desktop",
+    ] {
         clear_cookie(&state, &mut response, name);
     }
     Ok(response)
@@ -284,6 +392,14 @@ async fn logout(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/methods", get(methods))
+        .route("/auth/desktop/start", post(start_desktop))
+        .route(
+            "/auth/desktop/{id}",
+            get(preview_desktop)
+                .post(decide_desktop)
+                .delete(cancel_desktop),
+        )
+        .route("/auth/desktop/{id}/exchange", post(exchange_desktop))
         .route("/auth/email/start", post(request_code))
         .route("/auth/email/link", post(link_email))
         .route("/auth/email/verify", post(verify))

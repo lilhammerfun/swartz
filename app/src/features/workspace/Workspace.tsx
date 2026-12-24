@@ -80,6 +80,7 @@ import {
   chatsHref,
   newChatHref,
   settingsHref,
+  settingsReturnHref,
   threadSubtree,
   workspaceLocation,
   supportHref,
@@ -247,13 +248,30 @@ function WorkspaceContent({
   const search = view === "notes" ? locationState.query : "";
   const lastSettings = useRef(settingsHref());
   // Category changes must not replace the chat or note that opened settings.
-  const lastWorkspace = useRef(chatsHref());
+  const returnKey = "swartz-settings-return:" + user.id;
+  const [restoredWorkspace] = useState(() => {
+    try {
+      return settingsReturnHref(
+        sessionStorage.getItem(returnKey),
+        locationState.project,
+      );
+    } catch {
+      return chatsHref(null, locationState.project);
+    }
+  });
+  const lastWorkspace = useRef(restoredWorkspace);
   useEffect(() => {
     if (locationState.settingsPage)
       lastSettings.current = settingsHref(locationState.settingsPage.id);
     if (view === "settings" || locationState.invalid) return;
     lastWorkspace.current = pathname + (routeKey ? `?${routeKey}` : "");
+    try {
+      sessionStorage.setItem(returnKey, lastWorkspace.current);
+    } catch {
+      // Navigation still works in memory when browser storage is unavailable.
+    }
   }, [
+    returnKey,
     locationState.settingsPage,
     locationState.invalid,
     view,
@@ -639,31 +657,33 @@ function WorkspaceContent({
   const noteTitle = currentNote
     ? currentNote.title || tr("Untitled note")
     : tr("Note");
-  const pageTitle = locationState.invalid
-    ? tr("Page not found")
-    : projectSettingsPage
-      ? tr(projectSettingsPage.title)
-      : locationState.settingsPage
-        ? tr(locationState.settingsPage.title)
-        : projectPage
-          ? projectPageTitle
-          : view === "notes"
-            ? libraryNoteId
-              ? noteTitle
+  const pageTitle = locationState.editions
+    ? tr("Edition changes")
+    : locationState.invalid
+      ? tr("Page not found")
+      : projectSettingsPage
+        ? tr(projectSettingsPage.title)
+        : locationState.settingsPage
+          ? tr(locationState.settingsPage.title)
+          : projectPage
+            ? projectPageTitle
+            : view === "notes"
+              ? libraryNoteId
+                ? noteTitle
+                : missingProject
+                  ? tr("Project unavailable")
+                  : tr("Notes")
               : missingProject
                 ? tr("Project unavailable")
-                : tr("Notes")
-            : missingProject
-              ? tr("Project unavailable")
-              : routeError
-                ? routeMissing
-                  ? tr("Chat unavailable")
-                  : tr("Unable to load chat")
-                : chatLoading
-                  ? tr("Loading chat")
-                  : locationState.compose
-                    ? tr("Create new chat")
-                    : (chatTitle ?? selectedProject?.title ?? tr("Home"));
+                : routeError
+                  ? routeMissing
+                    ? tr("Chat unavailable")
+                    : tr("Unable to load chat")
+                  : chatLoading
+                    ? tr("Loading chat")
+                    : locationState.compose
+                      ? tr("Create new chat")
+                      : (chatTitle ?? selectedProject?.title ?? tr("Home"));
   // The textbook reader resolves its own title from the displayed edition.
   const readerOwnsTitle =
     projectPage &&
@@ -1250,6 +1270,11 @@ function WorkspaceContent({
     await api("/auth/logout", { method: "POST" });
     notes.clear();
     clearSupportPane();
+    try {
+      sessionStorage.removeItem(returnKey);
+    } catch {
+      // A browser storage restriction must not interrupt logout.
+    }
     location.replace("/");
   }
   /** Leaving with unsaved text requires the same explicit confirmation as other destructive actions. */
@@ -1823,6 +1848,7 @@ function WorkspaceContent({
                     href={
                       projectSettingsPage &&
                       projectId &&
+                      lastProject.current &&
                       lastProject.current !== projectId
                         ? chatsHref(null, projectId)
                         : lastWorkspace.current
@@ -1966,6 +1992,7 @@ function WorkspaceContent({
                 key={selectedProject.id + projectSettingsPage.id}
                 project={selectedProject}
                 page={projectSettingsPage}
+                editions={locationState.editions}
                 model={connectionSettings.defaultPicker}
                 onSaved={projectSaved}
                 onDelete={deleteProject}

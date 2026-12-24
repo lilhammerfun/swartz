@@ -11,10 +11,16 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { AccountAvatar } from "@/features/workspace/AccountMenu";
-import { type Account, signInMethods } from "@/features/auth/session";
+import {
+  type Account,
+  isDesktop,
+  signInMethods,
+} from "@/features/auth/session";
 import EmailAccess from "@/features/auth/EmailAccess";
 import { settingsHref } from "@/features/workspace/navigation";
 import AccountMergeDialog from "./AccountMergeDialog";
+import DesktopApproval from "./DesktopApproval";
+import { validate as isUuid } from "uuid";
 import { api, ApiError, errorText } from "@/lib/api";
 
 /** Only an authenticated POST can start an OAuth link. The server chooses the callback. */
@@ -32,7 +38,10 @@ export default function SignInMethods({
     queryKey: ["sign-in-methods"],
     queryFn: ({ signal }) => signInMethods(signal),
   });
-  const result = useSearchParams().get("link");
+  const params = useSearchParams();
+  const result = params.get("link");
+  const pairing = params.get("desktop");
+  const desktop = isDesktop();
   const [review, setReview] = useState(result === "merge");
   const [showEmail, setShowEmail] = useState(false);
   const [busy, setBusy] = useState("");
@@ -140,13 +149,30 @@ export default function SignInMethods({
         </div>
       </div>
       <section aria-labelledby="sign-in-methods" className="grid gap-2">
-        <h2 id="sign-in-methods" tabIndex={-1}>
-          {tr("Sign-in methods")}
-        </h2>
-        <p className="muted">
-          {tr(
-            "Link another sign-in method to access this workspace. If you’ve used it before, you can merge your learning history here.",
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="sign-in-methods" tabIndex={-1}>
+            {tr("Sign-in methods")}
+          </h2>
+          {desktop && (
+            <Button asChild size="sm" variant="outline">
+              <a
+                href={settingsHref()}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {tr("Manage in browser")}
+              </a>
+            </Button>
           )}
+        </div>
+        <p className="muted">
+          {desktop
+            ? tr(
+                "To link a provider, open your browser and check that you’re signed in to the same account.",
+              )
+            : tr(
+                "Link another sign-in method to access this workspace. If you’ve used it before, you can merge your learning history here.",
+              )}
         </p>
         {notice && (
           <div
@@ -215,6 +241,12 @@ export default function SignInMethods({
                       <span className="text-xs text-muted-foreground">
                         {tr("Not configured")}
                       </span>
+                    ) : desktop && id !== "email" ? (
+                      !linked.length && (
+                        <span className="text-xs text-muted-foreground">
+                          {tr("Not linked")}
+                        </span>
+                      )
                     ) : (
                       <Button
                         size="sm"
@@ -263,6 +295,14 @@ export default function SignInMethods({
         )}
       </section>
       {review && <AccountMergeDialog onFinish={finishReview} />}
+      {!desktop && !result && pairing && isUuid(pairing) && (
+        <DesktopApproval
+          key={pairing}
+          id={pairing}
+          account={account}
+          onClose={() => history.replaceState(null, "", settingsHref())}
+        />
+      )}
     </div>
   );
 }

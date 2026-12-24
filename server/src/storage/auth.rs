@@ -111,6 +111,27 @@ pub async fn create_session(pool: &PgPool, user: Uuid, hash: &[u8]) -> Result<()
         .bind(hash).bind(user).execute(pool).await?;
     Ok(())
 }
+
+/// Issue a separately revocable desktop cookie only while the approving session is live.
+/// Preserve its lifetime and sign-in time so pairing cannot refresh the account-linking window.
+pub(crate) async fn create_desktop_session(
+    pool: &PgPool,
+    browser: &[u8],
+    desktop: &[u8],
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO swartz.auth_sessions(token_hash, user_id, created_at, expires_at)
+         SELECT $2, user_id, created_at, expires_at FROM swartz.auth_sessions
+         WHERE token_hash=$1 AND expires_at>now() RETURNING user_id",
+    )
+    .bind(browser)
+    .bind(desktop)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::Unauthorized)?;
+    Ok(())
+}
+
 /// Resolve unexpired credentials, rejecting revoked sessions.
 pub async fn resolve(pool: &PgPool, hash: &[u8]) -> Result<Uuid> {
     sqlx::query_scalar(

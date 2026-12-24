@@ -122,6 +122,12 @@ export function errorText(error: unknown): string {
           "This item was deleted or is no longer accessible.",
         ),
         unauthenticated: translate("Your session has expired. Sign in again."),
+        desktop_login_closed: translate(
+          "This request has expired or was closed. Start again in the desktop app.",
+        ),
+        desktop_account_changed: translate(
+          "The signed-in account changed. Refresh this page to review it.",
+        ),
         invalid_email: translate("Enter one valid email address."),
         invalid_code: translate(
           "This code is incorrect or expired. Use the latest code in the same browser.",

@@ -1,6 +1,8 @@
 "use client";
 /** Project-owned preferences use the account settings layout and existing domain APIs. */
 import { useTranslation } from "react-i18next";
+import Link from "next/link";
+import { IconArrowRight } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,7 +15,10 @@ import { bookError, type Preferences } from "@/features/textbook/book";
 import { RevisionStamp } from "@/components/RevisionStamp";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import MessageText from "@/features/chat/MessageText";
-import type { ProjectCategory } from "@/features/workspace/navigation";
+import {
+  editionChangesHref,
+  type ProjectCategory,
+} from "@/features/workspace/navigation";
 import { SettingsLayout } from "../settings/SettingsLayout";
 import ProjectForm from "./ProjectDialog";
 
@@ -37,15 +42,14 @@ function EditionChanges({ changes }: Pick<TextbookSettings, "changes">) {
   return (
     <section
       className="settings-block min-w-0"
-      aria-labelledby="edition-changes"
+      aria-labelledby="settings-title"
     >
-      <h2 id="edition-changes">{tr("Edition changes")}</h2>
       {changes.length ? (
         <ol className="divide-y text-sm">
           {changes.map(({ edition, createdAt, reason }, index) => (
             <li key={edition} className="grid min-w-0 gap-2 py-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold tabular-nums">{edition}</h3>
+                <h2 className="font-semibold tabular-nums">{edition}</h2>
                 <span className="text-xs text-muted-foreground">
                   <RevisionStamp createdAt={createdAt} current={index === 0} />
                 </span>
@@ -69,9 +73,11 @@ function EditionChanges({ changes }: Pick<TextbookSettings, "changes">) {
 function TextbookPreferences({
   project,
   model,
+  editions,
 }: {
   project: string;
   model: ModelPickerProps;
+  editions: boolean;
 }) {
   const { t: tr } = useTranslation();
   const client = useQueryClient();
@@ -99,18 +105,28 @@ function TextbookPreferences({
     );
   return (
     <>
-      <BookSettings
-        model={model}
-        settings={latest.data.settings}
-        busy={change.isPending}
-        updated={change.isSuccess}
-        onEdit={() => {
-          if (!change.isPending) change.reset();
-        }}
-        error={change.error ? bookError(change.error) : ""}
-        save={(prefs) => change.mutate(prefs)}
-      />
-      <EditionChanges changes={latest.data.changes} />
+      {/* Keep edits mounted while reading the history and returning to the form. */}
+      <div hidden={editions}>
+        <BookSettings
+          model={model}
+          settings={latest.data.settings}
+          busy={change.isPending}
+          updated={change.isSuccess}
+          onEdit={() => {
+            if (!change.isPending) change.reset();
+          }}
+          error={change.error ? bookError(change.error) : ""}
+          save={(prefs) => change.mutate(prefs)}
+        />
+        <div className="mt-6 border-t pt-5">
+          <Button asChild variant="outline">
+            <Link href={editionChangesHref(project)}>
+              {tr("Edition changes")} <IconArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      </div>
+      {editions && <EditionChanges changes={latest.data.changes} />}
     </>
   );
 }
@@ -119,19 +135,25 @@ function TextbookPreferences({
 export default function ProjectSettings({
   project,
   page,
+  editions,
   model,
   onSaved,
   onDelete,
 }: {
   project: Project;
   page: ProjectCategory;
+  editions: boolean;
   model: ModelPickerProps;
   onSaved: (saved: Project) => void;
   onDelete: (project: Project) => void;
 }) {
   const { t: tr } = useTranslation();
   return (
-    <SettingsLayout page={page} project={project.id}>
+    <SettingsLayout
+      page={page}
+      project={project.id}
+      detailTitle={editions ? tr("Edition changes") : undefined}
+    >
       {page.id === "general" && (
         <ProjectForm project={project} onSaved={onSaved} />
       )}
@@ -139,7 +161,11 @@ export default function ProjectSettings({
         <StudySettings base={"/projects/" + project.id} />
       )}
       {page.id === "textbook" && (
-        <TextbookPreferences project={project.id} model={model} />
+        <TextbookPreferences
+          project={project.id}
+          model={model}
+          editions={editions}
+        />
       )}
       {page.id === "general" && (
         <section

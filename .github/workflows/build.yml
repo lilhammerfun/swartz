@@ -1,4 +1,4 @@
-name: Swartz Web delivery
+name: Swartz delivery
 on:
   push:
   pull_request:
@@ -6,6 +6,99 @@ on:
 permissions:
   contents: read
 jobs:
+  desktop-changes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Compare the entire push. The desktop loads ordinary web changes directly.
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- app/src-tauri rust-toolchain.toml .github/workflows/build.yml; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  desktop:
+    needs: desktop-changes
+    if: needs.desktop-changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            bundle: nsis
+            asset: windows-x64.exe
+          - os: macos-15
+            bundle: dmg
+            asset: macos-arm64.dmg
+          - os: macos-15-intel
+            bundle: dmg
+            asset: macos-x64.dmg
+          - os: ubuntu-24.04
+            bundle: deb
+            asset: linux-x64.deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - name: Install Linux WebView build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Build native installer
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '{"version":"0.1.%s"}\n' "$GITHUB_RUN_NUMBER" > src-tauri/release-version.json
+          npx --yes @tauri-apps/cli@2.13.1 build --ci --bundles ${{ matrix.bundle }} --config src-tauri/release-version.json -- --locked
+          asset="${{ matrix.asset }}"
+          cp src-tauri/target/release/bundle/${{ matrix.bundle }}/*."${asset##*.}" "Swartz-$asset"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.asset }}
+          path: app/Swartz-${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-desktop:
+    needs: [deploy, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+      - name: Publish installers for the deployed revision
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          live=$(curl -fsS https://app.openswartz.dev/api/v1/health/live | jq -r .revision)
+          test "$live" = "$GITHUB_SHA"
+          version="0.1.$GITHUB_RUN_NUMBER"
+          sha256sum Swartz-windows-x64.exe Swartz-macos-{arm64,x64}.dmg Swartz-linux-x64.deb > SHA256SUMS
+          gh release create "desktop-v$version" Swartz-* SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Swartz Desktop $version" \
+            --notes "Uses the online OpenSwartz workspace. Sign in through your system browser. Local projects from the old offline client are not imported. These builds are not signed with a publisher certificate or notarized."
+
   web:
     runs-on: ubuntu-24.04
     steps:

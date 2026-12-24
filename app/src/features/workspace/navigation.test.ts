@@ -12,6 +12,8 @@ import {
   settingsNavigation,
   settingsPages,
   projectSettingsHref,
+  editionChangesHref,
+  settingsReturnHref,
   projectSettingsPages,
   threadSubtree,
   workspaceLocation,
@@ -325,6 +327,36 @@ test("settings routes select a group without promoting individual fields", () =>
         projectId,
       );
   }
+});
+
+test("edition history retains its textbook parent and returns to the original project workspace", () => {
+  const path = editionChangesHref(projectId);
+  const url = new URL(path, "https://localhost");
+  const route = workspaceLocation(url.pathname, url.searchParams);
+  assert.equal(route.editions, true);
+  assert.equal(route.projectSettingsPage?.id, "textbook");
+  assert.equal(
+    settingsNavigation(projectId, route.projectSettingsPage).find(
+      (g) => g.selected,
+    )?.href,
+    projectSettingsHref(projectId, "textbook"),
+  );
+  assert.equal(workspaceReturnHref(path), path);
+  const book = textbookHref(projectId, noteId, 4);
+  assert.equal(settingsReturnHref(book, projectId), book);
+  for (const target of [
+    path,
+    null,
+    "https://example.org/",
+    chatsHref(null, threadId),
+  ]) {
+    assert.equal(
+      settingsReturnHref(target, projectId),
+      chatsHref(null, projectId),
+    );
+  }
+  url.searchParams.set("section", "study");
+  assert.equal(workspaceLocation(url.pathname, url.searchParams).invalid, true);
 });
 
 test("project preferences stay separate from account settings", () => {

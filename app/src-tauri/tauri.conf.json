@@ -4,29 +4,22 @@
   "version": "0.1.0",
   "identifier": "dev.swartz.desktop",
   "build": {
-    "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://127.0.0.1:17423",
-    "beforeBuildCommand": "pnpm build",
-    "frontendDist": "../out"
+    "devUrl": "http://127.0.0.1:17422/",
+    "frontendDist": "https://app.openswartz.dev/"
   },
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Swartz",
         "width": 1440,
         "height": 980,
         "minWidth": 1000,
         "minHeight": 720,
         "decorations": true,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
-        "trafficLightPosition": { "x": 14, "y": 24 },
         "backgroundColor": "#f6f6f6"
       }
-    ],
-    "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost blob: data:; font-src 'self'; connect-src ipc: http://ipc.localhost"
-    }
+    ]
   },
   "bundle": {
     "active": true,

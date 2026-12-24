@@ -4,6 +4,8 @@ import { workspaceReturnHref } from "../workspace/navigation.ts";
 
 /** Account labels come only from the authenticated session. Google email is display-only. */
 export type Account = {
+  /** The server-issued account identifier checked when confirming desktop access. */
+  id: string;
   /** Saved for the reader across projects, devices and linked identities. */
   reading: { themedDiagrams: boolean };
   displayName: string;
@@ -14,6 +16,15 @@ export type Account = {
   /** First available Google photo in linking order. */
   googleAvatarUrl: string | null;
 };
+
+/** Tauri sets this marker before page scripts run. It selects UI only, never permissions. */
+export function isDesktop() {
+  return (
+    typeof window !== "undefined" &&
+    "isTauri" in window &&
+    window.isTauri === true
+  );
+}
 
 /** Show only the methods configured for this deployment. No user lookup is involved. */
 export function signInMethods(signal: AbortSignal) {

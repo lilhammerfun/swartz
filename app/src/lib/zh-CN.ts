@@ -239,6 +239,25 @@ export default {
   "Send verification code": "发送验证码",
   "Continue with email": "使用邮箱继续",
   "Sign in or sign up": "登录或注册",
+  "Sign in with your browser": "在浏览器中登录",
+  "Reopen browser": "重新打开浏览器",
+  "Manage in browser": "在浏览器中管理",
+  "To link a provider, open your browser and check that you’re signed in to the same account.":
+    "如需绑定第三方登录方式，请在浏览器中打开，并确认登录的是同一账号。",
+  "Not linked": "未绑定",
+  "Confirm this code in your browser. This window will sign in automatically.":
+    "请在浏览器中核对下方配对码并确认，当前窗口将自动登录。",
+  "Sign in to OpenSwartz desktop?": "确认登录 OpenSwartz 桌面端？",
+  "Approve only if you started this request and the code matches the one in your desktop app.":
+    "请确认是你本人发起的请求，并核对配对码与桌面端显示的一致。",
+  "Approve sign-in": "确认登录",
+  "Desktop access approved": "已允许桌面端登录",
+  "Return to the desktop app. You can close this tab.":
+    "请返回桌面端。你可以关闭此标签页。",
+  "This request has expired or was closed. Start again in the desktop app.":
+    "请求已过期或已关闭，请在桌面端重新发起登录。",
+  "The signed-in account changed. Refresh this page to review it.":
+    "当前登录账号已更改，请刷新页面后重新核对。",
   Retry: "重试",
   "Sign-in was not completed. Try again.": "登录未完成，请重试。",
   "Continue with Google": "使用 Google 继续",
