@@ -531,6 +531,34 @@ async fn textbook_lifecycle(pool: PgPool) {
         user.get(&book).await["jobs"][0]["error"],
         "execution_interrupted"
     );
+    // Identical errors on separate edits must remain independently actionable.
+    let messages = user.get(&format!("/threads/{thread}/messages")).await;
+    let latest_id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
+    user.request(
+        Method::POST,
+        &format!("{book}/systematize"),
+        json!({"messageIds":[latest_id]}),
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let selection = jobs::claim(&pool).await.unwrap().unwrap();
+    jobs::interrupt(&pool).await.unwrap();
+    let tasks = user.get(&status).await;
+    let failures = tasks["jobs"].as_array().unwrap();
+    assert_eq!(failures.len(), 2);
+    assert!(
+        failures
+            .iter()
+            .all(|task| task["error"] == "execution_interrupted")
+    );
+    user.request(
+        Method::POST,
+        &format!("{book}/jobs/{}", selection.id),
+        json!("dismiss"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(user.get(&status).await["jobs"], json!([failures[0]]));
     user.request(
         Method::POST,
         &format!("{book}/jobs/{}", job.id),
@@ -538,6 +566,10 @@ async fn textbook_lifecycle(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
+    let retried = user.get(&status).await;
+    assert_eq!(retried["jobs"][0]["id"], job.id.to_string());
+    assert_eq!(retried["jobs"][0]["status"], "queued");
+    assert!(retried["jobs"][0].get("error").is_none());
     edit(&pool, json!({"action":"unchanged"})).await;
     assert_eq!(user.get(&book).await["version"], 4);
     let other_project = user

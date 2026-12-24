@@ -16,6 +16,8 @@ type Status = {
   edition: string | null;
   /** Outstanding operations in queue order. Their private input stays on the server. */
   jobs: (Pick<Job, "id" | "status"> & {
+    /** Public failure code, omitted for jobs that have not failed. */
+    error?: string | null;
     /** Entry point that submitted the work. */
     source: "project" | "revision" | "selection" | "automatic";
     /** Server timestamp of the submission, displayed in the reader's time zone. */

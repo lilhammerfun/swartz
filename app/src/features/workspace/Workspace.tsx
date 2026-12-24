@@ -1517,6 +1517,7 @@ function WorkspaceContent({
       <Textbook
         key={project.id}
         project={project}
+        taskStatus={bookStatus}
         route={tab?.bookRoute ?? locationState}
         active={!tab || visibleTab?.id === tab.id}
         onTabRoute={

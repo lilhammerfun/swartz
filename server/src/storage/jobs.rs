@@ -44,7 +44,7 @@ pub(crate) async fn list(
            FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
            WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
          ), work AS (
-           SELECT j.id,j.book_id,j.status,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,
+           SELECT j.id,j.book_id,j.status,j.error,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,
                   CASE WHEN j.generation IS NOT NULL THEN 'project'
                        WHEN j.revision_requests IS NOT NULL THEN 'revision'
                        WHEN j.excerpt IS NOT NULL THEN 'selection'
@@ -63,6 +63,8 @@ pub(crate) async fn list(
            'jobs',coalesce((
              SELECT jsonb_agg(jsonb_build_object(
                'id',j.id,'status',j.status,'createdAt',j.created_at,'source',j.source)
+               || CASE WHEN NOT $3 AND j.status='failed' THEN jsonb_build_object('error',j.error)
+                       ELSE '{}'::jsonb END
                || coalesce((SELECT jsonb_build_object('usage',jsonb_build_object('total',sum(total_tokens),'partial',bool_or(total_tokens IS NULL)))
                    FROM swartz.model_usage WHERE owner_id=$2 AND task_id=j.id HAVING count(*)>0),'{}'::jsonb)
                || CASE WHEN $3 THEN jsonb_strip_nulls(jsonb_build_object(

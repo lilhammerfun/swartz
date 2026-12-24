@@ -1,7 +1,8 @@
 /** Shared settings hierarchy, field layout and commit controls for both ownership scopes. */
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
-import { IconArrowLeft } from "@tabler/icons-react";
+import type { Icon } from "@tabler/icons-react";
+import DocumentHeading from "@/components/DocumentHeading";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { settingsNavigation } from "../workspace/navigation";
@@ -15,9 +16,9 @@ type Scope =
 export function SettingsLayout({
   page,
   project,
-  detailTitle,
+  detail,
   children,
-}: Scope & { children: ReactNode; detailTitle?: string }) {
+}: Scope & { children: ReactNode; detail?: { title: string; icon: Icon } }) {
   const { t } = useTranslation();
   const group = settingsNavigation(project ?? null, page).find(
     (item) => item.selected,
@@ -27,7 +28,7 @@ export function SettingsLayout({
   // A detail shares its parent's mounted form but starts at its own heading.
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [detailTitle]);
+  }, [detail?.title]);
   return (
     <section
       ref={scroller}
@@ -36,18 +37,18 @@ export function SettingsLayout({
       aria-labelledby="settings-title"
     >
       <div className="settings-content">
-        {detailTitle && (
-          <Button asChild variant="ghost" size="sm" className="-ms-3 mb-2">
-            <Link href={group.href} replace>
-              <IconArrowLeft aria-hidden="true" />
-              {t(page.title)}
-            </Link>
-          </Button>
+        {detail ? (
+          <DocumentHeading
+            icon={detail.icon}
+            title={<span id="settings-title">{detail.title}</span>}
+            ancestors={[{ label: t(page.title), href: group.href }]}
+          />
+        ) : (
+          <header className="settings-heading">
+            <h1 id="settings-title">{t(group.title)}</h1>
+          </header>
         )}
-        <header className="settings-heading">
-          <h1 id="settings-title">{detailTitle ?? t(group.title)}</h1>
-        </header>
-        {!detailTitle && links.length > 0 && (
+        {!detail && links.length > 0 && (
           <nav aria-label={t(group.title)} className="settings-tabs">
             {links.map((item) => (
               <Link

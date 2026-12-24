@@ -3,6 +3,9 @@
 /** Display the current project's outstanding work using the workspace's existing status query. */
 import Link from "next/link";
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "@/lib/api";
+import { bookError } from "@/features/textbook/book";
 import { useTranslation } from "react-i18next";
 import { IconArrowRight, IconBook2, IconStack2 } from "@tabler/icons-react";
 import { savedAt } from "@/components/RevisionStamp";
@@ -14,18 +17,78 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import type { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
-import { textbookComparisonHref, textbookHref } from "./navigation";
+import { textbookComparisonHref } from "./navigation";
 
-/** Keep job decisions in the textbook reader, where the learner can compare both editions. */
+/** Scope progress and action errors to the selected task, even for identical failures. */
+function FailedEdit({
+  projectId,
+  id,
+  error,
+  canDismiss,
+}: {
+  projectId: string;
+  id: string;
+  error?: string | null;
+  canDismiss: boolean;
+}) {
+  const { t: tr } = useTranslation();
+  const client = useQueryClient();
+  const action = useMutation({
+    mutationFn: (decision: "retry" | "dismiss") =>
+      api<void>(`/projects/${projectId}/textbook/jobs/${id}`, {
+        method: "POST",
+        body: JSON.stringify(decision),
+      }),
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: ["textbook", projectId] }),
+  });
+  return (
+    <div className="col-start-2 col-span-2 grid gap-2">
+      <p className="text-muted-foreground">
+        {bookError(new ApiError(error ?? "request_failed", 422))}
+      </p>
+      {action.error && (
+        <p role="alert" className="text-destructive">
+          {bookError(action.error)}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={action.isPending}
+          onClick={() => action.mutate("retry")}
+        >
+          {tr("Retry edit")}
+        </Button>
+        {canDismiss && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={action.isPending}
+            onClick={() => action.mutate("dismiss")}
+          >
+            {tr("Dismiss")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Share the task list between the chat toolbar and the compact reader notice. */
 export default function BackgroundTasks({
   projectId,
   status,
   onNavigate,
+  failedCount,
 }: {
   /** The active project owns both the jobs and the destination. */
   projectId: string;
   /** Share polling with the rest of the workspace, even while the popover is closed. */
   status: ReturnType<typeof useTextbookStatus>;
+  /** Only the reader opens the list from a summary of failed edits. */
+  failedCount?: number;
   /** Reveal the primary reader when following the textbook link. */
   onNavigate: () => void;
 }) {
@@ -58,33 +121,41 @@ export default function BackgroundTasks({
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant={open ? "default" : "ghost"}
-          size="icon-sm"
-          className="icon-button relative"
-          aria-label={label}
-          aria-description={
-            status.error ? tr("Couldn’t load background tasks") : status.label
-          }
-          title={label}
-        >
-          <IconStack2 aria-hidden="true" />
-          {writing && (
-            <span
-              aria-hidden="true"
-              className="absolute size-6 rounded-full border-2 border-current/20 border-t-current border-r-current motion-safe:animate-spin"
-              style={{
-                color: open ? "var(--primary-foreground)" : "var(--primary)",
-              }}
-            />
-          )}
-          {!writing && !open && jobs.length > 0 && (
-            <span
-              aria-hidden="true"
-              className="absolute top-1 right-1 size-1.5 rounded-full bg-primary ring-1 ring-background"
-            />
-          )}
-        </Button>
+        {failedCount ? (
+          <Button variant="link" size="sm">
+            {tr("Failed edits ({{count}}) · View tasks", {
+              count: failedCount,
+            })}
+          </Button>
+        ) : (
+          <Button
+            variant={open ? "default" : "ghost"}
+            size="icon-sm"
+            className="icon-button relative"
+            aria-label={label}
+            aria-description={
+              status.error ? tr("Couldn’t load background tasks") : status.label
+            }
+            title={label}
+          >
+            <IconStack2 aria-hidden="true" />
+            {writing && (
+              <span
+                aria-hidden="true"
+                className="absolute size-6 rounded-full border-2 border-current/20 border-t-current border-r-current motion-safe:animate-spin"
+                style={{
+                  color: open ? "var(--primary-foreground)" : "var(--primary)",
+                }}
+              />
+            )}
+            {!writing && !open && jobs.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-primary ring-1 ring-background"
+              />
+            )}
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="end"
@@ -113,14 +184,11 @@ export default function BackgroundTasks({
             className="min-h-0 divide-y overflow-y-auto overscroll-contain border-t"
           >
             {jobs.map((job) => {
-              // A failed task leads to its retry controls. Work in progress
-              // has no manuscript to review yet.
+              // Only a reviewable manuscript needs to open the reader.
               const href =
                 job.status === "proposed" || job.status === "deferred"
                   ? textbookComparisonHref(projectId, job.id)
-                  : job.status === "failed"
-                    ? textbookHref(projectId)
-                    : undefined;
+                  : undefined;
               const content = (
                 <>
                   <IconBook2
@@ -182,7 +250,17 @@ export default function BackgroundTasks({
                       {content}
                     </Link>
                   ) : (
-                    <div className={row}>{content}</div>
+                    <div className={row}>
+                      {content}
+                      {job.status === "failed" && (
+                        <FailedEdit
+                          projectId={projectId}
+                          id={job.id}
+                          error={job.error}
+                          canDismiss={!!status.data?.version}
+                        />
+                      )}
+                    </div>
                   )}
                 </li>
               );

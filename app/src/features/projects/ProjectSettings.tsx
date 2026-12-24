@@ -2,7 +2,7 @@
 /** Project-owned preferences use the account settings layout and existing domain APIs. */
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
-import { IconArrowRight } from "@tabler/icons-react";
+import { IconArrowRight, IconBook2 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,7 +61,7 @@ function EditionChanges({ changes }: Pick<TextbookSettings, "changes">) {
           ))}
         </ol>
       ) : (
-        <Empty className="mt-4 border">
+        <Empty>
           <EmptyDescription>{tr("No textbook yet")}</EmptyDescription>
         </Empty>
       )}
@@ -152,7 +152,9 @@ export default function ProjectSettings({
     <SettingsLayout
       page={page}
       project={project.id}
-      detailTitle={editions ? tr("Edition changes") : undefined}
+      detail={
+        editions ? { title: tr("Edition changes"), icon: IconBook2 } : undefined
+      }
     >
       {page.id === "general" && (
         <ProjectForm project={project} onSaved={onSaved} />

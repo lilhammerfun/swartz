@@ -39,7 +39,8 @@ import {
   textbookComparisonHref,
   textbookHref,
 } from "@/features/workspace/navigation";
-import { useTextbook } from "./useTextbookStatus";
+import { useTextbook, type useTextbookStatus } from "./useTextbookStatus";
+import BackgroundTasks from "../workspace/BackgroundTasks";
 import { bookError, numbered, type BookView } from "./book";
 import {
   MissingLearningGoal,
@@ -58,6 +59,8 @@ import "./textbook.css";
 type Props = {
   /** Authenticated project already resolved by the workspace. */
   project: Project;
+  /** The workspace polls the task list once for both reader and chat. */
+  taskStatus: ReturnType<typeof useTextbookStatus>;
   /** A page uses a validated address. A support tab keeps the chat address intact. */
   route: BookRoute;
   /** The workspace remembers the standalone reader's position across navigation. */
@@ -87,6 +90,7 @@ type Props = {
 /** Query an older version only on explicit navigation; the latest book owns pending work. */
 export default function Textbook({
   project,
+  taskStatus,
   route,
   scrollRef,
   onTabRoute,
@@ -175,7 +179,8 @@ export default function Textbook({
       )
       .catch((error) => reportVisitError(error));
   }, [active, comparing, section?.id, book?.version, client, path, project.id]);
-  const failed = current?.jobs.filter((j) => j.status === "failed") ?? [];
+  const failedCount =
+    current?.jobs.filter((j) => j.status === "failed").length ?? 0;
   const working = current?.jobs.some(
     (j) => j.status === "writing" || j.status === "queued",
   );
@@ -477,37 +482,16 @@ export default function Textbook({
                 </Button>
               </div>
             )}
-            {failed.map((f) => (
-              <div role="alert" key={f.id}>
-                <span>
-                  {bookError(new ApiError(f.error ?? "request_failed", 422))}
-                </span>
-                <Button
-                  size="sm"
-                  disabled={write.isPending}
-                  onClick={() =>
-                    write.mutate({ endpoint: "/jobs/" + f.id, body: "retry" })
-                  }
-                >
-                  {tr("Retry edit")}
-                </Button>
-                {current.version && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={write.isPending}
-                    onClick={() =>
-                      write.mutate({
-                        endpoint: "/jobs/" + f.id,
-                        body: "dismiss",
-                      })
-                    }
-                  >
-                    {tr("Dismiss")}
-                  </Button>
-                )}
+            {failedCount > 0 && (
+              <div>
+                <BackgroundTasks
+                  projectId={project.id}
+                  status={taskStatus}
+                  failedCount={failedCount}
+                  onNavigate={onNewChat}
+                />
               </div>
-            ))}
+            )}
             {!contentsOpen && actions.error && (
               <div role="alert">
                 {actions.error}
@@ -625,7 +609,7 @@ export default function Textbook({
                 projectId={project.id}
                 embedded={embedded}
                 working={!!working}
-                failed={failed.length > 0}
+                failed={failedCount > 0}
                 automatic={book.settings.reviewTextbook !== null}
                 review={pending ? openDraft : undefined}
                 hasMaterial={!!book.hasMaterial}

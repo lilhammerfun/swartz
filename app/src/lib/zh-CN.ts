@@ -892,6 +892,7 @@ export default {
   "Subthreads, notes and textbook": "引用对话、笔记和教材",
   "Creating…": "正在创建…",
   "Background tasks": "后台任务",
+  "Failed edits ({{count}}) · View tasks": "{{count}} 项编辑失败 · 查看任务",
   "Check background tasks": "查询后台任务",
   "No background tasks": "暂无后台任务",
   "Couldn’t load background tasks": "无法加载后台任务",
