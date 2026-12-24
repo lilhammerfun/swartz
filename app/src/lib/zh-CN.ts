@@ -441,7 +441,12 @@ export default {
   Question: "问题",
   "Your reply": "你的回复",
   Answer: "回答",
-  "Use question again": "再次使用问题",
+  "Edit question": "编辑问题",
+  "Send and regenerate": "发送并重新回答",
+  "Sending replaces this question and restarts the conversation here. Later messages leave this chat.":
+    "发送后将替换原问题，从这里重新回答。后续消息将移出当前对话。",
+  "This question has already changed. Reload the conversation.":
+    "这个问题已被修改，请刷新对话。",
   "Copy question": "复制问题",
   "Add full answer to note": "将完整回答添加到笔记",
   "Organize the full answer into textbook sections": "将完整回答整理进教材",

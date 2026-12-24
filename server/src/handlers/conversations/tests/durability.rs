@@ -29,6 +29,125 @@ async fn wait_for_text(user: &Account, run: &str, expected: &str) {
     .unwrap()
 }
 
+/// Exercise a replacement while the transport is still producing a response.
+/// A stale target or failed admission must never cancel a different attempt.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn edit_streaming_question(pool: PgPool) {
+    let model = open_stream();
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (connection, _, thread) = course(&user).await;
+    let first = start_turn(&user, &thread, &connection, "Original").await;
+    wait_for_text(&user, &first, "A circle").await;
+    let question = user.get(&first).await["userMessageId"].clone();
+    let path = format!("/threads/{thread}/runs");
+    let mut body = json!({"requestKey":Uuid::new_v4(),"text":"Replacement",
+        "connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
+        "editMessageId":question});
+    other
+        .request(Method::POST, &path, body.clone(), StatusCode::NOT_FOUND)
+        .await;
+    let mut invalid = body.clone();
+    invalid["editMessageId"] = json!(Uuid::new_v4());
+    user.request(Method::POST, &path, invalid, StatusCode::CONFLICT)
+        .await;
+    assert_eq!(user.get(&first).await["status"], "running");
+    let second = user
+        .request(Method::POST, &path, body.clone(), StatusCode::ACCEPTED)
+        .await;
+    let next = format!("{path}/{}", second["id"].as_str().unwrap());
+    wait_for_text(&user, &next, "A circle").await;
+    assert_eq!(user.get(&first).await["status"], "cancelled");
+    assert_eq!(
+        user.request(Method::POST, &path, body.clone(), StatusCode::ACCEPTED)
+            .await["id"],
+        second["id"]
+    );
+    body["requestKey"] = json!(Uuid::new_v4());
+    user.request(Method::POST, &path, body, StatusCode::CONFLICT)
+        .await;
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(timeline["runs"][0]["status"], "running");
+    assert_eq!(timeline["items"].as_array().unwrap().len(), 1);
+    assert_eq!(timeline["items"][0]["text"], "Replacement");
+    assert_eq!(
+        user.get(&format!("/threads/{thread}")).await["title"],
+        "Replacement"
+    );
+    server.abort();
+}
+
+/// Editing an earlier turn retains its files and prefix. Verify the next model
+/// request too, after the log contains both retired and newly appended messages.
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
+async fn edit_question_with_followups(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("Kept answer"),
+        answer("Retired answer"),
+        answer("Retired followup"),
+        answer("New answer"),
+        answer("Next answer"),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let (connection, project, thread) = course(&user).await;
+    let prefix = start_turn(&user, &thread, &connection, "Kept question").await;
+    user.completed(&prefix).await;
+    let path = format!("/threads/{thread}/runs");
+    let original = user
+        .request(
+            Method::POST,
+            &path,
+            json!({
+                "requestKey":Uuid::new_v4(),"text":"Retired question","connectionId":connection,
+                "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
+                "attachments":[{"name":"shapes.txt","text":"Frozen example"}]
+            }),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    user.completed(&format!("{path}/{}", original["id"].as_str().unwrap()))
+        .await;
+    let tail = start_turn(&user, &thread, &connection, "Retired later question").await;
+    user.completed(&tail).await;
+    let edited = user.request(Method::POST, &path, json!({
+        "requestKey":Uuid::new_v4(),"text":"New question","connectionId":connection,
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"editMessageId":original["userMessageId"]
+    }),StatusCode::ACCEPTED).await;
+    user.completed(&format!("{path}/{}", edited["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(edited["attachments"], json!(["shapes.txt"]));
+    let next = start_turn(&user, &thread, &connection, "Continue").await;
+    user.completed(&next).await;
+    let sent = model.requests();
+    assert_eq!(sent.len(), 5);
+    for (i, request) in sent.iter().enumerate().skip(3) {
+        let data: Value = serde_json::from_slice(&request.body).unwrap();
+        let messages = data["messages"].to_string();
+        for expected in [
+            "Kept question",
+            "Kept answer",
+            "New question",
+            "Frozen example",
+        ] {
+            assert_eq!(messages.matches(expected).count(), 1, "{messages}");
+        }
+        assert!(!messages.contains("Retired"), "{messages}");
+        assert_eq!(messages.contains("New answer"), i == 4);
+    }
+    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
+    assert_eq!(timeline["items"].as_array().unwrap().len(), 6);
+    assert_eq!(timeline["runs"].as_array().unwrap().len(), 3);
+    assert!(!timeline.to_string().contains("Retired"));
+    let results = user
+        .get(&format!("/projects/{project}/search?q=Retired"))
+        .await;
+    assert_eq!(results["items"], json!([]));
+    assert_eq!(user.get(&tail).await["status"], "succeeded");
+    server.abort();
+}
+
 /// DeepSeek emits thinking before its answer. Pause after the first words,
 /// reopen on a new worker and continue only the answer prefix.
 #[sqlx::test]

@@ -112,8 +112,8 @@ pub(crate) async fn enqueue_turn(
         JOIN swartz.threads root ON root.project_id=p.id AND root.deleted_at IS NULL
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
-        WHERE p.id=$1 AND p.deleted_at IS NULL AND (p.auto_systematize OR $3)
-        AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))",
+        WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR (p.auto_systematize
+        AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))))",
         )
         .bind(project)
         .bind(run)

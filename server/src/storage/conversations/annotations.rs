@@ -105,7 +105,7 @@ pub(crate) async fn resolve(
             let title:String=sqlx::query_scalar("SELECT title FROM swartz.threads WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND root_thread_id=id AND deleted_at IS NULL")
               .bind(thread_id).bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
             let rows = sqlx::query_as::<_, (String, Value)>(
-                "SELECT kind,native_message FROM swartz.messages
+                "SELECT kind,native_message FROM swartz.current_messages
                 WHERE thread_id=$1 AND kind IN ('user','assistant') ORDER BY seq",
             )
             .bind(thread_id)

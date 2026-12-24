@@ -124,16 +124,16 @@ pub(crate) async fn find(
         FROM threads
         UNION ALL
         SELECT t.kind,t.id,m.id::text,NULL,t.title,coalesce(m.native_message->>'displayText',''),
-            CASE WHEN m.protocol_version=1 OR (m.seq=1 AND t.quote IS NOT NULL) THEN m.native_message END,
-            CASE WHEN m.seq=1 THEN t.quote END,NULL,m.created_at
-        FROM threads t JOIN swartz.messages m ON m.thread_id=t.id
+            CASE WHEN m.protocol_version=1 OR (m.is_first AND t.quote IS NOT NULL) THEN m.native_message END,
+            CASE WHEN m.is_first THEN t.quote END,NULL,m.created_at
+        FROM threads t JOIN swartz.current_messages m ON m.thread_id=t.id
         WHERE $3<>'' AND m.kind IN ('user','assistant') AND NOT (m.native_message ? 'steer')
         UNION ALL
         -- Mid-answer interventions are rendered from the activity in chatRows, not twice
         -- from both the activity and the underlying protocol messages.
         SELECT t.kind,t.id,r.id::text || ':steer:' || (position-1)::text || part.suffix,
             NULL,t.title,part.body,NULL,NULL,NULL,r.started_at
-        FROM threads t JOIN swartz.runs r ON r.thread_id=t.id
+        FROM threads t JOIN swartz.current_runs r ON r.thread_id=t.id
         CROSS JOIN LATERAL jsonb_array_elements(r.activity->'steers') WITH ORDINALITY AS steers(entry,position)
         CROSS JOIN LATERAL (VALUES ('',entry->>'partial'),(':reply',entry->>'text')) part(suffix,body)
         WHERE $3<>'' AND part.body<>''

@@ -189,8 +189,8 @@ const THREAD_VIEW: &str = " AS identity, q.native_message AS question,
     LEFT JOIN swartz.textbook_quotes bq ON bq.thread_id=t.id
     LEFT JOIN swartz.textbooks b ON b.id=bq.book_id AND b.project_id=root.project_id
     LEFT JOIN swartz.runs active ON active.thread_id=t.id AND active.status IN ('running','cancelling')
-    LEFT JOIN swartz.messages q ON (t.source_thread_id IS NOT NULL OR b.id IS NOT NULL OR nq.thread_id IS NOT NULL)
-        AND q.thread_id=t.id AND q.seq=1 AND q.kind='user'
+    LEFT JOIN swartz.current_messages q ON (t.source_thread_id IS NOT NULL OR b.id IS NOT NULL OR nq.thread_id IS NOT NULL)
+        AND q.thread_id=t.id AND q.is_first AND q.kind='user'
     WHERE t.deleted_at IS NULL AND root.deleted_at IS NULL AND t.owner_id=";
 
 /// All detail and list queries start from the same live, owner-scoped projection.
@@ -366,7 +366,7 @@ pub async fn branch_history(
 ) -> Result<Vec<Arc<Message>>> {
     let (seq, intermediate): (i64, Option<Value>) = sqlx::query_as(
         "SELECT m.seq, CASE WHEN m.id<>r.result_message_id THEN m.native_message END
-         FROM swartz.messages m JOIN swartz.runs r ON r.id=m.run_id AND r.thread_id=m.thread_id
+         FROM swartz.current_messages m JOIN swartz.runs r ON r.id=m.run_id AND r.thread_id=m.thread_id
          WHERE m.thread_id=$1 AND m.id=$2 AND m.kind='assistant' AND r.status='succeeded'",
     )
     .bind(thread.id)
@@ -382,22 +382,70 @@ pub async fn branch_history(
         history(db, thread, seq).await
     }
 }
-/// Read the original user message and its exact prefix for an explicit retry.
-pub(crate) async fn retry_input(
+/// Load the visible question and its frozen context for a retry or a text edit.
+/// Interventions and retired questions cannot start a replacement turn.
+pub(crate) async fn question_input(
     db: &mut PgConnection,
     thread: &Thread,
     question: Uuid,
-) -> Result<(Message, Vec<Arc<Message>>)> {
-    let seq: i64 = sqlx::query_scalar(
-        "SELECT seq FROM swartz.messages WHERE thread_id=$1 AND id=$2 AND kind='user'",
+) -> Result<(Message, Vec<Arc<Message>>, i64, bool)> {
+    let (seq, first): (i64, bool) = sqlx::query_as(
+        "SELECT seq,is_first FROM swartz.current_messages
+         WHERE thread_id=$1 AND id=$2 AND kind='user' AND NOT (native_message ? 'steer')",
     )
     .bind(thread.id)
     .bind(question)
-    .fetch_one(&mut *db)
-    .await?;
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(Error::Conflict("question_changed"))?;
     let mut history = history(db, thread, seq).await?;
     let prompt = history.pop().ok_or(Error::Conflict("session_incomplete"))?;
-    Ok((Arc::unwrap_or_clone(prompt), history))
+    Ok((Arc::unwrap_or_clone(prompt), history, seq, first))
+}
+
+/// Recover reference labels and the original reading context without fetching
+/// mutable documents again. Retries share their source question's snapshot.
+pub(crate) async fn question_snapshot(
+    db: &mut PgConnection,
+    question: Uuid,
+) -> Result<crate::models::conversation::RunInput> {
+    let input: Value = sqlx::query_scalar(
+        "SELECT request_snapshot FROM swartz.runs WHERE user_message_id=$1 LIMIT 1",
+    )
+    .bind(question)
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::Conflict("question_changed"))?;
+    Ok(serde_json::from_value(input).map_err(anyhow::Error::from)?)
+}
+
+/// Retire the old suffix under the thread lock. Terminal status prevents late
+/// worker checkpoints and answers from being appended to the replacement.
+/// Signal the returned worker only after the new admission commits.
+pub(crate) async fn replace_suffix(
+    db: &mut PgConnection,
+    thread: &Thread,
+    from: i64,
+    replacement: Uuid,
+) -> Result<Option<Uuid>> {
+    sqlx::query(
+        "UPDATE swartz.messages SET replaced_by=$4 WHERE thread_id=$1
+         AND seq >= $2 AND seq < $3 AND replaced_by IS NULL",
+    )
+    .bind(thread.id)
+    .bind(from)
+    .bind(thread.next_seq)
+    .bind(replacement)
+    .execute(&mut *db)
+    .await?;
+    Ok(sqlx::query_scalar(
+        "UPDATE swartz.runs SET status='cancelled',finished_at=now(),revision=revision+1,
+            checkpoint=NULL,in_flight=false,questions='{}'
+         WHERE thread_id=$1 AND status IN ('running','cancelling') RETURNING id",
+    )
+    .bind(thread.id)
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Combine the frozen parent prefix with the owner's completed Rig history.
@@ -458,7 +506,7 @@ pub(crate) async fn recent_discussions(
          FROM swartz.runs r
          JOIN swartz.threads t ON t.id=r.thread_id
          JOIN swartz.threads root ON root.id=t.root_thread_id
-         JOIN swartz.messages q ON q.id=r.user_message_id
+         JOIN swartz.current_messages q ON q.id=r.user_message_id
          WHERE root.project_id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL
          AND r.status='succeeded' AND r.finished_at < (SELECT started_at FROM swartz.runs WHERE id=$3)
          ORDER BY r.finished_at DESC LIMIT 5",
@@ -537,8 +585,8 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
     >(
         "SELECT m.id, m.seq, m.kind, m.native_message, m.run_id,
                 coalesce(r.status='succeeded' AND r.result_message_id=m.id, false),
-                CASE WHEN m.seq=1 THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=t.id)) END, m.helpful
-         FROM swartz.messages m
+                CASE WHEN m.is_first THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=t.id)) END, m.helpful
+         FROM swartz.current_messages m
          JOIN swartz.threads t ON t.id=m.thread_id
          LEFT JOIN swartz.runs r ON r.id=m.run_id
          WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
@@ -588,7 +636,8 @@ const RUN_VIEW: &str = "
     FROM swartz.runs r
     LEFT JOIN swartz.messages m ON m.thread_id=r.thread_id AND m.run_id=r.id
         AND m.kind='assistant' AND m.id<>r.result_message_id
-    WHERE r.thread_id = $1 AND ($2::uuid IS NULL OR r.id = $2)
+    WHERE r.thread_id = $1 AND (r.id = $2 OR ($2::uuid IS NULL AND EXISTS (
+        SELECT FROM swartz.current_messages q WHERE q.id=r.user_message_id)))
     GROUP BY r.id
     ORDER BY r.started_at, r.id";
 
@@ -766,7 +815,7 @@ pub async fn advance(
     next: i64,
     title: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("UPDATE swartz.threads SET next_seq=$2,updated_at=now(),title=CASE WHEN NOT title_is_custom AND next_seq=1 AND $3::text IS NOT NULL THEN $3 ELSE title END WHERE id=$1").bind(thread).bind(next).bind(title).execute(db).await?;
+    sqlx::query("UPDATE swartz.threads SET next_seq=$2,updated_at=now(),title=CASE WHEN NOT title_is_custom AND $3::text IS NOT NULL THEN $3 ELSE title END WHERE id=$1").bind(thread).bind(next).bind(title).execute(db).await?;
     Ok(())
 }
 /// A single admitted attempt binds an input snapshot to one question and idempotency key.

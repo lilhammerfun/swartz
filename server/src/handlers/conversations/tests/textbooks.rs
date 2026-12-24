@@ -645,6 +645,12 @@ async fn quote_in_chat(pool: PgPool) {
         learning_call("outline", "read_sections", json!({"keys":[]})),
         learning_call("chapter", "read_sections", json!({"keys":["a"]})),
         answer("Keep the cache example."),
+        learning_call(
+            "rewrite",
+            "request_textbook_revision",
+            json!({"target":"Caching","change":"Explain eviction."}),
+        ),
+        answer("Revision requested."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
@@ -662,14 +668,16 @@ async fn quote_in_chat(pool: PgPool) {
     let pid = Uuid::parse_str(&project).unwrap();
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let runs = format!("/threads/{thread}/runs");
+    legacy_project(&pool, &project).await;
     let prior = start_turn(&user, &thread, &connection, "Explain caching").await;
     user.completed(&prior).await;
     let section = Uuid::new_v4();
-    let book: Uuid = sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
-        .bind(pid)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let book: Uuid =
+        sqlx::query_scalar("INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id")
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES ($1,1,$2)")
         .bind(pid)
         .bind(json!({"overview":"Data systems","nodes":[]}))
@@ -793,7 +801,7 @@ async fn quote_in_chat(pool: PgPool) {
     assert!(!system_text(review).contains(pedagogy::TUTOR));
     let tools = tool_names(review);
     assert!(tools.contains(&"read_sections") && tools.contains(&"ask_user"));
-    assert!(!tools.contains(&"request_textbook_revision") && !tools.contains(&"record_learning"));
+    assert!(tools.contains(&"request_textbook_revision") && !tools.contains(&"record_learning"));
     assert!(
         !requests[6]["messages"]
             .to_string()
@@ -807,6 +815,19 @@ async fn quote_in_chat(pool: PgPool) {
     let after = user.get(&path).await;
     assert_eq!(after["version"], before["version"]);
     assert_eq!(after["jobs"], before["jobs"]);
+    // A follow-up can submit an explicit brief from the same outline discussion
+    // even with automatic extraction disabled and an older reading origin.
+    let edit = start_turn(
+        &user,
+        &discussion,
+        &connection,
+        "Rewrite the caching chapter to explain eviction.",
+    )
+    .await;
+    user.completed(&edit).await;
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(job.run_id.to_string(), edit.rsplit('/').next().unwrap());
+    assert_eq!(json!(job.revision_requests)[0]["target"], "Caching");
     server.abort();
 }
 

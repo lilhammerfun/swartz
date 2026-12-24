@@ -54,7 +54,7 @@ pub(super) async fn snapshot(
              FROM swartz.learning_links l
              JOIN swartz.runs r ON r.id=l.run_id JOIN swartz.threads t ON t.id=r.thread_id
              JOIN swartz.threads root ON root.id=t.root_thread_id
-             JOIN swartz.messages q ON q.id=r.user_message_id
+             JOIN swartz.current_messages q ON q.id=r.user_message_id
              WHERE l.project_id=$1 AND l.node_id=$2 AND root.project_id=$1 AND t.owner_id=$3
              AND t.deleted_at IS NULL AND root.deleted_at IS NULL ORDER BY r.finished_at DESC LIMIT 1")
             .bind(project).bind(node).bind(user).fetch_optional(&mut *db).await?;
@@ -260,7 +260,7 @@ pub(crate) async fn resume(
             SELECT t.id AS thread, t.selected_text, r.*
             FROM swartz.threads root JOIN swartz.threads t ON t.root_thread_id=root.id
             CROSS JOIN LATERAL (
-                SELECT id, user_message_id, started_at, finished_at FROM swartz.runs
+                SELECT id, user_message_id, started_at, finished_at FROM swartz.current_runs
                 WHERE thread_id=t.id AND status='succeeded'
                 ORDER BY finished_at DESC, id DESC LIMIT 1
             ) r
@@ -269,7 +269,7 @@ pub(crate) async fn resume(
             ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
          )
          SELECT r.thread, r.finished_at, q.native_message AS question,
-                CASE WHEN q.seq=1 THEN coalesce(r.selected_text,b.quote) END AS quote,
+                CASE WHEN q.is_first THEN coalesce(r.selected_text,b.quote) END AS quote,
                 ARRAY(SELECT node_id FROM swartz.learning_links WHERE project_id=$2 AND run_id=r.id) AS topics,
                 (SELECT next_question FROM swartz.learning_links
                  WHERE project_id=$2 AND run_id=r.id AND next_question IS NOT NULL
@@ -277,7 +277,7 @@ pub(crate) async fn resume(
                    AND NOT EXISTS (SELECT 1 FROM swartz.plan_revisions WHERE project_id=$2 AND created_at>r.started_at)
                    AND NOT EXISTS (SELECT 1 FROM swartz.goal_revisions WHERE project_id=$2 AND created_at>r.started_at)
                  ORDER BY node_id LIMIT 1) AS suggestion
-         FROM latest r JOIN swartz.messages q ON q.id=r.user_message_id
+         FROM latest r JOIN swartz.current_messages q ON q.id=r.user_message_id
          LEFT JOIN swartz.textbook_quotes b ON b.thread_id=r.thread",
     )
     .bind(user).bind(project).bind(&learning.states).fetch_optional(&mut *tx).await?;

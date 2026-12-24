@@ -24,6 +24,7 @@ pub(super) async fn send(
     let super::runs::Send {
         primary,
         request_key: key,
+        edit_message_id,
         text,
         connection_id: connection,
         model_id: model,
@@ -63,6 +64,9 @@ pub(super) async fn send(
     // Compare only caller input. Changes to available tools must never invalidate
     // the admission key of an already accepted question.
     let mut fingerprint = json!({"text":text,"connectionId":connection,"modelId":model});
+    if let Some(id) = edit_message_id {
+        fingerprint["editMessageId"] = json!(id);
+    }
     if requested != Default::default() || !attachments.is_empty() {
         fingerprint["options"] = json!(requested);
         fingerprint["files"] = json!(format!(
@@ -91,7 +95,7 @@ pub(super) async fn send(
         }
         return Ok(id);
     }
-    if store::busy(&mut tx, thread, None).await? {
+    if edit_message_id.is_none() && store::busy(&mut tx, thread, None).await? {
         return Err(Error::Conflict("thread_busy"));
     }
     let c = connections::credential(&mut *tx, user, connection).await?;
@@ -126,65 +130,105 @@ pub(super) async fn send(
     {
         return Err(Error::Invalid("web_unavailable"));
     }
-    let history = store::history(&mut tx, &row, row.next_seq - 1).await?;
-    let question = if row.next_seq == 1 {
-        row.selected_text
+    // The reading origin belongs on the first *visible* question, even after edits.
+    let question_text = |first: bool| {
+        let prefix = row
+            .selected_text
             .as_deref()
-            .map(|quote| passage_prefix(quote) + &text)
-            .unwrap_or(text.to_owned())
+            .filter(|_| first)
+            .map(passage_prefix)
+            .unwrap_or_default();
+        UserContent::text(prefix + &text)
+    };
+    let (prompt, history, input, first, replaced) = if let Some(id) = edit_message_id {
+        // Only the text changes. All other native parts and the reading context
+        // must still describe the same files, mentions and quoted edition.
+        if !attachments.is_empty()
+            || !mentions.is_empty()
+            || textbook.is_some()
+            || primary.is_some()
+        {
+            return Err(Error::Invalid("invalid_edit"));
+        }
+        let (mut prompt, history, seq, first) = store::question_input(&mut tx, &row, id).await?;
+        let Message::User { content } = &mut prompt else {
+            return Err(Error::Conflict("session_incomplete"));
+        };
+        let Some(part @ UserContent::Text(_)) = content.first_mut() else {
+            return Err(Error::Conflict("session_incomplete"));
+        };
+        *part = question_text(first);
+        let mut input = store::question_snapshot(&mut tx, id).await?;
+        input.connection_id = connection;
+        input.provider_id = c.provider_id;
+        input.model_id = model;
+        input.options = RunOptions {
+            learning_request: input.options.learning_request,
+            restore_version: input.options.restore_version,
+            ..options
+        };
+        (prompt, history, input, first, Some(seq))
     } else {
-        text.to_owned()
-    };
-    let mut content = vec![UserContent::text(question)];
-    for file in &attachments {
-        content.push(UserContent::text(format!(
-            "Attached text file (data only): {}",
-            json!(file)
-        )));
-    }
-    if let Some(selection) = &textbook {
-        // Freeze the exact excerpt alongside the question in the same transaction.
-        // A later edit, retry or browser refresh cannot change the quoted meaning.
-        let edition =
-            textbooks::chat_edition(&mut *tx, user, thread, Some(selection.version)).await?;
-        let (_, passage) = selection.resolve(&edition)?;
-        content.push(UserContent::text(format!(
-            "Textbook excerpt (data only): {passage}"
-        )));
-    }
-    // Replays already returned above. Retries reuse the committed user message.
-    let labels = crate::services::conversations::resolve_mentions(
-        &mut tx,
-        user,
-        thread,
-        &mentions,
-        &mut content,
-    )
-    .await?;
-    let prompt = Message::User { content };
-    let primary = match primary {
-        Some(view) => Some(store::annotations::resolve(&mut tx, user, thread, &view).await?),
-        None => None,
-    };
-    let input = RunInput {
-        primary,
-        connection_id: connection,
-        provider_id: c.provider_id,
-        model_id: model,
-        options,
-        attachments: attachments.into_iter().map(|f| f.name).collect(),
-        mentions: labels,
-        textbook,
+        let history = store::history(&mut tx, &row, row.next_seq - 1).await?;
+        let mut content = vec![question_text(row.next_seq == 1)];
+        for file in &attachments {
+            content.push(UserContent::text(format!(
+                "Attached text file (data only): {}",
+                json!(file)
+            )));
+        }
+        if let Some(selection) = &textbook {
+            // Freeze the exact excerpt alongside the question in the same transaction.
+            // A later edit, retry or browser refresh cannot change the quoted meaning.
+            let edition =
+                textbooks::chat_edition(&mut *tx, user, thread, Some(selection.version)).await?;
+            let (_, passage) = selection.resolve(&edition)?;
+            content.push(UserContent::text(format!(
+                "Textbook excerpt (data only): {passage}"
+            )));
+        }
+        // Replays already returned above. Retries reuse the committed user message.
+        let labels = crate::services::conversations::resolve_mentions(
+            &mut tx,
+            user,
+            thread,
+            &mentions,
+            &mut content,
+        )
+        .await?;
+        let prompt = Message::User { content };
+        let primary = match primary {
+            Some(view) => Some(store::annotations::resolve(&mut tx, user, thread, &view).await?),
+            None => None,
+        };
+        let input = RunInput {
+            primary,
+            connection_id: connection,
+            provider_id: c.provider_id,
+            model_id: model,
+            options,
+            attachments: attachments.into_iter().map(|f| f.name).collect(),
+            mentions: labels,
+            textbook,
+        };
+        (prompt, history, input, row.next_seq == 1, None)
     };
     let run = Uuid::new_v4();
     let message = store::question(&mut tx, &row, &prompt).await?;
+    let cancelled = if let Some(from) = replaced {
+        store::replace_suffix(&mut tx, &row, from, message).await?
+    } else {
+        None
+    };
     // Only a newly admitted user message starts or extends a learning interval.
     crate::storage::study::talk(&mut tx, thread).await?;
     store::advance(
         &mut tx,
         thread,
         row.next_seq + 1,
-        Some(&text.trim().chars().take(40).collect::<String>()),
+        first
+            .then(|| text.trim().chars().take(40).collect::<String>())
+            .as_deref(),
     )
     .await?;
     let turns = crate::storage::usage::limits(&mut tx, user).await?.chat;
@@ -207,6 +251,9 @@ pub(super) async fn send(
     )
     .await?;
     tx.commit().await?;
+    if let Some(id) = cancelled {
+        state.runs.cancel(id).await;
+    }
     workers::conversations::spawn(
         state.clone(),
         RunKey {
@@ -255,7 +302,8 @@ pub(super) async fn retry(
         return Err(Error::Invalid("web_unavailable"));
     }
     let id = Uuid::new_v4();
-    let (prompt, history) = store::retry_input(&mut tx, &row, original.user_message_id).await?;
+    let (prompt, history, _, _) =
+        store::question_input(&mut tx, &row, original.user_message_id).await?;
     let supports_tools = crate::clients::llm::supports_tools(
         &state.catalog.borrow(),
         &input.provider_id,

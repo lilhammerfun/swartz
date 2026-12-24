@@ -25,6 +25,8 @@ pub(super) struct Send {
     pub(super) primary: Option<crate::models::conversation::Primary>,
     /// Idempotency key that must remain stable when retransmitting the same request.
     pub(super) request_key: Uuid,
+    /// Replace this visible question and regenerate from the preceding context.
+    pub(super) edit_message_id: Option<Uuid>,
     /// Question body; whitespace-only input is rejected.
     pub(super) text: String,
     /// Current account's saved model connection; the request carries no API key.

@@ -103,6 +103,9 @@ export function errorText(error: unknown): string {
         invalid_passage: translate(
           "Select part of a single answer to follow up. Use the main chat for the whole answer.",
         ),
+        question_changed: translate(
+          "This question has already changed. Reload the conversation.",
+        ),
         thread_busy: translate(
           "This chat has an unfinished response. Open it to continue.",
         ),

@@ -158,8 +158,10 @@ pub(crate) async fn history(
     through: i64,
 ) -> Result<Vec<Arc<Message>>> {
     let log = load(db, thread).await?;
+    // One flag per physical log position. Filtering rows here would shift every
+    // message after an edit onto an unrelated Rig entry.
     let keep: Vec<bool> = sqlx::query_scalar(
-        "SELECT m.kind='user' OR r.status='succeeded' FROM swartz.messages m
+        "SELECT m.replaced_by IS NULL AND (m.kind='user' OR r.status='succeeded') FROM swartz.messages m
          LEFT JOIN swartz.runs r ON r.id=m.run_id
          WHERE m.thread_id=$1 AND m.seq<=$2 ORDER BY m.seq",
     )

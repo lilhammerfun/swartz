@@ -39,6 +39,8 @@ export type InitialMessage = PromptDraft & {
 /** A resend after transport failure must carry the identical request and admission key. */
 export type SendRequest = InitialMessage & {
   requestKey: string;
+  /** Replace this question and regenerate from its prefix, even during a stream. */
+  editMessageId?: string;
   primary?: PrimaryContent;
 };
 

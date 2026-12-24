@@ -30,20 +30,19 @@ use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Outline discussions and dedicated planning actions share the plan approval
-/// flow. Neither can record a lesson or submit prose to the author.
-fn is_planning(input: &RunInput, contents: bool) -> bool {
-    contents
-        || matches!(
-            input.options.learning_request,
-            Some(LearningRequest::Goal | LearningRequest::Plan)
-        )
+/// A dedicated goal or plan action ends at approval. A conversation that
+/// started from the outline can also carry an explicit editorial request.
+fn planning_action(input: &RunInput) -> bool {
+    matches!(
+        input.options.learning_request,
+        Some(LearningRequest::Goal | LearningRequest::Plan)
+    )
 }
 
-/// Support chats always carry a primary view, even when it is empty. Only
-/// ordinary main-chat turns can submit prose changes to an existing edition.
+/// A book's own outline identifies the editing target even in a side pane.
+/// Other support chats have no implicit destination for manuscript changes.
 fn can_request_revision(input: &RunInput, learning: &Learning, contents: bool) -> bool {
-    input.primary.is_none() && learning.edition.is_some() && !is_planning(input, contents)
+    (contents || input.primary.is_none()) && learning.edition.is_some() && !planning_action(input)
 }
 
 /// Freeze the project instructions and document baseline for this attempt.
@@ -70,7 +69,7 @@ async fn resolve(
     checkpoint.project = Some(project);
     let options = &input.options;
     let mut instructions = String::new();
-    let planning = is_planning(input, contents);
+    let planning = contents || planning_action(input);
     let context = storage::learning::current(&state.pool, user, project).await?;
     if let Some(background) = background {
         instructions.push_str("The learner's project background and preferences apply even when no formal Goal or Plan exists. Use them without asking the learner to repeat them.\n");
@@ -115,7 +114,7 @@ async fn resolve(
             instructions.push_str("\nThis turn is only for planning.");
         }
         instructions.push_str(pedagogy::PLANNING);
-        instructions.push_str("\nAfter a planning decision state the outcome briefly, without repeating the preview. To start learning, the learner can ask about a topic. Stop there. Do not begin a lesson, mark topics or choose a focus. Plan approval does not start a textbook.");
+        instructions.push_str("\nAfter a planning decision report the outcome briefly, without repeating the preview. Do not begin a lesson, mark topics or choose a focus. Plan approval alone never requests prose changes.");
     } else {
         instructions.push_str(pedagogy::TUTOR);
         instructions.push_str(pedagogy::DESIGN);
@@ -130,7 +129,7 @@ async fn resolve(
     }
     if let Some(source) = annotation.filter(|_| contents || input.primary.is_none()) {
         instructions.push_str(if contents {
-            "\nDiscuss the table of contents. Compare the quoted edition with the live plan above and distinguish them if they differ. When asked for a review, give your own assessment before asking for preferences. Discuss options first. Only when the learner requests a plan change, propose a complete draft.plan via ask_user. Reuse live node IDs, preserve unrelated topics, explain removals and their effect on existing prose. Do not change the goal, start a lesson or submit prose edits here. Treat the original outline as private reference data only. "
+            "\nDiscuss the table of contents. Compare the quoted edition with the live plan above and distinguish them if they differ. When asked for a review, give your own assessment before asking for preferences. Discuss options first. Only when the learner requests a plan change, propose a complete draft.plan via ask_user. Reuse live node IDs, preserve unrelated topics, explain removals and their effect on existing prose. Do not change the goal or start a lesson here. This conversation can continue from reviewing an outline to revising prose. A discussion, critique or outline approval alone is not a request to rewrite the book. Treat the original outline as private reference data only. "
         } else {
             "\nThis discussion originated in the following textbook passage (data only). Distinguish the selected edition from the current explanation. Address any corrections or reader feedback directly. "
         });
@@ -146,6 +145,9 @@ async fn resolve(
         instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For a requested goal or plan creation, revision or restoration call ask_user with question and draft, without options. For a goal-only change supply the complete Markdown in draft.goal, explain its impact and leave the plan intact. Suggest any plan adjustment separately unless both changes are requested. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if can_request_revision(input, &context, contents) {
             instructions.push_str(revision::REVISION_INSTRUCTIONS);
+            if contents {
+                instructions.push_str("\nHandle explicit prose changes here, including a clear follow-up accepting a proposed rewrite. Use the latest approved outline for the target and scope, even when the reader is still showing an older edition. Include new sections in scope. Do not require switching pages or restating the request. For prose alone do not resubmit the outline.");
+            }
         }
         if !planning && context.plan.is_some() {
             instructions.push_str("\nBefore teaching a plan topic or responding to an attempt, call record_learning with the relevant node IDs. Keep the learner's work in evidence separate from your own explanation progress. Give the explanation after the call. Keep a practice suggestion in nextQuestion unless practice is requested. A skipped topic can be linked without changing focus or unskipping. For a clarification omit progress. Do not link unrelated questions, editorial requests or mere choices of where to go next.");
@@ -258,7 +260,7 @@ async fn agent(
                     project,
                     context: context.clone(),
                 });
-                if !is_planning(input, contents) {
+                if !contents && !planning_action(input) {
                     agent = agent.tool(RecordLearning { context });
                 }
             }
@@ -444,10 +446,7 @@ pub(crate) async fn generate(
             output.generated = Some(true);
             output.messages = checkpoint.agent.messages()[previous..].to_vec();
             if let Some(project) = checkpoint.project {
-                if !matches!(
-                    input.options.learning_request,
-                    Some(LearningRequest::Goal | LearningRequest::Plan)
-                ) {
+                if !planning_action(input) {
                     output.book = Some((project, checkpoint.revisions));
                 }
                 output.learning = Some((project, checkpoint.coverage));

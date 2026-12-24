@@ -188,8 +188,8 @@ pub(crate) async fn naming_input(
     let row:Option<(serde_json::Value,Uuid,String)>=sqlx::query_as(
         "UPDATE swartz.projects p SET auto_name=false
          FROM swartz.threads t JOIN swartz.runs r ON r.thread_id=t.id
-         JOIN swartz.messages q ON q.id=r.user_message_id
-         WHERE p.owner_id=$1 AND p.id=$2 AND t.project_id=p.id AND r.id=$3 AND q.seq=1
+         JOIN swartz.current_messages q ON q.id=r.user_message_id
+         WHERE p.owner_id=$1 AND p.id=$2 AND t.project_id=p.id AND r.id=$3 AND q.is_first
            AND p.auto_name AND p.deleted_at IS NULL AND t.deleted_at IS NULL
          RETURNING q.native_message,(r.request_snapshot->>'connectionId')::uuid,r.request_snapshot->>'modelId'")
         .bind(user).bind(project).bind(run).fetch_optional(pool).await?;

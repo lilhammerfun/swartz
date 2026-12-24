@@ -2,6 +2,7 @@
 /** Show one thread's own messages, run and origin. Inherited history stays on the server. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { IconButton } from "@/components/ui/controls";
 import ChatComposer, { type QuoteTarget } from "./ChatComposer";
 import { AnswerContent } from "./AnswerContent";
@@ -190,6 +191,18 @@ function ThreadContent({
     branches: [],
   });
   const [run, setRun] = useState<Run | null>(null);
+  // Keep the inline edit separate so the composer retains its unsent draft
+  // and can never turn a replacement into a steer when the run changes state.
+  const [edit, setEdit] = useState<{
+    /** Only the visible question with this identity may submit this draft. */
+    id: string;
+    /** Text only. The server preserves the original references and files. */
+    text: string;
+    /** Replay the same key after an uncertain delivery. */
+    request?: SendRequest;
+    /** Keep admission errors next to the affected question. */
+    error?: string;
+  } | null>(null);
   const [draft, setDraft] = useState<ChatDraft>(
     () => drafts.get(thread.id) ?? initialMessage ?? { text: "" },
   );
@@ -308,6 +321,7 @@ function ThreadContent({
     stream.current?.close();
     stream.current = subscribeToRun(thread.id, id, {
       snapshot(value, terminal) {
+        if (stream.current?.id !== id) return;
         // Success moves the answer out of partialOutput. Keep the last
         // visible prefix until the committed message arrives in load().
         setRun((current) =>
@@ -329,11 +343,12 @@ function ThreadContent({
         }
       },
       deleted() {
+        if (stream.current?.id !== id) return;
         stream.current = null;
         onDeleted(thread.id);
       },
       interrupted() {
-        if (mounted.current)
+        if (mounted.current && stream.current?.id === id)
           setError(tr("Connection lost. Checking the response status…"));
       },
     });
@@ -498,11 +513,43 @@ function ThreadContent({
     onInitialMessageConsumed?.();
     void send(initialMessage);
   }, [initialMessage, loading, loadError]);
-  /** Fill the composer without modifying an old turn, overwriting a draft, or sending a request. */
-  function fill(text: string) {
-    if (draft.request || busy || draft.text) return;
-    updateDraft({ ...draft, text });
-    input.current?.focus();
+  /** Leave the old stream and timeline intact until the server commits the replacement. */
+  async function sendEdit() {
+    if (!edit || busy || loading || !edit.text.trim()) return;
+    if (!edit.request && (!connectionId || !modelId)) return;
+    const request = edit.request ?? {
+      requestKey: crypto.randomUUID(),
+      editMessageId: edit.id,
+      text: edit.text,
+      connectionId,
+      modelId,
+    };
+    setBusy(true);
+    setError("");
+    try {
+      const accepted = await sendQuestion(thread.id, request);
+      if (!mounted.current) return;
+      setEdit(null);
+      setSelection(null);
+      setRun(accepted);
+      subscribe(accepted.id);
+      onChanged(thread);
+      void client.invalidateQueries({ queryKey: ["learning"] });
+      void client.invalidateQueries({
+        queryKey: ["textbook", thread.projectId],
+      });
+      await load();
+      scrollToEnd({ behavior: "instant" });
+    } catch (e) {
+      const rejected = e instanceof ApiError && e.status < 500;
+      setEdit({
+        ...edit,
+        request: rejected ? undefined : request,
+        error: errorText(e),
+      });
+    } finally {
+      setBusy(false);
+    }
   }
   /** Intervene in this run only. The SSE subscription keeps its position and
    * a rejected or late submission leaves the learner's text available. */
@@ -742,26 +789,111 @@ function ThreadContent({
                           {!!row.run?.attachments?.length && (
                             <Attachments names={row.run.attachments} />
                           )}
-                          <Bubble variant="tinted">
-                            <BubbleContent>
-                              <div className="prose whitespace-pre-wrap">
-                                {row.message.text}
-                              </div>
-                            </BubbleContent>
-                          </Bubble>
-                          <MessageFooter className="w-fit flex-wrap px-0">
-                            <IconButton
-                              label={tr("Use question again")}
-                              disabled={!!draft.text || busy || !!draft.request}
-                              onClick={() => fill(row.message.text)}
+                          {edit?.id === row.id ? (
+                            <form
+                              className="flex w-full flex-col gap-2"
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                void sendEdit();
+                              }}
                             >
-                              <IconEdit />
-                            </IconButton>
-                            <CopyText
-                              text={row.message.text}
-                              label={tr("Copy question")}
-                            />
-                          </MessageFooter>
+                              <Textarea
+                                autoFocus
+                                aria-label={tr("Edit question")}
+                                className="max-h-64 resize-y text-base"
+                                value={edit.text}
+                                readOnly={busy || !!edit.request}
+                                onChange={(event) =>
+                                  setEdit({
+                                    id: row.id,
+                                    text: event.target.value,
+                                  })
+                                }
+                                onKeyDown={(event) => {
+                                  if (
+                                    event.nativeEvent.isComposing ||
+                                    event.keyCode === 229
+                                  )
+                                    return;
+                                  if (event.key === "Escape" && !busy)
+                                    setEdit(null);
+                                  if (
+                                    event.key === "Enter" &&
+                                    !event.shiftKey
+                                  ) {
+                                    event.preventDefault();
+                                    event.currentTarget.form?.requestSubmit();
+                                  }
+                                }}
+                              />
+                              <p className="text-xs text-muted-foreground">
+                                {tr(
+                                  "Sending replaces this question and restarts the conversation here. Later messages leave this chat.",
+                                )}
+                              </p>
+                              {edit.error && (
+                                <p
+                                  role="alert"
+                                  className="text-sm text-destructive"
+                                >
+                                  {edit.error}
+                                </p>
+                              )}
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  onClick={() => setEdit(null)}
+                                >
+                                  {tr("Cancel")}
+                                </Button>
+                                <Button
+                                  type="submit"
+                                  size="sm"
+                                  disabled={
+                                    busy ||
+                                    !edit.text.trim() ||
+                                    (!edit.request &&
+                                      (!connectionId || !modelId))
+                                  }
+                                >
+                                  {edit.request
+                                    ? tr("Check message status")
+                                    : tr("Send and regenerate")}
+                                </Button>
+                              </div>
+                            </form>
+                          ) : (
+                            <>
+                              <Bubble variant="tinted">
+                                <BubbleContent>
+                                  <div className="prose whitespace-pre-wrap">
+                                    {row.message.text}
+                                  </div>
+                                </BubbleContent>
+                              </Bubble>
+                              <MessageFooter className="w-fit flex-wrap px-0">
+                                <IconButton
+                                  label={tr("Edit question")}
+                                  disabled={!!edit || busy || !!draft.request}
+                                  onClick={() =>
+                                    setEdit({
+                                      id: row.id,
+                                      text: row.message.text,
+                                    })
+                                  }
+                                >
+                                  <IconEdit />
+                                </IconButton>
+                                <CopyText
+                                  text={row.message.text}
+                                  label={tr("Copy question")}
+                                />
+                              </MessageFooter>
+                            </>
+                          )}
                         </>
                       )}
                       {row.kind === "reply" && <UserReply reply={row.reply} />}
