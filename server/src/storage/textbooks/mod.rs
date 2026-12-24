@@ -386,19 +386,23 @@ pub(crate) async fn current_manuscript(db: &mut PgConnection, project: Uuid) -> 
 }
 
 /// The current chat authorizes an edition through its live root project.
-/// Neither the client nor the model chooses a project or another account's book.
+/// With no explicit passage, only the root discussion's original outline can
+/// select an edition. Matching its book prevents a project move from redirecting
+/// a pending read to a different book with the same revision number.
 pub(crate) async fn chat_edition<'e>(
     db: impl sqlx::PgExecutor<'e>,
     user: Uuid,
     thread: Uuid,
-    version: i64,
+    version: Option<i64>,
 ) -> Result<Manuscript> {
     sqlx::query_scalar::<_, Json<Manuscript>>(
         "SELECT r.manuscript FROM swartz.threads t
          JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
          JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=t.owner_id
          JOIN swartz.textbooks b ON b.project_id=p.id
-         JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=$3
+         JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=coalesce($3,
+             (SELECT q.version FROM swartz.textbook_quotes q
+              WHERE q.thread_id=root.id AND q.book_id=b.id AND q.section_id IS NULL))
          WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
            AND root.deleted_at IS NULL AND p.deleted_at IS NULL",
     )

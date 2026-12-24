@@ -1,5 +1,5 @@
-//! One read-only Rig tool serves both the private editor and a learner quoting
-//! a frozen edition. Only the editor can inspect unpublished editorial evidence.
+//! Readers can inspect a passage or review the edition behind a table of
+//! contents. Only the private editor can inspect unpublished editorial evidence.
 use crate::{
     models::{conversation::RunKey, textbook::Manuscript},
     storage::textbooks,
@@ -18,16 +18,15 @@ use uuid::Uuid;
 pub(crate) enum ReadSections {
     /// Snapshot already loaded for the current editorial job.
     Editor(Arc<Manuscript>),
-    /// Fetch the learner's edition only if a question needs more than the excerpt.
+    /// Fetch the learner's edition only when a question needs more context.
     Reader {
         /// Existing application pool. No transaction is held across model calls.
         pool: PgPool,
         /// Authenticated user and conversation, resolved by the worker.
         run: RunKey,
-        /// Immutable edition the learner quoted, even if a newer edition is available.
-        version: i64,
-        /// The quoted section must still belong to the chat's project after a move.
-        section: Uuid,
+        /// A direct excerpt pins its version and section. Otherwise storage
+        /// resolves the original outline through the discussion's root thread.
+        passage: Option<(i64, Uuid)>,
     },
 }
 
@@ -48,7 +47,7 @@ impl Tool for ReadSections {
     fn description(&self) -> String {
         match self {
             Self::Editor(_) => "Read the complete current Markdown and evidence of related sections. Pass keys from currentBook.sections together.",
-            Self::Reader { .. } => "Read the quoted textbook edition. Pass the excerpt key for its full section, or [] for a table of contents, then the relevant keys. Use only when the excerpt is insufficient."
+            Self::Reader { .. } => "Read the selected textbook edition. Use [] to discover section keys and levels. Pass relevant keys together to read the published Markdown for those headings only."
         }.into()
     }
 
@@ -74,18 +73,15 @@ impl Tool for ReadSections {
         let edition;
         let book = match self {
             Self::Editor(book) => book.as_ref(),
-            Self::Reader {
-                pool,
-                run,
-                version,
-                section,
-            } => {
-                edition = textbooks::chat_edition(pool, run.user, run.thread, *version)
+            Self::Reader { pool, run, passage } => {
+                edition = textbooks::chat_edition(pool, run.user, run.thread, passage.map(|p| p.0))
                     .await
                     .map_err(|e| {
                         ToolExecutionError::not_found("Textbook unavailable.").with_source(e)
                     })?;
-                if !edition.sections.iter().any(|s| s.id == *section) {
+                if let Some((_, section)) = passage
+                    && !edition.sections.iter().any(|s| s.id == *section)
+                {
                     return Err(ToolExecutionError::not_found(
                         "The quoted section is unavailable.",
                     ));

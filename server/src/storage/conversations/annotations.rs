@@ -138,7 +138,7 @@ pub(crate) async fn resolve(
             version,
         } => {
             let edition =
-                crate::storage::textbooks::chat_edition(db, user, thread, version).await?;
+                crate::storage::textbooks::chat_edition(db, user, thread, Some(version)).await?;
             let section = edition
                 .sections
                 .into_iter()

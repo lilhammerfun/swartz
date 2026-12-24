@@ -217,6 +217,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
     assert!(!system_text(&request).contains(pedagogy::TUTOR));
     assert!(!system_text(&request).contains(pedagogy::DESIGN));
+    assert!(!system_text(&request).contains(pedagogy::REVIEWER));
     assert!(system_text(&request).contains(pedagogy::PLANNING));
     assert!(tool_names(&request).contains(&"ask_user"));
     assert!(!tool_names(&request).contains(&"record_learning"));
@@ -630,8 +631,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     server.abort();
 }
 
-/// Capture exactly what the provider receives when a learner quotes a word
-/// from the support reader. Later tool calls stay in that immutable edition.
+/// Check both one-turn excerpts and persistent outline discussions against
+/// the same historical edition. Readers get only the requested published text.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn quote_in_chat(pool: PgPool) {
@@ -641,6 +642,9 @@ async fn quote_in_chat(pool: PgPool) {
         learning_call("more", "read_sections", json!({"keys":["a"]})),
         answer("This occurrence refers to a shared cache."),
         answer("Still in the same chat."),
+        learning_call("outline", "read_sections", json!({"keys":[]})),
+        learning_call("chapter", "read_sections", json!({"keys":["a"]})),
+        answer("Keep the cache example."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
@@ -728,12 +732,26 @@ async fn quote_in_chat(pool: PgPool) {
         .await;
     let next = start_turn(&user, &thread, &connection, "Remind me").await;
     user.completed(&next).await;
+    let path = format!("/projects/{project}/textbook");
+    let before = user.get(&path).await;
+    assert_eq!(before["discussions"], json!([]));
+    let discussion = user
+        .create(&format!("{path}/discussions"), json!({"version":1}))
+        .await;
+    let review = start_turn(
+        &user,
+        &discussion,
+        &connection,
+        "Should we change the first chapter? Discuss first.",
+    )
+    .await;
+    user.completed(&review).await;
     let requests: Vec<Value> = model
         .requests()
         .iter()
         .map(|r| serde_json::from_slice(&r.body).unwrap())
         .collect();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 8);
     assert!(!tool_names(&requests[0]).contains(&"read_sections"));
     assert!(tool_names(&requests[1]).contains(&"read_sections"));
     let direct = requests[1]["messages"].to_string();
@@ -770,10 +788,25 @@ async fn quote_in_chat(pool: PgPool) {
             .count(),
         1
     );
-    assert_eq!(
-        user.get(&format!("/projects/{project}/textbook")).await["discussions"],
-        json!([])
+    let review = &requests[5];
+    assert!(system_text(review).contains(pedagogy::REVIEWER));
+    assert!(!system_text(review).contains(pedagogy::TUTOR));
+    let tools = tool_names(review);
+    assert!(tools.contains(&"read_sections") && tools.contains(&"ask_user"));
+    assert!(!tools.contains(&"request_textbook_revision") && !tools.contains(&"record_learning"));
+    assert!(
+        !requests[6]["messages"]
+            .to_string()
+            .contains("Read-through details")
     );
+    assert!(
+        requests[7]["messages"]
+            .to_string()
+            .contains("Read-through details")
+    );
+    let after = user.get(&path).await;
+    assert_eq!(after["version"], before["version"]);
+    assert_eq!(after["jobs"], before["jobs"]);
     server.abort();
 }
 
