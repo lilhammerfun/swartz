@@ -27,6 +27,7 @@ import {
   besideBlock,
   blockAt,
   formatKeys,
+  insertBlock,
   tableSeparation,
 } from "./editor/commands";
 import {
@@ -35,6 +36,8 @@ import {
   type DiagramPreview,
 } from "./editor/blocks";
 import { liveMarkdown, outline } from "./editor/preview";
+import { pastedBlock } from "./editor/paste";
+import { noteMarkdown } from "./editor/markdown";
 import { pasteLink } from "./editor/links";
 import { Dialog, IconButton } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
@@ -47,7 +50,6 @@ import {
   historyKeymap,
   isolateHistory,
 } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import type { Insertion } from "./note-store";
 import type { DocumentExcerpt } from "@/lib/types";
 import { editorExcerpt } from "./editor/excerpt";
@@ -257,7 +259,7 @@ export default function MarkdownEditor({
         // Recreate the pre-insertion text even when this tab was previously closed.
         doc: focus?.before ?? value,
         extensions: [
-          markdown({ base: markdownLanguage }),
+          noteMarkdown,
           history(),
           keymap.of([
             {
@@ -563,10 +565,15 @@ export default function MarkdownEditor({
                 const file = Array.from(event.clipboardData.files).find(
                   (file) => file.type.startsWith("image/"),
                 );
-                if (!file && !pasteLink(target, event.clipboardData)) return;
+                const block =
+                  target === editor.current &&
+                  pastedBlock(target.state, event.clipboardData);
+                if (!block && !file && !pasteLink(target, event.clipboardData))
+                  return;
                 event.preventDefault();
                 event.stopPropagation();
-                if (file) void insertImage(file, target);
+                if (block) insertBlock(block)(target);
+                else if (file) void insertImage(file, target);
               }}
               onFocusCapture={(event) =>
                 setEditingCell(!!event.target.closest(".md-cell-input"))

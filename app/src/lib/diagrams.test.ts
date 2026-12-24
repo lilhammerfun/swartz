@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mermaid as fallback } from "@streamdown/mermaid";
-import { renderDiagram } from "./diagrams.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { defaultRemarkPlugins, Streamdown } from "streamdown";
+import { visit } from "unist-util-visit";
+import type { Root } from "mdast";
+import { renderDiagram, remarkDiagrams } from "./diagrams.ts";
 
 test("styled diagrams keep local titles without activating images or links", async () => {
   const source = `flowchart TB
@@ -35,4 +40,48 @@ test("an oversized diagram stays rejected without loading the alternate renderer
   const source = "flowchart TB\nA[" + "x".repeat(50_000) + "]";
   await assert.rejects(renderDiagram("limit", source, 588), { code: "limit" });
   assert.equal(load.mock.callCount(), 0);
+});
+
+test("the reader recognizes unlabeled diagrams in context without relabeling code samples", () => {
+  const source = [
+    "> ~~~\n> flowchart TD\n> A --> B\n> ~~~",
+    "- ~~~Mermaid title=Example\n  flowchart LR\n  A --> B\n  ~~~",
+    "~~~mmd\nsequenceDiagram\nA->>B: Hi\n~~~",
+    '~~~\npie\n"Done": 3\n~~~',
+    "~~~text\nflowchart TD\nA --> B\n~~~",
+    "    flowchart TD\n    A --> B",
+    "~~~\nflowchart LR\nA --> B",
+  ].join("\n\n");
+  const languages: (string | null | undefined)[] = [];
+  /** Observe the parsed nodes without relying on Streamdown's loading placeholders. */
+  function inspect() {
+    return (tree: Root) => {
+      visit(tree, "code", (node) => {
+        languages.push(node.lang);
+      });
+    };
+  }
+  renderToStaticMarkup(
+    createElement(
+      Streamdown,
+      {
+        mode: "static",
+        remarkPlugins: [
+          ...Object.values(defaultRemarkPlugins),
+          remarkDiagrams,
+          inspect,
+        ],
+      },
+      source,
+    ),
+  );
+  assert.deepEqual(languages, [
+    "mermaid",
+    "mermaid",
+    "mermaid",
+    "mermaid",
+    "text",
+    null,
+    null,
+  ]);
 });

@@ -1,6 +1,7 @@
 /** Multi-line previews affect vertical layout, so CodeMirror must receive them directly
  * from state before computing the viewport. Entering a block exposes its original source. */
 import { translate } from "../../../lib/i18n.ts";
+import { renderDiagram } from "../../../lib/diagrams.ts";
 import { syntaxTree } from "@codemirror/language";
 import {
   StateEffect,
@@ -13,6 +14,9 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { TableWidget } from "./TableEditor";
 import { readTableAt } from "./table";
 import { blockAt, blockFrame } from "./commands";
+import { readPreview } from "./markdown.ts";
+import katex from "katex";
+import { NodeWeakMap } from "@lezer/common";
 
 /** Share the already-rendered, inert diagram with the note's modal. */
 export type DiagramPreview = {
@@ -32,61 +36,72 @@ const focused = StateField.define({
   },
 });
 
-/** Render diagrams locally as inert images. Never insert generated markup into the editor. */
-class Diagram extends WidgetType {
+/** Use KaTeX for formulas and inert images for diagrams. Both expose the original source on click. */
+class Preview extends WidgetType {
   /** Inert images cannot inherit the workspace's diagram preference. */
   private appearance?: MutationObserver;
-  /** Mermaid content without the surrounding Markdown fences. */
-  readonly code: string;
-  /** First editable character relative to the opening fence. */
-  readonly offset: number;
-  /** Entire source range used by the paragraph controls. */
-  readonly length: number;
+  /** Source, optional parsed model and relative positions within the fenced block. */
+  readonly block: NonNullable<ReturnType<typeof readPreview>>;
   /** Keep positions relative so edits above the diagram can reuse the widget. */
-  constructor(code: string, offset: number, length: number) {
+  constructor(block: Preview["block"]) {
     super();
-    this.code = code;
-    this.offset = offset;
-    this.length = length;
+    this.block = block;
   }
   /** Unrelated document edits do not require a fresh Mermaid render. */
-  eq(other: Diagram) {
+  eq(other: Preview) {
     return (
-      this.code === other.code &&
-      this.offset === other.offset &&
-      this.length === other.length
+      this.block.kind === other.block.kind &&
+      this.block.source === other.block.source &&
+      this.block.offset === other.block.offset &&
+      this.block.length === other.block.length
     );
   }
-  /** Focus the first diagram source line at the widget's current position. */
+  /** Keep single-line math in its sentence and give display blocks paragraph controls. */
   toDOM(view: EditorView) {
-    const panel = document.createElement("span");
-    panel.className = "md-diagram-panel";
-    const frame = blockFrame(view, panel, this.length);
     const button = document.createElement("button");
-    button.className = "md-diagram";
     button.type = "button";
+    const inline = this.block.kind === "math" && !this.block.display;
+    const panel = document.createElement("span");
+    const frame = inline ? button : blockFrame(view, panel, this.block.length);
+    button.onclick = () => {
+      // Focus before dispatch so CodeMirror cannot schedule a blur transaction
+      // while replacing the clicked button with its editable source.
+      const anchor = view.posAtDOM(frame) + this.block.offset;
+      view.focus();
+      view.dispatch({ selection: { anchor } });
+    };
+    if (this.block.kind === "math") {
+      button.className = inline
+        ? "md-formula"
+        : "md-formula md-formula-display";
+      button.setAttribute("aria-label", this.block.source);
+      katex.render(this.block.source, button, {
+        displayMode: !inline,
+        throwOnError: false,
+      });
+      if (!inline) panel.append(button);
+      return frame;
+    }
+    panel.className = "md-diagram-panel";
+    button.className = "md-diagram";
     button.setAttribute("aria-label", translate("Edit Mermaid diagram"));
     button.setAttribute("aria-busy", "true");
-    button.onclick = () => {
-      view.dispatch({
-        selection: { anchor: view.posAtDOM(frame) + this.offset },
-      });
-      view.focus();
-    };
     panel.append(button);
-    void this.render(button, view);
+    // CodeMirror attaches the widget after toDOM returns. Measure its real width then.
+    queueMicrotask(() => {
+      if (button.isConnected) void this.render(button, view);
+    });
     return frame;
   }
   /** A diagram with invalid syntax remains editable and never blocks autosave. */
   private async render(button: HTMLButtonElement, view: EditorView) {
     try {
-      const { renderDiagram } = await import("../../../lib/diagrams");
-      if (!button.isConnected) return;
       const { svg } = await renderDiagram(
         "diagram-" + crypto.randomUUID(),
-        this.code,
+        this.block.source,
         button.clientWidth,
         { theme: "neutral", htmlLabels: false },
+        this.block.model,
       );
       if (!button.isConnected) return;
       const image = document.createElement("img");
@@ -150,44 +165,48 @@ function editingBlock(state: EditorState) {
   return blockAt(state, state.selection.main.head)?.from ?? -1;
 }
 
-/** Restrict block replacements to complete top-level Markdown constructs. */
+// Lezer reuses unchanged syntax nodes between edits. Avoid reparsing diagrams
+// whenever a user types elsewhere, without retaining removed note contents.
+const previews = new NodeWeakMap<Preview["block"] | null>();
+
+/** Walk nested fences as well as top-level blocks. A table owns its own cell previews. */
 function build(state: EditorState) {
   const ranges: Range<Decoration>[] = [];
   const editing = editingBlock(state);
-  for (
-    let node = syntaxTree(state).topNode.firstChild;
-    node;
-    node = node.nextSibling
-  ) {
-    let from = node.from;
-    const to = node.to;
-    if (from === editing) continue;
-    let widget: WidgetType | undefined;
-    if (node.name === "Table") {
-      const table = readTableAt(state, node);
-      if (table) {
-        from -= table.offset;
-        widget = new TableWidget(table, state.sliceDoc(from, to));
+  syntaxTree(state).iterate({
+    enter({ name, node, from, to }) {
+      if (name === "Table") {
+        if (node.parent?.name === "Document" && editing !== from) {
+          const table = readTableAt(state, node);
+          if (table) {
+            from -= table.offset;
+            const widget = new TableWidget(table, state.sliceDoc(from, to));
+            ranges.push(
+              Decoration.replace({ block: true, widget }).range(from, to),
+            );
+          }
+        }
+        return false;
       }
-    } else if (node.name === "FencedCode") {
-      const info = node.getChild("CodeInfo");
-      const code = node.getChild("CodeText");
-      if (
-        info &&
-        code &&
-        state.sliceDoc(info.from, info.to).trim() === "mermaid" &&
-        node.getChildren("CodeMark").length === 2
-      ) {
-        widget = new Diagram(
-          state.sliceDoc(code.from, code.to),
-          code.from - from,
-          to - from,
+      if (name !== "FencedCode" && name !== "MathText") return;
+      if (editing === from) return false;
+      let preview = previews.get(node);
+      if (preview === undefined) {
+        preview = readPreview(state, node) ?? null;
+        previews.set(node, preview);
+      }
+      if (preview) {
+        const block = preview.kind === "mermaid" || preview.display;
+        ranges.push(
+          Decoration.replace({ block, widget: new Preview(preview) }).range(
+            from,
+            to,
+          ),
         );
       }
-    }
-    if (widget)
-      ranges.push(Decoration.replace({ block: true, widget }).range(from, to));
-  }
+      return false;
+    },
+  });
   return Decoration.set(ranges);
 }
 

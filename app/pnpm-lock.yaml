@@ -46,6 +46,12 @@ importers:
       '@lezer/common':
         specifier: 1.5.7
         version: 1.5.7
+      '@lezer/markdown':
+        specifier: 1.8.3
+        version: 1.8.3
+      '@quirekit/math-omml':
+        specifier: 0.4.0
+        version: 0.4.0
       '@shadcn/react':
         specifier: ^0.3.1
         version: 0.3.1(@types/react@19.3.0)(react@19.3.1)
@@ -76,6 +82,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      d3-dsv:
+        specifier: 3.0.2
+        version: 3.0.2
       diff:
         specifier: ^9.0.0
         version: 9.0.0
@@ -115,6 +124,9 @@ importers:
       tailwind-merge:
         specifier: ^3.7.3
         version: 3.7.3
+      unist-util-visit:
+        specifier: 5.2.0
+        version: 5.2.0
       uuid:
         specifier: 14.0.3
         version: 14.0.3
@@ -122,9 +134,15 @@ importers:
       '@tailwindcss/postcss':
         specifier: ^4.3.5
         version: 4.3.5
+      '@types/d3-dsv':
+        specifier: 3.0.7
+        version: 3.0.7
       '@types/hast':
         specifier: 3.0.5
         version: 3.0.5
+      '@types/mdast':
+        specifier: 4.0.4
+        version: 4.0.4
       '@types/node':
         specifier: 26.6.5
         version: 26.6.5
@@ -668,6 +686,15 @@ packages:
     engines: {node: '>= 10'}
     cpu: [x64]
     os: [win32]
+
+  '@quirekit/ime@0.4.0':
+    resolution: {integrity: sha512-XoXpeM8I5F5fuKi/sMAJsCNmcpnqPcb7NfVnNQ1U7Pm74/c7os66N12FqAQTeXScbfec3bkxvB31LyiV6t/fRA==}
+
+  '@quirekit/math-omml@0.4.0':
+    resolution: {integrity: sha512-og6BPS3Qm6ROXB91pJn8iX2d4vi/iATKryCgsXVn/EB0w7hotA95Pi+wL+UoRV8i22FPF3cq0/y8P+x0lm5sZQ==}
+
+  '@quirekit/math@0.4.0':
+    resolution: {integrity: sha512-KGFvu//2LnEObAhRjFFsn92BSyvzUNN6F2wMyRwJhFkdxF9ZBIFDmzIY1xcqE99I6hzC9XrD89rxK7l4CEzoNw==}
 
   '@radix-ui/env-check@0.0.2':
     resolution: {integrity: sha512-5eEzhiA55VIUnlnNZJHIzfeieB5+5h6+RBwaIaX+29S3GDO/eSEBI1vPFGH1xIOFGgxhzuiaWbvEPBiYZvqkQQ==}
@@ -4075,6 +4102,16 @@ snapshots:
 
   '@next/swc-win32-x64-msvc@16.5.0':
     optional: true
+
+  '@quirekit/ime@0.4.0': {}
+
+  '@quirekit/math-omml@0.4.0':
+    dependencies:
+      '@quirekit/math': 0.4.0
+
+  '@quirekit/math@0.4.0':
+    dependencies:
+      '@quirekit/ime': 0.4.0
 
   '@radix-ui/env-check@0.0.2': {}
 

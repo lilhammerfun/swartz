@@ -8,6 +8,7 @@ import {
   TextRun,
   ExternalHyperlink,
   ImageRun,
+  ImportedXmlComponent,
   Paragraph,
   Table,
   TableRow,
@@ -18,7 +19,9 @@ import {
   type IRunOptions,
 } from "docx";
 import { EditorState } from "@codemirror/state";
-import { markdownLanguage } from "@codemirror/lang-markdown";
+import { codeText, noteMarkdown, readPreview } from "./markdown.ts";
+import { renderDiagram } from "../../../lib/diagrams.ts";
+import { latexToOmml } from "@quirekit/math-omml";
 import type { SyntaxNode } from "@lezer/common";
 import { parseImage, type NoteImage } from "./images.ts";
 import { linkTarget } from "./preview.ts";
@@ -34,7 +37,7 @@ const headings = [
 ];
 
 /** Convert embedded images to a Word-compatible raster, preserving the aspect ratio. */
-async function picture(image: NoteImage) {
+async function picture(image: NoteImage, diagram = false) {
   if (image.src.startsWith("data:")) {
     try {
       const img = new Image();
@@ -48,11 +51,18 @@ async function picture(image: NoteImage) {
       const width = Math.max(1, Math.round(img.naturalWidth * scale));
       const height = Math.max(1, Math.round(img.naturalHeight * scale));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.min(width * 2, img.naturalWidth);
-      canvas.height = Math.min(height * 2, img.naturalHeight);
-      canvas
-        .getContext("2d")!
-        .drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.width = diagram
+        ? width * 2
+        : Math.min(width * 2, img.naturalWidth);
+      canvas.height = diagram
+        ? height * 2
+        : Math.min(height * 2, img.naturalHeight);
+      const context = canvas.getContext("2d")!;
+      if (diagram) {
+        context.fillStyle = "white";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
       return new ImageRun({
         data: canvas.toDataURL(),
         type: "png",
@@ -63,6 +73,56 @@ async function picture(image: NoteImage) {
     }
   }
   return new TextRun("[" + (image.alt || translate("Image")) + "]");
+}
+
+/** Native equations stay editable in Word. Diagrams use a local PNG for readers
+ * without SVG support. An unsupported expression or failed image keeps its source. */
+async function wordPreview(
+  state: EditorState,
+  node: SyntaxNode,
+): Promise<ParagraphChild | undefined> {
+  const block = readPreview(state, node);
+  if (!block) return;
+  try {
+    if (block.kind === "math") {
+      const value = latexToOmml(block.source.trim(), {
+        display: block.display,
+      });
+      // docx supports imported XML at runtime but excludes it from ParagraphChild.
+      if (value.ok)
+        return ImportedXmlComponent.fromXmlString(
+          value.xml,
+        ) as unknown as ParagraphChild;
+    } else {
+      const { svg } = await renderDiagram(
+        "diagram-" + crypto.randomUUID(),
+        block.source,
+        600,
+        { theme: "neutral", htmlLabels: false },
+        block.model,
+      );
+      const root = new DOMParser().parseFromString(
+        svg,
+        "image/svg+xml",
+      ).documentElement;
+      if (root instanceof SVGSVGElement) {
+        // Responsive SVGs otherwise decode at the browser default of 300px wide.
+        const { width, height } = root.viewBox.baseVal;
+        if (width && height) {
+          root.setAttribute("width", String(width));
+          root.setAttribute("height", String(height));
+        }
+        const src =
+          "data:image/svg+xml;charset=utf-8," +
+          encodeURIComponent(new XMLSerializer().serializeToString(root));
+        const image = await picture({ src, alt: block.source }, true);
+        if (image instanceof ImageRun) return image;
+      }
+    }
+  } catch {
+    // Preserve the source below even when one block cannot be exported.
+  }
+  return new TextRun(state.sliceDoc(node.from, node.to));
 }
 
 /** Emit ordinary text between syntax nodes and retain nested inline styles. */
@@ -90,6 +150,13 @@ async function runs(
     text(headerEnd ? child.from - 1 : child.from);
     start = child.to;
     const kind = child.name;
+    if (kind === "MathText" || kind === "FencedCode") {
+      const preview = await wordPreview(state, child);
+      if (preview) {
+        result.push(preview);
+        continue;
+      }
+    }
     if (kind === "HeaderMark" || kind === "QuoteMark") {
       if (state.sliceDoc(start, start + 1) === " ") start++;
       continue;
@@ -211,7 +278,7 @@ export async function wordDocument(source: string, title: string) {
   const state = EditorState.create({ doc: source });
   source = state.doc.toString();
   const children: (Paragraph | Table)[] = [];
-  const tree = markdownLanguage.parser.parse(source);
+  const tree = noteMarkdown.language.parser.parse(source);
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
     const value = source.slice(node.from, node.to);
     const candidate = node.name === "CommentBlock" ? node.nextSibling : node;
@@ -239,8 +306,12 @@ export async function wordDocument(source: string, title: string) {
       continue;
     }
     if (node.name === "FencedCode" || node.name === "CodeBlock") {
-      const code = node.getChild("CodeText");
-      const content = code ? source.slice(code.from, code.to) : value;
+      const preview = await wordPreview(state, node);
+      if (preview) {
+        children.push(new Paragraph({ children: [preview] }));
+        continue;
+      }
+      const content = codeText(state, node) || value;
       for (const line of content.split("\n"))
         children.push(
           new Paragraph({

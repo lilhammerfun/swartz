@@ -6,7 +6,8 @@ import { EditorState, Transaction, type StateCommand } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, insertNewline } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { Streamdown } from "streamdown";
+import { Streamdown, type AllowElement } from "streamdown";
+import { math } from "@streamdown/math";
 import { noteComponents, notePlugins } from "../note-markdown";
 import { commands, focusBeside, formatKeys } from "./commands";
 import { liveMarkdown } from "./preview";
@@ -125,6 +126,12 @@ export function CellInput({
   return <div className="md-cell-input" ref={parent} onBlur={onBlur} />;
 }
 
+/** Source HTML stays subject to the note sanitizer and the cell's inline subset.
+ * KaTeX generates its own presentation and accessibility trees after sanitization. */
+const allowCellElement: AllowElement = (node) =>
+  !node.position ||
+  ["p", "em", "strong", "del", "code", "br", "a", "img"].includes(node.tagName);
+
 /** Keep Markdown formatting and images visible when leaving a cell. Never
  * include embedded payloads in its accessible label or render arbitrary HTML. */
 export function CellDisplay({
@@ -144,21 +151,13 @@ export function CellDisplay({
       aria-label={label + " " + imageCaptions(text)}
       onFocus={onFocus}
     >
-      {/[\*_~`\[]|<img\s/i.test(text) ? (
+      {/\$\$|[\*_~`\[]|<img\s/i.test(text) ? (
         <Streamdown
           mode="static"
           controls={false}
+          plugins={{ math }}
           rehypePlugins={notePlugins}
-          allowedElements={[
-            "p",
-            "em",
-            "strong",
-            "del",
-            "code",
-            "br",
-            "a",
-            "img",
-          ]}
+          allowElement={allowCellElement}
           unwrapDisallowed
           components={noteComponents}
         >

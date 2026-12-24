@@ -6,6 +6,7 @@ import type { ElementContent, Root, Element } from "hast";
 import {
   defaultComponents,
   defaultRehypePlugins,
+  defaultRemarkPlugins,
   Streamdown,
   type Components,
 } from "streamdown";
@@ -14,7 +15,7 @@ import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
 import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
-import { mermaid } from "@/lib/diagrams";
+import { mermaid, remarkDiagrams } from "@/lib/diagrams";
 import { math } from "@streamdown/math";
 import "katex/dist/katex.min.css";
 import { AnswerBody } from "./AnswerBody";
@@ -137,6 +138,7 @@ const selectablePlugins = [...Object.values(defaultRehypePlugins), wrapAnswer];
 const selectableNotePlugins = [...(notePlugins ?? []), wrapAnswer];
 const noteRenderers = { ...components, ...noteComponents };
 
+const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkDiagrams];
 const plugins = { code, mermaid, math };
 
 /** Mark only source-aligned text after sanitization. Leave code, formulas and
@@ -262,6 +264,7 @@ export default function MessageText({
           )}
           components={note ? noteRenderers : components}
           plugins={plugins}
+          remarkPlugins={remarkPlugins}
           lineNumbers={false}
           codeBlockMaxHeight={0}
           tableMaxHeight={0}

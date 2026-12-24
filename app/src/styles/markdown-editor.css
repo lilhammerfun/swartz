@@ -475,6 +475,16 @@
   font-family: var(--font-mono);
   background: var(--note-code);
 }
+.md-formula {
+  cursor: text;
+  color: inherit;
+  vertical-align: baseline;
+}
+.md-formula-display {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+}
 .md-diagram-panel {
   position: relative;
   display: block;

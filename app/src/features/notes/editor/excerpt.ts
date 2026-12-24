@@ -1,5 +1,5 @@
 /** Translate CodeMirror source selections to the compact visible text used by saved note discussions. */
-import { markdownLanguage } from "@codemirror/lang-markdown";
+import { noteMarkdown } from "./markdown.ts";
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { contentLength } from "../../chat/answer-markdown.ts";
@@ -32,7 +32,7 @@ export function editorExcerpt(
 ): DocumentExcerpt | undefined {
   const tree =
     ensureSyntaxTree(state, to) ??
-    markdownLanguage.parser.parse(state.doc.toString());
+    noteMarkdown.language.parser.parse(state.doc.toString());
   let cursor = 0;
   let start = 0;
   let quote = "";

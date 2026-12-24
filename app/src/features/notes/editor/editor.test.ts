@@ -11,16 +11,20 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { history } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import {
   besideBlock,
+  blockAt,
+  insertBlock,
   commands,
   insertText,
   tableSeparation,
 } from "./commands.ts";
 import { linkForPaste, linkLabel, markdownLink } from "./links.ts";
 import { linkTarget, outline, previewDecorations } from "./preview.ts";
+import { pastedBlock } from "./paste.ts";
+import { noteMarkdown, readPreview } from "./markdown.ts";
+import { renderDiagram } from "../../../lib/diagrams.ts";
 import {
   cellSource,
   changeTable,
@@ -60,11 +64,7 @@ function draft(doc: string, anchor = 0, head = anchor) {
   let state = EditorState.create({
     doc,
     selection: { anchor, head },
-    extensions: [
-      markdown({ base: markdownLanguage }),
-      history(),
-      tableSeparation,
-    ],
+    extensions: [noteMarkdown, history(), tableSeparation],
   });
   return {
     get state() {
@@ -136,6 +136,150 @@ test("inactive lines hide Markdown marks while active headings keep both source 
     assert.equal(dec.spec.class, "md-heading md-h1");
   });
   assert.equal(state.doc.toString(), source);
+});
+
+test("an unlabeled flowchart previews without changing the source or edit offset", async () => {
+  const source =
+    "flowchart TD\n    A[开发] -->|提交| B[构建]\n\n    B --> C[部署]";
+  const doc = "# Release\n\n```\n" + source + "\n```\n";
+  const { state } = draft(doc);
+  const block = syntaxTree(state).topNode.getChild("FencedCode")!;
+  const diagram = readPreview(state, block);
+  assert.ok(diagram?.model);
+  assert.equal(diagram.source, source);
+  assert.equal(block.from + diagram.offset, doc.indexOf(source));
+  assert.equal(block.from + diagram.length, block.to);
+  const { svg } = await renderDiagram(
+    "release",
+    diagram.source,
+    640,
+    {},
+    diagram.model,
+  );
+  assert.match(svg, /开发/);
+  assert.match(svg, /部署/);
+  assert.equal(state.doc.toString(), doc);
+});
+
+test("explicit fence languages take precedence and ordinary code stays visible", () => {
+  /** Exercise the Markdown parser, including its handling of unclosed fences. */
+  function preview(doc: string) {
+    const { state } = draft(doc);
+    return readPreview(state, syntaxTree(state).topNode.firstChild!);
+  }
+  const flow = "graph LR; A-->B;";
+  assert.equal(preview("~~~\n" + flow + "\n~~~")?.model?.type, "flowchart");
+  assert.equal(preview("```text\n" + flow + "\n```"), undefined);
+  assert.equal(preview("```\n" + flow), undefined);
+  assert.equal(preview("```\ngraph G { a -- b }\n```"), undefined);
+  assert.equal(preview("```\nflowchart TD\nA[\n```"), undefined);
+  assert.equal(preview("```\ngraph\n```"), undefined);
+  const pie = 'pie\n"Pending": 3';
+  assert.equal(preview("```mermaid\n" + pie + "\n```")?.source, pie);
+});
+
+test("unlabeled diagrams use the registered parsers and respect their limits", () => {
+  for (const [type, source] of [
+    ["flowchart", "flowchart TD\nA[Start]"],
+    ["pie", 'pie\n"Pending": 3'],
+    ["gantt", "gantt\n  dateFormat YYYY-MM-DD\n  Test :2026-01-01, 2d"],
+    ["mindmap", "mindmap\n  root((Study))\n    Notes"],
+    ["timeline", "timeline\n  2026 : Launch"],
+    ["gitGraph", "gitGraph\n  commit"],
+    ["journey", "journey\n  section Morning\n    Wake : 5: Me"],
+    ["xychart", "xychart-beta\n  x-axis [a,b]\n  bar [1,2]"],
+    ["quadrantChart", "quadrantChart\n  A: [0.2,0.4]"],
+    ["sequence", "sequenceDiagram\nA->>B: Hello"],
+    ["state", "stateDiagram-v2\nA --> B"],
+    ["class", "classDiagram\nclass Animal"],
+    ["er", "erDiagram\nA ||--o{ B : has"],
+    [undefined, "flowchart TD\nA --> B[" + "x".repeat(50_000) + "]"],
+  ] as const) {
+    const { state } = draft("```\n" + source + "\n```");
+    const node = syntaxTree(state).topNode.firstChild!;
+    assert.equal(readPreview(state, node)?.model?.type, type);
+  }
+});
+
+test("quoted and listed diagrams retain every line and open at the first source character", () => {
+  for (const doc of [
+    "> ```Mermaid title=Build\n> flowchart TD\n> A --> B\n> ```",
+    "- Plan\n\n  ~~~mmd\n  flowchart TD\n  A --> B\n  ~~~",
+  ]) {
+    const { state } = draft(doc);
+    const at = doc.indexOf("flowchart");
+    const node = blockAt(state, at);
+    assert.ok(node);
+    const preview = readPreview(state, node);
+    assert.equal(preview?.source, "flowchart TD\nA --> B");
+    assert.equal(node.from + preview.offset, at);
+  }
+});
+
+test("math previews use paired dollars or a math fence, skipping inline code and prices", () => {
+  const doc = [
+    "Use $$x^2$$ here and keep $15 to $25.",
+    "> $$\n> \\frac{a}{b}\n> $$",
+    "~~~math\n\\sqrt{4}\n~~~",
+    "`$$literal$$`",
+    "~~~text\n$$raw$$\n~~~",
+    "$$unfinished",
+  ].join("\n\n");
+  const { state } = draft(doc);
+  const previews = [] as [string, boolean][];
+  syntaxTree(state).iterate({
+    enter({ node }) {
+      const item = readPreview(state, node);
+      if (item?.kind === "math")
+        previews.push([item.source.trim(), item.display]);
+    },
+  });
+  assert.deepEqual(previews, [
+    ["x^2", false],
+    ["\\frac{a}{b}", true],
+    ["\\sqrt{4}", true],
+  ]);
+});
+
+/** Supply only the plain clipboard representation to the real paste policy. */
+function clipboard(text: string) {
+  return { getData: (type: string) => (type === "text/plain" ? text : "") };
+}
+
+test("a whole diagram paste is one undo step and stays literal in code or inline text", () => {
+  const flow = "flowchart TD\r\nA --> B";
+  const d = draft("");
+  const block = pastedBlock(d.state, clipboard(flow));
+  assert.equal(block, "```mermaid\nflowchart TD\nA --> B\n```");
+  assert.equal(d.run(insertBlock(block)), block + "\n\n");
+  assert.equal(d.run(commands.undo), "");
+  for (const [doc, at] of [
+    ["hello", 3],
+    ["~~~js\n\n~~~", 6],
+    ["~~~js\n", 6],
+  ] as const)
+    assert.equal(pastedBlock(draft(doc, at).state, clipboard(flow)), undefined);
+  for (const text of [
+    "graph G { a -- b }",
+    "flowchart TD\nA[",
+    "~~~text\n" + flow + "\n~~~",
+  ])
+    assert.equal(pastedBlock(d.state, clipboard(text)), undefined);
+});
+
+test("spreadsheet paste preserves empty cells, literal pipes and quoted newlines", () => {
+  const { state } = draft("");
+  const pasted = pastedBlock(
+    state,
+    clipboard('Name\tCount\tNote\r\nA|B\t\t"Line 1\nLine 2"\r\n'),
+  );
+  assert.ok(pasted);
+  assert.deepEqual(
+    readTable(pasted)?.rows[1].map((cell) => cell.text),
+    ["A|B", "", "Line 1\nLine 2"],
+  );
+  for (const text of ["a\tb\nc", "\tfirst\n\tsecond", "a\tb", "a\nb"])
+    assert.equal(pastedBlock(state, clipboard(text)), undefined);
 });
 
 test("cycling a heading retains selected text and each operation is independently undoable", () => {

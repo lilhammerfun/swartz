@@ -27,7 +27,7 @@ export function edit(spec: TransactionSpec): StateCommand {
 }
 
 /** Choose a fence longer than every literal backtick sequence in the selected text. */
-function codeFence(text: string, minimum: number) {
+export function codeFence(text: string, minimum: number) {
   let width = minimum;
   for (const match of text.matchAll(/`+/g))
     width = Math.max(width, match[0].length + 1);
@@ -299,7 +299,7 @@ export function blockFrame(
 }
 
 /** Keep a block separate from surrounding paragraphs, including Setext heading syntax. */
-function insertBlock(text: string): StateCommand {
+export function insertBlock(text: string): StateCommand {
   return (target) => {
     const { state } = target;
     const { from, to } = state.selection.main;
@@ -331,18 +331,31 @@ const codeBlock: StateCommand = (target) => {
   })(target);
 };
 
-/** Resolve the same top-level block for toolbar commands and source editing,
+/** Resolve the same source block for toolbar commands and source editing,
  * including a resized table whose first visible position is its layout comment. */
 export function blockAt(state: EditorState, at: number) {
-  const top = syntaxTree(state).topNode;
+  const tree = syntaxTree(state);
+  // A quote or list may contain a separate editable fence. Resolve either
+  // boundary, including the first character after clicking its preview.
+  for (const side of [1, -1] as const) {
+    for (
+      let node = tree.resolveInner(at, side);
+      node.parent;
+      node = node.parent
+    ) {
+      if (
+        node.name === "FencedCode" &&
+        node.getChildren("CodeMark").length === 2
+      )
+        return node;
+      if (node.name === "MathText") return node;
+      if (node.name === "Table" && node.parent.name === "Document") return node;
+    }
+  }
+  const top = tree.topNode;
   const next = top.childAfter(at);
   const node = next && next.from <= at ? next : top.childBefore(at);
   if (!node || node.from > at || node.to < at) return;
-  if (
-    node.name === "Table" ||
-    (node.name === "FencedCode" && node.getChildren("CodeMark").length === 2)
-  )
-    return node;
   if (
     node.name === "CommentBlock" &&
     node.nextSibling?.name === "Table" &&
