@@ -122,7 +122,7 @@ pub(crate) async fn ensure_project(pool: &PgPool, user: Uuid, title: &str) -> Re
     projects::lock_owner(&mut tx, user).await?;
     let mut items = projects::list(&mut *tx, user).await?;
     if items.is_empty() {
-        items.push(projects::insert(&mut *tx, user, title.trim(), "", true).await?);
+        items.push(projects::insert(&mut *tx, user, title.trim(), "", true, true).await?);
     }
     tx.commit().await?;
     Ok(items)

@@ -68,6 +68,9 @@ examples. Only when firstEdition is true and goal is null, provide initialGoal a
 reader-facing sentence about what the subject notes enable the reader to do. Otherwise omit
 initialGoal. Never change a saved goal. Neither a prewritten chapter
 nor a chat implies mastery.
+When recentRevisions starts with a pending change, currentBook already includes that draft.
+Build on it. Preserve unrelated changes and summarize the cumulative reason and impact
+relative to the published book. Do not repeat changes just to retain them.
 
 Use editorial feedback only for the book and within its stated scope. A specific correction
 to an existing passage can warrant a revision even when it adds no new subject. Removing
@@ -260,7 +263,7 @@ async fn illustrations(
     change: &Change,
     pages: BTreeMap<String, Illustration>,
 ) -> Result<Vec<Original>> {
-    let (Change::Initial(draft) | Change::Review(draft)) = change else {
+    let Change::Revised(draft) = change else {
         return Ok(Vec::new());
     };
     if pages.is_empty() {
@@ -407,7 +410,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let material = json!({
         "firstEdition":base.head.is_none(),"wholeProject":generation.is_some(),
         "automatic":automatic,"recentRevisions":base.history,"guide":previous.map(|book|&book.guide),
-        "goal":learning.goal.as_ref().map(|g|&g.markdown),"plan":plan,"background":background,
+        "goal":learning.goal.as_ref().map(|g|&g.markdown).or(base.initial_goal.as_ref()),"plan":plan,"background":background,
         "maxLevels":prefs.outline_depth,"currentBook":current_book,
         (field):payload,"bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
     });
@@ -547,6 +550,9 @@ pub(crate) async fn decide(
         ("failed", Action::Retry) => "queued",
         ("failed", Action::Dismiss) => "declined",
         ("proposed" | "deferred", Action::Review(decision)) => {
+            if decision != Decision::Defer && jobs::writing(&mut tx, job.book_id).await? {
+                return Err(Error::Conflict("draft_updating"));
+            }
             let review = Review {
                 id,
                 run: job.run_id,

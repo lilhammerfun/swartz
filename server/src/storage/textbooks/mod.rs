@@ -17,7 +17,7 @@ use uuid::Uuid;
 /// Project-level preferences apply before the first draft and to future edits.
 async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
-        "SELECT auto_systematize,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
+        "SELECT CASE WHEN auto_systematize THEN review_textbook END AS review_textbook,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
     )
     .bind(project)
     .fetch_one(db)
@@ -234,9 +234,16 @@ pub(crate) async fn read(
         // A project-wide edition has one shared set of inputs. Assigning all chats
         // to every section would imply a section-level attribution we don't have.
         runs = sqlx::query_scalar(
-            "SELECT source::uuid FROM swartz.textbook_jobs j,
-            LATERAL jsonb_array_elements_text(j.generation->'runs') source
-            WHERE j.book_id=$1 AND j.status='done' AND j.generation IS NOT NULL",
+            "WITH RECURSIVE drafts AS (
+                SELECT generation, status, superseded_by FROM swartz.textbook_jobs
+                WHERE book_id=$1 AND generation IS NOT NULL
+                UNION ALL
+                SELECT d.generation, j.status, j.superseded_by FROM drafts d
+                JOIN swartz.textbook_jobs j ON j.id=d.superseded_by
+            )
+            SELECT source::uuid FROM drafts d,
+            LATERAL jsonb_array_elements_text(d.generation->'runs') source
+            WHERE d.status='done' AND d.superseded_by IS NULL",
         )
         .bind(book)
         .fetch_all(&mut *tx)
@@ -282,8 +289,11 @@ pub(crate) async fn read(
                     .flat_map(|s| s.sources.iter().copied()),
             );
             pictures.extend(p.manuscript.image_urls());
-            job["proposal"] =
-                json!({"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
+            job["proposal"] = json!({"initialGoal":p.initial_goal,"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
+            if job["baseVersion"] == 0 {
+                job["proposal"]["stale"] =
+                    json!(!jobs::base_is_current(&mut tx, project, book, 0, &p).await?);
+            }
             if let Some(from) = history
                 .iter()
                 .find(|r| r["version"] == job["baseVersion"])
@@ -351,9 +361,18 @@ pub(crate) async fn configure(
     {
         return Err(Error::Conflict("outline_would_be_truncated"));
     }
-    sqlx::query("UPDATE swartz.projects SET outline_depth=$2,author_connection=$3,author_model=$4,auto_systematize=$5 WHERE id=$1")
-        .bind(project).bind(prefs.outline_depth).bind(prefs.author_connection).bind(prefs.author_model).bind(prefs.auto_systematize)
-        .execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE swartz.projects SET outline_depth=$2,author_connection=$3,author_model=$4,
+        auto_systematize=auto_systematize OR $5::boolean IS NOT NULL,
+        review_textbook=coalesce($5,review_textbook) WHERE id=$1",
+    )
+    .bind(project)
+    .bind(prefs.outline_depth)
+    .bind(prefs.author_connection)
+    .bind(prefs.author_model)
+    .bind(prefs.review_textbook)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }

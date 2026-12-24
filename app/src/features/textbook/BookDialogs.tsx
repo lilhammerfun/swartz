@@ -25,6 +25,7 @@ import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/chat/ModelPicker";
 
+import { TextbookReviewChoice } from "./TextbookReviewChoice";
 import { type BookView, type Preferences } from "./book";
 
 type Actions = {
@@ -54,7 +55,7 @@ export function BookSettings({
 }) {
   const { t: tr } = useTranslation();
 
-  const [automatic, setAutomatic] = useState(settings.autoSystematize);
+  const [reviewTextbook, setReviewTextbook] = useState(settings.reviewTextbook);
   const [dedicated, setDedicated] = useState(!!settings.authorConnection);
   const [choice, setChoice] = useState({
     connectionId: settings.authorConnection ?? model.connectionId,
@@ -73,37 +74,18 @@ export function BookSettings({
         e.preventDefault();
         if (missing || busy) return;
         save({
-          autoSystematize: automatic,
+          reviewTextbook,
           outlineDepth: Number(depth),
           authorConnection: dedicated ? choice.connectionId : null,
           authorModel: dedicated ? choice.modelId : null,
         });
       }}
     >
-      <SettingRow
-        label={tr("Systematize")}
-        hint={
-          automatic
-            ? tr(
-                "AI decides which new answers to include. It may include unrelated material or miss something you value.",
-              )
-            : tr(
-                "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.",
-              )
-        }
-      >
-        <SettingChoices
-          name="systematize"
-          label={tr("Systematize")}
-          disabled={busy}
-          options={[
-            ["manual", tr("Manual (default)")],
-            ["automatic", tr("Automatic")],
-          ]}
-          value={automatic ? "automatic" : "manual"}
-          onChange={(v) => setAutomatic(v === "automatic")}
-        />
-      </SettingRow>
+      <TextbookReviewChoice
+        review={reviewTextbook}
+        disabled={busy}
+        onChange={setReviewTextbook}
+      />
       <SettingRow
         label={
           <label htmlFor="outline-depth">{tr("Maximum outline depth")}</label>
@@ -152,11 +134,6 @@ export function BookSettings({
           </div>
         )}
       </SettingRow>
-      <p className="muted pb-5">
-        {tr(
-          "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.",
-        )}
-      </p>
       <SettingsActions
         busy={busy}
         disabled={missing}

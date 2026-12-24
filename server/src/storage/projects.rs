@@ -10,14 +10,15 @@ pub async fn list<'a>(pool: impl sqlx::PgExecutor<'a>, user: Uuid) -> Result<Vec
     Ok(rows)
 }
 
-/// Create a project with its initial optional background.
+/// Seed a regular project with the same review default as the creation form.
+#[cfg(test)]
 pub async fn create<'a>(
     pool: impl sqlx::PgExecutor<'a>,
     user: Uuid,
     title: &str,
     background: &str,
 ) -> Result<Project> {
-    insert(pool, user, title, background, false).await
+    insert(pool, user, title, background, false, true).await
 }
 
 /// Serialize empty-workspace initialization before re-reading the account's live projects.
@@ -36,9 +37,10 @@ pub(crate) async fn insert<'a>(
     title: &str,
     background: &str,
     auto_name: bool,
+    review_textbook: bool,
 ) -> Result<Project> {
-    let row = sqlx::query_as::<_, Project>("INSERT INTO swartz.projects(id,owner_id,title,background,auto_name) VALUES($1,$2,$3,$4,$5) RETURNING id,title,auto_name,background,show_answer_preview,answer_preview_lines")
-        .bind(Uuid::new_v4()).bind(user).bind(title).bind(background).bind(auto_name).fetch_one(pool).await?;
+    let row = sqlx::query_as::<_, Project>("INSERT INTO swartz.projects(id,owner_id,title,background,auto_name,auto_systematize,review_textbook) VALUES($1,$2,$3,$4,$5,true,$6) RETURNING id,title,auto_name,background,show_answer_preview,answer_preview_lines")
+        .bind(Uuid::new_v4()).bind(user).bind(title).bind(background).bind(auto_name).bind(review_textbook).fetch_one(pool).await?;
     Ok(row)
 }
 

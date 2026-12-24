@@ -28,7 +28,7 @@ pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<
 }
 
 /// The home projection needs the same approved facts, without loading full assistant messages.
-async fn snapshot(
+pub(super) async fn snapshot(
     db: &mut PgConnection,
     user: Uuid,
     project: Uuid,

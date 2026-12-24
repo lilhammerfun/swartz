@@ -118,9 +118,8 @@ impl Selection {
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Settings {
-    /// Consider future completed answers automatically. Defaults to explicit selection.
-    #[serde(default)]
-    pub auto_systematize: bool,
+    /// Require approval before publication. None only for legacy projects awaiting opt-in.
+    pub review_textbook: Option<bool>,
     /// Maximum number of levels, counting a chapter as one.
     pub outline_depth: i32,
     /// Owned model connection, if the reader configured an independent editor.
@@ -189,10 +188,16 @@ pub(crate) struct Section {
     pub sources: Vec<Uuid>,
 }
 
-/// A proposed revision to a published book. The exact version is kept for the decision.
+/// One cumulative proposal. The job pins its published base, zero for an unpublished book.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Proposal {
+    /// Approved goal at the start of first-edition editing. None means no goal existed.
+    #[serde(default)]
+    pub goal_version: Option<i64>,
+    /// Approved outline at the start of first-edition editing. None means no outline existed.
+    #[serde(default)]
+    pub plan_version: Option<i64>,
     /// Initial objective for an answer-driven book. Never used to revise an existing goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_goal: Option<String>,
@@ -275,12 +280,11 @@ struct Body {
     see_also: Vec<String>,
 }
 
-/// A first edition is committed immediately. An unchanged exchange can still
-/// be a useful reference for an existing plan item.
+/// Editing produces a candidate independently of the project's publication policy.
+/// An unchanged exchange can still be a useful reference for an existing plan item.
 pub(crate) enum Change {
     Unchanged,
-    Initial(Proposal),
-    Review(Proposal),
+    Revised(Proposal),
 }
 
 impl Manuscript {
@@ -415,6 +419,22 @@ impl Manuscript {
         Ok(())
     }
 
+    /// A correction that restores published content must not leave a review for
+    /// source IDs alone. The editorial guide is private and never an edit by itself.
+    pub fn same_content(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.sections.len() == other.sections.len()
+            && self.sections.iter().zip(&other.sections).all(|(a, b)| {
+                a.id == b.id
+                    && a.level == b.level
+                    && a.title == b.title
+                    && a.markdown == b.markdown
+                    && a.evidence == b.evidence
+                    && a.see_also == b.see_also
+                    && a.incomplete_links == b.incomplete_links
+            })
+    }
+
     /// Apply a sparse body edit to the exact snapshot the editor saw. Persisted
     /// identifiers and exchange provenance are never chosen by the model.
     pub fn edit(
@@ -523,24 +543,21 @@ impl Manuscript {
         if first && book.sections.iter().all(|s| s.markdown.trim().is_empty()) {
             return Err(Error::Invalid("missing_opening"));
         }
-        if previous.is_some_and(|p| p.sections == book.sections && p.title == book.title) {
+        if previous.is_some_and(|p| p.same_content(&book)) {
             return Ok(Change::Unchanged);
         }
-        // Only first publication is implicit. The model cannot exempt any later edit from approval.
         nonempty(&edit.reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
         let plan_changed = previous.is_some_and(|p| p.plan(None) != book.plan(None));
         let proposal = Proposal {
+            goal_version: None,
+            plan_version: None,
             initial_goal: if first { edit.initial_goal } else { None },
             bump: Impact::of(false, plan_changed),
             manuscript: book,
             reason: edit.reason,
             impact: edit.impact,
         };
-        Ok(if !first {
-            Change::Review(proposal)
-        } else {
-            Change::Initial(proposal)
-        })
+        Ok(Change::Revised(proposal))
     }
 }
 
@@ -563,7 +580,7 @@ mod tests {
 
     /// A single chapter can contain several groups that define the main reading order.
     fn opening() -> Manuscript {
-        let Change::Initial(p) = apply(
+        let Change::Revised(p) = apply(
             None,
             json!({
                 "action":"revise","title":"References","reason":"Start",
@@ -629,7 +646,7 @@ mod tests {
         ));
     }
 
-    /// Both adding a subsection and moving a group change the plan and require review.
+    /// Adding a subsection or moving a group changes the plan regardless of publication mode.
     #[test]
     fn primary_order_inside_one_chapter() {
         let original = opening();
@@ -638,8 +655,8 @@ mod tests {
             "outline":[{"key":"root","level":1,"title":"Borrowing"},{"key":"rules","level":2,"title":"Shared access"},
                        {"key":"exclusive","level":2,"title":"Exclusive access"},{"key":"scope","level":2,"title":"Duration"}]
         });
-        let Change::Review(split) = apply(Some(&original), rearranged.clone()) else {
-            panic!("A subdivision needs approval")
+        let Change::Revised(split) = apply(Some(&original), rearranged.clone()) else {
+            panic!("A subdivision changes the outline")
         };
         assert_eq!(split.bump, Impact::Minor);
         assert_eq!(split.manuscript.sections[1].id, original.sections[1].id);
@@ -650,7 +667,7 @@ mod tests {
         rearranged["outline"].as_array_mut().unwrap().swap(1, 3);
         assert!(matches!(
             apply(Some(&original), rearranged),
-            Change::Review(_)
+            Change::Revised(_)
         ));
     }
 
@@ -659,7 +676,7 @@ mod tests {
     #[test]
     fn partial_reference_and_body_loss() {
         let original = opening();
-        let Change::Review(p) = apply(
+        let Change::Revised(p) = apply(
             Some(&original),
             json!({"action":"revise","reason":"Add a contrast",
             "changes":[{"key":"rules","markdown":"Only overlapping locations conflict.","seeAlso":["unknown","scope"]}]}),
@@ -677,7 +694,7 @@ mod tests {
                 json!({"action":"revise","reason":"Remove rules",
             "changes":[{"key":"rules","markdown":""}]})
             ),
-            Change::Review(_)
+            Change::Revised(_)
         ));
     }
 }

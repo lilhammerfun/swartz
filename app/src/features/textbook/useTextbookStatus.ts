@@ -2,7 +2,7 @@
  * Poll only while work can advance without a decision. The text, sources and
  * revision history are fetched once when the current reader needs an update. */
 import { useTranslation } from "react-i18next";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { BookView, Job } from "./book";
@@ -25,12 +25,9 @@ type Status = {
   })[];
 };
 
-/** An outstanding review pauses this book's queued jobs. */
+/** A pending preview remains readable while later exchanges are being edited. */
 function editing(jobs: Status["jobs"]) {
-  return (
-    !jobs.some((j) => j.status === "proposed" || j.status === "deferred") &&
-    jobs.some((j) => j.status === "queued" || j.status === "writing")
-  );
+  return jobs.some((j) => j.status === "queued" || j.status === "writing");
 }
 
 /** Share the same invalidation key as book decisions and saved chat replies. */
@@ -47,8 +44,22 @@ export function useTextbookStatus(project?: string) {
     refetchInterval: (query) =>
       editing(query.state.data?.jobs ?? []) ? 3000 : false,
   });
+  const published = useRef<{ project: string; version: number | null } | null>(
+    null,
+  );
   useEffect(() => {
     if (!project || !data) return;
+    // Direct publication can create a goal or update the outline while only chat is mounted.
+    if (
+      published.current?.project === project &&
+      published.current.version !== data.version
+    ) {
+      void client.invalidateQueries({ queryKey: ["learning"] });
+      void client.invalidateQueries({
+        queryKey: ["textbook", project, "settings"],
+      });
+    }
+    published.current = { project, version: data.version };
     const queryKey = ["textbook", project];
     const cached = client.getQueryData<BookView>(queryKey);
     if (!cached) return;

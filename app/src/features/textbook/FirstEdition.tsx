@@ -20,6 +20,7 @@ export default function FirstEdition({
   working,
   failed,
   automatic,
+  review,
   hasMaterial,
   onGenerate,
   busy,
@@ -31,13 +32,17 @@ export default function FirstEdition({
   working: boolean;
   failed: boolean;
   automatic: boolean;
+  /** Opens the one pending draft in place of a second generation request. */
+  review?: () => void;
   hasMaterial: boolean;
   onGenerate: () => void;
   busy: boolean;
   onNewChat: () => void;
 }) {
   const { t: tr } = useTranslation();
-  const action = working ? null : hasMaterial ? (
+  const action = review ? (
+    <Button onClick={review}>{tr("Review draft")}</Button>
+  ) : working ? null : hasMaterial ? (
     <Button variant="default" disabled={busy} onClick={onGenerate}>
       {busy ? (
         <IconLoader2 className="animate-spin" />
@@ -61,21 +66,27 @@ export default function FirstEdition({
         {action}
       </LibraryHeading>
       <Empty className="page-empty">
-        {working ? (
+        {working && !review ? (
           <IconLoader2 className="animate-spin" size={32} aria-hidden="true" />
         ) : (
           <IconBook2 size={32} aria-hidden="true" />
         )}
         <EmptyHeader>
           <EmptyTitle>
-            {working
-              ? tr("Preparing your first edition")
-              : failed
-                ? tr("The first draft couldn’t be completed")
-                : tr("No textbook yet")}
+            {review
+              ? tr("Your first draft is ready")
+              : working
+                ? tr("Preparing your first edition")
+                : failed
+                  ? tr("The first draft couldn’t be completed")
+                  : tr("No textbook yet")}
           </EmptyTitle>
           <EmptyDescription>
-            {working ? (
+            {review ? (
+              tr(
+                "Changes accumulate in one draft until you approve or decline it.",
+              )
+            ) : working ? (
               tr(
                 "You can keep learning in chat. The outline and opening will appear here when ready.",
               )

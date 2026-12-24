@@ -33,7 +33,7 @@ export default function BackgroundTasks({
   const [open, setOpen] = useState(false);
   const label = tr("Background tasks");
   const jobs = status.data?.jobs ?? [];
-  // Queued work can be blocked indefinitely by a review. Only animate a running author.
+  // Only animate a running author, even when the previous draft is open for review.
   const writing = !status.error && jobs.some((job) => job.status === "writing");
   const titles = {
     project: tr("Draft textbook"),

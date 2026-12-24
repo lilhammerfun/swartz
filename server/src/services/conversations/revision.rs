@@ -16,7 +16,7 @@ to the author. Respect a declined or deferred change. Do not request prose for a
 Resolve references like 'that example' into a self-contained target, change and necessary material
 in the learner's language. Send only what the author needs, never chat history. Clarify ambiguous
 edits. Do not submit ordinary questions, criticism or hypothetical edits. A successful request
-is staged until this answer completes. Direct the learner to Textbook to review any proposal.
+is staged until this answer completes. The project setting controls whether publication requires review. Direct the learner to Textbook to check the result.
 A revision request alone is not a lesson and needs no record_learning call."#;
 
 /// The tool owns no database handle and cannot mutate a manuscript or approve an edit.
@@ -34,7 +34,7 @@ impl Tool for RequestTextbookRevision {
 
     /// State the consent boundary and what the background author can actually see.
     fn description(&self) -> String {
-        "Only when the learner explicitly asks to revise their existing textbook, send a self-contained request for a draft. Resolve references such as 'that example' using the conversation. The author will not receive chat history. Omit unrelated details, personal information, tool logs and dialogue. Changes are submitted with the final answer and require the learner to review and accept the draft.".into()
+        "Only when the learner explicitly asks to revise their existing textbook, send a self-contained request for a draft. Resolve references such as 'that example' using the conversation. The author will not receive chat history. Omit unrelated details, personal information, tool logs and dialogue. Changes are submitted with the final answer and follow the project’s publication setting.".into()
     }
 
     /// A correction may need no new subject material. Location and desired change are essential.
@@ -60,7 +60,7 @@ impl Tool for RequestTextbookRevision {
         ctx.insert_result(args)
             .map_err(|e| ToolExecutionError::other(e.to_string()))?;
         Ok(
-            json!({"status":"pending_answer","next":"The author will prepare a preview after this answer. No revision has been applied."}),
+            json!({"status":"pending_answer","next":"The author will process the request after this answer. No revision has been applied."}),
         )
     }
 }

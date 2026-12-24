@@ -6,6 +6,15 @@ use crate::{
     storage::textbooks::jobs,
 };
 
+/// Reproduce projects migrated from manual editing, which have no automatic billing consent.
+async fn legacy_project(pool: &PgPool, project: &str) {
+    sqlx::query("UPDATE swartz.projects SET auto_systematize=false WHERE id=$1")
+        .bind(project.parse::<Uuid>().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 /// Inspect the DeepSeek system message separately from user text and history.
 /// The assertions check role routing without prescribing the model's response.
 fn system_text(request: &Value) -> &str {
@@ -120,7 +129,7 @@ async fn edit(pool: &PgPool, response: Value) {
 }
 
 /// A parent can teach before its children are filled. Local changes preserve
-/// reading identity, while switching chapters always requires a visible decision.
+/// reading identity, while the review setting protects later chapter changes.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn textbook_lifecycle(pool: PgPool) {
@@ -154,6 +163,7 @@ async fn textbook_lifecycle(pool: PgPool) {
             json!({"title":"CLI","background":"I know Python."}),
         )
         .await;
+    legacy_project(&pool, &project).await;
     let root = format!("/projects/{project}");
     let book = format!("{root}/textbook");
     let status = format!("{book}/status");
@@ -299,7 +309,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         StatusCode::NOT_FOUND,
     )
     .await;
-    user.request(Method::PUT,&prefs,json!({"autoSystematize":true,"outlineDepth":4,"authorConnection":connection,"authorModel":rig::providers::deepseek::DEEPSEEK_FLASH}),StatusCode::NO_CONTENT).await;
+    user.request(Method::PUT,&prefs,json!({"reviewTextbook":true,"outlineDepth":4,"authorConnection":connection,"authorModel":rig::providers::deepseek::DEEPSEEK_FLASH}),StatusCode::NO_CONTENT).await;
     let discussions = format!("{book}/discussions");
     let mut quote = json!({"version":1,"sectionId":v1["manuscript"]["sections"][0]["id"],"quote":"without moving","occurrence":1});
     user.request(
@@ -592,16 +602,14 @@ async fn quote_in_chat(pool: PgPool) {
     let prior = start_turn(&user, &thread, &connection, "Explain caching").await;
     user.completed(&prior).await;
     let section = Uuid::new_v4();
-    let book = Uuid::new_v4();
+    let book: Uuid = sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO swartz.plan_revisions(project_id,version,plan) VALUES ($1,1,$2)")
         .bind(pid)
         .bind(json!({"overview":"Data systems","nodes":[]}))
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO swartz.textbooks(id,project_id,origin_plan) VALUES ($1,$2,1)")
-        .bind(book)
-        .bind(pid)
         .execute(&pool)
         .await
         .unwrap();
@@ -736,7 +744,7 @@ async fn illustrated_edition(pool: PgPool) {
     user.request(
         Method::PUT,
         &format!("{root}/textbook/settings"),
-        json!({"autoSystematize":true,"outlineDepth":3}),
+        json!({"reviewTextbook":false,"outlineDepth":3}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -858,6 +866,7 @@ async fn systematize_answers(pool: PgPool) {
         .await;
     let project = user.create("/projects", json!({"title":"Concepts"})).await;
     let second = user.create("/projects", json!({"title":"Unrelated"})).await;
+    legacy_project(&pool, &project).await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let book = format!("/projects/{project}/textbook");
     let action = format!("{book}/systematize");
@@ -873,7 +882,7 @@ async fn systematize_answers(pool: PgPool) {
     let messages = user.get(&format!("/threads/{thread}/messages")).await;
     let id = &messages["items"][1]["id"];
     let view = user.get(&book).await;
-    assert_eq!(view["settings"]["autoSystematize"], false);
+    assert_eq!(view["settings"]["reviewTextbook"], Value::Null);
     assert!(view["id"].is_null());
     let selected = json!({"messageIds":[id],"passages":["First concept.","Third concept."]});
     other
@@ -901,7 +910,7 @@ async fn systematize_answers(pool: PgPool) {
     user.request(
         Method::PUT,
         &settings,
-        json!({"outlineDepth":3,"autoSystematize":true}),
+        json!({"outlineDepth":3,"reviewTextbook":true}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -918,7 +927,7 @@ async fn systematize_answers(pool: PgPool) {
     user.request(
         Method::PUT,
         &settings,
-        json!({"outlineDepth":3,"autoSystematize":false}),
+        json!({"outlineDepth":3,"reviewTextbook":false}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -955,7 +964,19 @@ async fn systematize_answers(pool: PgPool) {
     assert!(user.get(&book).await["version"].is_null());
     let run = start_turn(&user, &thread, &connection, "Another question").await;
     user.completed(&run).await;
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    let direct = jobs::claim(&pool).await.unwrap().unwrap();
+    assert!(direct.automatic() && direct.review_required == Some(false));
+    let base = jobs::base(&pool, &direct).await.unwrap();
+    jobs::finish(
+        &pool,
+        &direct,
+        &base,
+        crate::models::textbook::Change::Unchanged,
+        vec![],
+        &[],
+    )
+    .await
+    .unwrap();
     for expected in [true, false] {
         let response = user
             .request(
@@ -1103,6 +1124,7 @@ async fn chat_revision(pool: PgPool) {
     let project = user
         .create("/projects", json!({"title":"Containers"}))
         .await;
+    legacy_project(&pool, &project).await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let book = format!("/projects/{project}/textbook");
     let initial = start_turn(&user, &thread, &connection, "Explain stacks").await;
@@ -1139,7 +1161,10 @@ async fn chat_revision(pool: PgPool) {
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(writer.clone());
     authoring::write(&state, &opening).await.unwrap();
-    assert_eq!(user.get(&book).await["settings"]["autoSystematize"], false);
+    assert_eq!(
+        user.get(&book).await["settings"]["reviewTextbook"],
+        Value::Null
+    );
 
     let run = start_turn(
         &user,
@@ -1228,6 +1253,7 @@ async fn chat_revision(pool: PgPool) {
 
     // A different project belonging to this same learner has no job history.
     let other = user.create("/projects", json!({"title":"Graphs"})).await;
+    legacy_project(&pool, &other).await;
     let unrelated = user.create("/threads", json!({"projectId":other})).await;
     let lookup = start_turn(&user, &unrelated, &connection, "Any background tasks?").await;
     let result = user.completed(&lookup).await;
@@ -1249,7 +1275,7 @@ async fn chat_revision(pool: PgPool) {
     user.request(
         Method::PUT,
         &format!("{book}/settings"),
-        json!({"outlineDepth":3,"autoSystematize":true}),
+        json!({"outlineDepth":3,"reviewTextbook":true}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -1287,7 +1313,7 @@ async fn chat_revision(pool: PgPool) {
     user.request(
         Method::PUT,
         &format!("{book}/settings"),
-        json!({"outlineDepth":3,"autoSystematize":false}),
+        json!({"outlineDepth":3,"reviewTextbook":false}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -1312,6 +1338,19 @@ async fn chat_revision(pool: PgPool) {
     )
     .await;
     user.completed(&check).await;
+    let automatic = jobs::claim(&pool).await.unwrap().unwrap();
+    assert!(automatic.automatic());
+    let base = jobs::base(&pool, &automatic).await.unwrap();
+    jobs::finish(
+        &pool,
+        &automatic,
+        &base,
+        crate::models::textbook::Change::Unchanged,
+        vec![],
+        &[],
+    )
+    .await
+    .unwrap();
     let mixed = start_turn(
         &user,
         &thread,
@@ -1413,6 +1452,8 @@ async fn first_edition_from_project(pool: PgPool) {
         .create("/projects", json!({"title":"Data structures"}))
         .await;
     let second = user.create("/projects", json!({"title":"Other"})).await;
+    legacy_project(&pool, &project).await;
+    legacy_project(&pool, &second).await;
     let book = format!("/projects/{project}/textbook");
     let generate = format!("{book}/generate");
     for (p, text) in [
@@ -1569,7 +1610,7 @@ async fn first_edition_from_project(pool: PgPool) {
     user.request(
         Method::PUT,
         &format!("{book}/settings"),
-        json!({"outlineDepth":3,"autoSystematize":true}),
+        json!({"outlineDepth":3,"reviewTextbook":true}),
         StatusCode::NO_CONTENT,
     )
     .await;
@@ -1615,5 +1656,243 @@ async fn first_edition_from_project(pool: PgPool) {
     assert_eq!(user.get(&book).await["history"][0]["edition"], "2.2.0");
     assert_eq!(user.get(&book).await["manuscript"], updated["manuscript"]);
     assert!(jobs::claim(&pool).await.unwrap().is_none());
+    server.abort();
+}
+
+/// Drive ordinary exchanges through the real chat, editor and decision endpoints.
+/// A reviewer sees one cumulative draft even before the first edition exists.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn rolling_review(pool: PgPool) {
+    let model = SequencedHttpClient::new((0..8).map(|_| answer("A new lesson.")));
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Containers"}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let path = format!("/projects/{project}/textbook");
+    assert_eq!(user.get(&path).await["settings"]["reviewTextbook"], true);
+    let opening = json!({"action":"revise","title":"Containers","initialGoal":"Compare containers.",
+        "outline":[{"key":"a","level":1,"title":"Stacks"}],
+        "changes":[{"key":"a","markdown":"Last in first out."}],"reason":"Introduce stacks"});
+    let addition = json!({"action":"revise","outline":[{"key":"a","level":1,"title":"Stacks"},{"key":"b","level":1,"title":"Queues"}],
+        "changes":[{"key":"b","markdown":"First in first out."}],"reason":"Compare removal order"});
+    let prose = json!({"action":"revise","changes":[{"key":"b","markdown":"Remove the oldest item first."}],"reason":"Explain FIFO"});
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    let send = |text: &'static str| async {
+        let run = start_turn(&user, &thread, &connection, text).await;
+        user.completed(&run).await;
+        jobs::claim(&pool).await.unwrap().unwrap()
+    };
+    let mut previous = String::new();
+    for (index, edit) in [
+        opening,
+        addition.clone(),
+        json!({"action":"unchanged"}),
+        prose.clone(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let job = send("Explain containers").await;
+        let endpoint = format!("{path}/jobs/{}", job.id);
+        if index > 0 {
+            let base = jobs::base(&pool, &job).await.unwrap();
+            assert_eq!(base.initial_goal.as_deref(), Some("Compare containers."));
+            assert_eq!(
+                base.head.unwrap().1.sections[0].markdown,
+                "Last in first out."
+            );
+            user.request(
+                Method::POST,
+                &previous,
+                json!("approve"),
+                StatusCode::CONFLICT,
+            )
+            .await;
+        }
+        let writer = SequencedHttpClient::new([
+            answer("Containers"),
+            learning_call("draft", "final_result", edit),
+        ]);
+        state.model_transport = ConnectOptions::new().http(writer);
+        authoring::write(&state, &job).await.unwrap();
+        let view = user.get(&path).await;
+        assert!(view["version"].is_null() && view["description"].is_null());
+        assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(view["jobs"][0]["baseVersion"], 0);
+        if index == 2 {
+            assert_eq!(
+                previous,
+                format!("{path}/jobs/{}", view["jobs"][0]["id"].as_str().unwrap())
+            );
+            continue;
+        }
+        assert_eq!(view["jobs"][0]["id"], json!(job.id));
+        if index > 0 {
+            user.request(
+                Method::POST,
+                &previous,
+                json!("approve"),
+                StatusCode::CONFLICT,
+            )
+            .await;
+            let sections = &view["jobs"][0]["proposal"]["manuscript"]["sections"];
+            assert_eq!(sections[0]["markdown"], "Last in first out.");
+            assert_eq!(sections[1]["title"], "Queues");
+        } else {
+            user.request(
+                Method::POST,
+                &endpoint,
+                json!("defer"),
+                StatusCode::NO_CONTENT,
+            )
+            .await;
+        }
+        previous = endpoint;
+    }
+    user.request(
+        Method::POST,
+        &previous,
+        json!("approve"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let first = user.get(&path).await;
+    assert_eq!(first["history"].as_array().unwrap().len(), 1);
+    assert_eq!(first["description"]["markdown"], "Compare containers.");
+    assert_eq!(
+        first["manuscript"]["sections"][1]["markdown"],
+        "Remove the oldest item first."
+    );
+    let rename = json!({"action":"revise","outline":[{"key":"a","level":1,"title":"Using stacks"},{"key":"b","level":1,"title":"Queues"}],"reason":"Rename"});
+    let update =
+        json!({"action":"revise","changes":[{"key":"b","markdown":"Edited."}],"reason":"Edit"});
+    for (index, edit) in [rename, update.clone()].into_iter().enumerate() {
+        if index == 1 {
+            // Changing the policy cannot publish a draft awaiting an explicit decision.
+            user.request(
+                Method::PUT,
+                &format!("{path}/settings"),
+                json!({"reviewTextbook":false,"outlineDepth":3}),
+                StatusCode::NO_CONTENT,
+            )
+            .await;
+        }
+        let job = send("Improve the book").await;
+        state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
+            answer("Details"),
+            learning_call("update", "final_result", edit),
+        ]));
+        authoring::write(&state, &job).await.unwrap();
+        previous = format!("{path}/jobs/{}", job.id);
+    }
+    let pending = user.get(&path).await;
+    assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["jobs"][0]["proposal"]["release"]["to"], "0.2.0");
+    assert_eq!(pending["manuscript"], first["manuscript"]);
+    user.request(
+        Method::POST,
+        &previous,
+        json!("decline"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let direct = send("Update directly").await;
+    assert_eq!(
+        jobs::base(&pool, &direct)
+            .await
+            .unwrap()
+            .head
+            .unwrap()
+            .1
+            .sections[0]
+            .title,
+        "Stacks"
+    );
+    state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
+        answer("Details"),
+        learning_call("update", "final_result", update),
+    ]));
+    authoring::write(&state, &direct).await.unwrap();
+    let latest = user.get(&path).await;
+    assert_eq!(latest["jobs"], json!([]));
+    assert_eq!(latest["history"][0]["edition"], "0.1.1");
+    assert_eq!(latest["manuscript"]["sections"][1]["markdown"], "Edited.");
+    let another = user
+        .create(
+            "/projects",
+            json!({"title":"Automatic","reviewTextbook":false}),
+        )
+        .await;
+    assert_eq!(
+        user.get(&format!("/projects/{another}/textbook")).await["settings"]["reviewTextbook"],
+        false
+    );
+    server.abort();
+}
+
+/// An independent approval in chat can advance the goal before any edition exists.
+/// Reject the obsolete book and preserve the goal chosen by the learner.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn stale_first_draft(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Push and pop.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user.create("/projects", json!({"title":"Stacks"})).await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(&user, &thread, &connection, "How do stacks work?").await;
+    user.completed(&run).await;
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let base = jobs::base(&pool, &job).await.unwrap();
+    let change = crate::models::textbook::Manuscript::edit(None, serde_json::from_value(json!({
+        "action":"revise","title":"Stacks","initialGoal":"Explain stacks.","reason":"Introduction",
+        "outline":[{"key":"a","level":1,"title":"Stacks"}],
+        "changes":[{"key":"a","markdown":"Push and pop."}]
+    })).unwrap(), Some(job.run_id),3).unwrap();
+    jobs::finish(&pool, &job, &base, change, vec![], &[])
+        .await
+        .unwrap();
+    let path = format!("/projects/{project}/textbook");
+    let endpoint = format!("{path}/jobs/{}", job.id);
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::lock(&mut tx, job.owner_id, job.project_id)
+        .await
+        .unwrap();
+    storage::goals::append(&mut tx, job.project_id, None, "Build a compiler.")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(user.get(&path).await["jobs"][0]["proposal"]["stale"], true);
+    user.request(
+        Method::POST,
+        &endpoint,
+        json!("approve"),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &endpoint,
+        json!("decline"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let view = user.get(&path).await;
+    assert!(view["version"].is_null());
+    assert_eq!(view["description"]["markdown"], "Build a compiler.");
+    assert_eq!(view["jobs"], json!([]));
     server.abort();
 }

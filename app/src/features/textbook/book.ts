@@ -37,6 +37,10 @@ export type Job = {
   baseVersion: number | null;
   /** Full candidate for reader review. */
   proposal?: {
+    /** Proposed description for an unpublished book with no saved goal. */
+    initialGoal?: string | null;
+    /** The approved goal or outline has advanced since the first draft was prepared. */
+    stale?: boolean;
     release?: { from: string; to: string };
     reason: string;
     impact: string;
@@ -45,8 +49,8 @@ export type Job = {
 };
 
 export type Preferences = {
-  /** Let the editor evaluate new answers without a manual selection. */
-  autoSystematize: boolean;
+  /** Null until a legacy project opts into automatic editing. */
+  reviewTextbook: boolean | null;
   /** Maximum number of levels, including chapters. */
   outlineDepth: number;
   /** Use the originating chat's connection when null. */
@@ -118,6 +122,9 @@ export function bookError(error: unknown) {
       {
         version_conflict: translate(
           "A newer edition is available. Review it before trying again.",
+        ),
+        draft_updating: translate(
+          "The editor is updating this draft. Review it when editing finishes.",
         ),
         decision_expired: translate(
           "This request has already been resolved. Refresh to see the current edition.",

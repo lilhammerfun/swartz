@@ -503,7 +503,8 @@ async fn approval_is_atomic(pool: PgPool) {
         "SELECT (SELECT count(*) FROM swartz.approval_decisions WHERE decision='approve'),
         (SELECT count(*) FROM swartz.textbook_jobs), checkpoint IS NULL AND NOT in_flight FROM swartz.runs")
         .fetch_one(&pool).await.unwrap();
-    assert_eq!(counts, (1, 0, true));
+    // Only the completed general exchange submits a job, even with concurrent approvals.
+    assert_eq!(counts, (1, 1, true));
     assert_eq!(model.requests().len(), 2);
     server.abort();
 }
@@ -919,12 +920,11 @@ async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
             json!({"projectId":project,"title":"Circle","markdown":"Second formula"}),
         )
         .await;
-    let book: Uuid =
-        sqlx::query_scalar("INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id")
-            .bind(project.parse::<Uuid>().unwrap())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let book: Uuid = sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
+        .bind(project.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let chapter = Uuid::new_v4();
     let planned = Uuid::new_v4();
     let publish = |version: i64, text: &'static str| {

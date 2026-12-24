@@ -17,6 +17,9 @@ use uuid::Uuid;
 /// Explicitly saved settings; an omitted background clears it on replacement.
 #[derive(Deserialize)]
 struct Settings {
+    /// New projects review the cumulative draft unless the creator selects direct publication.
+    #[serde(rename = "reviewTextbook")]
+    review_textbook: Option<bool>,
     /// Required project display name; whitespace-only values are rejected before persistence.
     pub title: String,
     /// Shared model instructions; omission means no additional instructions.
@@ -51,7 +54,17 @@ async fn create(
     nonempty(&i.title)?;
     Ok((
         StatusCode::CREATED,
-        Json(store::create(&s.pool, u, i.title.trim(), &i.background).await?),
+        Json(
+            store::insert(
+                &s.pool,
+                u,
+                i.title.trim(),
+                &i.background,
+                false,
+                i.review_textbook.unwrap_or(true),
+            )
+            .await?,
+        ),
     ))
 }
 

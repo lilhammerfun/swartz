@@ -22,8 +22,7 @@ pub(crate) enum View<'a> {
 }
 
 /// Read job rows and the reader's published heading in one snapshot. A completed
-/// revision can be a no-op. Only an approved proposal commits base_version + 1
-/// under the project lock. A whole-project draft always creates edition one.
+/// job can be a no-op or part of a later draft. Only publication yields an edition.
 pub(crate) async fn list(
     pool: &PgPool,
     user: Uuid,
@@ -45,7 +44,7 @@ pub(crate) async fn list(
            FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
            WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
          ), work AS (
-           SELECT j.id,j.book_id,j.status,j.created_at,j.base_version,j.revision_requests,
+           SELECT j.id,j.book_id,j.status,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,
                   CASE WHEN j.generation IS NOT NULL THEN 'project'
                        WHEN j.revision_requests IS NOT NULL THEN 'revision'
                        WHEN j.excerpt IS NOT NULL THEN 'selection'
@@ -71,7 +70,8 @@ pub(crate) async fn list(
                                                   E'\\n' ORDER BY n),240)
                            FROM jsonb_array_elements(j.revision_requests) WITH ORDINALITY AS x(item,n)),
                  'result', CASE WHEN j.status='done' THEN
-                   CASE WHEN j.source='project' OR EXISTS (
+                   CASE WHEN j.superseded_by IS NOT NULL THEN jsonb_build_object('supersededBy',j.superseded_by)
+                   WHEN j.source='project' OR (NOT j.review_required AND j.base_version IS NOT NULL) OR EXISTS (
                      SELECT FROM swartz.approval_decisions d
                      WHERE d.request_id=j.id AND d.subject='textbook' AND d.decision='approve'
                    ) THEN (SELECT jsonb_build_object('edition',v.edition)

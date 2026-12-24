@@ -91,6 +91,37 @@ function initialPair(
   };
 }
 
+/** A decision always targets all changes in the displayed draft, including the first edition. */
+export function ReviewActions({
+  busy,
+  stale,
+  decide,
+}: {
+  busy: boolean;
+  stale: boolean;
+  decide: (value: "approve" | "decline") => void;
+}) {
+  const { t: tr } = useTranslation();
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        variant="outline"
+        disabled={busy}
+        onClick={() => decide("decline")}
+      >
+        {tr("Decline all")}
+      </Button>
+      <Button
+        variant="default"
+        disabled={busy || stale}
+        onClick={() => decide("approve")}
+      >
+        {tr("Approve all")}
+      </Button>
+    </div>
+  );
+}
+
 /** Keep decision controls scoped to the exact proposal. Historical comparisons are read-only. */
 export default function Comparison({
   current,
@@ -331,22 +362,11 @@ export default function Comparison({
           embedded={embedded}
           actions={
             job && (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => decide("decline")}
-                >
-                  {tr("Decline all")}
-                </Button>
-                <Button
-                  variant="default"
-                  disabled={busy || !!stale || !base || !!failed}
-                  onClick={() => decide("approve")}
-                >
-                  {tr("Approve all")}
-                </Button>
-              </div>
+              <ReviewActions
+                busy={busy}
+                stale={!!stale || !base || !!failed}
+                decide={decide}
+              />
             )
           }
         >
@@ -438,7 +458,9 @@ export default function Comparison({
                     <MessageText>{draft.reason}</MessageText>
                     {draft.impact && <MessageText>{draft.impact}</MessageText>}
                     <p className="mt-3 text-xs text-muted-foreground">
-                      {tr("Further edits wait for your decision.")}
+                      {tr(
+                        "Changes accumulate in one draft until you approve or decline it.",
+                      )}
                     </p>
                   </PopoverContent>
                 </Popover>
@@ -556,7 +578,7 @@ export default function Comparison({
           <p role="alert" className="comparison-error">
             {error ||
               tr(
-                "A newer edition is available. Review it before trying again.",
+                "The goal or outline changed. Decline this draft before editing from the latest version.",
               )}
           </p>
         )}

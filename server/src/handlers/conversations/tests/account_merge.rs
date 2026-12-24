@@ -89,12 +89,27 @@ async fn merge_and_continue(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let book: Uuid =
-        sqlx::query_scalar("INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id")
-            .bind(project.parse::<Uuid>().unwrap())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    // Complete the automatic task before transferring ownership.
+    let job = storage::textbooks::jobs::claim(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    let base = storage::textbooks::jobs::base(&pool, &job).await.unwrap();
+    storage::textbooks::jobs::finish(
+        &pool,
+        &job,
+        &base,
+        crate::models::textbook::Change::Unchanged,
+        vec![],
+        &[],
+    )
+    .await
+    .unwrap();
+    let book: Uuid = sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
+        .bind(project.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition)
         VALUES($1,1,'{\"title\":\"Geometry\",\"guide\":\"\",\"sections\":[]}','Opening','1.0.0')",
@@ -434,15 +449,8 @@ async fn finish_work_before_merge(pool: PgPool) {
         .await;
     assert_busy().await;
     paused.rollback().await.unwrap();
-    let result = source.completed(&run).await;
-    source
-        .request(
-            Method::POST,
-            &format!("/projects/{project}/textbook/systematize"),
-            json!({"messageIds":[result["resultMessageId"]]}),
-            StatusCode::ACCEPTED,
-        )
-        .await;
+    source.completed(&run).await;
+    // The successful exchange itself now queues the author.
     assert_busy().await;
     let job = storage::textbooks::jobs::claim(&pool)
         .await

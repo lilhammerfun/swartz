@@ -1,5 +1,5 @@
 //! Private editing runs outside chat delivery. The single server executor
-//! drains committed work across books, pausing a book during structural review.
+//! drains committed work across books, extending each pending draft in submission order.
 use crate::{
     AppState,
     models::{Error, Result},

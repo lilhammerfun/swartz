@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { Dialog } from "@/components/ui/controls";
+import { TextbookReviewChoice } from "../textbook/TextbookReviewChoice";
 import { SettingsActions } from "../settings/SettingsLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +27,7 @@ export default function ProjectForm({
 
   const [title, setTitle] = useState(project?.title ?? "");
   const [background, setBackground] = useState(project?.background ?? "");
+  const [reviewTextbook, setReviewTextbook] = useState(true);
   const [showPreview, setShowPreview] = useState(project?.showAnswerPreview);
   const lineInput = useRef<HTMLInputElement>(null);
   const [lines, setLines] = useState(
@@ -48,6 +50,7 @@ export default function ProjectForm({
           body: JSON.stringify({
             title,
             background,
+            reviewTextbook: project ? undefined : reviewTextbook,
             showAnswerPreview: showPreview,
             answerPreviewLines: project ? Number(lines) : undefined,
           }),
@@ -95,6 +98,14 @@ export default function ProjectForm({
           "Used for future responses in this project’s chats and subthreads, including existing chats.",
         )}
       </p>
+      {!project && (
+        <TextbookReviewChoice
+          creating
+          review={reviewTextbook}
+          disabled={busy}
+          onChange={setReviewTextbook}
+        />
+      )}
       {project && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Label>

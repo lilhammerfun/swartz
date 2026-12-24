@@ -688,19 +688,36 @@ export default {
   "Select an available connection and model.": "请选择可用的连接和模型。",
   Systematize: "体系化",
   "Systematize selection": "体系化选段",
-  "Manual (default)": "手动体系化（默认）",
-  "Automatic systematization": "自动体系化",
-  "Choose Systematize under an answer or after selecting passages to organize that knowledge into your textbook.":
-    "点击回答下方的书本图标，或选中段落后点击「体系化选段」，把零散知识整理成教材。",
-  "AI decides which new answers to include. It may include unrelated material or miss something you value.":
-    "AI 会判断每条新回答是否值得写入教材，可能收录无关内容，也可能漏掉你看重的知识。",
-  "The first edition creates any missing goal and contents automatically. All later edits need your approval. Your provider may charge for these background requests.":
-    "首版教材会自动生成学习目标和目录，已有的会沿用。之后的修改都需要你确认。模型服务商可能会对后台请求收费。",
+  "Automatic systematization": "自动成书",
+  "Automatic textbook updates": "自动成书",
+  "Require approval": "先审批再更新",
+  "No approval": "无需审批",
+  "After each exchange, AI checks what to add to your textbook. This uses your API quota.":
+    "每轮交流结束后，AI 会判断是否需要更新教材，消耗你的 API 额度。",
+  "Choose a mode and save to start automatic updates.":
+    "选择成书方式并保存后，才会开始自动整理。",
+  "Changes accumulate in one draft until you approve or decline it.":
+    "新改动会累积在同一份草稿里。批准后一起发布，拒绝则全部丢弃。",
+  "Edits publish immediately, including the first edition.":
+    "从首版开始，每次改动都直接更新教材。",
+  "Edits publish immediately unless a draft is awaiting review. New edits join that draft until you decide.":
+    "新改动直接发布。若已有待审批稿，后续改动会继续合并到该稿，直到你处理它。",
+  "Choose how to publish": "选择成书方式",
+  "Automatic textbook updates are off for this project.":
+    "本项目尚未开启自动成书。",
+  "Review draft": "审批草稿",
+  "Your first draft is ready": "首版教材待审批",
+  "The draft has changed. Review the latest version before deciding.":
+    "草稿已有新改动，请查看最新内容后再审批。",
+  "The editor is updating this draft. Review it when editing finishes.":
+    "草稿正在更新，完成后即可审批。",
+  "The goal or outline changed. Decline this draft before editing from the latest version.":
+    "学习目标或目录已更新。请先拒绝这份旧稿，再基于最新内容整理。",
+  "Review latest draft": "查看最新草稿",
   "Submitted for systematization. Check Textbook for progress.":
     "已提交体系化，可在教材中查看进度。",
   "This selection was already submitted.": "这部分内容已提交过体系化。",
   "Planned section": "计划中的章节",
-  "Further edits wait for your decision.": "后续编著将在审阅结束后继续。",
   "1 unchanged block": "未改动的内容（1 段）",
   "Compare editions": "版本对比",
   "This comparison is no longer available.": "此版本对比已不可用。",

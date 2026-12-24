@@ -35,6 +35,7 @@ import { savedAt } from "@/components/RevisionStamp";
 import type { DocumentExcerpt, BookRoute } from "@/lib/types";
 import type { Project, TextbookSelection } from "@/lib/types";
 import {
+  projectSettingsHref,
   textbookComparisonHref,
   textbookHref,
 } from "@/features/workspace/navigation";
@@ -47,7 +48,10 @@ import {
 import MessageText from "@/features/chat/MessageText";
 import FirstEdition from "./FirstEdition";
 import { EditionPicker } from "./BookDialogs";
-import Comparison, { type ComparisonFeedback } from "./Comparison";
+import Comparison, {
+  ReviewActions,
+  type ComparisonFeedback,
+} from "./Comparison";
 import { Contents, Reading } from "./Reading";
 import "./textbook.css";
 
@@ -144,11 +148,8 @@ export default function Textbook({
     ? tr("Compare editions")
     : (section?.title ?? book?.manuscript?.title ?? tr("Textbook"));
   // An old task link must never authorize a decision on the next queued revision.
-  const job = current?.jobs.find(
-    (j) =>
-      j.id === route.compare &&
-      (j.status === "proposed" || j.status === "deferred"),
-  );
+  const pending = current?.jobs.find((j) => j.proposal);
+  const job = pending?.id === route.compare ? pending : undefined;
   const review = job?.proposal ? { ...job, proposal: job.proposal } : undefined;
   const historyAvailable =
     route.compare === "history" && (current?.history.length ?? 0) > 1;
@@ -175,10 +176,10 @@ export default function Textbook({
       .catch((error) => reportVisitError(error));
   }, [active, comparing, section?.id, book?.version, client, path, project.id]);
   const failed = current?.jobs.filter((j) => j.status === "failed") ?? [];
-  const working =
-    current?.jobs.some(
-      (j) => j.status === "writing" || j.status === "queued",
-    ) && !current.jobs.some((j) => j.proposal);
+  const working = current?.jobs.some(
+    (j) => j.status === "writing" || j.status === "queued",
+  );
+  const updating = current?.jobs.some((j) => j.status === "writing");
   const editingError = latest.error ?? (needsHistory ? historical.error : null);
   const old =
     !!book?.version && !!current?.version && book.version !== current.version;
@@ -297,6 +298,21 @@ export default function Textbook({
         void client.invalidateQueries({ queryKey: ["textbook", project.id] });
     },
   });
+  /** Never redirect a previous approval button to a replacement preview. */
+  function openDraft() {
+    if (!pending) return;
+    write.reset();
+    if (onTabRoute) onTabRoute({ ...route, compare: pending.id });
+    else
+      router.push(textbookComparisonHref(project.id, pending.id, route), {
+        scroll: false,
+      });
+  }
+  /** Bind both the first edition and later comparisons to the displayed request ID. */
+  function decide(decision: "approve" | "decline") {
+    if (review)
+      write.mutate({ endpoint: "/jobs/" + review.id, body: decision });
+  }
   /** A support tab owns its own edition history. Main comparisons are addressable pages. */
   function compareHistory(trigger: HTMLButtonElement | null) {
     returnFocus.current = trigger;
@@ -330,6 +346,17 @@ export default function Textbook({
       closeComparison();
     },
   };
+  const staleMessage = review?.proposal.stale
+    ? tr(
+        "The goal or outline changed. Decline this draft before editing from the latest version.",
+      )
+    : "";
+  const updatingMessage =
+    review && updating
+      ? tr(
+          "The editor is updating this draft. Review it when editing finishes.",
+        )
+      : "";
   // Use the same numbered outline as the reader, including the pinned historical edition.
   const ancestors = [];
   if (route.bookSection || comparing) {
@@ -407,6 +434,30 @@ export default function Textbook({
       <div className="reader-surface" hidden={comparing}>
         {current && (
           <div className="book-alerts">
+            {current.settings.reviewTextbook === null && (
+              <div role="status">
+                <span>
+                  {tr("Automatic textbook updates are off for this project.")}
+                </span>
+                <Button
+                  variant="link"
+                  size="sm"
+                  onClick={() =>
+                    router.push(projectSettingsHref(project.id, "textbook"))
+                  }
+                >
+                  {tr("Choose how to publish")}
+                </Button>
+              </div>
+            )}
+            {pending && current.version && (
+              <div role="status">
+                <span>{pending.proposal?.manuscript.title}</span>
+                <Button size="sm" onClick={openDraft}>
+                  {tr("Review draft")}
+                </Button>
+              </div>
+            )}
             {old && route.bookSection && (
               <div role="status">
                 <span>
@@ -575,7 +626,8 @@ export default function Textbook({
                 embedded={embedded}
                 working={!!working}
                 failed={failed.length > 0}
-                automatic={book.settings.autoSystematize}
+                automatic={book.settings.reviewTextbook !== null}
+                review={pending ? openDraft : undefined}
                 hasMaterial={!!book.hasMaterial}
                 onGenerate={() =>
                   write.mutate({ endpoint: "/generate", body: {} })
@@ -629,7 +681,54 @@ export default function Textbook({
         )}
       </div>
       {comparing &&
-        (current?.version && (historyAvailable || review) ? (
+        (current && !current.version && review ? (
+          <section className="book-comparison" aria-label={tr("Review draft")}>
+            <DocumentHeading
+              embedded={embedded}
+              icon={IconBook2}
+              title={tr("Review draft")}
+              ancestors={[ancestors[0]]}
+              actions={
+                <ReviewActions
+                  busy={actions.busy || !!updating}
+                  stale={review.baseVersion !== 0 || !!staleMessage}
+                  decide={decide}
+                />
+              }
+            />
+            <article className="book-scroll">
+              <div className="mx-auto max-w-[var(--reading-width)] space-y-5">
+                <h2 className="text-2xl font-semibold">
+                  {review.proposal.manuscript.title}
+                </h2>
+                <MessageText>
+                  {review.proposal.initialGoal ??
+                    current.description?.markdown ??
+                    ""}
+                </MessageText>
+                {numbered(review.proposal.manuscript).map((section) => (
+                  <section key={section.id} className="space-y-2">
+                    <h3 className="text-lg font-semibold">
+                      {section.number} {section.title}
+                    </h3>
+                    {section.markdown ? (
+                      <MessageText images={current.images}>
+                        {section.markdown}
+                      </MessageText>
+                    ) : (
+                      <p className="muted">{tr("Planned section")}</p>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </article>
+            {(staleMessage || updatingMessage || actions.error) && (
+              <p role="alert" className="comparison-error">
+                {staleMessage || updatingMessage || actions.error}
+              </p>
+            )}
+          </section>
+        ) : current?.version && (historyAvailable || review) ? (
           <Comparison
             key={[
               route.compare,
@@ -646,15 +745,10 @@ export default function Textbook({
             sectionId={route.bookSection}
             job={review}
             current={current}
-            busy={write.isPending || startingSession}
+            busy={write.isPending || startingSession || !!updatingMessage}
+            error={staleMessage || updatingMessage || actions.error}
             onFeedback={onQuote ? ({ text }) => onQuote(text) : onFeedback}
-            decide={(decision) => {
-              if (review)
-                write.mutate({
-                  endpoint: "/jobs/" + review.id,
-                  body: decision,
-                });
-            }}
+            decide={decide}
           />
         ) : latest.isPending || latest.isFetching || write.isPending ? (
           <TextbookSkeleton chapter />
@@ -663,12 +757,19 @@ export default function Textbook({
             <p role="alert">
               {latest.error
                 ? bookError(latest.error)
-                : tr("This comparison is no longer available.")}
+                : pending && route.compare !== "history"
+                  ? tr(
+                      "The draft has changed. Review the latest version before deciding.",
+                    )
+                  : tr("This comparison is no longer available.")}
             </p>
             {latest.error && (
               <Button onClick={() => void latest.refetch()}>
                 {tr("Retry")}
               </Button>
+            )}
+            {pending && route.compare !== "history" && (
+              <Button onClick={openDraft}>{tr("Review latest draft")}</Button>
             )}
             <Button onClick={actions.close}>{tr("Back to textbook")}</Button>
           </div>

@@ -2,7 +2,7 @@
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
-    learning::Coverage,
+    learning::{Coverage, Impact},
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ pub(crate) struct Job {
     pub project_id: Uuid,
     /// Account authorized to use project resources and model credentials.
     pub owner_id: Uuid,
+    /// Policy at submission. Legacy work without a choice reviews every edit after edition one.
+    pub review_required: Option<bool>,
     /// Confirmed project-wide work. A single-answer job has no generation snapshot.
     pub generation: Option<Json<Generation>>,
     /// Verified text selected by the reader for a single-answer job.
@@ -148,7 +150,9 @@ pub(super) async fn insert(
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation,revision_requests) VALUES($1,$2,$3,$4,$5)
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation,revision_requests,review_required)
+        SELECT $1,$2,$3,$4,$5,CASE WHEN auto_systematize THEN review_textbook END
+        FROM swartz.projects WHERE id=$6
         ON CONFLICT DO NOTHING",
     )
     .bind(book)
@@ -156,6 +160,7 @@ pub(super) async fn insert(
     .bind(excerpt)
     .bind(generation.map(Json))
     .bind(requests.map(Json))
+    .bind(project)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -170,16 +175,16 @@ pub async fn interrupt(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Serialize each book through the reader's decision without blocking other books.
+/// Claim one writer per book. The last preview remains readable until the next edit commits.
 pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
     Ok(sqlx::query_as("WITH next AS (
         SELECT j.id,b.project_id,p.owner_id FROM swartz.textbook_jobs j
         JOIN swartz.textbooks b ON b.id=j.book_id JOIN swartz.projects p ON p.id=b.project_id
         WHERE j.status='queued' AND p.deleted_at IS NULL AND NOT EXISTS (
-            SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status IN ('writing','proposed','deferred'))
-        ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
+            SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status='writing')
+        ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing'
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,j.revision_requests,n.project_id,n.owner_id")
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -231,37 +236,107 @@ pub(crate) struct Base {
     pub learning: crate::models::learning::Learning,
     /// Model selection and depth as seen by the editor.
     pub settings: Settings,
-    /// The exact current version and body, absent for the first draft.
+    /// Published version and effective body. Version zero denotes an unpublished draft.
     pub head: Option<(i64, Arc<Manuscript>)>,
+    /// Exact preview being extended. Its ID expires atomically when a replacement is saved.
+    pub draft: Option<Uuid>,
+    /// Proposed goal carried through edits until the first publication.
+    pub initial_goal: Option<String>,
     /// Recent changes, so the editor respects prior decisions.
     pub history: Vec<Value>,
 }
 
-/// Freeze the current edition and its history without importing other chat replies.
+/// Read the approved context and the latest draft under the same short project lock.
+/// The writer then releases all locks before requesting model output.
 pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
-    let learning = learning::current(pool, job.owner_id, job.project_id).await?;
-    let mut db = pool.acquire().await?;
-    let head = revision(&mut db, job.book_id, None)
-        .await?
-        .map(|(v, book)| (v, Arc::new(book)));
+    let mut db = pool.begin().await?;
+    let learning = learning::snapshot(&mut db, job.owner_id, job.project_id, false).await?;
     let prefs = settings(&mut db, job.project_id).await?;
-    let history = sqlx::query_scalar(
+    let mut history: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('edition',edition,'reason',reason)
         FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC LIMIT 5",
     )
     .bind(job.book_id)
     .fetch_all(&mut *db)
     .await?;
+    let preview: Option<(Uuid, i64, Json<Proposal>)> = sqlx::query_as(
+        "SELECT id,base_version,proposal FROM swartz.textbook_jobs
+         WHERE book_id=$1 AND status IN ('proposed','deferred')",
+    )
+    .bind(job.book_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let mut draft = None;
+    let mut initial_goal = None;
+    let head = if let Some((id, version, Json(p))) = preview {
+        if !base_is_current(&mut db, job.project_id, job.book_id, version, &p).await? {
+            return Err(Error::Conflict("book_changed"));
+        }
+        history.insert(
+            0,
+            json!({"pending":true,"reason":p.reason,"impact":p.impact}),
+        );
+        draft = Some(id);
+        initial_goal = p.initial_goal;
+        Some((version, Arc::new(p.manuscript)))
+    } else {
+        revision(&mut db, job.book_id, None)
+            .await?
+            .map(|(v, book)| (v, Arc::new(book)))
+    };
+    db.commit().await?;
     Ok(Base {
         learning,
         settings: prefs,
         head,
+        draft,
+        initial_goal,
         history,
     })
 }
 
-/// Publish a first edition atomically or save the proposed edit for the reader.
-/// Only the first edition may create a missing goal without an explicit decision.
+/// Before edition one, the goal and outline can advance independently in chat.
+/// After publication any approved change to either advances the book itself.
+pub(super) async fn base_is_current(
+    db: &mut sqlx::PgConnection,
+    project: Uuid,
+    book: Uuid,
+    version: i64,
+    proposal: &Proposal,
+) -> Result<bool> {
+    let current: i64 = sqlx::query_scalar(
+        "SELECT coalesce(max(version),0) FROM swartz.textbook_revisions WHERE book_id=$1",
+    )
+    .bind(book)
+    .fetch_one(&mut *db)
+    .await?;
+    Ok(version == current
+        && (version != 0
+            || (super::goals::latest(db, project).await?.map(|g| g.version)
+                == proposal.goal_version
+                && learning::latest(db, project).await?.map(|(v, _)| v) == proposal.plan_version)))
+}
+
+/// Direct publication and explicit approval commit exactly the same set of documents.
+async fn publish(
+    db: &mut sqlx::PgConnection,
+    project: Uuid,
+    book: Uuid,
+    version: i64,
+    p: &Proposal,
+) -> Result<()> {
+    if version == 0 && p.goal_version.is_none() {
+        let goal = p
+            .initial_goal
+            .as_deref()
+            .ok_or(Error::Invalid("invalid_book_edit"))?;
+        super::goals::append(db, project, None, goal).await?;
+    }
+    append(db, book, version + 1, &p.manuscript, &p.reason, p.bump).await
+}
+
+/// Keep the last review intact on no-op or failure. Replace it and expire its
+/// decision ID in a single transaction, even when the reader previously deferred.
 pub(crate) async fn finish(
     pool: &PgPool,
     job: &Job,
@@ -281,64 +356,72 @@ pub(crate) async fn finish(
         FOR SHARE OF root,t")
         .bind(job.run_id).bind(job.project_id).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
     let version = base.head.as_ref().map_or(0, |(v, _)| *v);
-    let current: i64 = sqlx::query_scalar(
-        "SELECT coalesce(max(version),0) FROM swartz.textbook_revisions WHERE book_id=$1",
-    )
-    .bind(job.book_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    // Changing how future answers enter the queue cannot invalidate a pending edit.
     let prefs = settings(&mut tx, job.project_id).await?;
-    if current != version
-        || prefs.author_model != base.settings.author_model
+    if prefs.author_model != base.settings.author_model
         || prefs.author_connection != base.settings.author_connection
         || prefs.outline_depth != base.settings.outline_depth
     {
         return Err(Error::Conflict("book_changed"));
     }
-    super::images::save(&mut tx, job.book_id, originals).await?;
-    let proposal = match change {
-        Change::Initial(p) => {
-            let goal_version = super::goals::latest(&mut tx, job.project_id)
-                .await?
-                .map(|g| g.version);
-            if version != 0
-                || goal_version != base.learning.goal.as_ref().map(|g| g.version)
-                || learning::latest(&mut tx, job.project_id)
-                    .await?
-                    .map(|(v, _)| v)
-                    != base.learning.plan_version
+    let mut changed_base = None;
+    let mut proposal = None;
+    if let Change::Revised(mut p) = change {
+        if version == 0 {
+            p.goal_version = base.learning.goal.as_ref().map(|g| g.version);
+            p.plan_version = base.learning.plan_version;
+            p.initial_goal = if p.goal_version.is_some() {
+                None
+            } else {
+                base.initial_goal.clone().or(p.initial_goal)
+            };
+            if p.goal_version.is_none()
+                && p.initial_goal
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
             {
+                return Err(Error::Invalid("invalid_book_edit"));
+            }
+        }
+        if !base_is_current(&mut tx, job.project_id, job.book_id, version, &p).await? {
+            return Err(Error::Conflict("book_changed"));
+        }
+        let mut reverted = false;
+        if let Some(id) = base.draft {
+            // A later prose-only edit must retain a pending change to the outline.
+            if let Some((_, published)) = revision(&mut tx, job.book_id, None).await? {
+                p.bump = Impact::of(false, published.plan(None) != p.manuscript.plan(None));
+                reverted = published.same_content(&p.manuscript);
+            }
+            let replaced = sqlx::query(
+                "UPDATE swartz.textbook_jobs SET status='done',proposal=NULL,superseded_by=$2
+                WHERE id=$1 AND status IN ('proposed','deferred')",
+            )
+            .bind(id)
+            .bind(job.id)
+            .execute(&mut *tx)
+            .await?;
+            if replaced.rows_affected() != 1 {
                 return Err(Error::Conflict("book_changed"));
             }
-            if goal_version.is_none() {
-                let goal = p
-                    .initial_goal
-                    .as_deref()
-                    .ok_or(Error::Invalid("invalid_book_edit"))?;
-                super::goals::append(&mut tx, job.project_id, None, goal).await?;
-            }
-            append(
-                &mut tx,
-                job.book_id,
-                version + 1,
-                &p.manuscript,
-                &p.reason,
-                p.bump,
-            )
-            .await?;
-            None
         }
-        Change::Review(p) => Some(Json(p)),
-        Change::Unchanged => None,
-    };
+        if !reverted {
+            super::images::save(&mut tx, job.book_id, originals).await?;
+            changed_base = Some(version);
+            // Switching to direct publication never silently accepts an outstanding preview.
+            if job.review_required.unwrap_or(version > 0) || base.draft.is_some() {
+                proposal = Some(Json(p));
+            } else {
+                publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
+            }
+        }
+    }
     let status = if proposal.is_some() {
         "proposed"
     } else {
         "done"
     };
     let changed=sqlx::query("UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4 WHERE id=$1 AND status='writing'")
-        .bind(job.id).bind(status).bind(version).bind(proposal).execute(&mut *tx).await?.rows_affected();
+        .bind(job.id).bind(status).bind(changed_base).bind(proposal).execute(&mut *tx).await?.rows_affected();
     if changed != 1 {
         return Err(Error::Conflict("editor_not_active"));
     }
@@ -372,8 +455,19 @@ pub(crate) struct Pending {
     pub status: String,
     /// A review can only be applied to this exact head.
     pub base_version: Option<i64>,
-    /// Content frozen by the editor for structural changes only.
+    /// Complete preview for a pending or deferred review, absent after a decision.
     pub proposal: Option<Json<Proposal>>,
+}
+
+/// The project lock orders this check with the writer's input snapshot. A job claimed
+/// after the check reads the decided state. An active writer can finish without a paid replay.
+pub(crate) async fn writing(db: &mut sqlx::PgConnection, book: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM swartz.textbook_jobs WHERE book_id=$1 AND status='writing')",
+    )
+    .bind(book)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Serialize review with another decision or a retry of this job.
@@ -391,15 +485,13 @@ pub(crate) async fn pending(
 /// Apply the exact reviewed manuscript against its original edition.
 pub(crate) async fn apply(db: &mut sqlx::PgConnection, project: Uuid, job: Pending) -> Result<()> {
     let Json(p) = job.proposal.ok_or(Error::NotFound)?;
-    let (head, _) = revision(db, job.book_id, None)
-        .await?
-        .ok_or(Error::NotFound)?;
-    if Some(head) != job.base_version {
-        return Err(Error::VersionConflict(json!({"version":head})));
+    let head = job.base_version.ok_or(Error::NotFound)?;
+    if !base_is_current(db, project, job.book_id, head, &p).await? {
+        return Err(Error::Conflict("book_changed"));
     }
     p.manuscript
         .validate(settings(db, project).await?.outline_depth)?;
-    append(db, job.book_id, head + 1, &p.manuscript, &p.reason, p.bump).await
+    publish(db, project, job.book_id, head, &p).await
 }
 
 /// Retain a postponed preview for a later decision. A closed job has no pending content.
