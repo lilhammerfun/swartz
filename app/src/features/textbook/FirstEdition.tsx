@@ -1,5 +1,5 @@
 "use client";
-/** Guide an empty textbook from the project's saved conversations to its first edition. */
+/** Show the first automatic draft and its review state without starting editorial work. */
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import { IconBook2, IconLoader2, IconPlus } from "@tabler/icons-react";
@@ -13,7 +13,7 @@ import {
 import { LibraryHeading } from "@/features/workspace/LibrarySection";
 import { newChatHref } from "@/features/workspace/navigation";
 
-/** Match the notes library layout while keeping the primary action tied to available material. */
+/** Offer a chat while waiting for material, or review when a draft is ready. */
 export default function FirstEdition({
   projectId,
   embedded,
@@ -21,9 +21,6 @@ export default function FirstEdition({
   failed,
   automatic,
   review,
-  hasMaterial,
-  onGenerate,
-  busy,
   onNewChat,
 }: {
   projectId: string;
@@ -32,26 +29,14 @@ export default function FirstEdition({
   working: boolean;
   failed: boolean;
   automatic: boolean;
-  /** Opens the one pending draft in place of a second generation request. */
+  /** Open the pending draft for review. */
   review?: () => void;
-  hasMaterial: boolean;
-  onGenerate: () => void;
-  busy: boolean;
   onNewChat: () => void;
 }) {
   const { t: tr } = useTranslation();
   const action = review ? (
     <Button onClick={review}>{tr("Review draft")}</Button>
-  ) : working ? null : hasMaterial ? (
-    <Button variant="default" disabled={busy} onClick={onGenerate}>
-      {busy ? (
-        <IconLoader2 className="animate-spin" />
-      ) : (
-        <IconPlus data-icon="inline-start" />
-      )}
-      {tr("Generate textbook")}
-    </Button>
-  ) : (
+  ) : working || failed || !automatic ? null : (
     <Button variant="default" asChild>
       <Link href={newChatHref(projectId)} scroll={false} onNavigate={onNewChat}>
         <IconPlus data-icon="inline-start" />
@@ -81,30 +66,19 @@ export default function FirstEdition({
                   ? tr("The first draft couldn’t be completed")
                   : tr("No textbook yet")}
           </EmptyTitle>
-          <EmptyDescription>
-            {review ? (
-              tr(
-                "Changes accumulate in one draft until you approve or decline it.",
-              )
-            ) : working ? (
-              tr(
-                "You can keep learning in chat. The outline and opening will appear here when ready.",
-              )
-            ) : (
-              <>
-                {hasMaterial
+          {(review || working || (automatic && !failed)) && (
+            <EmptyDescription>
+              {review
+                ? tr(
+                    "Changes accumulate in one draft until you approve or decline it.",
+                  )
+                : working
                   ? tr(
-                      "Generate a textbook from all project conversations. Its goal and contents are created together.",
+                      "You can keep learning in chat. The outline and opening will appear here when ready.",
                     )
-                  : tr("Start a chat to gather material for your textbook.")}
-                {automatic && (
-                  <span className="block">
-                    {tr("AI also reviews new answers for your textbook.")}
-                  </span>
-                )}
-              </>
-            )}
-          </EmptyDescription>
+                  : tr("Your textbook grows automatically as you chat.")}
+            </EmptyDescription>
+          )}
         </EmptyHeader>
       </Empty>
     </>

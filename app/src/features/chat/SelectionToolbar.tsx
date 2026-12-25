@@ -45,6 +45,7 @@ export function SelectionToolbar({
   onClear,
   onAdd,
   followUpLabel,
+  followUpTitle,
   onFollowUp,
   children,
   busy,
@@ -59,6 +60,8 @@ export function SelectionToolbar({
   onAdd?: (markdown: string) => void;
   /** An adjacent reader can quote into the primary draft without opening another thread. */
   followUpLabel?: string;
+  /** Explain a short action label without widening the selection toolbar. */
+  followUpTitle?: string;
   /** Context-specific actions, such as adding a chat passage to the textbook. */
   children?: ReactNode;
   /** Omit when this selection cannot start a discussion. */
@@ -205,6 +208,7 @@ export function SelectionToolbar({
           variant="ghost"
           size="sm"
           className="text-primary"
+          title={followUpTitle}
           disabled={busy}
           aria-busy={busy}
           onClick={onFollowUp}

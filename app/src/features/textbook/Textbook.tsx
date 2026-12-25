@@ -612,11 +612,6 @@ export default function Textbook({
                 failed={failedCount > 0}
                 automatic={book.settings.reviewTextbook !== null}
                 review={pending ? openDraft : undefined}
-                hasMaterial={!!book.hasMaterial}
-                onGenerate={() =>
-                  write.mutate({ endpoint: "/generate", body: {} })
-                }
-                busy={actions.busy}
                 onNewChat={onNewChat}
               />
             )}

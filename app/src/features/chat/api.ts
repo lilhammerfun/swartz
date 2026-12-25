@@ -155,19 +155,6 @@ export function controlRun(
   });
 }
 
-/** Submit a saved answer or ordered excerpts to the project’s existing editor. */
-export function systematizeAnswer(
-  project: string,
-  messageIds: string[],
-  selection?: string | string[],
-) {
-  const passages = typeof selection === "string" ? [selection] : selection;
-  return api<{ queued: boolean }>(`/projects/${project}/textbook/systematize`, {
-    method: "POST",
-    body: JSON.stringify({ messageIds, passages }),
-  });
-}
-
 /** Keep separate passages distinct until the server verifies their order in the answer. */
 export function branchFromMessage(
   thread: string,

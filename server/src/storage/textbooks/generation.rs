@@ -1,5 +1,4 @@
-//! Read the same completed exchanges for automatic editing and project-wide generation.
-use super::{first, learning};
+//! Read completed exchanges for automatic editing and verify previously queued project snapshots.
 use crate::models::{Error, Result, textbook::Generation};
 use crate::storage::conversations::{answer_text, display_text};
 use serde_json::{Value, json};
@@ -51,37 +50,6 @@ pub(crate) async fn exchanges(
             }))
         })
         .collect()
-}
-
-/// Queue the entire project. No educational document is created before publication.
-pub(crate) async fn start(pool: &PgPool, user: Uuid, project: Uuid) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    learning::lock(&mut tx, user, project).await?;
-    if let Some(book)=first(&mut tx,project).await?
-        && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM swartz.textbook_revisions WHERE book_id=$1)
-            OR EXISTS(SELECT FROM swartz.textbook_jobs WHERE book_id=$1 AND status IN ('writing','queued','proposed','deferred'))")
-            .bind(book).fetch_one(&mut *tx).await? {
-        return Err(Error::Conflict("book_changed"))
-    }
-    let runs: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM swartz.textbook_material
-        WHERE project_id=$1 AND owner_id=$2 ORDER BY finished_at,id FOR SHARE",
-    )
-    .bind(project)
-    .bind(user)
-    .fetch_all(&mut *tx)
-    .await?;
-    let run = *runs.last().ok_or(Error::Conflict("book_changed"))?;
-    let generation = Generation { runs };
-    super::jobs::insert(
-        &mut tx,
-        project,
-        run,
-        super::jobs::Material::Project(&generation),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 /// Reject a changed or moved input before publishing. The project lock protects its learning revisions.

@@ -207,11 +207,6 @@ pub(crate) async fn read(
         Some(id) => revision(&mut tx, id, version).await?,
         None => None,
     };
-    if edition.is_none() && version.is_none() {
-        view["hasMaterial"]=json!(sqlx::query_scalar::<_,bool>(
-            "SELECT EXISTS(SELECT FROM swartz.textbook_material WHERE project_id=$1 AND owner_id=$2)")
-            .bind(project).bind(user).fetch_one(&mut *tx).await?);
-    }
     let Some(book) = book else {
         if version.is_some() {
             return Err(Error::NotFound);

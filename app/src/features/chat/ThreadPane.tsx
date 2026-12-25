@@ -11,7 +11,7 @@ import { NoteProposals } from "./NoteProposals";
 import { AnswerSources, ResponseTrace } from "./RunDetails";
 import { chatRows, type AnswerSource, type AssistantRow } from "./chat-rows";
 import { AskUser, UserReply } from "@/features/learning/AskUser";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
 import { AnswerActions, CopyText } from "./AnswerActions";
@@ -45,7 +45,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { IconBook2, IconEdit, IconBrandWikipedia } from "@tabler/icons-react";
+import { IconEdit, IconBrandWikipedia, IconQuote } from "@tabler/icons-react";
 import {
   type SendRequest,
   type PromptDraft,
@@ -57,7 +57,6 @@ import {
   updateRun,
   branchFromMessage,
   subscribeToRun,
-  systematizeAnswer,
 } from "./api";
 import { api, ApiError, errorText } from "@/lib/api";
 import type { Thread, Run, Mention } from "@/lib/types";
@@ -118,6 +117,8 @@ type ThreadPaneProps = {
   selectModel: (threadId: string, choice: ModelChoice) => void;
   /** Select a newly created or existing branch in the support pane. */
   onBranch: (thread: Thread) => void;
+  /** Keep the selection if the main draft cannot accept a quote yet. */
+  onQuoteInMain: (markdown: string) => boolean;
   /** Start the picker with this thread's selected model and original source. */
   onExcerpt: (excerpt: Excerpt) => void;
   /** Refresh titles and running indicators after an execution transition. */
@@ -173,6 +174,7 @@ function ThreadContent({
   modelSelection: selectionFor,
   selectModel,
   onBranch,
+  onQuoteInMain,
   onExcerpt,
   onChanged,
   onSource,
@@ -228,54 +230,6 @@ function ThreadContent({
   const mounted = useRef(true);
   const lastTerminal = useRef("");
   const client = useQueryClient();
-  const systematize = useMutation({
-    mutationFn: ({ ids, passage }: { ids: string[]; passage?: Passage }) =>
-      systematizeAnswer(thread.projectId, ids, passage?.passages),
-    onSuccess: (_, { passage }) => {
-      if (passage) {
-        setSelection((current) =>
-          current?.value === passage ? null : current,
-        );
-        const current = window.getSelection();
-        if (
-          passage.kind === "text" &&
-          current?.rangeCount &&
-          current.getRangeAt(0) === passage.range
-        )
-          current.removeAllRanges();
-      }
-      void client.invalidateQueries({
-        queryKey: ["textbook", thread.projectId],
-      });
-    },
-  });
-  const { reset, isSuccess, submittedAt } = systematize;
-  useEffect(() => {
-    if (!isSuccess) return;
-    const timer = setTimeout(reset, 3500);
-    return () => clearTimeout(timer);
-  }, [isSuccess, submittedAt, reset]);
-
-  /** The same command handles a whole saved answer and a narrower visible selection. */
-  function systematizeButton(ids: string[], passage?: Passage) {
-    if (!ids.length) return null;
-    // Only expose the narrower action while selecting passages from this answer.
-    if (!passage && selection && ids.includes(selection.message.id))
-      return null;
-    return (
-      <IconButton
-        label={
-          passage
-            ? tr("Systematize selection")
-            : tr("Organize the full answer into textbook sections")
-        }
-        disabled={systematize.isPending}
-        onClick={() => systematize.mutate({ ids, passage })}
-      >
-        <IconBook2 />
-      </IconButton>
-    );
-  }
   const active =
     !!run && ["running", "cancelling", "saving"].includes(run.status);
   // Keep acknowledged replies visible until the saved timeline replaces the last snapshot.
@@ -981,14 +935,6 @@ function ThreadContent({
                               >
                                 <IconBrandWikipedia />
                               </IconButton>
-                              {assistant.kind === "answer" &&
-                                assistant.message.runId &&
-                                assistant.message.text.trim() &&
-                                systematizeButton(
-                                  assistant.passages
-                                    .filter((passage) => passage.canBranch)
-                                    .map((passage) => passage.id),
-                                )}
                             </AnswerActions>
                           )}
                         </>
@@ -1057,24 +1003,6 @@ function ThreadContent({
           </Button>
         </Alert>
       )}
-      {systematize.isSuccess && (
-        <p
-          role="status"
-          className="py-1 text-center text-sm text-muted-foreground"
-        >
-          {systematize.data.queued
-            ? tr("Submitted for systematization. Check Textbook for progress.")
-            : tr("This selection was already submitted.")}
-        </p>
-      )}
-      {systematize.error && (
-        <Alert variant="destructive" className="error-bar">
-          {errorText(systematize.error)}
-          <Button variant="ghost" onClick={reset}>
-            {tr("Dismiss")}
-          </Button>
-        </Alert>
-      )}
       {selection && (
         <SelectionToolbar
           key={selection.value.kind}
@@ -1082,6 +1010,7 @@ function ThreadContent({
           value={selection.value}
           onClear={() => setSelection(null)}
           onAdd={(markdown) => excerpt(selection.message, markdown)}
+          followUpTitle={tr("New subthread")}
           onFollowUp={
             selection.message.canBranch && selection.value.canFollowUp
               ? branch
@@ -1089,8 +1018,20 @@ function ThreadContent({
           }
           busy={!!branching}
         >
-          {selection.message.canBranch &&
-            systematizeButton([selection.message.id], selection.value)}
+          <Button
+            variant="ghost"
+            size="sm"
+            title={tr("Quote in main chat")}
+            disabled={!!branching}
+            onClick={() => {
+              if (!onQuoteInMain(selection.value.markdown)) return;
+              setSelection(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+          >
+            <IconQuote aria-hidden="true" />
+            {tr("Quote")}
+          </Button>
         </SelectionToolbar>
       )}
       <ChatComposer

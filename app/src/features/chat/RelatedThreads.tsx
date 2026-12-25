@@ -122,14 +122,9 @@ export default function RelatedThreads({
           <IconMessageCircle aria-hidden="true" />
         ),
         title: hasSource ? tr("No subthreads yet") : tr("No chat selected"),
-        description: hasSource ? (
-          <>
-            {tr("Select text or blocks and choose")}{" "}
-            <strong>{tr("Follow up")}</strong> {tr("to ask about a passage.")}
-          </>
-        ) : (
-          tr("Start a session or open a document to follow up on it.")
-        ),
+        description: hasSource
+          ? tr("Select part of an answer to start a subthread.")
+          : tr("Start a session or open a document to follow up on it."),
       }}
     >
       {(thread) => (

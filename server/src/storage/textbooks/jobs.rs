@@ -1,11 +1,10 @@
-//! Serialize project, answer, selection and direct revision work for one private textbook.
+//! Queue edits from completed turns and process outstanding work, including older manual submissions.
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
     learning::{Coverage, Impact},
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
-use serde_json::Value;
 use sqlx::{PgPool, types::Json};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -40,64 +39,6 @@ impl Job {
     }
 }
 
-/// Each job derives its input from exactly one source.
-pub(super) enum Material<'a> {
-    /// Evaluate the completed answer under the project's automatic setting.
-    Automatic,
-    /// Extract only the answer text that the reader selected.
-    Selection(&'a str),
-    /// Extract material from a confirmed set of project exchanges.
-    Project(&'a Generation),
-    /// Give the author a self-contained brief without a second extraction.
-    Revision(&'a [RevisionRequest]),
-}
-
-/// Resolve exactly the visible messages of one answer. An intervening ask_user
-/// can split a single run into several answers with different action bars.
-pub(crate) async fn systematize(
-    pool: &PgPool,
-    user: Uuid,
-    project: Uuid,
-    messages: &[Uuid],
-    passages: Option<&[String]>,
-) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    learning::lock(&mut tx, user, project).await?;
-    let rows: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
-        "SELECT m.id,r.id,m.native_message FROM swartz.messages m
-         JOIN swartz.runs r ON r.id=m.run_id AND r.thread_id=m.thread_id
-         JOIN swartz.threads t ON t.id=m.thread_id
-         JOIN swartz.threads root ON root.id=t.root_thread_id
-         WHERE m.id=ANY($1) AND t.owner_id=$2 AND root.project_id=$3
-         AND t.deleted_at IS NULL AND root.deleted_at IS NULL
-         AND m.kind='assistant' AND r.status='succeeded' ORDER BY m.seq FOR SHARE OF root,t",
-    )
-    .bind(messages)
-    .bind(user)
-    .bind(project)
-    .fetch_all(&mut *tx)
-    .await?;
-    let run = rows.first().ok_or(Error::NotFound)?.1;
-    if rows.iter().any(|row| row.1 != run)
-        || rows.iter().map(|row| row.0).ne(messages.iter().copied())
-    {
-        return Err(Error::NotFound);
-    }
-    let mut text =
-        crate::storage::conversations::answer_text(rows.into_iter().map(|row| row.2).collect())?;
-    if let Some(passages) = passages
-        && !crate::models::conversation::covers_answer(&text, passages)?
-    {
-        text = passages.join("\n\n");
-    }
-    if text.trim().is_empty() {
-        return Err(Error::Invalid("invalid_passage"));
-    }
-    let queued = insert(&mut tx, project, run, Material::Selection(&text)).await?;
-    tx.commit().await?;
-    Ok(queued)
-}
-
 /// Admit at most one job with the answer. An explicit request supersedes automatic
 /// extraction, even when automatic processing is disabled. Check project membership
 /// again in case the conversation moved while the model was answering.
@@ -123,43 +64,22 @@ pub(crate) async fn enqueue_turn(
     {
         return Ok(false);
     }
-    let material = if requests.is_empty() {
-        Material::Automatic
-    } else {
-        Material::Revision(requests)
-    };
-    insert(tx, project, run, material).await
-}
-
-/// Use the existing serial queue and source uniqueness constraint for every entry point.
-pub(super) async fn insert(
-    tx: &mut sqlx::PgConnection,
-    project: Uuid,
-    run: Uuid,
-    material: Material<'_>,
-) -> Result<bool> {
-    let (excerpt, generation, requests) = match material {
-        Material::Automatic => (None, None, None),
-        Material::Selection(text) => (Some(text), None, None),
-        Material::Project(generation) => (None, Some(generation), None),
-        Material::Revision(requests) => (None, None, Some(requests)),
-    };
+    // An absent revision brief asks the editor to evaluate the whole exchange.
+    let requests = (!requests.is_empty()).then_some(Json(requests));
     sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1) ON CONFLICT DO NOTHING")
         .bind(project)
         .execute(&mut *tx)
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id,excerpt,generation,revision_requests,review_required)
-        SELECT $1,$2,$3,$4,$5,CASE WHEN auto_systematize THEN review_textbook END
-        FROM swartz.projects WHERE id=$6
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,revision_requests,review_required)
+        SELECT $1,$2,$3,CASE WHEN auto_systematize THEN review_textbook END
+        FROM swartz.projects WHERE id=$4
         ON CONFLICT DO NOTHING",
     )
     .bind(book)
     .bind(run)
-    .bind(excerpt)
-    .bind(generation.map(Json))
-    .bind(requests.map(Json))
+    .bind(requests)
     .bind(project)
     .execute(&mut *tx)
     .await?

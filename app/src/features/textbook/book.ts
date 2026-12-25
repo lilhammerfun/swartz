@@ -82,8 +82,6 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
 export type BookView = {
   /** The goal associated with the requested snapshot supplies its description. */
   description: Goal | null;
-  /** Only needed before publication, scoped to live project conversations. */
-  hasMaterial?: boolean;
   /** Absent until the first editorial submission. */
   id: string | null;
   /** Only originals referenced by this edition or a pending proposal. */

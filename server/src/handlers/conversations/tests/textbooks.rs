@@ -168,6 +168,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         answer("Again"),
         answer("Still learning"),
         answer("More"),
+        answer("Another exchange."),
     ]);
     let (server, user, other) = test_server(&pool, &model, None).await;
     enable_model_search(&user).await;
@@ -231,21 +232,19 @@ async fn textbook_lifecycle(pool: PgPool) {
     .await;
     user.completed(&run).await;
     assert!(user.get(&book).await["id"].is_null());
+    user.request(
+        Method::PUT,
+        &prefs,
+        json!({"outlineDepth":3,"reviewTextbook":false}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let run = start_turn(&user, &thread, &connection, "Explain borrowing").await;
     user.completed(&run).await;
     let lesson: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
     assert!(system_text(&lesson).contains(pedagogy::TUTOR));
     assert!(system_text(&lesson).contains(pedagogy::DESIGN));
     assert!(system_text(&lesson).contains("Review disjoint fields"));
-    let messages = user.get(&format!("/threads/{thread}/messages")).await;
-    let id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
-    user.request(
-        Method::POST,
-        &format!("{book}/systematize"),
-        json!({"messageIds":[id]}),
-        StatusCode::ACCEPTED,
-    )
-    .await;
     let pending = user.get(&book).await;
     assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
     let overview = user.get(&status).await;
@@ -254,7 +253,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert_eq!(
         overview,
         json!({"version":null,"title":null,"edition":null,"jobs":[{
-            "id":pending["jobs"][0]["id"],"status":"queued","source":"selection","createdAt":created
+            "id":pending["jobs"][0]["id"],"status":"queued","source":"automatic","createdAt":created
         }]})
     );
     let initial = json!({"action":"revise","title":"Using Rust","guide":"Private notes",
@@ -559,16 +558,9 @@ async fn textbook_lifecycle(pool: PgPool) {
         "execution_interrupted"
     );
     // Identical errors on separate edits must remain independently actionable.
-    let messages = user.get(&format!("/threads/{thread}/messages")).await;
-    let latest_id = &messages["items"].as_array().unwrap().last().unwrap()["id"];
-    user.request(
-        Method::POST,
-        &format!("{book}/systematize"),
-        json!({"messageIds":[latest_id]}),
-        StatusCode::ACCEPTED,
-    )
-    .await;
-    let selection = jobs::claim(&pool).await.unwrap().unwrap();
+    let next = start_turn(&user, &thread, &connection, "Another example").await;
+    user.completed(&next).await;
+    let second = jobs::claim(&pool).await.unwrap().unwrap();
     jobs::interrupt(&pool).await.unwrap();
     let tasks = user.get(&status).await;
     let failures = tasks["jobs"].as_array().unwrap();
@@ -580,7 +572,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     );
     user.request(
         Method::POST,
-        &format!("{book}/jobs/{}", selection.id),
+        &format!("{book}/jobs/{}", second.id),
         json!("dismiss"),
         StatusCode::NO_CONTENT,
     )
@@ -960,17 +952,40 @@ fn assert_corrected_exchange(request: &str) {
     }
 }
 
-/// A project without a plan starts with the chosen paragraphs. Automatic
-/// evaluation can skip an answer and leaves explicit selection available.
+/// Reproduce outstanding jobs submitted before manual generation was retired.
+/// Only the saved source snapshot belongs to the old job.
+async fn legacy_project_job(pool: &PgPool, project: &str) {
+    let project = project.parse::<Uuid>().unwrap();
+    sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1)")
+        .bind(project)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,generation)
+         SELECT b.id, (array_agg(m.id ORDER BY m.finished_at DESC,m.id DESC))[1],
+                jsonb_build_object('runs',jsonb_agg(m.id ORDER BY m.finished_at,m.id))
+         FROM swartz.textbooks b JOIN swartz.textbook_material m USING(project_id)
+         WHERE b.project_id=$1 GROUP BY b.id",
+    )
+    .bind(project)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Automatic edits can skip an exchange and still publish a subsequent first edition.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
-async fn systematize_answers(pool: PgPool) {
+async fn automatic_edits(pool: PgPool) {
     let model = SequencedHttpClient::new([
         answer("First **concept**.\n\nUnrelated detail.\n\nThird concept."),
         answer("See you tomorrow."),
         answer("One more answer."),
+        answer("First concept. Third concept."),
+        answer("Another explanation."),
     ]);
-    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -978,48 +993,21 @@ async fn systematize_answers(pool: PgPool) {
         )
         .await;
     let project = user.create("/projects", json!({"title":"Concepts"})).await;
-    let second = user.create("/projects", json!({"title":"Unrelated"})).await;
     legacy_project(&pool, &project).await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let book = format!("/projects/{project}/textbook");
-    let action = format!("{book}/systematize");
     let settings = format!("{book}/settings");
-    assert_eq!(user.get(&book).await["hasMaterial"], false);
-    let run = start_turn(&user, &thread, &connection, "Question outside selection").await;
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Before enabling automatic updates",
+    )
+    .await;
     user.completed(&run).await;
-    assert_eq!(user.get(&book).await["hasMaterial"], true);
-    assert_eq!(
-        user.get(&format!("/projects/{second}/textbook")).await["hasMaterial"],
-        false
-    );
-    let messages = user.get(&format!("/threads/{thread}/messages")).await;
-    let id = &messages["items"][1]["id"];
     let view = user.get(&book).await;
     assert_eq!(view["settings"]["reviewTextbook"], Value::Null);
     assert!(view["id"].is_null());
-    let selected = json!({"messageIds":[id],"passages":["First concept.","Third concept."]});
-    other
-        .request(
-            Method::POST,
-            &action,
-            selected.clone(),
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    user.request(
-        Method::POST,
-        &format!("/projects/{second}/textbook/systematize"),
-        selected.clone(),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    user.request(
-        Method::POST,
-        &action,
-        json!({"messageIds":[id],"passages":["Invented"]}),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
     user.request(
         Method::PUT,
         &settings,
@@ -1090,26 +1078,14 @@ async fn systematize_answers(pool: PgPool) {
     )
     .await
     .unwrap();
-    for expected in [true, false] {
-        let response = user
-            .request(
-                Method::POST,
-                &action,
-                selected.clone(),
-                StatusCode::ACCEPTED,
-            )
-            .await;
-        assert_eq!(response["queued"], expected);
-    }
+    let run = start_turn(&user, &thread, &connection, "Explain two concepts").await;
+    user.completed(&run).await;
     let job = jobs::claim(&pool).await.unwrap().unwrap();
     authoring::write(&state, &job).await.unwrap();
     let requests = writer.requests();
     let extraction = String::from_utf8_lossy(&requests[2].body);
     assert!(extraction.contains("First concept.") && extraction.contains("Third concept."));
-    assert!(
-        !extraction.contains("Unrelated detail")
-            && !extraction.contains("Question outside selection")
-    );
+    assert!(!extraction.contains("Unrelated detail"));
     let view = user.get(&book).await;
     assert_eq!(view["description"]["markdown"], "Explain two concepts.");
     assert_eq!(view["history"][0]["edition"], "0.1.0");
@@ -1118,20 +1094,10 @@ async fn systematize_answers(pool: PgPool) {
         view["manuscript"]["sections"][0]["id"]
     );
     assert_eq!(view["version"], 1);
-    let whole = user
-        .request(
-            Method::POST,
-            &action,
-            json!({"messageIds":[id]}),
-            StatusCode::ACCEPTED,
-        )
-        .await;
-    assert_eq!(whole["queued"], true);
+    let run = start_turn(&user, &thread, &connection, "Explain again").await;
+    user.completed(&run).await;
     let full = jobs::claim(&pool).await.unwrap().unwrap();
-    assert_eq!(
-        full.excerpt.as_deref(),
-        messages["items"][1]["text"].as_str()
-    );
+    assert!(full.automatic());
 
     // The reader and editor have separate budgets. The first edit must stop
     // after one tool call, and an explicit retry can finish on the seventh call.
@@ -1247,13 +1213,7 @@ async fn chat_revision(pool: PgPool) {
     let book = format!("/projects/{project}/textbook");
     let initial = start_turn(&user, &thread, &connection, "Explain stacks").await;
     user.completed(&initial).await;
-    user.request(
-        Method::POST,
-        &format!("{book}/generate"),
-        json!({}),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    legacy_project_job(&pool, &project).await;
     let overview = format!("{book}/status");
     assert_eq!(user.get(&overview).await["jobs"][0]["source"], "project");
     let opening = jobs::claim(&pool).await.unwrap().unwrap();
@@ -1565,7 +1525,7 @@ async fn first_edition_from_project(pool: PgPool) {
         ),
         answer("New path."),
     ]);
-    let (server, user, other) = test_server(&pool, &model, None).await;
+    let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
             "/model-connections",
@@ -1579,7 +1539,6 @@ async fn first_edition_from_project(pool: PgPool) {
     legacy_project(&pool, &project).await;
     legacy_project(&pool, &second).await;
     let book = format!("/projects/{project}/textbook");
-    let generate = format!("{book}/generate");
     for (p, text) in [
         (&project, "Explain stacks"),
         (&project, "Explain queues"),
@@ -1592,13 +1551,7 @@ async fn first_edition_from_project(pool: PgPool) {
             corrected_exchange(&pool, &run).await;
         }
     }
-    other
-        .request(Method::POST, &generate, json!({}), StatusCode::NOT_FOUND)
-        .await;
-    user.request(Method::POST, &generate, json!({}), StatusCode::NO_CONTENT)
-        .await;
-    user.request(Method::POST, &generate, json!({}), StatusCode::CONFLICT)
-        .await;
+    legacy_project_job(&pool, &project).await;
     let queued = user.context(&pool, &project).await;
     assert!(queued["goal"].is_null() && queued["plan"].is_null());
     assert_eq!(model.requests().len(), 3);

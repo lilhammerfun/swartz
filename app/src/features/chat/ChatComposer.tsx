@@ -38,7 +38,7 @@ import type { PromptDraft } from "./api";
 import { attachTextFiles, modelEfforts } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
-/** Keep the main draft in its composer when the adjacent reader requests a quote. */
+/** Let any answer or adjacent reader append a quote to the main draft without submitting it. */
 export type QuoteTarget = (selection: TextbookSelection | string) => boolean;
 
 /** Compose the official input group pattern without owning model requests or clearing unaccepted drafts. */
@@ -64,7 +64,7 @@ export default function ChatComposer({
   mentionOptions?: Mention[];
   /** Let the owning thread focus its own prompt without querying other panes. */
   inputRef?: RefObject<HTMLTextAreaElement | null>;
-  /** Only the main chat accepts quotes from the support pane. */
+  /** Only the main chat receives quotes, including selections from nested threads. */
   quoteRef?: Ref<QuoteTarget>;
   /** The draft holds text, reasoning effort and attachments. The server supplies available tools. */
   draft: PromptDraft;
@@ -108,7 +108,7 @@ export default function ChatComposer({
   // change its payload or race a pending local file read.
   useImperativeHandle(quoteRef, () => (selection) => {
     if (locked || active) return false;
-    // Editable notes use a Markdown quotation. Published sections retain their versioned link.
+    // Answers and notes use Markdown quotations. Published sections retain their versioned link.
     if (typeof selection === "string") {
       const quote = selection
         .split("\n")

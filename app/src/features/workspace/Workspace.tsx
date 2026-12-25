@@ -1467,6 +1467,7 @@ function WorkspaceContent({
     threadCache,
     onFocused: () => setFocus(null),
     onBranch: openThread,
+    onQuoteInMain: quoteInChat,
     onExcerpt: setExcerpt,
     // A child turn updates only that child, never the root's title or recency.
     onChanged: (thread: Thread) => {
@@ -1490,9 +1491,10 @@ function WorkspaceContent({
   function quoteInChat(selection: TextbookSelection | string) {
     if (!mainComposer.current?.(selection)) {
       setError(tr("The chat is busy. Try adding the quote again in a moment."));
-      return;
+      return false;
     }
     if (singlePane) collapseSupport();
+    return true;
   }
   const learningActions: LearningActions = {
     model: newChatModel,

@@ -149,11 +149,11 @@ export default {
     "请求失败，请先确认处理状态再重试。",
   "Choose a project first.": "请先选择一个项目。",
   "Move the main chat to change its subthreads’ project.":
-    "请移动主对话，引用对话会一同移到新项目。",
+    "请移动主对话，子对话会一同移到新项目。",
   "Only a completed answer can start a subthread. Refresh the chat and try again.":
-    "回答完成后才能发起追问。请刷新对话后重试。",
+    "回答完成后才能新建子对话。请刷新对话后重试。",
   "Select part of a single answer to follow up. Use the main chat for the whole answer.":
-    "请选择一条回答中的部分内容进行追问。想讨论整条回答，可以直接在主对话里提问。",
+    "请选择回答中的部分内容来新建子对话。整条回答可以引用到主对话。",
   "This chat has an unfinished response. Open it to continue.":
     "此对话还有未完成的回答，请打开对话继续。",
   "This note was updated elsewhere. Your draft has been kept.":
@@ -401,25 +401,28 @@ export default {
   From: "来源",
   Ask: "提问",
   Draft: "草稿",
-  "Subthreads in this chat": "本次对话中的引用对话",
-  Subthreads: "引用对话",
+  "Subthreads in this chat": "本次对话中的子对话",
+  Subthreads: "子对话",
   "Quote in chat": "引用到主对话",
+  "Quote in main chat": "引用到主对话",
+  Quote: "引用",
+  "New subthread": "新建子对话",
   "New session": "新建会话",
   "Chat history": "对话历史",
   "New tab": "新建标签页",
   "Start a session or open a document to follow up on it.":
     "可以直接新建会话，也可以打开正文后再追问。",
-  "Loading subthreads": "正在加载引用对话",
-  "No subthreads yet": "暂无引用对话",
+  "Loading subthreads": "正在加载子对话",
+  "No subthreads yet": "暂无子对话",
   "No chat selected": "尚未选择对话",
-  "Select text or blocks and choose": "选中回答中的文字或内容块，点击",
+  "Select part of an answer to start a subthread.":
+    "选中部分回答即可新建子对话。",
   "Follow up": "追问",
-  "to ask about a passage.": "即可继续提问。",
   "Start a chat or open one to see its follow-ups here.":
     "新建或打开对话后，可在这里查看追问。",
-  "Rename subthread": "重命名引用对话",
+  "Rename subthread": "重命名子对话",
   "Rename chat": "重命名对话",
-  "Subthread name": "引用对话名称",
+  "Subthread name": "子对话名称",
   "Chat name": "对话名称",
   "Save name": "保存名称",
   "Response details": "回答详情",
@@ -449,7 +452,6 @@ export default {
     "这个问题已被修改，请刷新对话。",
   "Copy question": "复制问题",
   "Add full answer to note": "将完整回答添加到笔记",
-  "Organize the full answer into textbook sections": "将完整回答整理进教材",
   "Run interrupted": "运行中断",
   "Response not saved": "回答未保存",
   "Retry save": "重新保存",
@@ -615,7 +617,7 @@ export default {
   Background: "背景",
   "(optional)": "（可选）",
   "Used for future responses in this project’s chats and subthreads, including existing chats.":
-    "本项目所有对话和引用对话的后续回答都会参考此背景，包括已有对话。",
+    "本项目所有对话和子对话的后续回答都会参考此背景，包括已有对话。",
   "Save project": "保存项目",
   Chats: "对话",
   "Retry chats": "重新加载对话",
@@ -735,8 +737,6 @@ export default {
   "Use each chat’s model": "使用各对话的模型",
   "Use a separate model": "单独指定模型",
   "Select an available connection and model.": "请选择可用的连接和模型。",
-  Systematize: "体系化",
-  "Systematize selection": "体系化选段",
   "Automatic systematization": "自动成书",
   "Automatic textbook updates": "自动成书",
   "Require approval": "先审批再更新",
@@ -763,9 +763,6 @@ export default {
   "The goal or outline changed. Decline this draft before editing from the latest version.":
     "学习目标或目录已更新。请先拒绝这份旧稿，再基于最新内容整理。",
   "Review latest draft": "查看最新草稿",
-  "Submitted for systematization. Check Textbook for progress.":
-    "已提交体系化，可在教材中查看进度。",
-  "This selection was already submitted.": "这部分内容已提交过体系化。",
   "Planned section": "计划中的章节",
   "1 unchanged block": "未改动的内容（1 段）",
   "Compare editions": "版本对比",
@@ -829,13 +826,8 @@ export default {
   "No textbook yet": "暂无教材",
   "You can keep learning in chat. The outline and opening will appear here when ready.":
     "你可以继续在对话中学习。大纲和开篇完成后会显示在这里。",
-  "Generate textbook": "生成教材",
-  "Generate a textbook from all project conversations. Its goal and contents are created together.":
-    "根据本项目的全部对话生成教材，自动创建学习目标和目录。",
-  "Start a chat to gather material for your textbook.":
-    "从一次对话开始，积累编写教材的素材。",
-  "AI also reviews new answers for your textbook.":
-    "AI 也会自动从新回答中挑选适合写入教材的内容。",
+  "Your textbook grows automatically as you chat.":
+    "教材会根据对话内容自动更新。",
   Refresh: "刷新",
   "Section unavailable in this edition": "此版本中没有该章节",
   "The original passage remains with its discussion.":
@@ -904,7 +896,7 @@ export default {
   "Drafting…": "起草中…",
   "Account menu for {{account}}": "{{account}}的账号菜单",
   "Loading {{name}}": "正在加载{{name}}",
-  "Subthreads, notes and textbook": "引用对话、笔记和教材",
+  "Subthreads, notes and textbook": "子对话、笔记和教材",
   "Creating…": "正在创建…",
   "Background tasks": "后台任务",
   "Failed edits ({{count}}) · View tasks": "{{count}} 项编辑失败 · 查看任务",
@@ -946,12 +938,12 @@ export default {
   "Unable to update recent notes: {{error}}": "无法更新最近的笔记，{{error}}",
   "Delete “{{title}}”?": "删除“{{title}}”？",
   "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.":
-    "此操作会删除本项目及其全部对话、引用对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
+    "此操作会删除本项目及其全部对话、子对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
   "This chat and all its subthreads will be removed from the list. Any active responses will stop. Notes will be kept.":
-    "此对话及其所有引用对话将从列表移除，正在生成的回答会停止。笔记会保留。",
+    "此对话及其所有子对话将从列表移除，正在生成的回答会停止。笔记会保留。",
   "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.":
-    "此引用对话及其下级对话将从列表移除，正在生成的回答会停止。笔记会保留。",
-  "Delete subthread": "删除引用对话",
+    "此子对话及其下级对话将从列表移除，正在生成的回答会停止。笔记会保留。",
+  "Delete subthread": "删除子对话",
   "Delete chat": "删除对话",
   "This note has already moved. Check its current project.":
     "笔记已移走，请检查所在项目。",
@@ -1072,7 +1064,7 @@ export default {
   "Toggle task": "切换任务状态",
   project: "项目",
   chat: "对话",
-  subthread: "引用对话",
+  subthread: "子对话",
   Language: "语言",
   "System default": "跟随浏览器",
   "Select language": "选择语言",
