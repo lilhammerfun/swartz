@@ -552,6 +552,7 @@ pub(crate) async fn decide(
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, user, project).await?;
     let job = jobs::pending(&mut tx, project, id).await?;
+    let proposed_at = job.proposal.as_ref().and_then(|p| p.proposed_at);
     let next = match (job.status.as_str(), action) {
         ("failed", Action::Retry) => "queued",
         ("failed", Action::Dismiss) => "declined",
@@ -579,5 +580,14 @@ pub(crate) async fn decide(
     };
     jobs::update(&mut tx, id, next).await?;
     tx.commit().await?;
+    // A deferral leaves the original preview open. Count only committed final
+    // decisions with a known start time, excluding clock corrections.
+    if matches!(next, "done" | "declined")
+        && let Some(start) = proposed_at
+        && let Ok(duration) = (chrono::Utc::now() - start).to_std()
+    {
+        metrics::histogram!("swartz_textbook_review_wall_seconds", "decision" => next)
+            .record(duration);
+    }
     Ok(())
 }

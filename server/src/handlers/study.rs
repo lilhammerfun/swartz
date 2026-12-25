@@ -9,12 +9,15 @@ use axum::{
 use uuid::Uuid;
 
 /// Return the project's daily counts without starting a study interval.
+/// The calendar may lag writes by the cache's short lifetime.
 async fn activity(
     State(s): State<AppState>,
     User(user): User,
     Path(id): Path<Uuid>,
 ) -> Result<Json<study::Activity>> {
-    Ok(Json(study::activity(&s.pool, user, id).await?))
+    Ok(Json(
+        study::activity(&s.pool, s.cache.as_ref(), user, id).await?,
+    ))
 }
 
 /// Browsing never starts a study interval.

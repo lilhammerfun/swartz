@@ -1,0 +1,35 @@
+# Service addresses are private. Only blackbox performs public HTTPS requests.
+scrape_configs:
+  - job_name: swartz
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["172.19.0.1:17424"]
+        labels: {product: swartz}
+
+  - job_name: swartz-redis
+    static_configs:
+      - targets: ["swartz-redis-exporter:9121"]
+        labels: {product: swartz}
+
+  - job_name: swartz-probe
+    metrics_path: /probe
+    static_configs:
+      - targets: ["https://app.openswartz.dev/api/v1/health/live"]
+        labels: {product: swartz, check: live, module: https_ready}
+      - targets: ["https://app.openswartz.dev/api/v1/health/ready"]
+        labels: {product: swartz, check: ready, module: https_follow}
+      - targets: ["https://openswartz.dev/"]
+        labels: {product: swartz, check: website, module: https_follow}
+      - targets: ["http://rustfs:9000/health/ready"]
+        labels: {product: swartz, check: storage, module: https_follow}
+    relabel_configs:
+      - source_labels: [module]
+        target_label: __param_module
+      - action: labeldrop
+        regex: module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

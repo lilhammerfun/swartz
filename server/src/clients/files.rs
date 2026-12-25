@@ -42,22 +42,72 @@ fn object(id: Uuid) -> anyhow::Result<(&'static AmazonS3, Path)> {
         Path::from(format!("files/{id}")),
     ))
 }
+/// Record only the outcome and byte count, never object addresses or file contents.
+async fn measured<T>(
+    operation: &'static str,
+    request: impl Future<Output = anyhow::Result<T>>,
+    bytes: impl FnOnce(&T) -> usize,
+) -> anyhow::Result<T> {
+    use tracing::Instrument;
+    use tracing_opentelemetry::OpenTelemetrySpanExt;
+    let span = tracing::info_span!(target:"swartz.telemetry","s3.request",operation);
+    let start = std::time::Instant::now();
+    let result = request.instrument(span.clone()).await;
+    let outcome = match &result {
+        Ok(value) => {
+            if operation != "delete" {
+                metrics::histogram!("swartz_s3_object_bytes","operation"=>operation)
+                    .record(bytes(value) as f64);
+            }
+            "success"
+        }
+        Err(_) => {
+            span.set_status(opentelemetry::trace::Status::error("storage_error"));
+            tracing::warn!(target:"swartz.telemetry",event="storage",operation,outcome="error",trace_id=%crate::initializers::observability::trace_id());
+            "error"
+        }
+    };
+    metrics::histogram!("swartz_s3_request_seconds","operation"=>operation,"outcome"=>outcome)
+        .record(start.elapsed());
+    result
+}
+
 /// Store the original bytes, including any editable PNG scene.
 pub(crate) async fn put(id: Uuid, data: Vec<u8>) -> anyhow::Result<()> {
     let (client, path) = object(id)?;
-    client.put(&path, data.into()).await?;
-    Ok(())
+    let size = data.len();
+    measured(
+        "put",
+        async {
+            client.put(&path, data.into()).await?;
+            Ok(())
+        },
+        |_| size,
+    )
+    .await
 }
 /// Fetch one object after the caller has resolved its authorization.
 pub(crate) async fn read(id: Uuid) -> anyhow::Result<Vec<u8>> {
     let (client, path) = object(id)?;
-    Ok(client.get(&path).await?.bytes().await?.to_vec())
+    measured(
+        "get",
+        async { Ok(client.get(&path).await?.bytes().await?.to_vec()) },
+        Vec::len,
+    )
+    .await
 }
 /// Removal can be repeated after a crash between S3 and database updates.
 pub(crate) async fn delete(id: Uuid) -> anyhow::Result<()> {
     let (client, path) = object(id)?;
-    match client.delete(&path).await {
-        Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
-        Err(e) => Err(e.into()),
-    }
+    measured(
+        "delete",
+        async {
+            match client.delete(&path).await {
+                Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+                Err(e) => Err(e.into()),
+            }
+        },
+        |_| 0,
+    )
+    .await
 }

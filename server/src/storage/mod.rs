@@ -8,6 +8,7 @@ pub(crate) mod goals;
 pub(crate) mod jobs;
 pub(crate) mod learning;
 pub mod notes;
+pub(crate) mod observability;
 pub mod projects;
 pub(crate) mod reading;
 pub(crate) mod search;

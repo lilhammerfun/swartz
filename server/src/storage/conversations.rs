@@ -863,7 +863,7 @@ pub async fn finish(
     result: Option<(Uuid, bool)>,
     outcome: &Outcome,
     error: Option<&str>,
-) -> Result<()> {
+) -> Result<f64> {
     let queued = result.is_some_and(|(_, queued)| queued);
     let result = result.map(|(id, _)| id);
     let mut activity = outcome.live_activity();
@@ -914,8 +914,9 @@ pub async fn finish(
             tool["output"] = Value::String(json!({"status":status}).to_string());
         }
     }
-    sqlx::query("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=greatest(revision,$8)+1,checkpoint=NULL,in_flight=false,questions='{}' WHERE id=$1").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).bind(outcome.revision).execute(db).await?;
-    Ok(())
+    // Return database wall time, including pre-restart time and pauses.
+    let seconds = sqlx::query_scalar("UPDATE swartz.runs SET status=$2,answer_generated=$3,result_message_id=$4,partial_output=$5,error_code=$6,activity=$7,finished_at=now(),revision=greatest(revision,$8)+1,checkpoint=NULL,in_flight=false,questions='{}' WHERE id=$1 RETURNING extract(epoch FROM finished_at-started_at)::float8").bind(id).bind(status).bind(generated).bind(result).bind(if result.is_some() {json!([])} else {json!([outcome.text])}).bind(error).bind(activity).bind(outcome.revision).fetch_one(db).await?;
+    Ok(seconds)
 }
 /// Resume material is private to the driver and is never serialized as a run view.
 #[derive(sqlx::FromRow)]

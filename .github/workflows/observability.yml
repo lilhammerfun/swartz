@@ -1,0 +1,66 @@
+name: Swartz observability
+on:
+  workflow_run:
+    workflows: [Swartz delivery]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/observability.yml
+      - deploy/receive-release
+      - deploy/observability/**
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check monitoring configuration and alert behavior
+        run: |
+          set -euo pipefail
+          shellcheck deploy/receive-release
+          cd deploy/observability
+          docker run --rm --network none --entrypoint /bin/promtool \
+            -v "$PWD/prometheus:/etc/prometheus:ro" prom/prometheus:v3.15.1 check config /etc/prometheus/scrape.yml
+          docker run --rm --network none --entrypoint /bin/promtool \
+            -v "$PWD/prometheus:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.15.1 test rules rules.test.yml
+          for file in dashboards/*.json; do
+            jq -e '.uid | startswith("swartz-")' "$file" >/dev/null
+          done
+
+  publish:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency: swartz-observability
+    steps:
+      # Read only the trusted default-branch commit, never an upstream artifact.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deliver product rules and dashboards for the active application
+        env:
+          DEPLOY_KEY: ${{ secrets.SWARTZ_DEPLOY_KEY }}
+          KNOWN_HOST: ${{ vars.SWARTZ_KNOWN_HOST }}
+          DEPLOY_HOST: ${{ vars.SWARTZ_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/swartz
+          printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
+          git archive --format=tar.gz HEAD:deploy/observability dashboards prometheus/scrape.yml prometheus/rules.yml |
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ~/.ssh/swartz \
+              "swartz-deploy@$DEPLOY_HOST" "observability $GITHUB_SHA"

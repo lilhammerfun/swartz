@@ -1,0 +1,101 @@
+# The shared collector already covers failed scrapes, failed probes and TLS expiry.
+# Missing series must remain distinguishable from successful requests.
+groups:
+  - name: swartz
+    rules:
+      - record: swartz:api_requests:rate5m
+        expr: sum by (status) (rate(axum_http_requests_total{job="swartz",endpoint!~".*/health/.*|.*/web-vitals"}[5m]))
+
+      - record: swartz:api_server_error:ratio5m
+        expr: |
+          (sum(swartz:api_requests:rate5m{status=~"5.."}) or sum(swartz:api_requests:rate5m) * 0)
+          / (sum(swartz:api_requests:rate5m) > 0)
+
+      - record: swartz:chat_success:ratio1h
+        expr: |
+          sum(increase(swartz_chat_runs_total{job="swartz",outcome="succeeded"}[1h]))
+          / (sum(increase(swartz_chat_runs_total{job="swartz",outcome!="cancelled"}[1h])) > 0)
+
+      - alert: SwartzScrapeMissing
+        expr: |
+          absent(up{job="swartz"}) or absent(up{job="swartz-redis"})
+          or absent(up{job="swartz-probe",check="website"}) or absent(up{job="swartz-probe",check="live"})
+          or absent(up{job="swartz-probe",check="ready"}) or absent(up{job="swartz-probe",check="storage"})
+        for: 5m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "Missing Swartz scrape target {{ $labels.job }} {{ $labels.check }}"
+          description: "Check the deployed product scrape file and the last Prometheus reload."
+
+      - alert: SwartzServerErrors
+        expr: swartz:api_server_error:ratio5m > 0.05 and sum(swartz:api_requests:rate5m) * 300 >= 20
+        for: 3m
+        labels: {severity: critical, product: swartz}
+        annotations:
+          summary: "More than 5% of Swartz API requests return a server error"
+          description: "Check failing route templates and related traces. The sample excludes health checks and Web Vitals."
+
+      - alert: SwartzChatFailures
+        expr: sum(increase(swartz_chat_runs_total{job="swartz",outcome=~"failed|interrupted"}[15m])) >= 3
+        for: 1m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "Several Swartz conversations failed or were interrupted"
+          description: "Compare provider errors, failed tool calls and answer storage. User cancellations are excluded."
+
+      - alert: SwartzAnswerStorageFailure
+        expr: sum(increase(swartz_chat_storage_failures_total{job="swartz"}[10m])) > 0
+        labels: {severity: critical, product: swartz}
+        annotations:
+          summary: "A Swartz answer could not be stored"
+          description: "Check PostgreSQL availability, locks and the wait for an explicit save retry."
+
+      - alert: SwartzProviderRateLimited
+        expr: sum by (provider) (increase(swartz_model_calls_total{job="swartz",outcome="provider_rate_limit"}[15m])) >= 3
+        for: 1m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "Repeated rate limits on {{ $labels.provider }}"
+          description: "Compare the provider call volume with rate limits. Model credentials belong to individual users."
+
+      - alert: SwartzDatabaseSamplingFailed
+        expr: swartz_db_sample_success{job="swartz"} == 0
+        for: 3m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "Swartz database and queue samples are stale"
+          description: "Check pool availability and PostgreSQL latency. The sampler uses only spare connections."
+
+      - alert: SwartzTextbookQueueDelayed
+        expr: |
+          swartz_textbook_oldest_queued_age_seconds{job="swartz"} > 900
+          and on (job, instance) swartz_db_sample_success{job="swartz"} == 1
+        for: 5m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "A queued textbook job was created over 15 minutes ago"
+          description: "Inspect editor activity and retries. Original creation time includes time before a retry."
+
+      - alert: SwartzObjectStorageErrors
+        expr: sum(increase(swartz_s3_request_seconds_count{job="swartz",outcome="error"}[10m])) >= 3
+        for: 1m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "Swartz object operations are failing"
+          description: "Compare the private readiness probe with get, put and delete errors."
+
+      - alert: SwartzRedisUnavailable
+        expr: redis_up{job="swartz-redis"} == 0
+        for: 2m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "The Swartz Redis exporter cannot reach the cache"
+          description: "Check the private cache service and its ACLs. Requests can still read from PostgreSQL."
+
+      - alert: SwartzCacheReadErrors
+        expr: sum(increase(swartz_cache_reads_total{job="swartz",outcome=~"error|invalid"}[10m])) >= 5
+        for: 2m
+        labels: {severity: warning, product: swartz}
+        annotations:
+          summary: "The Swartz cache is repeatedly falling back after errors"
+          description: "Check Redis latency, connectivity and decoding. Normal misses are excluded."

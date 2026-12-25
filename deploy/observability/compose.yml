@@ -1,0 +1,54 @@
+# Standalone cache for Swartz. The Redis socket is not on the monitoring network.
+name: swartz-cache
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 256m
+    user: redis
+    command:
+      - redis-server
+      - --aclfile
+      - /etc/redis/users.acl
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lfu
+      - --slowlog-log-slower-than
+      - "-1"
+    volumes:
+      - ${SWARTZ_CONFIG_DIR:-/etc/swartz}/redis.acl:/etc/redis/users.acl:ro
+    ports:
+      - "127.0.0.1:${SWARTZ_REDIS_PORT:-6380}:6379"
+    networks: [cache]
+
+  swartz-redis-exporter:
+    image: oliver006/redis_exporter:v1.100.0
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [redis]
+    env_file:
+      - ${SWARTZ_CONFIG_DIR:-/etc/swartz}/redis-exporter.env
+    command:
+      - --redis.addr=redis://redis:6379
+      - --redis.user=monitor
+      - --config-command=-
+      - --redis-only-metrics
+    networks: [cache, observability]
+
+networks:
+  cache:
+  observability:
+    external: true
+    name: ${OBSERVABILITY_NETWORK:-clumsies-observability_observability}

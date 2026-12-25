@@ -286,6 +286,7 @@ pub(crate) async fn finish(
         return Err(Error::Conflict("book_changed"));
     }
     let mut changed_base = None;
+    let mut chapters = 0;
     let mut proposal = None;
     if let Change::Revised(mut p) = change {
         if version == 0 {
@@ -340,10 +341,31 @@ pub(crate) async fn finish(
             }
         }
         if !reverted {
+            // Count new chapter identities relative to the actual input draft.
+            // Carrying a pending chapter into another revision is not new work.
+            let previous = base
+                .head
+                .as_ref()
+                .map(|(_, m)| {
+                    m.sections
+                        .iter()
+                        .filter(|s| s.level == 1)
+                        .map(|s| s.id)
+                        .collect::<std::collections::HashSet<_>>()
+                })
+                .unwrap_or_default();
+            chapters = p
+                .manuscript
+                .sections
+                .iter()
+                .filter(|s| s.level == 1 && !previous.contains(&s.id))
+                .count();
             super::images::save(&mut tx, job.book_id, originals).await?;
             changed_base = Some(version);
             // Switching to direct publication never silently accepts an outstanding preview.
             if job.review_required.unwrap_or(version > 0) || base.draft.is_some() {
+                // Only an actual reviewable preview starts a review clock.
+                p.proposed_at = Some(chrono::Utc::now());
                 proposal = Some(Json(p));
             } else {
                 publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
@@ -355,8 +377,17 @@ pub(crate) async fn finish(
     } else {
         "done"
     };
-    let changed=sqlx::query("UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4 WHERE id=$1 AND status='writing'")
-        .bind(job.id).bind(status).bind(changed_base).bind(proposal).execute(&mut *tx).await?.rows_affected();
+    let changed = sqlx::query(
+        "UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4
+         WHERE id=$1 AND status='writing'",
+    )
+    .bind(job.id)
+    .bind(status)
+    .bind(changed_base)
+    .bind(proposal)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     if changed != 1 {
         return Err(Error::Conflict("editor_not_active"));
     }
@@ -364,6 +395,7 @@ pub(crate) async fn finish(
         learning::record(&mut tx, job.project_id, job.run_id, topics).await?;
     }
     tx.commit().await?;
+    metrics::counter!("swartz_textbook_chapters_created_total").increment(chapters as u64);
     Ok(())
 }
 

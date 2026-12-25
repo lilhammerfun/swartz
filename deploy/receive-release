@@ -2,14 +2,74 @@
 # Root-owned forced SSH command; CI can publish this service, not run arbitrary host commands.
 set -euo pipefail
 base=/srv/swartz
-revision=${SSH_ORIGINAL_COMMAND:-}
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+command=${SSH_ORIGINAL_COMMAND:-}
+[[ "$command" =~ ^(observability\ )?([0-9a-f]{40})$ ]]
+revision=${BASH_REMATCH[2]}
 cd "$base"
 exec 9>"$base/.deploy.lock"
 flock -x 9
 stage=$(mktemp -d "$base/releases/.incoming-XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 tar --extract --gzip --file=- --directory="$stage" --no-same-owner --no-same-permissions
+# A monitoring bundle is delivered independently after the application. The
+# deploy user owns only these product directories, never the collector or its
+# global configuration. Reuse the release lock to reject superseded bundles.
+if [[ "$command" == "observability $revision" ]]; then
+  if [[ $(readlink current) != "releases/$revision" ]]; then
+    echo "Skipping superseded monitoring bundle $revision"
+    exit 0
+  fi
+  prom=/opt/observability/prometheus/swartz
+  boards=/opt/observability/dashboards/Swartz
+  reload=http://127.0.0.1:9090/-/reload
+  changed=()
+  for name in scrape.yml rules.yml overview.json conversations.json knowledge.json operations.json; do
+    if [[ "$name" == *.yml ]]; then
+      input="$stage/prometheus/$name"
+      output="$prom/$name"
+    else
+      input="$stage/dashboards/$name"
+      output="$boards/$name"
+    fi
+    [[ -f "$input" && -s "$input" && ! -L "$input" ]]
+    if ! cmp -s "$input" "$output"; then
+      changed+=("$output")
+      if [[ -f "$output" ]]; then cp -- "$output" "$stage/old-$name"; fi
+    fi
+  done
+
+  # Replace complete files only. Restore the last working set if a write or
+  # reload fails, leaving the running application and other products untouched.
+  # shellcheck disable=SC2329  # Called by the EXIT trap during activation.
+  restore_monitoring() {
+    local path name
+    for path in "${changed[@]}"; do
+      name=${path##*/}
+      if [[ -f "$stage/old-$name" ]]; then
+        install -m 644 "$stage/old-$name" "$path.tmp" && mv -Tf "$path.tmp" "$path"
+      else
+        rm -f -- "$path" "$path.tmp"
+      fi
+    done
+    curl -fsS --max-time 15 -X POST "$reload"
+    rm -rf -- "$stage"
+  }
+
+  if ((${#changed[@]})); then
+    trap 'restore_monitoring' EXIT
+    for output in "${changed[@]}"; do
+      name=${output##*/}
+      if [[ "$name" == *.yml ]]; then input=prometheus; else input=dashboards; fi
+      install -m 644 "$stage/$input/$name" "$output.tmp"
+      mv -Tf "$output.tmp" "$output"
+    done
+    curl -fsS --max-time 15 -X POST "$reload"
+    trap 'rm -rf -- "$stage"' EXIT
+  fi
+  echo "Swartz monitoring configured for $revision"
+  exit 0
+fi
+
 test -x "$stage/bin/swartz-server"
 test -s "$stage/app/out/index.html"
 for area in chat notes settings; do

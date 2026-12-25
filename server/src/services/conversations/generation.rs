@@ -28,6 +28,8 @@ use rig::{
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
+use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
 /// A dedicated goal or plan action ends at approval. A conversation that
@@ -404,8 +406,7 @@ async fn intervene(
 /// Advance the native machine until it needs a person or a terminal commit.
 /// Each dispatch follows a successful commit. The database connection is
 /// released before the network call, container, or learner can take time.
-#[tracing::instrument(skip_all, fields(run = %live.key.id, thread = %live.key.thread,
-    provider = ?input.provider_id, model = ?input.model_id))]
+#[tracing::instrument(target="swartz.telemetry", name="agent.drive",skip_all,fields(run_id=%live.key.id))]
 pub(crate) async fn generate(
     state: &AppState,
     live: &LiveRun,
@@ -420,7 +421,14 @@ pub(crate) async fn generate(
         // Let Rig materialize an accepted response first. An executing tool
         // always finishes and checkpoints its result before we observe input.
         let instruction = if output.activity.paused {
-            controls.recv().await
+            let start = Instant::now();
+            let control = controls
+                .recv()
+                .instrument(tracing::info_span!(target:"swartz.telemetry","chat.paused"))
+                .await;
+            metrics::histogram!("swartz_chat_wait_wall_seconds","reason"=>"pause")
+                .record(start.elapsed());
+            control
         } else if !controls.is_empty() && checkpoint.agent.accepted_turn_choice().is_none() {
             controls.try_recv().ok()
         } else {
@@ -481,6 +489,7 @@ pub(crate) async fn generate(
                     std::sync::Arc::make_mut(&mut prompt),
                     &mut history,
                 )
+                .instrument(tracing::info_span!(target:"swartz.telemetry","chat.load_attachments"))
                 .await?;
                 persist(state, live, &checkpoint, output, previous, true, json!({})).await?;
                 let start = checkpoint.agent.messages().len();
@@ -493,6 +502,11 @@ pub(crate) async fn generate(
                     output.activity.reasoning_text.clear();
                 }
                 let before = checkpoint.agent.completion_calls().len();
+                let provider = llm::vendor(&input.provider_id);
+                let model_span = tracing::info_span!(target:"swartz.telemetry","gen_ai.chat",
+                    gen_ai.provider.name=provider,gen_ai.operation.name="chat",turn);
+                let started = Instant::now();
+                let mut first = true;
                 let inference = llm::model_turn(
                     agent,
                     &mut checkpoint.agent,
@@ -508,6 +522,17 @@ pub(crate) async fn generate(
                         match event {
                             StreamEvent::Text { text, .. } if !text.is_empty() => {
                                 output.finish_reasoning(now);
+                                if first {
+                                    first = false;
+                                    metrics::histogram!("swartz_model_first_text_seconds","provider"=>provider).record(started.elapsed());
+                                    tracing::Span::current().add_event("first_text", Vec::new());
+                                    if let Some((at, once)) = &live.first_text {
+                                        once.call_once(|| {
+                                            metrics::histogram!("swartz_chat_first_text_seconds")
+                                                .record(at.elapsed())
+                                        });
+                                    }
+                                }
                                 output.text.push_str(&text);
                             }
                             StreamEvent::Reasoning { text, .. }
@@ -554,8 +579,20 @@ pub(crate) async fn generate(
                 let result = tokio::select! {
                     biased;
                     control = controls.recv() => Ok(control),
-                    completion = inference => completion.map(|_| None),
+                    completion = inference.instrument(model_span.clone()) => completion.map(|_| None),
                 };
+                let elapsed = started.elapsed();
+                let outcome = match &result {
+                    Ok(None) => "success",
+                    Ok(Some(_)) => "interrupted",
+                    Err((code, _)) => *code,
+                };
+                model_span.set_attribute("outcome", outcome);
+                if result.is_err() {
+                    model_span.set_status(opentelemetry::trace::Status::error(outcome));
+                }
+                drop(model_span);
+                metrics::histogram!("swartz_model_call_seconds","provider"=>provider,"outcome"=>outcome).record(elapsed);
                 output.finish_reasoning(Instant::now());
                 // This durable loop dispatches directly, outside Rig's agent hooks.
                 // Never count a prior completion again after a pause or stream failure.
@@ -573,7 +610,7 @@ pub(crate) async fn generate(
                     &input.provider_id,
                     &input.model_id,
                 )
-                .record(usage)
+                .record(usage, outcome)
                 .await;
                 let instruction = result.map_err(|(code, rejected)| {
                     if output.generated.is_none() && rejected {
@@ -642,7 +679,33 @@ pub(crate) async fn generate(
                         }
                         live.publish(output);
                         let mut context = ToolContext::new();
-                        let result = llm::execute(agent, &call, &mut context).await;
+                        // Unknown model-supplied names must not create arbitrary label values.
+                        let tool = match call.name().as_str() {
+                            name @ (AskUser::NAME
+                            | RecordLearning::NAME
+                            | ListJobs::NAME
+                            | NoteSearch::NAME
+                            | NoteRead::NAME
+                            | RequestTextbookRevision::NAME
+                            | ReadSections::NAME
+                            | crate::clients::web::WebSearch::NAME
+                            | crate::clients::web::WebFetch::NAME
+                            | crate::clients::terminal::Bash::NAME
+                            | "subagent") => name.to_owned(),
+                            _ => "other".to_string(),
+                        };
+                        let tool_start = Instant::now();
+                        let span = tracing::info_span!(target:"swartz.telemetry","agent.tool",gen_ai.tool.name=%tool);
+                        let result = llm::execute(agent, &call, &mut context)
+                            .instrument(span.clone())
+                            .await;
+                        if !result.is_success() {
+                            span.set_status(opentelemetry::trace::Status::error("tool_failed"));
+                        }
+                        drop(span);
+                        metrics::histogram!("swartz_agent_tool_seconds","tool"=>tool,
+                            "outcome"=>if result.is_success() {"success"}else{"error"})
+                        .record(tool_start.elapsed());
                         if result.is_success()
                             && let Some(question) =
                                 context.result::<Question>().map_err(anyhow::Error::from)?

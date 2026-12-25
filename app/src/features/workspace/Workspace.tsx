@@ -1,6 +1,7 @@
 "use client";
 
 /** Compose the shared navigation, learning workspace and settings pages. */
+import WebVitals from "./WebVitals";
 import { useTranslation } from "react-i18next";
 import {
   QueryClient,
@@ -2393,6 +2394,7 @@ function WorkspaceContent({
           : null
       }
     >
+      <WebVitals />
       {workspace}
     </AnswerPreviewLines>
   );

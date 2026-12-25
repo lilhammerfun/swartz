@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 use uuid::Uuid;
 
 /// Apply one instruction to the current attempt. A steer also resumes a paused run.
@@ -38,6 +39,9 @@ pub(crate) struct Control {
 pub struct LiveRun {
     /// Immutable identities checked at admission or reloaded at startup.
     pub(crate) key: RunKey,
+    /// Count only the first non-empty prose fragment of a newly admitted run.
+    /// Recovery does not invent a new start time for an existing question.
+    pub(crate) first_text: Option<(std::time::Instant, std::sync::Once)>,
     /// A reply has committed. The driver must read it from PostgreSQL.
     pub(crate) resume: Notify,
     /// Held through acknowledgement so concurrent instructions never queue.
@@ -100,7 +104,11 @@ impl LiveRun {
                         snapshot["saveFailed"] = json!(true);
                         snapshot["status"] = json!("saving");
                     });
-                    self.retry.notified().await;
+                    metrics::counter!("swartz_chat_storage_failures_total").increment(1);
+                    let start = std::time::Instant::now();
+                    self.retry.notified().instrument(tracing::info_span!(target:"swartz.telemetry","chat.wait_for_save_retry")).await;
+                    metrics::histogram!("swartz_chat_wait_wall_seconds","reason"=>"save_retry")
+                        .record(start.elapsed());
                 }
                 result => return result,
             }
@@ -154,8 +162,9 @@ impl Runs {
 /// Restore the single executor's active slots before starting HTTP service.
 /// An unknown in-flight outcome is classified, never silently dispatched twice.
 pub async fn recover(state: &AppState) -> Result<()> {
+    metrics::gauge!("swartz_chat_active").set(0.);
     for key in store::unfinished(&state.pool).await? {
-        spawn(state.clone(), key).await;
+        dispatch(state.clone(), key, None).await;
     }
     Ok(())
 }
@@ -163,6 +172,11 @@ pub async fn recover(state: &AppState) -> Result<()> {
 /// Register before dispatch so admission, recovery and a concurrent reply
 /// cannot start two drivers for the same attempt.
 pub(crate) async fn spawn(state: AppState, key: RunKey) {
+    dispatch(state, key, Some(std::time::Instant::now())).await;
+}
+
+/// Distinguish new attempts from drivers restored across a server restart.
+async fn dispatch(state: AppState, key: RunKey, started: Option<std::time::Instant>) {
     let mut entries = state.runs.entries.lock().await;
     if entries.contains_key(&key.id) {
         return;
@@ -171,6 +185,7 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
     let (control, controls) = mpsc::channel(1);
     let live = Arc::new(LiveRun {
         key,
+        first_text: started.map(|start| (start, std::sync::Once::new())),
         control: Mutex::new(control),
         resume: Notify::new(),
         retry: Notify::new(),
@@ -178,53 +193,61 @@ pub(crate) async fn spawn(state: AppState, key: RunKey) {
         updates,
     });
     entries.insert(key.id, live.clone());
+    metrics::gauge!("swartz_chat_active").set(entries.len() as f64);
     drop(entries);
-    tokio::spawn(async move {
-        let mut output = Outcome::default();
-        let execution = std::panic::AssertUnwindSafe(execute(&state, &live, &mut output, controls))
-            .catch_unwind()
-            .await;
-        match execution {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::warn!(run_id=%key.id,%error,"Conversation stopped before completion");
-                output.error = Some(error.to_string());
-            }
-            Err(_) => output.error = Some("interrupted".into()),
-        }
-        // Preserve Rig's own counters when accounting is unavailable. A cancelled
-        // stream may have stopped before its final usage event was delivered.
-        match crate::storage::usage::chat_total(&state.pool, key.user, key.id).await {
-            Ok(Some(mut counts)) => {
-                if live.cancel.is_cancelled() || output.error.as_deref() == Some("interrupted") {
-                    counts["partial"] = json!(true);
+    tokio::spawn(
+        async move {
+            let mut output = Outcome::default();
+            let execution =
+                std::panic::AssertUnwindSafe(execute(&state, &live, &mut output, controls))
+                    .catch_unwind()
+                    .await;
+            match execution {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(run_id=%key.id,%error,"Conversation stopped before completion");
+                    output.error = Some(error.to_string());
                 }
-                output.activity.usage = Some(counts);
+                Err(_) => output.error = Some("interrupted".into()),
             }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(run=%key.id,%error,"Could not load task token totals"),
-        }
-        output.activity.paused = false;
-        for tool in &mut output.activity.tools {
-            if tool.status == "running" {
-                tool.status = "interrupted".into();
+            // Preserve Rig's own counters when accounting is unavailable. A cancelled
+            // stream may have stopped before its final usage event was delivered.
+            match crate::storage::usage::chat_total(&state.pool, key.user, key.id).await {
+                Ok(Some(mut counts)) => {
+                    if live.cancel.is_cancelled() || output.error.as_deref() == Some("interrupted")
+                    {
+                        counts["partial"] = json!(true);
+                    }
+                    output.activity.usage = Some(counts);
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(run=%key.id,%error,"Could not load task token totals"),
             }
+            output.activity.paused = false;
+            for tool in &mut output.activity.tools {
+                if tool.status == "running" {
+                    tool.status = "interrupted".into();
+                }
+            }
+            let result = live
+                .storage(|| async {
+                    conversations::complete(&state, key.user, key.thread, key.id, &output).await
+                })
+                .await;
+            if let Err(error) = result {
+                tracing::error!(run_id=%key.id,%error,"Conversation finalization rejected");
+            }
+            // A failed read after commit must not submit the operation again.
+            // Clients reconnect to the persisted view if the stream closes early.
+            if let Ok(view) = store::run_view(&state.pool, key.thread, key.id).await {
+                live.updates.send_replace(view);
+            }
+            let mut entries = state.runs.entries.lock().await;
+            entries.remove(&key.id);
+            metrics::gauge!("swartz_chat_active").set(entries.len() as f64);
         }
-        let result = live
-            .storage(|| async {
-                conversations::complete(&state, key.user, key.thread, key.id, &output).await
-            })
-            .await;
-        if let Err(error) = result {
-            tracing::error!(run_id=%key.id,%error,"Conversation finalization rejected");
-        }
-        // A failed read after commit must not submit the operation again.
-        // Clients reconnect to the persisted view if the stream closes early.
-        if let Ok(view) = store::run_view(&state.pool, key.thread, key.id).await {
-            live.updates.send_replace(view);
-        }
-        state.runs.entries.lock().await.remove(&key.id);
-    });
+        .instrument(tracing::info_span!(target:"swartz.telemetry","chat.run",run_id=%key.id)),
+    );
 }
 
 /// Each wakeup reloads the authoritative checkpoint. No model, transaction,
@@ -240,7 +263,11 @@ async fn execute(
         let saved = live
             .storage(|| async {
                 let mut db = state.pool.acquire().await?;
-                store::execution(&mut db, key, false).await
+                store::execution(&mut db, key, false)
+                    .instrument(
+                        tracing::info_span!(target:"swartz.telemetry","chat.load_checkpoint"),
+                    )
+                    .await
             })
             .await?;
         *output = saved.output()?;
@@ -268,12 +295,19 @@ async fn execute(
             let waiting = view["status"] == "running" && view["questions"] != json!({});
             live.updates.send_replace(view);
             if waiting {
-                tokio::select! {
-                    _ = live.resume.notified() => {},
-                    _ = live.cancel.cancelled() => {},
-                    // A question may have committed while a control was in transit.
-                    _ = controls.recv() => {},
+                let start = std::time::Instant::now();
+                async {
+                    tokio::select! {
+                        _ = live.resume.notified() => {},
+                        _ = live.cancel.cancelled() => {},
+                        // A question may have committed while a control was in transit.
+                        _ = controls.recv() => {},
+                    }
                 }
+                .instrument(tracing::info_span!(target:"swartz.telemetry","chat.wait_for_user"))
+                .await;
+                metrics::histogram!("swartz_chat_wait_wall_seconds","reason"=>"question")
+                    .record(start.elapsed());
             }
             continue;
         }

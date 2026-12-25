@@ -40,11 +40,25 @@ pub async fn start(state: AppState) -> Result<()> {
 
 /// Never rerun a billable operation silently. Persist only safe error codes
 /// and retain the previous manuscript and the learner's source exchange.
+#[tracing::instrument(target="swartz.telemetry",name="textbook.edit",skip_all,fields(job_id=%job.id, run_id=%job.run_id))]
 async fn run(state: AppState, job: jobs::Job) {
+    let started = std::time::Instant::now();
+    let kind = if job.generation.is_some() {
+        "generation"
+    } else if job.automatic() {
+        "automatic"
+    } else {
+        "revision"
+    };
     let result = std::panic::AssertUnwindSafe(authoring::write(&state, &job))
         .catch_unwind()
         .await
         .unwrap_or(Err(Error::Conflict("execution_interrupted")));
+    let outcome = if result.is_ok() { "success" } else { "error" };
+    metrics::histogram!("swartz_textbook_edit_seconds","kind"=>kind,"outcome"=>outcome)
+        .record(started.elapsed());
+    tracing::info!(target:"swartz.telemetry",event="textbook",job_id=%job.id,run_id=%job.run_id,kind,outcome,
+        elapsed_ms=started.elapsed().as_millis() as u64,trace_id=%crate::initializers::observability::trace_id());
     if let Err(error) = result {
         tracing::warn!(job=%job.id,%error,"Textbook edit did not complete");
         if let Err(storage) = jobs::fail(&state.pool, job.id, &error.to_string()).await {

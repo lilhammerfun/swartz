@@ -94,8 +94,21 @@ impl Meter {
     }
 
     /// Never retry a paid call or discard its output because accounting failed.
-    pub(crate) async fn record(&self, usage: Option<Usage>) {
+    pub(crate) async fn record(&self, usage: Option<Usage>, outcome: &'static str) {
         let u = usage.unwrap_or_default();
+        // Only include canonical vendors and internal task names. A gateway model
+        // name is free-form and cannot be used as a metric label.
+        let vendor = crate::clients::llm::vendor(&self.provider);
+        metrics::counter!("swartz_model_calls_total","provider"=>vendor,"purpose"=>self.purpose,
+            "outcome"=>outcome)
+        .increment(1);
+        for (direction, tokens) in [("input", u.input_tokens), ("output", u.output_tokens)] {
+            if let Some(tokens) = tokens {
+                metrics::counter!("swartz_model_tokens_total","provider"=>vendor,
+                    "purpose"=>self.purpose,"direction"=>direction)
+                .increment(tokens);
+            }
+        }
         let result=sqlx::query("INSERT INTO swartz.model_usage
             (owner_id,project_id,task_id,purpose,provider,model,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
@@ -117,7 +130,12 @@ impl AgentHook for Meter {
     /// A tool result itself consumes no additional model tokens.
     async fn on_outcome(&self, _: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
         if event.tool_name().is_none() {
-            self.record(event.completion().map(|response| response.usage))
+            let outcome = match event.outcome {
+                Ok(_) => "success",
+                Err(error) if error.http_status == Some(429) => "provider_rate_limit",
+                Err(_) => "provider_error",
+            };
+            self.record(event.completion().map(|response| response.usage), outcome)
                 .await;
         }
         OutcomeAction::proceed()

@@ -75,6 +75,13 @@ pub(crate) async fn test_connection(
     Err(Error::Invalid("provider_error"))
 }
 
+/// Map historical and configured identifiers to the SDK's finite vendor list.
+pub(crate) fn vendor(provider: &str) -> &'static str {
+    ProviderId::catalog(provider)
+        .map(|id| id.vendor())
+        .unwrap_or("other")
+}
+
 /// Reject catalog-only or subscription providers that cannot use the current API-key contract.
 pub fn validate_provider(provider: &str) -> Result<()> {
     let id = ProviderId::catalog(provider).ok_or(Error::Invalid("unsupported_provider"))?;

@@ -193,6 +193,7 @@ pub(crate) async fn open_section(
 /// Removed chats never supply titles, messages or navigation destinations.
 pub(crate) async fn read(
     pool: &PgPool,
+    cache: Option<&redis::aio::ConnectionManager>,
     user: Uuid,
     project: Uuid,
     version: Option<i64>,
@@ -203,10 +204,6 @@ pub(crate) async fn read(
     let mut view = json!({"id":book,"settings":settings(&mut tx,project).await?,
         "history":[],"sources":{},"discussions":[],"jobs":[]});
     view["description"] = json!(goals::latest(&mut tx, project).await?);
-    let edition = match book {
-        Some(id) => revision(&mut tx, id, version).await?,
-        None => None,
-    };
     let Some(book) = book else {
         if version.is_some() {
             return Err(Error::NotFound);
@@ -222,10 +219,37 @@ pub(crate) async fn read(
     .bind(book)
     .fetch_all(&mut *tx)
     .await?;
+    // Resolve the edition from the authorized history on every request. Mutable
+    // links, proposals, visits and settings never come from Redis.
+    let selected = version.or_else(|| history.first()?.get("version")?.as_i64());
+    if version.is_some()
+        && !history
+            .iter()
+            .any(|item| item["version"].as_i64() == selected)
+    {
+        return Err(Error::NotFound);
+    }
+    let mut fill = None;
+    let edition = if let (Some(cache), Some(v)) = (cache, selected) {
+        let key = format!("swartz:v1:edition:{user}:{book}:{v}");
+        match crate::clients::cache::get(cache, "edition", &key).await {
+            Some(content) => Some((v, content)),
+            None => {
+                let start = std::time::Instant::now();
+                let result = revision(&mut tx, book, Some(v)).await?;
+                metrics::histogram!("swartz_cache_origin_seconds","cache"=>"edition")
+                    .record(start.elapsed());
+                fill = Some((cache, key));
+                result
+            }
+        }
+    } else {
+        revision(&mut tx, book, version).await?
+    };
     view["history"] = json!(history);
     let mut runs = Vec::new();
     let mut pictures = std::collections::HashSet::new();
-    if let Some((v, content)) = edition {
+    if let Some((v, ref content)) = edition {
         // A project-wide edition has one shared set of inputs. Assigning all chats
         // to every section would imply a section-level attribution we don't have.
         runs = sqlx::query_scalar(
@@ -327,6 +351,9 @@ pub(crate) async fn read(
         .await?,
     );
     tx.commit().await?;
+    if let (Some((cache, key)), Some((_, content))) = (fill, edition) {
+        crate::clients::cache::set(cache, "edition", &key, &content, 600).await;
+    }
     Ok(view)
 }
 

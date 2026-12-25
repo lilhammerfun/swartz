@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// A rolling year of project activity, including today even for an empty project.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Activity {
     /// First UTC day, inclusive.
     start: NaiveDate,
@@ -20,7 +20,7 @@ pub(crate) struct Activity {
 }
 
 /// Counts for one day using the same UTC boundaries as study-time estimates.
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
 struct ActivityDay {
     /// Creation date, independent of the database session time zone.
     date: NaiveDate,
@@ -32,11 +32,26 @@ struct ActivityDay {
 
 /// Attribute prompts to the current root project so moves and deletions match the workspace.
 /// Neither opening the calendar nor editing an existing note records an event.
-pub(crate) async fn activity(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Activity> {
+pub(crate) async fn activity(
+    pool: &PgPool,
+    cache: Option<&redis::aio::ConnectionManager>,
+    user: Uuid,
+    project: Uuid,
+) -> Result<Activity> {
     let mut tx = pool.begin().await?;
     super::projects::destination(&mut tx, user, project).await?;
     let until = midnight_after(Utc::now());
     let since = until - chrono::Duration::days(365);
+    // The calendar is a short-lived aggregate. Ownership and UTC boundaries
+    // are always current, and neither study intervals nor notes use these counts.
+    let key = format!("swartz:v1:activity:{user}:{project}:{}", until.date_naive());
+    if let Some(c) = cache
+        && let Some(activity) = crate::clients::cache::get(c, "activity", &key).await
+    {
+        tx.commit().await?;
+        return Ok(activity);
+    }
+    let start = std::time::Instant::now();
     let days = sqlx::query_as(
         "SELECT (created_at AT TIME ZONE 'UTC')::date AS date,
                 count(*) FILTER (WHERE question) AS questions,
@@ -62,11 +77,17 @@ pub(crate) async fn activity(pool: &PgPool, user: Uuid, project: Uuid) -> Result
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Activity {
+    let activity = Activity {
         start: since.date_naive(),
         end: until.date_naive().pred_opt().unwrap(),
         days,
-    })
+    };
+    if let Some(c) = cache {
+        metrics::histogram!("swartz_cache_origin_seconds","cache"=>"activity")
+            .record(start.elapsed());
+        crate::clients::cache::set(c, "activity", &key, &activity, 15).await;
+    }
+    Ok(activity)
 }
 
 /// Positive project preferences. Existing days keep their original budget.

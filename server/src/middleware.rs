@@ -37,13 +37,26 @@ pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
             (key == name).then(|| value.to_string())
         })
 }
+/// Use the static Axum template, including for invalid identifiers. An unmatched
+/// path may contain arbitrary private data and must never be used as a label.
+fn route(request: &Request) -> &str {
+    request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or("unmatched", axum::extract::MatchedPath::as_str)
+}
+
 /// Validate the origin before reading any write body, including anonymous code requests.
 /// Keep authentication errors and provider callback parameters out of caches and referrers.
+#[tracing::instrument(target="swartz.telemetry", name="api.request", skip_all,
+    fields(http.route=route(&request), http.response.status_code=tracing::field::Empty))]
 pub(crate) async fn private_response(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
+    let start = std::time::Instant::now();
+    let path = route(&request).to_owned();
     let safe = matches!(
         *request.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
@@ -59,6 +72,14 @@ pub(crate) async fn private_response(
     } else {
         next.run(request).await
     };
+    let status = response.status().as_u16();
+    tracing::Span::current().record("http.response.status_code", status);
+    if response.status().is_server_error() {
+        use tracing_opentelemetry::OpenTelemetrySpanExt;
+        tracing::Span::current().set_status(opentelemetry::trace::Status::error("server_error"));
+    }
+    tracing::info!(target:"swartz.telemetry", event="http", route=path, status,
+        elapsed_ms=start.elapsed().as_millis() as u64, trace_id=%crate::initializers::observability::trace_id());
     response.headers_mut().insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),

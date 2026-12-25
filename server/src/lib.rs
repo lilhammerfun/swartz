@@ -3,6 +3,7 @@ pub mod clients;
 pub mod config;
 mod controllers;
 mod handlers;
+pub mod initializers;
 mod middleware;
 pub mod models;
 pub mod services;
@@ -20,6 +21,8 @@ pub struct AppState {
     pub config: Arc<config::Config>,
     /// Application PostgreSQL connection pool.
     pub pool: PgPool,
+    /// Optional, expendable cache. PostgreSQL always authorizes the current reader.
+    pub(crate) cache: Option<redis::aio::ConnectionManager>,
     /// Shared HTTP connection pool; each request supplies its own user credentials.
     pub http: reqwest::Client,
     /// Credential-free, DNS-filtered HTTPS pool for public articles and their illustrations.
@@ -56,6 +59,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         .https_only(config.local_model_base_url.is_none())
         .build()?;
     Ok(AppState {
+        cache: clients::cache::connect(),
         config: Arc::new(config),
         pool,
         public_web: clients::images::client()?,
@@ -73,6 +77,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
     let v1 = handlers::router()
+        .merge(controllers::vitals::router())
         .merge(controllers::web::router())
         .merge(controllers::search::router())
         .merge(controllers::home::router())
@@ -87,7 +92,16 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::private_response,
-        ));
+        ))
+        .layer(
+            axum_prometheus::PrometheusMetricLayerBuilder::new()
+                .with_endpoint_label_type(
+                    axum_prometheus::EndpointLabel::MatchedPathWithFallbackFn(|_| {
+                        "unmatched".into()
+                    }),
+                )
+                .build(),
+        );
     let pages = controllers::pages::router(&state);
     Router::new()
         .nest("/api", api)

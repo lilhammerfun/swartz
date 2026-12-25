@@ -117,6 +117,7 @@ async fn save(
     ))
 }
 /// Lock the destination before writing so project deletion cannot strand a note.
+#[tracing::instrument(target = "swartz.telemetry", name = "note.write", skip_all)]
 async fn write_note(
     pool: &sqlx::PgPool,
     user: Uuid,
@@ -125,26 +126,38 @@ async fn write_note(
     markdown: &str,
     project: Uuid,
 ) -> Result<Value> {
-    nonempty(title)?;
-    let normalized = crate::services::files::externalize(pool, user, markdown, false).await?;
-    let markdown = normalized.as_str();
-    let mut tx = pool.begin().await?;
-    storage::projects::destination(&mut tx, user, project).await?;
-    let value = if let Some((id, version)) = target {
-        storage::notes::save_note(&mut tx, user, id, title, markdown, project, version).await?
-    } else {
-        storage::notes::create_note(&mut tx, user, title, markdown, project).await?
+    let start = std::time::Instant::now();
+    let result = async {
+        nonempty(title)?;
+        let normalized = crate::services::files::externalize(pool, user, markdown, false).await?;
+        let markdown = normalized.as_str();
+        let mut tx = pool.begin().await?;
+        storage::projects::destination(&mut tx, user, project).await?;
+        let value = if let Some((id, version)) = target {
+            storage::notes::save_note(&mut tx, user, id, title, markdown, project, version).await?
+        } else {
+            storage::notes::create_note(&mut tx, user, title, markdown, project).await?
+        };
+        let id = serde_json::from_value(value["id"].clone()).map_err(anyhow::Error::from)?;
+        storage::files::note(
+            &mut tx,
+            user,
+            id,
+            &crate::services::files::references(markdown),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(value)
+    }
+    .await;
+    let outcome = match &result {
+        Ok(_) => "success",
+        Err(Error::VersionConflict(_)) => "version_conflict",
+        Err(_) => "error",
     };
-    let id = serde_json::from_value(value["id"].clone()).map_err(anyhow::Error::from)?;
-    storage::files::note(
-        &mut tx,
-        user,
-        id,
-        &crate::services::files::references(markdown),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(value)
+    metrics::histogram!("swartz_note_write_seconds","operation"=>if target.is_some() {"update"}else{"create"},
+        "outcome"=>outcome).record(start.elapsed());
+    result
 }
 
 /// Read a quoted ETag-style expected version for deletion.

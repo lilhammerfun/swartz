@@ -35,7 +35,7 @@ async fn read(
     Query(q): Query<Edition>,
 ) -> Result<Json<Value>> {
     Ok(Json(
-        textbooks::read(&s.pool, user, project, q.version).await?,
+        textbooks::read(&s.pool, s.cache.as_ref(), user, project, q.version).await?,
     ))
 }
 

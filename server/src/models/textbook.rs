@@ -196,6 +196,10 @@ pub(crate) struct Section {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Proposal {
+    /// UTC start of this preview's review, retained across deferrals. Earlier
+    /// drafts and directly published manuscripts have no observed review time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Approved goal at the start of first-edition editing. None means no goal existed.
     #[serde(default)]
     pub goal_version: Option<i64>,
@@ -557,6 +561,7 @@ impl Manuscript {
         nonempty(&edit.reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
         let plan_changed = previous.is_some_and(|p| p.plan(None) != book.plan(None));
         let proposal = Proposal {
+            proposed_at: None,
             goal_version: None,
             plan_version: None,
             initial_goal: if first { edit.initial_goal } else { None },

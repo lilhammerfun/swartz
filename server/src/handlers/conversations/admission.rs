@@ -294,6 +294,7 @@ pub(super) async fn send(
     )
     .await?;
     tx.commit().await?;
+    metrics::counter!("swartz_chat_admissions_total","kind"=>"question").increment(1);
     if let Some(id) = cancelled {
         state.runs.cancel(id).await;
     }
@@ -373,6 +374,7 @@ pub(super) async fn retry(
     )
     .await?;
     tx.commit().await?;
+    metrics::counter!("swartz_chat_admissions_total","kind"=>"retry").increment(1);
     workers::conversations::spawn(state.clone(), RunKey { user, thread, id }).await;
     Ok(id)
 }

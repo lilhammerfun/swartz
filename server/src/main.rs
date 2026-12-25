@@ -1,4 +1,5 @@
 //! Start the single-instance Swartz web service and serve Next.js static output on the same origin.
+use futures::FutureExt;
 use sqlx::postgres::PgPoolOptions;
 use swartz_server::{config::Config, storage};
 
@@ -7,12 +8,7 @@ use swartz_server::{config::Config, storage};
 async fn main() -> anyhow::Result<()> {
     dotenvy::from_filename(".env.github.local").ok();
     dotenvy::from_filename(".env.server.local").ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "swartz_server=info,tower_http=info".into()),
-        )
-        .init();
+    let telemetry = swartz_server::initializers::observability::logging();
     let config = Config::from_env()?;
     swartz_server::clients::files::configure()?;
     let pool = PgPoolOptions::new()
@@ -28,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
     }
     // Hold a database lock for this process: startup recovery is only valid for a single executor.
     let instance = storage::acquire_executor_lock(&pool).await?;
+    swartz_server::initializers::observability::metrics(&pool).await;
     let addr = config.listen_addr.clone();
     let state = swartz_server::state(config, pool)?;
     swartz_server::services::files::start(state.pool.clone());
@@ -37,11 +34,36 @@ async fn main() -> anyhow::Result<()> {
     let app = swartz_server::router(state);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(%addr,"Swartz web server listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-        })
-        .await?;
+    // A long-lived SSE reader cannot be allowed to block a service restart.
+    // Leave time for the batch exporter before the service manager's stop deadline.
+    let stop = shutdown().shared();
+    let server = std::future::IntoFuture::into_future(
+        axum::serve(listener, app).with_graceful_shutdown(stop.clone()),
+    );
+    tokio::select! {
+        result = server => result?,
+        _ = async { stop.await; tokio::time::sleep(std::time::Duration::from_secs(8)).await } => {
+            tracing::warn!("HTTP shutdown grace period elapsed");
+        }
+    }
     drop(instance);
+    if let Some(provider) = telemetry {
+        // The exporter has its own thread and must not block an async runtime worker.
+        let _ = tokio::task::spawn_blocking(move || provider.shutdown()).await;
+    }
     Ok(())
+}
+
+/// Flush exporters on a service manager stop as well as an interactive interrupt.
+async fn shutdown() {
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        tokio::select! {
+            _ = term.recv() => {},
+            _ = tokio::signal::ctrl_c() => {},
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

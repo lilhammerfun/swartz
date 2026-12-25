@@ -194,6 +194,7 @@ pub async fn delete(state: &AppState, user: Uuid, thread: Uuid) -> Result<()> {
     Ok(())
 }
 /// Finalize once with complete protocol messages; concurrent deletion or cancellation wins before success.
+#[tracing::instrument(target = "swartz.telemetry", name = "chat.persist_answer", skip_all)]
 pub async fn complete(
     state: &AppState,
     user: Uuid,
@@ -211,21 +212,15 @@ pub async fn complete(
     if !matches!(record.status.as_str(), "running" | "cancelling") {
         return Ok(());
     }
-    if row.deleted_at.is_some() || record.status == "cancelling" || error == Some("cancelled") {
-        store::finish(&mut tx, run, "cancelled", generated, None, outcome, None).await?;
+    let (status, generated, result, error) = if row.deleted_at.is_some()
+        || record.status == "cancelling"
+        || error == Some("cancelled")
+    {
+        ("cancelled", generated, None, None)
     } else if error == Some("interrupted") {
-        store::finish(&mut tx, run, "interrupted", generated, None, outcome, error).await?;
-    } else if let Some(error) = error {
-        store::finish(
-            &mut tx,
-            run,
-            "failed",
-            generated,
-            None,
-            outcome,
-            Some(error),
-        )
-        .await?;
+        ("interrupted", generated, None, error)
+    } else if error.is_some() {
+        ("failed", generated, None, error)
     } else {
         let result = store::append_turn(&mut tx, &row, run, messages, None)
             .await?
@@ -235,18 +230,16 @@ pub async fn complete(
                 crate::storage::textbooks::jobs::enqueue_turn(&mut tx, *project, run, requests)
                     .await?;
         }
-        store::finish(
-            &mut tx,
-            run,
-            "succeeded",
-            Some(true),
-            Some((result, queued)),
-            outcome,
-            None,
-        )
-        .await?;
-    }
+        ("succeeded", Some(true), Some((result, queued)), None)
+    };
+    let elapsed = store::finish(&mut tx, run, status, generated, result, outcome, error).await?;
     tx.commit().await?;
+    // Only count the terminal transition that actually committed. Replaying
+    // an acknowledgement after an ambiguous save cannot count the run twice.
+    metrics::counter!("swartz_chat_runs_total","outcome"=>status).increment(1);
+    metrics::histogram!("swartz_chat_run_wall_seconds","outcome"=>status).record(elapsed.max(0.));
+    tracing::info!(target:"swartz.telemetry",event="chat",run_id=%run,outcome=status,
+        elapsed_ms=(elapsed*1000.) as u64, trace_id=%crate::initializers::observability::trace_id());
     if queued {
         state.editor.notify_one();
     }

@@ -1,0 +1,86 @@
+# Drive the actual rules with simulated observations instead of paging operators.
+rule_files: [rules.yml]
+evaluation_interval: 30s
+tests:
+  - name: healthy quiet service with two cancelled runs
+    interval: 1m
+    input_series:
+      - series: 'up{job="swartz"}'
+        values: '1x30'
+      - series: 'up{job="swartz-redis"}'
+        values: '1x30'
+      - series: 'up{job="swartz-probe",check="website"}'
+        values: '1x30'
+      - series: 'up{job="swartz-probe",check="live"}'
+        values: '1x30'
+      - series: 'up{job="swartz-probe",check="ready"}'
+        values: '1x30'
+      - series: 'up{job="swartz-probe",check="storage"}'
+        values: '1x30'
+      - series: 'axum_http_requests_total{job="swartz",endpoint="/api/v1/notes",status="500"}'
+        values: '0+1x30'
+      - series: 'axum_http_requests_total{job="swartz",endpoint="/api/v1/health/live",status="200"}'
+        values: '0+60x30'
+      - series: 'swartz_chat_runs_total{job="swartz",outcome="succeeded"}'
+        values: '0+1x30'
+      - series: 'swartz_chat_runs_total{job="swartz",outcome="cancelled"}'
+        values: '0 1 2x28'
+      - series: 'swartz_cache_reads_total{job="swartz",cache="activity",outcome="miss"}'
+        values: '0+50x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples: []
+      - expr: swartz:chat_success:ratio1h
+        eval_time: 20m
+        exp_samples:
+          - labels: 'swartz:chat_success:ratio1h{}'
+            value: 1
+      - expr: swartz:api_server_error:ratio5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'swartz:api_server_error:ratio5m{}'
+            value: 1
+
+  - name: outages with a stale database sample and recovery
+    interval: 1m
+    input_series:
+      - series: 'redis_up{job="swartz-redis"}'
+        values: '0x10 1x20'
+      - series: 'swartz_db_sample_success{job="swartz",instance="server"}'
+        values: '0x10 1x20'
+      - series: 'swartz_textbook_oldest_queued_age_seconds{job="swartz",instance="server"}'
+        values: '1200x30'
+      - series: 'axum_http_requests_total{job="swartz",endpoint="/api/v1/notes",status="500"}'
+        values: '0+2x10 20x20'
+      - series: 'axum_http_requests_total{job="swartz",endpoint="/api/v1/notes",status="200"}'
+        values: '0+20x30'
+      - series: 'swartz_chat_runs_total{job="swartz",outcome="interrupted"}'
+        values: '0+1x10 10x20'
+      - series: 'swartz_chat_storage_failures_total{job="swartz"}'
+        values: '0 1x29'
+      - series: 'swartz_s3_request_seconds_count{job="swartz",outcome="error"}'
+        values: '0+1x10 10x20'
+      - series: 'swartz_model_calls_total{job="swartz",outcome="provider_rate_limit",provider="test"}'
+        values: '0+1x10 10x20'
+      - series: 'swartz_cache_reads_total{job="swartz",cache="edition",outcome="error"}'
+        values: '0+1x10 10x20'
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="SwartzScrapeMissing"})'
+        eval_time: 9m
+        exp_samples:
+          - labels: '{}'
+            value: 6
+      - expr: 'count(ALERTS{alertstate="firing",alertname=~"Swartz(RedisUnavailable|DatabaseSamplingFailed|ServerErrors|ChatFailures|AnswerStorageFailure|ObjectStorageErrors|ProviderRateLimited|CacheReadErrors)"})'
+        eval_time: 9m
+        exp_samples:
+          - labels: '{}'
+            value: 8
+      - expr: 'ALERTS{alertname="SwartzTextbookQueueDelayed"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing",alertname!="SwartzScrapeMissing"}'
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SwartzTextbookQueueDelayed",alertstate="firing",job="swartz",instance="server",severity="warning",product="swartz"}'
+            value: 1
