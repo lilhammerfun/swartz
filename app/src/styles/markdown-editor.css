@@ -88,11 +88,6 @@
   min-height: 0;
   overflow: auto;
   padding-top: 20px;
-  color: var(--note-text);
-  font-family: var(--font-reading-system);
-  font-size: var(--text-reading);
-  line-height: var(--leading-reading);
-  font-synthesis: style;
   scrollbar-width: thin;
 }
 .markdown-editor:has(> .document-heading) {
@@ -135,7 +130,7 @@
   padding-block: 0 96px;
   min-width: 0;
   cursor: text;
-  caret-color: var(--note-text);
+  caret-color: var(--markdown-text);
 }
 .markdown-body .cm-editor .cm-line {
   min-height: 1lh;
@@ -148,68 +143,6 @@
 .markdown-body .cm-placeholder {
   color: var(--muted);
 }
-.md-heading {
-  font-weight: 650;
-  letter-spacing: -0.018em;
-}
-.md-h1 {
-  color: var(--note-heading-1);
-}
-.md-h2 {
-  color: var(--note-heading-2);
-}
-.md-h3 {
-  color: var(--note-heading-3);
-}
-.md-h4 {
-  color: var(--note-heading-4);
-}
-.md-h5 {
-  color: var(--note-heading-5);
-}
-.md-h6 {
-  color: var(--note-heading-6);
-}
-.md-heading.md-h1 {
-  font-size: 1.75em;
-}
-.md-heading.md-h2 {
-  font-size: 1.45em;
-}
-.md-heading.md-h3 {
-  font-size: 1.22em;
-}
-.md-heading.md-h4 {
-  font-size: 1.08em;
-}
-.md-strong {
-  font-weight: 700;
-}
-.md-em {
-  font-style: italic;
-}
-.md-strike {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-.md-link {
-  color: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
-.md-link:hover {
-  color: var(--accent-ink);
-}
-.md-code,
-.md-code-block {
-  font-family: var(--font-mono);
-  background: var(--note-code);
-  color: var(--note-text);
-}
-.md-code {
-  padding: 1px 4px;
-  border-radius: var(--radius-detail);
-}
 .markdown-body .cm-editor .cm-line.md-code-block {
   padding-inline: 12px;
 }
@@ -217,27 +150,6 @@
   height: 0;
   min-height: 0;
   overflow: hidden;
-}
-.markdown-body .cm-editor .cm-line.md-quote {
-  border-left: 3px solid var(--divider);
-  padding-left: 12px;
-  color: var(--muted);
-}
-.md-list-marker {
-  display: inline-block;
-  min-width: 1.1em;
-  margin-right: 6px;
-  text-align: center;
-  font-weight: 650;
-  color: var(--muted);
-}
-.md-task {
-  width: 15px;
-  height: 15px;
-  margin-inline: 2px 8px;
-  vertical-align: -2px;
-  accent-color: var(--note-text);
-  cursor: pointer;
 }
 .md-rule {
   display: inline-block;
@@ -257,10 +169,6 @@
   display: block;
   max-width: 100%;
   cursor: zoom-in;
-}
-.md-image-open > img {
-  max-width: 100%;
-  height: auto;
 }
 .md-image-align {
   position: absolute;
@@ -408,22 +316,11 @@
   color: var(--ink);
   font-size: var(--text-detail);
 }
-.md-table table {
-  border-collapse: collapse;
-  width: 100%;
-  color: inherit;
-}
-.md-table th,
-.md-table td {
-  border: 1px solid var(--divider);
-  vertical-align: top;
-  min-width: 92px;
+.md-table :is(th, td) {
   padding: 0;
 }
 .md-table th {
   position: relative;
-  background: var(--panel);
-  font-weight: 650;
 }
 .md-resize-column {
   position: absolute;
@@ -457,7 +354,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-height: 2.35em;
-  padding: 6px 10px;
   cursor: text;
   border: none;
 }
@@ -467,14 +363,6 @@
 .md-table .md-cell-input .cm-line {
   text-align: inherit;
 }
-.md-table img {
-  max-width: 100%;
-  height: auto;
-}
-.md-table .md-cell code {
-  font-family: var(--font-mono);
-  background: var(--note-code);
-}
 .md-formula {
   cursor: text;
   color: inherit;
@@ -483,7 +371,6 @@
 .md-formula-display {
   display: block;
   width: 100%;
-  overflow-x: auto;
 }
 .md-diagram-panel {
   position: relative;

@@ -24,6 +24,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "macOS": {
+      "hardenedRuntime": true
+    },
+    "iOS": {
+      "developmentTeam": "59ZR7JA6KJ"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

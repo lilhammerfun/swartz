@@ -1,0 +1,246 @@
+/* The note editor decorates source lines. Streamdown renders semantic elements.
+   Share presentation without changing either renderer's source offsets or controls. */
+.markdown-editor,
+.markdown-reading {
+  --markdown-marker-width: 1.1em;
+  --markdown-marker-gap: 6px;
+  color: var(--markdown-text);
+  font-family: var(--font-reading-system);
+  font-size: var(--text-reading);
+  line-height: var(--leading-reading);
+  font-synthesis: style;
+  overflow-wrap: anywhere;
+}
+
+/* Outline buttons share heading colors but retain their own control size. */
+.md-heading,
+.markdown-reading :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--markdown-heading-size, 1em);
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  line-height: var(--leading-reading);
+}
+.md-h1,
+.markdown-reading h1 {
+  --markdown-heading-size: 1.75em;
+  color: var(--markdown-heading-1);
+}
+.md-h2,
+.markdown-reading h2 {
+  --markdown-heading-size: 1.45em;
+  color: var(--markdown-heading-2);
+}
+.md-h3,
+.markdown-reading h3 {
+  --markdown-heading-size: 1.22em;
+  color: var(--markdown-heading-3);
+}
+.md-h4,
+.markdown-reading h4 {
+  --markdown-heading-size: 1.08em;
+  color: var(--markdown-heading-4);
+}
+.md-h5,
+.markdown-reading h5 {
+  color: var(--markdown-heading-5);
+}
+.md-h6,
+.markdown-reading h6 {
+  color: var(--markdown-heading-6);
+}
+.md-strong,
+:is(.markdown-reading, .md-cell) [data-streamdown="strong"] {
+  font-weight: 700;
+}
+.md-em {
+  font-style: italic;
+}
+.md-strike,
+:is(.markdown-reading, .md-cell) del {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.md-link,
+:is(.markdown-reading, .md-cell) [data-streamdown="link"] {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.md-link:hover,
+:is(.markdown-reading, .md-cell) [data-streamdown="link"]:hover {
+  color: var(--accent-ink);
+}
+.markdown-body .cm-editor .cm-line.md-quote,
+.markdown-reading blockquote {
+  border-inline-start: 3px solid var(--divider);
+  padding-inline-start: 12px;
+  color: var(--muted);
+  font-style: normal;
+}
+.md-list-marker,
+.markdown-reading li::marker {
+  font-weight: 650;
+  color: var(--muted);
+}
+.md-list-marker {
+  display: inline-block;
+  min-width: var(--markdown-marker-width);
+  margin-inline-end: var(--markdown-marker-gap);
+  text-align: center;
+}
+.md-task,
+.markdown-reading li input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin-inline: 2px 8px;
+  vertical-align: -2px;
+  accent-color: var(--markdown-text);
+}
+.md-task {
+  cursor: pointer;
+}
+.markdown-reading li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-inline-start: calc(
+    -1 * (var(--markdown-marker-width) + var(--markdown-marker-gap))
+  );
+}
+.md-code,
+.md-code-block,
+:is(.markdown-reading, .md-cell) [data-streamdown="inline-code"],
+.markdown-reading [data-streamdown="code-block-body"] {
+  font-family: var(--font-mono);
+  font-size: inherit;
+  background: var(--markdown-code);
+  color: var(--markdown-text);
+}
+.md-code,
+:is(.markdown-reading, .md-cell) [data-streamdown="inline-code"] {
+  padding: 1px 4px;
+  border-radius: var(--radius-detail);
+}
+/* Leave syntax colors and the copy toolbar to Streamdown. */
+.markdown-reading [data-streamdown="code-block"] {
+  background: var(--markdown-code);
+  border: none;
+  border-radius: var(--radius-detail);
+}
+:is(.markdown-reading, .prose) [data-streamdown="code-block-header"] {
+  user-select: none;
+}
+.markdown-reading [data-streamdown="code-block-body"] {
+  border: 0;
+  padding: 0.5rem;
+}
+.markdown-reading :is(pre, code) {
+  font-family: var(--font-mono);
+}
+
+/* The inner frame owns horizontal scrolling. Cell editors need the same
+   inset as read-only cells, applied inside the focusable editing surface. */
+.markdown-reading [data-streamdown="table-wrapper"],
+.markdown-reading [data-streamdown="table-wrapper"] > :has(> table) {
+  border: 0;
+  border-radius: var(--radius-detail);
+  padding: 0;
+}
+:is(.md-table, .markdown-reading) table {
+  border: 0;
+  border-collapse: collapse;
+  width: 100%;
+  color: inherit;
+}
+:is(.md-table, .markdown-reading) :is(th, td) {
+  border: 1px solid var(--divider);
+  vertical-align: top;
+  min-width: 92px;
+  font-size: inherit;
+  line-height: inherit;
+}
+:is(.md-table, .markdown-reading) th {
+  background: var(--panel);
+  font-weight: 650;
+}
+.markdown-reading :is(th, td),
+.md-table .md-cell,
+.md-table .md-cell-input .cm-editor .cm-content {
+  padding: 6px 10px;
+}
+.markdown-reading img,
+.md-table img,
+.md-image-open > img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-detail);
+}
+/* A completed formula gains a selection wrapper. Keep vertical spacing on
+   the outer block in both states so KaTeX cannot add a second margin. */
+.markdown-reading .katex-display,
+.md-formula-display .katex-display {
+  margin-block: 0;
+}
+.markdown-reading .katex-display,
+.md-formula-display {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Streamdown renders siblings directly. Saved chat wraps each sibling in a
+ * selectable row, so spacing must belong to that row, outside its hit area. */
+.markdown-reading,
+.markdown-reading .answer-body {
+  & > * {
+    margin-block: 0;
+  }
+  & > * + * {
+    margin-block-start: 12px;
+  }
+  &
+    > :where(
+      [data-streamdown^="heading-"],
+      .answer-block:has(> .answer-block-content > [data-streamdown^="heading-"])
+    ) {
+    &:not(:first-child) {
+      margin-block-start: 26px;
+    }
+    & + * {
+      margin-block-start: 8px;
+    }
+  }
+  & > :is(hr, .answer-block:has(> .answer-block-content > hr)) {
+    margin-block: 0;
+    & + * {
+      margin-block-start: 0;
+    }
+  }
+}
+/* Keep a rule centered in one selectable line, including while streaming.
+ * The line itself supplies the spacing on both sides. */
+.markdown-reading hr {
+  height: 1lh;
+  border: 0;
+  display: grid;
+  align-items: center;
+  &::before {
+    content: "";
+    border-top: 1px solid var(--divider);
+  }
+}
+.markdown-reading :is(ul, ol) {
+  list-style-position: outside;
+  padding-inline-start: calc(
+    var(--markdown-marker-width) + var(--markdown-marker-gap)
+  );
+}
+.markdown-reading li {
+  padding-block: 0;
+}
+.markdown-reading li:has(> p) + li,
+.markdown-reading li > :is(ul, ol) {
+  margin-block-start: 0.4em;
+}
+.markdown-reading li > p {
+  display: block;
+}

@@ -171,16 +171,8 @@
   background: var(--compare-highlight);
   color: inherit;
 }
-.comparison-row .prose :is(h1, h2, h3, h4, h5, h6):first-child {
-  margin-top: 0;
-}
-.comparison-row .prose :is(h1, h2, h3, h4, h5, h6):only-child {
-  font-size: var(--reading-h3);
-  line-height: 1.5;
-  margin-bottom: 0;
-}
 .structural-change h2 {
-  font-size: var(--reading-h3);
+  font-size: var(--text-subheading);
   line-height: 1.5;
   font-weight: 600;
 }

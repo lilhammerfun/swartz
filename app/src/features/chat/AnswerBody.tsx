@@ -52,7 +52,7 @@ type TextPassage = Extract<Passage, { kind: "text" }>;
 /** Shared passage controls. Readers have no inline reply cards. */
 export const AnswerSelection = createContext<{
   /** Enable document-level selection tracking for touch and keyboard gestures. */
-  reader?: "note" | "section";
+  reader?: boolean;
   /** Original Markdown for this answer or document. */
   source: string;
   /** Current native range or checked blocks in this answer. */
@@ -253,11 +253,7 @@ export function AnswerBody({
   return (
     <div
       ref={body}
-      className={
-        context.reader === "note"
-          ? "answer-body space-y-3"
-          : "answer-body reading-flow"
-      }
+      className="answer-body"
       data-selecting={checked ? "" : undefined}
       onPointerDown={(event) => {
         if (

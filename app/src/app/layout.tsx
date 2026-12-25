@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import "../styles/design-tokens.css";
 import "../styles/components.css";
 import "../styles/workspace.css";
+import "../styles/markdown-theme.css";
 import "../styles/markdown-editor.css";
 export const metadata: Metadata = {
   title: "OpenSwartz",

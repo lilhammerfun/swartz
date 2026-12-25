@@ -96,10 +96,6 @@
   padding-block: var(--document-top-inset) calc(20 * var(--spacing));
   overflow-wrap: anywhere;
 }
-.book-prose .prose:not(.reading-zh) {
-  font-size: 16px;
-  line-height: 1.9;
-}
 .book-prose:focus-visible {
   outline-offset: 4px;
 }
@@ -151,9 +147,4 @@
 }
 .book-alerts > [role="alert"] {
   color: var(--negative);
-}
-@container reader (max-width: 550px) {
-  .book-prose .prose:not(.reading-zh) {
-    font-size: 15px;
-  }
 }

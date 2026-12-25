@@ -102,14 +102,14 @@ export default function DocumentBody({
         <AnswerSelection.Provider
           value={{
             source: markdown,
-            reader: note ? "note" : "section",
+            reader: true,
             selection: selected ?? undefined,
             onChange: setSelected,
           }}
         >
           <MessageText
             note={note}
-            reading={!note}
+            reading
             selectable
             images={note ? undefined : (images ?? {})}
           >

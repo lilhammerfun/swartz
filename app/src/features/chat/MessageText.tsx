@@ -12,7 +12,6 @@ import {
 } from "streamdown";
 import type { Source, SourceRange } from "@/lib/types";
 import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
-import { cn } from "@/lib/utils";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
 import { mermaid, remarkDiagrams } from "@/lib/diagrams";
@@ -209,7 +208,7 @@ export default function MessageText({
   images?: ImageSources;
   /** Only saved note Markdown can contain images embedded by the editor. */
   note?: boolean;
-  /** Apply reading typography to lessons and book prose independently of column width. */
+  /** Use the shared Markdown theme for authored content, leaving auxiliary UI compact. */
   reading?: boolean;
   selectable?: boolean;
   /** Sorted source ranges for one static comparison fragment, outside selection mode. */
@@ -245,23 +244,11 @@ export default function MessageText({
         : undefined,
     [highlights],
   );
-  // Detect the document language independently of the controls. Notes share
-  // the reading typeface but keep their own block spacing.
-  const chinese =
-    (reading || note) &&
-    /\p{Script=Han}/u.test(children) &&
-    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
-      children,
-    );
   return (
     <Sources value={links}>
       <Images value={images}>
         <Streamdown
-          className={cn(
-            "prose",
-            reading && "reading-flow",
-            chinese && "reading-zh",
-          )}
+          className={reading ? "markdown-reading" : "prose"}
           components={note ? noteRenderers : components}
           plugins={plugins}
           remarkPlugins={remarkPlugins}

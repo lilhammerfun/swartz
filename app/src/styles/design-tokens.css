@@ -57,9 +57,7 @@
   --control-height: 32px;
   --text-reading: 16px;
   --leading-reading: 1.625;
-  --reading-h1: 24px;
-  --reading-h2: 20px;
-  --reading-h3: 18px;
+  --text-subheading: 18px;
   /* Resolve the column against the current pane, independently of language and font. */
   --reading-width: 760px;
   --reading-inset-main: max(24px, calc((100cqi - var(--reading-width)) / 2));
@@ -71,15 +69,15 @@
   --library-width: 960px;
   --library-inset: clamp(16px, 5cqi, 56px);
   --library-gap: 28px;
-  /* Heading levels are shared by the note's live preview and its outline. */
-  --note-heading-1: #2563eb;
-  --note-heading-2: #be123c;
-  --note-heading-3: #047857;
-  --note-heading-4: #7e22ce;
-  --note-heading-5: #b45309;
-  --note-heading-6: #0e7490;
-  --note-text: #37352f;
-  --note-code: #f7f7f5;
+  /* Markdown colors apply to document content and the note outline, not application chrome. */
+  --markdown-heading-1: #2563eb;
+  --markdown-heading-2: #be123c;
+  --markdown-heading-3: #047857;
+  --markdown-heading-4: #7e22ce;
+  --markdown-heading-5: #b45309;
+  --markdown-heading-6: #0e7490;
+  --markdown-text: #37352f;
+  --markdown-code: #f7f7f5;
 }
 @media (max-width: 1100px) {
   :root {
@@ -122,12 +120,12 @@
   --popover-shadow: #00000055;
   --dialog-shadow: #00000088;
   --scrim: #00000099;
-  --note-heading-1: #60a5fa;
-  --note-heading-2: #fb7185;
-  --note-heading-3: #34d399;
-  --note-heading-4: #c084fc;
-  --note-heading-5: #fbbf24;
-  --note-heading-6: #22d3ee;
-  --note-text: var(--ink);
-  --note-code: var(--control);
+  --markdown-heading-1: #60a5fa;
+  --markdown-heading-2: #fb7185;
+  --markdown-heading-3: #34d399;
+  --markdown-heading-4: #c084fc;
+  --markdown-heading-5: #fbbf24;
+  --markdown-heading-6: #22d3ee;
+  --markdown-text: var(--ink);
+  --markdown-code: var(--control);
 }

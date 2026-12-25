@@ -559,7 +559,9 @@ export default function Textbook({
                     )}
                   </div>
                   {book.description ? (
-                    <MessageText>{book.description.markdown}</MessageText>
+                    <MessageText reading>
+                      {book.description.markdown}
+                    </MessageText>
                   ) : (
                     !old && (
                       <MissingLearningGoal
@@ -680,7 +682,7 @@ export default function Textbook({
                 <h2 className="text-2xl font-semibold">
                   {review.proposal.manuscript.title}
                 </h2>
-                <MessageText>
+                <MessageText reading>
                   {review.proposal.initialGoal ??
                     current.description?.markdown ??
                     ""}
@@ -691,7 +693,7 @@ export default function Textbook({
                       {section.number} {section.title}
                     </h3>
                     {section.markdown ? (
-                      <MessageText images={current.images}>
+                      <MessageText reading images={current.images}>
                         {section.markdown}
                       </MessageText>
                     ) : (

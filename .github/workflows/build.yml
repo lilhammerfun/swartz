@@ -3,11 +3,16 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_desktop:
+        description: Build desktop installers and notarize both macOS images on main without publishing
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   desktop-changes:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.build_desktop)
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.changes.outputs.build }}
@@ -18,9 +23,16 @@ jobs:
       - id: changes
         env:
           BEFORE: ${{ github.event.before }}
+          SIGNING_CONFIGURED: ${{ secrets.APPLE_CERTIFICATE != '' || secrets.APPLE_CERTIFICATE_PASSWORD != '' || secrets.APPLE_ID != '' || secrets.APPLE_PASSWORD != '' }}
         run: |
           # Compare the entire push. The desktop loads ordinary web changes directly.
-          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- app/src-tauri rust-toolchain.toml .github/workflows/build.yml; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- app/src-tauri rust-toolchain.toml .github/workflows/build.yml; then
+            # Keep the last signed release until signing is enabled. Manual checks and
+            # partial configurations must still surface missing credentials as errors.
+            if [[ "$GITHUB_EVENT_NAME" == push && "$SIGNING_CONFIGURED" == false ]]; then
+              echo "::warning::Desktop release skipped. Apple signing credentials are not configured."
+              exit 0
+            fi
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -44,6 +56,8 @@ jobs:
             bundle: deb
             asset: linux-x64.deb
     runs-on: ${{ matrix.os }}
+    env:
+      TAURI_CLI: '@tauri-apps/cli@2.13.1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,15 +72,64 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - name: Build native installer
+      - name: Build native code and non-Apple installers
         working-directory: app
         shell: bash
         run: |
           set -euo pipefail
           printf '{"version":"0.1.%s"}\n' "$GITHUB_RUN_NUMBER" > src-tauri/release-version.json
-          npx --yes @tauri-apps/cli@2.13.1 build --ci --bundles ${{ matrix.bundle }} --config src-tauri/release-version.json -- --locked
+          # Keep the certificate out of npm installation and Cargo build scripts.
+          packaging=(--bundles ${{ matrix.bundle }})
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            packaging=(--no-bundle)
+          fi
+          npx --yes "$TAURI_CLI" build --ci "${packaging[@]}" --config src-tauri/release-version.json -- --locked
+      - name: Sign the macOS app and disk image with Developer ID
+        if: runner.os == 'macOS'
+        working-directory: app
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: 'Developer ID Application:'
+        run: |
+          set -euo pipefail
+          : "${APPLE_CERTIFICATE:?Missing APPLE_CERTIFICATE}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Missing APPLE_CERTIFICATE_PASSWORD}"
+          # Tauri imports the certificate into a temporary keychain and signs inside out.
+          npx --offline --yes "$TAURI_CLI" bundle --ci --bundles app,dmg --config src-tauri/release-version.json
+      - name: Stage the installer
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
           asset="${{ matrix.asset }}"
           cp src-tauri/target/release/bundle/${{ matrix.bundle }}/*."${asset##*.}" "Swartz-$asset"
+      - name: Verify signatures and notarize the distributed disk image
+        if: runner.os == 'macOS'
+        working-directory: app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_ID:?Missing APPLE_ID}"
+          : "${APPLE_PASSWORD:?Missing app-specific APPLE_PASSWORD}"
+          # Both platforms belong to the same Apple developer team.
+          team_id=$(jq -er '.bundle.iOS.developmentTeam' src-tauri/tauri.conf.json)
+          dmg="Swartz-${{ matrix.asset }}"
+          app=src-tauri/target/release/bundle/macos/Swartz.app
+          # Require Apple's Developer ID Application extension and our team on both signatures.
+          requirement="anchor apple generic and certificate leaf[subject.OU] = \"$team_id\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+          codesign --verify --deep --strict -R="$requirement" "$app"
+          codesign --verify --strict -R="$requirement" "$dmg"
+
+          # Only this step receives notary credentials, so Tauri never submits the inner app separately.
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$team_id" --wait --output-format json |
+            jq -e 'if .status == "Accepted" then . else error("Notarization \(.id) ended with \(.status)") end'
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.asset }}
@@ -76,6 +139,7 @@ jobs:
 
   publish-desktop:
     needs: [deploy, desktop]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -97,7 +161,7 @@ jobs:
           sha256sum Swartz-windows-x64.exe Swartz-macos-{arm64,x64}.dmg Swartz-linux-x64.deb > SHA256SUMS
           gh release create "desktop-v$version" Swartz-* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Swartz Desktop $version" \
-            --notes "Uses the online OpenSwartz workspace. Sign in through your system browser. Local projects from the old offline client are not imported. These builds are not signed with a publisher certificate or notarized."
+            --notes "Uses the online OpenSwartz workspace. Sign in through your system browser. Local projects from the old offline client are not imported. Both macOS disk images are signed with Developer ID and notarized by Apple. Windows and Linux installers are unsigned."
 
   web:
     runs-on: ubuntu-24.04
