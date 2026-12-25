@@ -40,7 +40,7 @@ if [[ "$command" == "observability $revision" ]]; then
 
   # Replace complete files only. Restore the last working set if a write or
   # reload fails, leaving the running application and other products untouched.
-  # shellcheck disable=SC2329  # Called by the EXIT trap during activation.
+  # shellcheck disable=SC2317,SC2329  # Called by the EXIT trap during activation.
   restore_monitoring() {
     local path name
     for path in "${changed[@]}"; do
