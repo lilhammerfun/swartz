@@ -11,6 +11,7 @@ import {
 import dynamic from "next/dynamic";
 import { IconBrandWikipedia, IconX } from "@tabler/icons-react";
 import DocumentHeading from "@/components/DocumentHeading";
+import { markdownClass } from "@/lib/markdown-typography";
 import { Alert } from "@/components/ui/alert";
 import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
 import { EditorToolbar } from "./editor/EditorToolbar";
@@ -512,7 +513,7 @@ export default function MarkdownEditor({
         {/* Measure the editor after the outline takes its space, before the scrollbar. */}
         <div className="@container flex min-w-0 flex-1">
           <div
-            className="markdown-editor"
+            className={markdownClass("markdown-editor", value)}
             data-selection-viewport=""
             ref={scroller}
             onMouseDownCapture={focusEnd}

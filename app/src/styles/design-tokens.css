@@ -55,8 +55,8 @@
   --text-ui: 13px;
   --text-detail: 12px;
   --control-height: 32px;
-  --text-reading: 16px;
-  --leading-reading: 1.625;
+  --text-reading: 15px;
+  --leading-reading: 1.6;
   --text-subheading: 18px;
   /* Resolve the column against the current pane, independently of language and font. */
   --reading-width: 760px;

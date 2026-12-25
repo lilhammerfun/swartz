@@ -12,32 +12,57 @@
   overflow-wrap: anywhere;
 }
 
-/* Outline buttons share heading colors but retain their own control size. */
+.markdown-latin {
+  font-family: var(--font-reading);
+}
+/* Latin chat replies use the same compact type as the prompt. */
+.thread-pane .markdown-reading.markdown-latin {
+  font-size: var(--text-body);
+  line-height: 24px;
+}
+
+/* Outline buttons share heading colors but retain their own control size.
+   Keep the heading scale independent of the surrounding paragraph size. */
 .md-heading,
 .markdown-reading :is(h1, h2, h3, h4, h5, h6) {
-  font-size: var(--markdown-heading-size, 1em);
   font-weight: 650;
   letter-spacing: -0.018em;
-  line-height: var(--leading-reading);
+  font-size: inherit;
+  line-height: 24px;
+}
+.md-heading.md-h1,
+.markdown-reading h1 {
+  font-size: 24px;
+  line-height: 32px;
+}
+.md-heading.md-h2,
+.markdown-reading h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+.md-heading.md-h3,
+.markdown-reading h3 {
+  font-size: var(--text-subheading);
+  line-height: 28px;
+}
+.md-heading.md-h4,
+.markdown-reading h4 {
+  font-size: 16px;
 }
 .md-h1,
 .markdown-reading h1 {
-  --markdown-heading-size: 1.75em;
   color: var(--markdown-heading-1);
 }
 .md-h2,
 .markdown-reading h2 {
-  --markdown-heading-size: 1.45em;
   color: var(--markdown-heading-2);
 }
 .md-h3,
 .markdown-reading h3 {
-  --markdown-heading-size: 1.22em;
   color: var(--markdown-heading-3);
 }
 .md-h4,
 .markdown-reading h4 {
-  --markdown-heading-size: 1.08em;
   color: var(--markdown-heading-4);
 }
 .md-h5,
@@ -151,6 +176,8 @@
   border-collapse: collapse;
   width: 100%;
   color: inherit;
+  font-size: var(--text-body);
+  line-height: 1.55;
 }
 :is(.md-table, .markdown-reading) :is(th, td) {
   border: 1px solid var(--divider);
