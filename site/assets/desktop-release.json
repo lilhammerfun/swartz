@@ -1,0 +1,9 @@
+{
+  "version": "0.1.85",
+  "macos": {
+    "arm64": "Swartz-0.1.85-macos-arm64.dmg",
+    "x64": "Swartz-0.1.85-macos-x64.dmg"
+  },
+  "windows": "Swartz-windows-x64.exe",
+  "linux": "Swartz-linux-x64.deb"
+}

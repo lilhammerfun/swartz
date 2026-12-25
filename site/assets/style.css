@@ -95,18 +95,36 @@ a:focus-visible {
 .site-links a {
   text-decoration: none;
 }
-.launch {
+.launch,
+.nav-outline {
   display: inline-flex;
   margin-inline-start: 25px;
   align-items: center;
   justify-content: center;
   min-height: 36px;
   padding-inline: 16px;
-  background: var(--action);
-  color: #fff;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
+.nav-outline {
+  color: var(--action);
+  border: 1px solid currentColor;
+}
+.nav-outline:hover {
+  background: color-mix(in srgb, var(--action) 5%, white);
+  color: var(--action-hover);
+}
+.nav-outline:active {
+  background: color-mix(in srgb, var(--action) 10%, white);
+  color: var(--action-pressed);
+}
+.nav-outline + .launch {
+  margin-inline-start: 10px;
+}
+.launch {
+  background: var(--action);
+  color: #fff;
 }
 .launch:hover {
   background: var(--action-hover);
@@ -115,7 +133,8 @@ a:focus-visible {
 .launch:active {
   background: var(--action-pressed);
 }
-.launch:focus-visible {
+.launch:focus-visible,
+.nav-outline:focus-visible {
   outline-color: var(--action);
   outline-offset: 3px;
 }
@@ -265,7 +284,8 @@ h1 {
   .masthead nav {
     font-size: 11px;
   }
-  .launch {
+  .launch,
+  .nav-outline {
     margin-inline-start: clamp(10px, 3vw, 20px);
     padding-inline: clamp(10px, 3vw, 16px);
     font-size: 12px;
@@ -313,11 +333,51 @@ h1 {
     gap: 12px 18px;
   }
 }
-@media (max-width: 360px) {
+/* Move the repository link to the footer before the header wraps. */
+.site-links .repo-link {
+  display: none;
+}
+@media (max-width: 515px) {
+  .masthead .repo-link {
+    display: none;
+  }
+  .site-links .repo-link {
+    display: inline;
+  }
+}
+@media (max-width: 460px) {
   .masthead {
     column-gap: 6px;
   }
-  .launch {
+  .wordmark {
+    font-size: 18px;
+  }
+  .masthead .launch,
+  .nav-outline {
+    padding-inline: 8px;
     margin-inline-start: 8px;
+  }
+  .nav-outline {
+    margin-inline-start: 4px;
+  }
+}
+@media (max-width: 374px) {
+  .masthead {
+    width: calc(100% - 24px);
+    column-gap: 4px;
+  }
+  .masthead .nav-icon {
+    width: 32px;
+  }
+  .wordmark {
+    font-size: 16px;
+  }
+  .masthead .launch,
+  .nav-outline {
+    padding-inline: 5px;
+    margin-inline-start: 6px;
+  }
+  .nav-outline {
+    margin-inline-start: 2px;
   }
 }

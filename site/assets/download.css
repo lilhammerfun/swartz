@@ -1,0 +1,107 @@
+/* Each platform owns one row, with direct links for its available builds. */
+.download-page {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+.download-page .language-switcher ul {
+  inset-inline: auto 0;
+}
+.download-page main {
+  flex: 1;
+  text-align: center;
+  padding-block: clamp(20px, 6vh, 80px) 56px;
+}
+.app-icon {
+  width: clamp(82px, 14vw, 116px);
+  height: auto;
+}
+.download-page h1 {
+  font-size: clamp(30px, 6vw, 50px);
+  margin: 8px 0 36px;
+}
+.version {
+  margin-inline-start: auto;
+}
+.platforms {
+  max-width: 490px;
+  margin-inline: auto;
+  font:
+    14px/1.5 ui-sans-serif,
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+.platforms ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.platforms li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 72px;
+}
+.platforms li + li {
+  border-top: 1px solid #e6e6e6;
+}
+.platforms strong {
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+}
+.platforms span {
+  color: #666;
+  font-weight: 400;
+  font-size: 13px;
+}
+.platforms strong span {
+  margin-inline-start: 10px;
+}
+.platforms li div {
+  display: flex;
+  gap: 8px;
+}
+.platforms a {
+  margin-inline-start: 0;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 92px;
+  padding-inline: 13px;
+  font-size: inherit;
+  font-weight: 550;
+  text-decoration: none;
+}
+.platforms a::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("download.svg") center / contain no-repeat;
+}
+.release-note {
+  color: #666;
+  font-size: 13px;
+  margin: 20px 0 0;
+}
+@media (max-width: 440px) {
+  .download-page h1 {
+    font-size: clamp(24px, 8vw, 34px);
+    margin-bottom: 24px;
+  }
+  .platforms strong span {
+    display: block;
+    margin: 0;
+  }
+  .platforms li div {
+    gap: 6px;
+  }
+  .platforms a {
+    min-width: 0;
+    padding-inline: 7px;
+    gap: 5px;
+    font-size: 13px;
+  }
+}
