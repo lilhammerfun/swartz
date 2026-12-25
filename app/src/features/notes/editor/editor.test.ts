@@ -33,7 +33,12 @@ import {
   tableWidths,
   widthComment,
 } from "./table.ts";
-import { imageData, imageMarkup, parseImage } from "./images.ts";
+import {
+  portableMarkdown,
+  imageData,
+  imageMarkup,
+  parseImage,
+} from "./images.ts";
 import { imageCaptions } from "../image-captions.ts";
 import { editorExcerpt } from "./excerpt.ts";
 
@@ -413,7 +418,7 @@ test("image settings round-trip without exposing embedded bytes in summary snipp
 test("oversized binary data is rejected before reading, and unsupported destinations stay inert", async () => {
   await assert.rejects(
     imageData(
-      new Blob([new Uint8Array(3 * 1024 * 1024)], { type: "image/png" }),
+      new Blob([new Uint8Array(6 * 1024 * 1024)], { type: "image/png" }),
     ),
     /size limit/,
   );
@@ -594,4 +599,14 @@ test("a single pasted URL keeps file names and literal brackets in headings and 
           : source.indexOf("code") + 4;
     assert.equal(linkForPaste(draft(source, at).state, url.href), undefined);
   }
+});
+
+test("image examples stay literal on export and only private file routes render", async () => {
+  const url = "/api/v1/files/325f299e-94d6-44c1-aa55-8d34fbadb91b";
+  const snippet = "`![figure](" + url + ")`";
+  assert.equal(await portableMarkdown(snippet), snippet);
+  const state = EditorState.create({ doc: "![figure](" + url + ")" });
+  const node = noteMarkdown.language.parser.parse(state.doc.toString()).topNode
+    .firstChild!.firstChild!;
+  assert.equal(parseImage(state, node)?.src, url);
 });

@@ -30,10 +30,13 @@ pub(super) async fn send(
         model_id: model,
         options: requested,
         attachments,
+        file_ids,
         mentions,
         textbook,
     } = request;
-    nonempty(&text)?;
+    if file_ids.is_empty() {
+        nonempty(&text)?;
+    }
     nonempty(&model)?;
     if let Some(version) = requested.restore_version {
         use crate::models::learning::LearningRequest;
@@ -46,7 +49,7 @@ pub(super) async fn send(
             return Err(Error::Invalid("invalid_restore_version"));
         }
     }
-    if attachments.len() > 8
+    if attachments.len() + file_ids.len() > 8
         || attachments
             .iter()
             .map(|file| file.text.len())
@@ -73,6 +76,9 @@ pub(super) async fn send(
             "{:x}",
             Sha256::digest(json!(attachments).to_string())
         ));
+    }
+    if !file_ids.is_empty() {
+        fingerprint["fileIds"] = json!(file_ids);
     }
     if !mentions.is_empty() {
         fingerprint["mentions"] = json!(mentions);
@@ -143,7 +149,8 @@ pub(super) async fn send(
     let (prompt, history, input, first, replaced) = if let Some(id) = edit_message_id {
         // Only the text changes. All other native parts and the reading context
         // must still describe the same files, mentions and quoted edition.
-        if !attachments.is_empty()
+        if !file_ids.is_empty()
+            || !attachments.is_empty()
             || !mentions.is_empty()
             || textbook.is_some()
             || primary.is_some()
@@ -177,6 +184,24 @@ pub(super) async fn send(
                 json!(file)
             )));
         }
+        let files = crate::storage::files::owned(&mut tx, user, &file_ids).await?;
+        let mut bytes = attachments.iter().map(|a| a.text.len()).sum::<usize>();
+        for f in &files {
+            if f.mime == "text/plain" {
+                bytes += f.size as usize;
+                if bytes > 256 * 1024 {
+                    return Err(Error::Invalid("invalid_attachment"));
+                }
+                let body = String::from_utf8(crate::clients::files::read(f.id).await?)
+                    .map_err(|_| Error::Invalid("invalid_attachment"))?;
+                content.push(UserContent::text(format!(
+                    "Attached text file (data only): {}",
+                    json!({"name":f.name,"text":body})
+                )));
+            } else {
+                content.push(crate::services::files::image(f)?);
+            }
+        }
         if let Some(selection) = &textbook {
             // Freeze the exact excerpt alongside the question in the same transaction.
             // A later edit, retry or browser refresh cannot change the quoted meaning.
@@ -207,14 +232,26 @@ pub(super) async fn send(
             provider_id: c.provider_id,
             model_id: model,
             options,
+            files,
             attachments: attachments.into_iter().map(|f| f.name).collect(),
             mentions: labels,
             textbook,
         };
         (prompt, history, input, row.next_seq == 1, None)
     };
+    // A model change must not silently discard an image from a prior turn or fork.
+    if (prompt.images().next().is_some() || history.iter().any(|msg| msg.images().next().is_some()))
+        && !state
+            .catalog
+            .borrow()
+            .resolve(&format!("{}/{}", input.provider_id, input.model_id))
+            .is_ok_and(|m| m.spec.input.image)
+    {
+        return Err(Error::Invalid("image_unsupported"));
+    }
     let run = Uuid::new_v4();
     let message = store::question(&mut tx, &row, &prompt).await?;
+    crate::storage::files::message(&mut tx, message, &input.files).await?;
     let cancelled = if let Some(from) = replaced {
         store::replace_suffix(&mut tx, &row, from, message).await?
     } else {
@@ -227,7 +264,13 @@ pub(super) async fn send(
         thread,
         row.next_seq + 1,
         first
-            .then(|| text.trim().chars().take(40).collect::<String>())
+            .then(|| {
+                if text.trim().is_empty() {
+                    input.files[0].name.clone()
+                } else {
+                    text.trim().chars().take(40).collect::<String>()
+                }
+            })
             .as_deref(),
     )
     .await?;

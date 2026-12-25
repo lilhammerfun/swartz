@@ -185,6 +185,11 @@ export class NoteStore {
             current.note.title === d.note.title
               ? saved.title
               : current.note.title,
+          // Adopt stored image destinations without overwriting a newer local edit.
+          markdown:
+            current.note.markdown === d.note.markdown
+              ? saved.markdown
+              : current.note.markdown,
           version: saved.version,
         },
         savedRevision: d.revision,

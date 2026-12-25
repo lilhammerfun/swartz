@@ -20,7 +20,13 @@ export type ModelGroup = {
   /** Public, masked summary of the saved connection. */
   connection: Connection;
   /** Active text models from the provider catalog. */
-  models: { id: string; label: string; tools?: boolean; efforts?: string[] }[];
+  models: {
+    id: string;
+    label: string;
+    image?: boolean;
+    tools?: boolean;
+    efforts?: string[];
+  }[];
   /** A failed catalog does not prevent using other connections. */
   error?: string;
   /** A refresh can keep the user's previous selection visible. */

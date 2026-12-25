@@ -14,6 +14,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let config = Config::from_env()?;
+    swartz_server::clients::files::configure()?;
     let pool = PgPoolOptions::new()
         .max_connections(12)
         // Bound the wait for a connection when PostgreSQL is unavailable. This
@@ -22,10 +23,14 @@ async fn main() -> anyhow::Result<()> {
         .connect(&config.database_url)
         .await?;
     storage::migrate(&pool).await?;
+    if std::env::args().nth(1).as_deref() == Some("--migrate-files") {
+        return swartz_server::services::files::migrate(&pool).await;
+    }
     // Hold a database lock for this process: startup recovery is only valid for a single executor.
     let instance = storage::acquire_executor_lock(&pool).await?;
     let addr = config.listen_addr.clone();
     let state = swartz_server::state(config, pool)?;
+    swartz_server::services::files::start(state.pool.clone());
     swartz_server::workers::catalog::start(&state);
     swartz_server::workers::authoring::start(state.clone()).await?;
     swartz_server::workers::conversations::recover(&state).await?;

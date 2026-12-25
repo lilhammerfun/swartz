@@ -13,3 +13,5 @@ pub(crate) mod pedagogy;
 pub mod projects;
 pub(crate) mod reading;
 pub(crate) mod web;
+
+pub mod files;

@@ -1,47 +1,41 @@
-/** Read text attachments before admission so a reconnect can replay exactly the same question. */
+/** Validate the whole selection before uploading any file. */
 import { translate } from "../../lib/i18n.ts";
-import type { PromptDraft } from "./api.ts";
+import type { StoredFile } from "../../lib/files.ts";
 import type { ModelGroup } from "./model-options.ts";
 
-type Documents = NonNullable<PromptDraft["attachments"]>;
-
-/** Reject the entire new selection on failure, leaving the existing draft untouched. */
-export async function attachTextFiles(
-  current: Documents,
-  files: File[],
-): Promise<Documents> {
-  const bytes = new TextEncoder();
-  const size =
-    current.reduce((n, file) => n + bytes.encode(file.text).length, 0) +
-    files.reduce((n, file) => n + file.size, 0);
-  if (current.length + files.length > 8 || size > 256 * 1024)
+/** Apply the shared batch limit and the separate text budget to a pending turn. */
+export async function validateFiles(current: StoredFile[], files: File[]) {
+  const text = files.filter((file) => !file.type.startsWith("image/"));
+  const bytes =
+    current
+      .filter((f) => f.mime === "text/plain")
+      .reduce((n, f) => n + f.size, 0) + text.reduce((n, f) => n + f.size, 0);
+  if (current.length + files.length > 8 || bytes > 256 * 1024)
     throw new Error(
-      translate("Attach up to 8 files, at most 256 KB in total."),
+      translate("Attach up to 8 files. Text files must total 256 KB or less."),
     );
-  const documents = await Promise.all(
-    files.map(async (file) => {
-      if (bytes.encode(file.name).length > 255 || !file.name.trim())
-        throw new Error(translate("Choose a shorter file name."));
-      try {
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(
-          await file.arrayBuffer(),
-        );
-        if (!text.includes("\0") && !text.startsWith("%PDF-"))
-          return { name: file.name, text };
-      } catch {
-        // The same action works for binary data, unreadable files and invalid UTF-8.
-      }
-      throw new Error(
-        translate(
-          "{{name}} cannot be read as UTF-8 text. Choose a text file.",
-          {
-            name: file.name,
-          },
-        ),
+  for (const file of files) {
+    if (file.size > 5 * 1024 * 1024)
+      throw new Error(translate("Images have a 5 MB size limit."));
+    if (file.type.startsWith("image/")) {
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type))
+        throw new Error(translate("Choose a PNG, JPEG, GIF or WebP image."));
+      continue;
+    }
+    try {
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(
+        await file.arrayBuffer(),
       );
-    }),
-  );
-  return [...current, ...documents];
+      if (!content.includes("\0") && !content.startsWith("%PDF-")) continue;
+    } catch {
+      // Reject the entire selection before starting any transfers.
+    }
+    throw new Error(
+      translate("{{name}} cannot be read as UTF-8 text. Choose a text file.", {
+        name: file.name,
+      }),
+    );
+  }
 }
 
 /** Only offer explicit reasoning levels supported by this connection and model. */

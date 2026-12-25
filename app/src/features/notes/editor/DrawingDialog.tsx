@@ -59,7 +59,7 @@ export default function DrawingDialog({
       disposed = true;
     };
   }, [image]);
-  /** Embed the scene and its preview in a single portable file, with no remote upload. */
+  /** Upload the editable scene and its preview together as one private PNG. */
   async function apply() {
     if (!canvas || !api.current) return;
     const elements = api.current.getSceneElements();

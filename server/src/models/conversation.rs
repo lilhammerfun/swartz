@@ -100,6 +100,9 @@ pub struct RunInput {
     /// Display labels only. File contents live in the native user message.
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Metadata for durable originals. Image bytes are resolved only on a provider call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) files: Vec<crate::models::files::File>,
     /// Saved titles for the question's reference chips. Rig owns the original text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) mentions: Vec<MentionLabel>,

@@ -266,6 +266,7 @@ pub(crate) async fn finish(
     originals: Vec<crate::models::web::Original>,
     topics: &[Coverage],
 ) -> Result<()> {
+    let originals = super::images::prepare(pool, job.owner_id, originals).await?;
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, job.owner_id, job.project_id).await?;
     if let Some(generation) = &job.generation {

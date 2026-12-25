@@ -29,8 +29,8 @@ impl SessionStore<'_> {
         } else {
             memory::check_name(name)?;
         }
-        sqlx::query_scalar(
-            "SELECT bytes FROM swartz.session_objects WHERE thread_id=$1 AND is_log=$2 AND name=$3",
+        let (bytes,file): (Option<Vec<u8>>,Option<Uuid>)=sqlx::query_as(
+            "SELECT bytes,file_id FROM swartz.session_objects WHERE thread_id=$1 AND is_log=$2 AND name=$3",
         )
         .bind(self.thread)
         .bind(log)
@@ -38,7 +38,14 @@ impl SessionStore<'_> {
         .fetch_optional(&mut **self.db.lock().await)
         .await
         .map_err(io::Error::other)?
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        match (bytes, file) {
+            (Some(b), _) => Ok(b),
+            (_, Some(id)) => crate::clients::files::read(id)
+                .await
+                .map_err(io::Error::other),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
     }
 
     /// Compare the byte count in the write itself, including the empty-log race.
@@ -56,7 +63,7 @@ impl SessionStore<'_> {
             sqlx::query(
                 "INSERT INTO swartz.session_objects AS s(thread_id,is_log,name,bytes)
                  VALUES($1,true,$2,$3) ON CONFLICT(thread_id,is_log,name)
-                 DO UPDATE SET bytes=excluded.bytes WHERE octet_length(s.bytes)=0",
+                 DO UPDATE SET bytes=excluded.bytes,file_id=NULL WHERE octet_length(s.bytes)=0",
             )
             .bind(self.thread)
             .bind(name)
@@ -118,7 +125,7 @@ impl AsyncStore for SessionStore<'_> {
     async fn write_file_async(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         memory::check_name(name)?;
         sqlx::query("INSERT INTO swartz.session_objects(thread_id,is_log,name,bytes)
-            VALUES($1,false,$2,$3) ON CONFLICT(thread_id,is_log,name) DO UPDATE SET bytes=excluded.bytes")
+            VALUES($1,false,$2,$3) ON CONFLICT(thread_id,is_log,name) DO UPDATE SET bytes=excluded.bytes,file_id=NULL")
             .bind(self.thread).bind(name).bind(bytes)
             .execute(&mut **self.db.lock().await).await.map_err(io::Error::other)?;
         Ok(())

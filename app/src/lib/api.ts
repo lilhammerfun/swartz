@@ -174,8 +174,12 @@ export function errorText(error: unknown): string {
         effort_unsupported: translate(
           "Choose Auto or an effort supported by this model.",
         ),
+        file_storage_unavailable: translate(
+          "File uploads are unavailable on this server.",
+        ),
+        image_unsupported: translate("Choose a model that supports images."),
         invalid_attachment: translate(
-          "Attach up to 8 UTF-8 text files, at most 256 KB in total.",
+          "Choose PNG, JPEG, GIF, WebP or UTF-8 text files.",
         ),
         provider_auth: translate(
           "The provider rejected the API key. Check the key and base URL.",

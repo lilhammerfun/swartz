@@ -126,6 +126,8 @@ async fn write_note(
     project: Uuid,
 ) -> Result<Value> {
     nonempty(title)?;
+    let normalized = crate::services::files::externalize(pool, user, markdown, false).await?;
+    let markdown = normalized.as_str();
     let mut tx = pool.begin().await?;
     storage::projects::destination(&mut tx, user, project).await?;
     let value = if let Some((id, version)) = target {
@@ -133,6 +135,14 @@ async fn write_note(
     } else {
         storage::notes::create_note(&mut tx, user, title, markdown, project).await?
     };
+    let id = serde_json::from_value(value["id"].clone()).map_err(anyhow::Error::from)?;
+    storage::files::note(
+        &mut tx,
+        user,
+        id,
+        &crate::services::files::references(markdown),
+    )
+    .await?;
     tx.commit().await?;
     Ok(value)
 }

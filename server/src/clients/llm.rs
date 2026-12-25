@@ -112,7 +112,7 @@ pub fn models(catalog: &Catalog, provider: &str) -> Vec<Value> {
     choices
         .into_iter()
         .map(|m| {
-            json!({"id":m.id,"label":m.display_name,"tools":m.tools,
+            json!({"id":m.id,"label":m.display_name,"tools":m.tools,"image":m.input.image,
             "efforts":m.reasoning.levels().unwrap_or_default()})
         })
         .collect()

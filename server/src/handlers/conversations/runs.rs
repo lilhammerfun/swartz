@@ -27,7 +27,7 @@ pub(super) struct Send {
     pub(super) request_key: Uuid,
     /// Replace this visible question and regenerate from the preceding context.
     pub(super) edit_message_id: Option<Uuid>,
-    /// Question body; whitespace-only input is rejected.
+    /// Question body. A new turn may consist solely of uploaded files.
     pub(super) text: String,
     /// Current account's saved model connection; the request carries no API key.
     pub(super) connection_id: Uuid,
@@ -39,6 +39,9 @@ pub(super) struct Send {
     /// Small UTF-8 files are additional text parts in the user message.
     #[serde(default)]
     pub(super) attachments: Vec<Attachment>,
+    /// Uploaded file identifiers in display order. Names and MIME types come from storage.
+    #[serde(default)]
+    pub(super) file_ids: Vec<Uuid>,
     /// Explicit mentions in selection order. The server supplies all titles and bodies.
     #[serde(default)]
     pub(super) mentions: Vec<crate::models::conversation::Mention>,

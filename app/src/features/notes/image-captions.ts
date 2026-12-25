@@ -1,11 +1,13 @@
 /** Share image sources and captions between Markdown previews, reading and editing. */
 
+import { isFileUrl } from "../../lib/files.ts";
 import { translate } from "../../lib/i18n.ts";
 
 /** Do not navigate to local files or invoke executable URLs from a note. */
 export function supportedImage(source: string) {
-  return /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(
-    source,
+  return (
+    isFileUrl(source) ||
+    /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(source)
   );
 }
 
@@ -31,7 +33,7 @@ export function imageCaptions(source: string) {
   return source
     .replace(/^\s*<!--\s*local-markdown:table-widths\s*=[^>]*(?:-->|$)/gim, "")
     .replace(
-      /!\[([^\]\n]*)\]\(data:image\/[^)\n]*(?:\)|$)/gi,
+      /!\[([^\]\n]*)\]\((?:data:image\/|\/api\/v1\/files\/)[^)\n]*(?:\)|$)/gi,
       (_, alt: string) => alt || translate("Image"),
     )
     .replace(

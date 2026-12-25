@@ -390,7 +390,14 @@ function ThreadContent({
     const connection =
       draft.request?.connectionId ?? message?.connectionId ?? connectionId;
     const model = draft.request?.modelId ?? message?.modelId ?? modelId;
-    if (loading || busy || active || !text.trim() || !connection || !model)
+    if (
+      loading ||
+      busy ||
+      active ||
+      (!text.trim() && !(message ?? draft).attachments?.length) ||
+      !connection ||
+      !model
+    )
       return;
     setBusy(true);
     setError("");
@@ -739,6 +746,14 @@ function ThreadContent({
                           )}
                           {!!row.run?.mentions?.length && (
                             <Attachments names={row.run.mentions} />
+                          )}
+                          {!!row.run?.files?.length && (
+                            <Attachments
+                              names={row.run.files}
+                              onAdd={(markdown) =>
+                                excerpt(row.message, markdown)
+                              }
+                            />
                           )}
                           {!!row.run?.attachments?.length && (
                             <Attachments names={row.run.attachments} />

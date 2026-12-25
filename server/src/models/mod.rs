@@ -40,3 +40,5 @@ pub fn nonempty(text: &str) -> Result<()> {
         Ok(())
     }
 }
+
+pub mod files;

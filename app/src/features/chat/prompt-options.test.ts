@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  attachTextFiles,
+  validateFiles,
   modelEfforts,
   mentionAtCaret,
 } from "./prompt-options.ts";
@@ -20,10 +20,13 @@ test("a mention ends at the caret and leaves email addresses alone", () => {
 });
 
 test("text selection preserves Unicode and never partially attaches a rejected batch", async () => {
-  const first = await attachTextFiles([], [new File(["圆的半径"], "课本.md")]);
-  assert.deepEqual(first, [{ name: "课本.md", text: "圆的半径" }]);
+  await validateFiles([], [new File(["圆的半径"], "课本.md")]);
+  const first = [{ id: "a", name: "课本.md", mime: "text/plain", size: 12 }];
+  await validateFiles(first, [
+    new File([new Uint8Array(500000)], "figure.png", { type: "image/png" }),
+  ]);
   await assert.rejects(
-    attachTextFiles(first, [
+    validateFiles(first, [
       new File(["valid"], "text.txt"),
       new File([new Uint8Array([255])], "bad.txt"),
     ]),
@@ -31,11 +34,11 @@ test("text selection preserves Unicode and never partially attaches a rejected b
   );
   assert.equal(first.length, 1);
   await assert.rejects(
-    attachTextFiles(first, [new File(["α".repeat(131072)], "too-big.md")]),
+    validateFiles(first, [new File(["α".repeat(131072)], "too-big.md")]),
     /256 KB/,
   );
   await assert.rejects(
-    attachTextFiles(
+    validateFiles(
       first,
       Array.from({ length: 8 }, () => new File(["a"], "a.txt")),
     ),

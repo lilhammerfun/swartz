@@ -77,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .merge(controllers::search::router())
         .merge(controllers::home::router())
         .merge(controllers::reading::router())
+        .merge(controllers::files::router())
         .merge(controllers::textbook_images::router())
         .merge(controllers::auth::router());
     let api = Router::new()

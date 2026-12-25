@@ -1,5 +1,6 @@
 "use client";
 /** Presentation for prompt context and citations. No provider or transport assumptions. */
+import { fileUrl, type StoredFile } from "@/lib/files";
 import type { MentionLabel } from "@/lib/types";
 import { useTranslation } from "react-i18next";
 import {
@@ -73,13 +74,15 @@ export function MentionIcon({ kind }: Pick<MentionLabel, "kind">) {
   return <Icon aria-hidden="true" className="size-4 shrink-0" />;
 }
 
-/** Only show metadata. Reading and transferring files belong to the caller. */
+/** Share a private original with a note without copying the image bytes. */
 export function Attachments({
   names,
+  onAdd,
   onRemove,
 }: {
   /** File names or the ordered note and section labels of a question. */
-  names: string[] | MentionLabel[];
+  names: string[] | MentionLabel[] | StoredFile[];
+  onAdd?: (markdown: string) => void;
   onRemove?: (index: number) => void;
 }) {
   const { t: tr } = useTranslation();
@@ -87,22 +90,59 @@ export function Attachments({
   return (
     <AttachmentGroup className="max-h-28 max-w-full overflow-y-auto">
       {names.map((item, index) => {
+        const file =
+          typeof item !== "string" && "mime" in item ? item : undefined;
+        const image = file?.mime.startsWith("image/")
+          ? fileUrl(file.id)
+          : undefined;
         const name =
           typeof item === "string"
             ? item
-            : "@" + (item.title || tr("Untitled note"));
+            : "mime" in item
+              ? item.name
+              : "@" + (item.title || tr("Untitled note"));
         return (
           <Attachment size="sm" key={index} className="max-w-full">
             <AttachmentMedia>
-              {typeof item === "string" ? (
+              {image ? (
+                <img src={image} alt="" className="size-5 object-cover" />
+              ) : typeof item === "string" || "mime" in item ? (
                 <IconFile />
               ) : (
                 <MentionIcon kind={item.kind} />
               )}
             </AttachmentMedia>
             <AttachmentContent>
-              <AttachmentTitle title={name}>{name}</AttachmentTitle>
+              <AttachmentTitle title={name}>
+                {file ? (
+                  <a
+                    href={fileUrl(file.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {name}
+                  </a>
+                ) : (
+                  name
+                )}
+              </AttachmentTitle>
             </AttachmentContent>
+            {image && onAdd && (
+              <AttachmentActions>
+                <AttachmentAction
+                  type="button"
+                  aria-label={tr("Add to note")}
+                  title={tr("Add to note")}
+                  onClick={() =>
+                    onAdd(
+                      "![" + name.replace(/[\[\]\\]/g, "") + "](" + image + ")",
+                    )
+                  }
+                >
+                  <IconBrandWikipedia />
+                </AttachmentAction>
+              </AttachmentActions>
+            )}
             {onRemove && (
               <AttachmentActions>
                 <AttachmentAction

@@ -6,3 +6,5 @@ pub(crate) mod reading;
 pub(crate) mod search;
 pub(crate) mod textbook_images;
 pub(crate) mod web;
+
+pub mod files;

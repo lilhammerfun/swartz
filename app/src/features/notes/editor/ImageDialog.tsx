@@ -1,5 +1,6 @@
 "use client";
 /** Edit display metadata separately from the image bytes and the embedded drawing scene. */
+import { isFileUrl } from "../../../lib/files.ts";
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Dialog } from "@/components/ui/controls";
@@ -93,7 +94,8 @@ export function ImageDialog({
         {error && <Alert variant="destructive">{error}</Alert>}
         <div className="dialog-actions">
           {image.title === "Excalidraw" &&
-            image.src.startsWith("data:image/png;base64,") && (
+            (isFileUrl(image.src) ||
+              image.src.startsWith("data:image/png;base64,")) && (
               <Button variant="outline" type="button" onClick={onDraw}>
                 {tr("Edit drawing")}
               </Button>

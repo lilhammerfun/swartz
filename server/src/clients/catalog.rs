@@ -64,7 +64,7 @@ mod tests {
             r#"{"openai":{"models":{
             "new-chat":{"name":"New chat","tool_call":true,"reasoning":true,
                 "reasoning_options":[{"type":"effort","values":["low","high"]}],
-                "modalities":{"input":["text"],"output":["text"]}},
+                "modalities":{"input":["text","image"],"output":["text"]}},
             "new-embedding":{"type":"embedding","modalities":{"input":["text"],"output":["text"]}},
             "new-image":{"modalities":{"input":["text"],"output":["image"]}},
             "new-retired":{"status":"deprecated","modalities":{"input":["text"],"output":["text"]}}
@@ -79,7 +79,7 @@ mod tests {
         assert_eq!(new.len(), 1);
         assert_eq!(
             new[0],
-            &serde_json::json!({"id":"new-chat","label":"New chat","tools":true,"efforts":["low","high"]})
+            &serde_json::json!({"id":"new-chat","label":"New chat","tools":true,"image":true,"efforts":["low","high"]})
         );
         assert!(llm::supports_tools(&catalog, "openai", "new-chat", Some(Effort::High)).unwrap());
         assert!(llm::supports_tools(&catalog, "openai", "new-chat", Some(Effort::Medium)).is_err());

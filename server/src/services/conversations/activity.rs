@@ -237,6 +237,7 @@ mod tests {
                 ..Default::default()
             },
             attachments: vec![],
+            files: vec![],
             mentions: vec![],
             textbook: None,
         };

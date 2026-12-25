@@ -16,22 +16,51 @@ pub(crate) async fn existing(pool: &PgPool, book: Uuid, urls: &[String]) -> Resu
     .await?)
 }
 
+/// Upload outside the edition transaction. A rejected edition leaves only expiring objects.
+pub(super) async fn prepare(
+    pool: &PgPool,
+    user: Uuid,
+    originals: Vec<Original>,
+) -> Result<Vec<(Original, Option<Uuid>)>> {
+    let mut result = Vec::new();
+    for mut image in originals {
+        let file = if crate::clients::files::configured() {
+            Some(
+                crate::services::files::save(
+                    pool,
+                    user,
+                    format!("illustration.{}", &image.mime[6..]),
+                    image.mime,
+                    std::mem::take(&mut image.data),
+                    false,
+                )
+                .await?
+                .id,
+            )
+        } else {
+            None
+        };
+        result.push((image, file));
+    }
+    Ok(result)
+}
 /// Called within the editor's compare-and-append transaction, after network I/O.
 pub(super) async fn save(
     db: &mut PgConnection,
     book: Uuid,
-    originals: Vec<Original>,
+    originals: Vec<(Original, Option<Uuid>)>,
 ) -> Result<()> {
-    for image in originals {
+    for (image, file) in originals {
         sqlx::query(
-            "INSERT INTO swartz.textbook_images(book_id,source_url,page_url,mime,data)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT(book_id,source_url) DO NOTHING",
+            "INSERT INTO swartz.textbook_images(book_id,source_url,page_url,mime,data,file_id)
+            VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(book_id,source_url) DO NOTHING",
         )
         .bind(book)
         .bind(image.reference.url)
         .bind(image.reference.page)
         .bind(image.mime)
-        .bind(image.data)
+        .bind(file.is_none().then_some(image.data))
+        .bind(file)
         .execute(&mut *db)
         .await?;
     }
@@ -57,8 +86,8 @@ pub(super) async fn references(
 
 /// A guessed image ID cannot disclose a deleted project or another reader's illustrations.
 pub(crate) async fn read(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(String, Vec<u8>)> {
-    sqlx::query_as(
-        "SELECT i.mime,i.data FROM swartz.textbook_images i
+    let (mime, bytes, file): (String, Option<Vec<u8>>, Option<Uuid>) = sqlx::query_as(
+        "SELECT i.mime,i.data,i.file_id FROM swartz.textbook_images i
         JOIN swartz.textbooks b ON b.id=i.book_id
         JOIN swartz.projects p ON p.id=b.project_id
         WHERE i.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL",
@@ -67,5 +96,12 @@ pub(crate) async fn read(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(String,
     .bind(user)
     .fetch_optional(pool)
     .await?
-    .ok_or(Error::NotFound)
+    .ok_or(Error::NotFound)?;
+    Ok((
+        mime,
+        match file {
+            Some(id) => crate::clients::files::read(id).await?,
+            None => bytes.ok_or(Error::NotFound)?,
+        },
+    ))
 }

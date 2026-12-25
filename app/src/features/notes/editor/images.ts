@@ -1,18 +1,20 @@
-/** Images remain portable Markdown. A resized image uses a small HTML subset;
+/** Images reference private originals until export. A resized image uses a small HTML subset;
  * never mount the note's HTML, styles or event handlers into the editor. */
 import { translate } from "../../../lib/i18n.ts";
-import { Facet, type EditorState, type Text } from "@codemirror/state";
+import { noteMarkdown } from "./markdown.ts";
+import { Facet, EditorState, type Text } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import type { Note } from "../../../lib/types.ts";
 import { notePayload } from "../note-store.ts";
+import { uploadFile, fileUrl, isFileUrl } from "../../../lib/files.ts";
 import { imageAttributes, supportedImage } from "../image-captions.ts";
 import { blockFrame, edit } from "./commands.ts";
 import { dragWidth } from "../../../lib/drag-width.ts";
 
 /** Portable image data. The PNG title identifies scenes that can be reopened for drawing. */
 export type NoteImage = {
-  /** Explicit HTTP(S) address or an embedded raster image. */
+  /** Private file path, external HTTP(S) address or legacy embedded raster. */
   src: string;
   /** Fallback text for inaccessible images and note summaries. */
   alt: string;
@@ -40,7 +42,7 @@ export const imageEditor =
       change?: Partial<Pick<NoteImage, "width" | "align">>,
     ) => void
   >();
-// The note API limits the entire JSON request, including the base64 payload.
+// The note API limits the entire JSON request, including escaped markup.
 const maxNoteBytes = 4 * 1024 * 1024;
 const oversizedImage =
   "This image would exceed the note size limit. Choose a smaller image.";
@@ -268,19 +270,19 @@ export class ImagePreview extends WidgetType {
   }
 }
 
-/** Keep binary data in a portable image URL; PNG drawings include their editable scene. */
+/** Preserve original PNG scene metadata when storing an editable drawing. */
 export async function imageData(file: Blob) {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type))
     throw new Error(translate("Choose a PNG, JPEG, GIF or WebP image."));
-  if (Math.ceil(file.size / 3) * 4 >= maxNoteBytes)
-    throw new Error(translate(oversizedImage));
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () =>
-      reject(new Error(translate("Unable to read this image.")));
-    reader.readAsDataURL(file);
-  });
+  const image = await uploadFile(
+    file,
+    file instanceof File && file.name
+      ? file.name
+      : "image." + file.type.slice(6),
+  );
+  if (!image.mime.startsWith("image/"))
+    throw new Error(translate("Unable to read this image."));
+  return fileUrl(image.id);
 }
 
 /** Include UTF-8 text and JSON escaping in the existing 4 MiB API limit. */
@@ -289,7 +291,7 @@ export function checkImageSize(note: Note, markdown: string) {
     throw new Error(translate(oversizedImage));
 }
 
-/** Avoid inserting a binary payload that the note JSON endpoint cannot accept. */
+/** Avoid inserting markup that the note JSON endpoint cannot accept. */
 export function placeImage(
   view: EditorView,
   validateImage: (markdown: string) => void,
@@ -312,4 +314,52 @@ export function placeImage(
     selection: { anchor: from + insert.length },
     scrollIntoView: !replacing,
   })(view);
+}
+
+/** Resolve each private image once. Fail the export instead of producing a broken document. */
+export async function portableMarkdown(markdown: string) {
+  const images = new Map<string, string>();
+
+  if (!markdown.includes("/api/v1/files/")) return markdown;
+  const state = EditorState.create({ doc: markdown });
+  const source = state.doc.toString();
+  const ranges: { from: number; to: number; url: string }[] = [];
+  noteMarkdown.language.parser.parse(source).iterate({
+    enter(ref) {
+      if (!["Image", "HTMLTag", "HTMLBlock"].includes(ref.name)) return;
+      const url = parseImage(state, ref.node)?.src;
+      if (!url || !isFileUrl(url)) return;
+      const offset = ref.node.getChild("URL")?.from ?? ref.from;
+      const from = source.indexOf(url, offset);
+      if (from >= offset && from + url.length <= ref.to)
+        ranges.push({ from, to: from + url.length, url });
+      return false;
+    },
+  });
+  for (const { url } of ranges) {
+    if (images.has(url)) continue;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(translate("Unable to read this image."));
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/"))
+      throw new Error(translate("Unable to read this image."));
+    images.set(
+      url,
+      await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () =>
+          reject(new Error(translate("Unable to read this image.")));
+        reader.readAsDataURL(blob);
+      }),
+    );
+  }
+
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { from, to, url } of ranges) {
+    parts.push(source.slice(offset, from), images.get(url)!);
+    offset = to;
+  }
+  return parts.join("") + source.slice(offset);
 }

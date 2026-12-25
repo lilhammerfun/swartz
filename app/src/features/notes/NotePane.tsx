@@ -2,7 +2,7 @@
 /** Edit one autosaved Markdown draft. A chat may also show its quoted source. */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { checkImageSize } from "./editor/images";
+import { checkImageSize, portableMarkdown } from "./editor/images";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
 import DocumentHeading from "@/components/DocumentHeading";
@@ -152,12 +152,13 @@ export default function NotePane(
   const note = draft.note;
   /** Use the latest local draft for both formats. Its name identifies the download. */
   async function download(type: "md" | "docx") {
+    const markdown = await portableMarkdown(note.markdown);
     const blob =
       type === "md"
-        ? new Blob([note.markdown], { type: "text/markdown;charset=utf-8" })
+        ? new Blob([markdown], { type: "text/markdown;charset=utf-8" })
         : await (
             await import("./editor/word")
-          ).wordDocument(note.markdown, note.title);
+          ).wordDocument(markdown, note.title);
     const anchor = document.createElement("a");
     const url = URL.createObjectURL(blob);
     anchor.href = url;

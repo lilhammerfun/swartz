@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import ModelLogo from "@/features/chat/ModelLogo";
+import { isFileUrl } from "@/lib/files";
 import { errorText } from "@/lib/api";
 import type { Note, NoteSummary } from "@/lib/types";
 import { excerptText, type Excerpt } from "./excerpt";
@@ -120,7 +121,12 @@ export default function ExcerptDialog({
   const section = placement?.blocks
     .slice(0, placement.index)
     .findLast((block) => block.heading);
-  const canSuggest = items.length > 0 && connectionId && modelId;
+  // A private image path alone gives a text placement model no useful context.
+  const attachment = /^!\[([^\]\n]*)\]\(([^)]+)\)$/.exec(text);
+  const previewImage =
+    attachment && isFileUrl(attachment[2]) ? attachment : null;
+  const canSuggest =
+    !previewImage && items.length > 0 && connectionId && modelId;
   return (
     <Dialog
       title={tr("Add to note")}
@@ -213,7 +219,15 @@ export default function ExcerptDialog({
       <section aria-label={tr("Insertion preview")} className="excerpt-context">
         {before && <p>{before.tail}</p>}
         <blockquote className="excerpt-preview" tabIndex={0}>
-          {text}
+          {previewImage ? (
+            <img
+              className="max-h-36 max-w-full object-contain"
+              src={previewImage[2]}
+              alt={previewImage[1] || tr("Image")}
+            />
+          ) : (
+            text
+          )}
         </blockquote>
         {after && <p>{after.snippet}</p>}
       </section>

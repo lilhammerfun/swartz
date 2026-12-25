@@ -35,7 +35,8 @@ import {
 import MentionInput from "./MentionInput";
 import { Attachments, ContextUsage, TextbookQuote } from "./ChatElements";
 import type { PromptDraft } from "./api";
-import { attachTextFiles, modelEfforts } from "./prompt-options";
+import { uploadFile } from "@/lib/files";
+import { validateFiles, modelEfforts } from "./prompt-options";
 import ModelPicker, { type ModelPickerProps } from "./ModelPicker";
 
 /** Let any answer or adjacent reader append a quote to the main draft without submitting it. */
@@ -127,13 +128,19 @@ export default function ChatComposer({
   function setOptions(next: PromptDraft["options"]) {
     onDraftChange({ ...draft, options: next });
   }
-  /** Read text locally and keep the existing draft intact if any new file fails to decode. */
+  /** Upload once for paste, drop and picker and keep the existing draft intact if any new file fails to decode. */
   async function addFiles(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || locked || active) return;
     setReading(true);
     setFileError("");
     try {
-      const added = await attachTextFiles(draft.attachments ?? [], files);
+      await validateFiles(draft.attachments ?? [], files);
+      const added = [
+        ...(draft.attachments ?? []),
+        ...(await Promise.all(
+          files.map((file) => uploadFile(file, file.name)),
+        )),
+      ];
       onDraftChange({ ...draft, attachments: added });
     } catch (error) {
       setFileError(
@@ -148,11 +155,19 @@ export default function ChatComposer({
   const fileInput = useRef<HTMLInputElement>(null);
   const active =
     !!runStatus && ["running", "cancelling", "saving"].includes(runStatus);
+  const imageUnsupported =
+    !recovering &&
+    files.some((f) => f.mime.startsWith("image/")) &&
+    !!modelSelection.value &&
+    !modelSelection.groups
+      .find((g) => g.connection.id === modelSelection.connectionId)
+      ?.models.find((m) => m.id === modelSelection.value)?.image;
   const canSend =
     !busy &&
     !loading &&
     !reading &&
-    !!value.trim() &&
+    !imageUnsupported &&
+    (!!value.trim() || !!files.length) &&
     (active
       ? runStatus === "running" &&
         !recovering &&
@@ -184,11 +199,34 @@ export default function ChatComposer({
   return (
     <form
       className="composer"
+      onPaste={(event) => {
+        const images = Array.from(event.clipboardData.files).filter((f) =>
+          f.type.startsWith("image/"),
+        );
+        if (images.length) {
+          event.preventDefault();
+          void addFiles(images);
+        }
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length) {
+          event.preventDefault();
+          void addFiles(Array.from(event.dataTransfer.files));
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSend) onSend();
       }}
     >
+      {imageUnsupported && (
+        <div className="mb-2 text-sm text-destructive" role="alert">
+          {tr("Choose a model that supports images.")}
+        </div>
+      )}
       {fileError && (
         <div className="mb-2 text-sm text-destructive" role="alert">
           {fileError}
@@ -227,7 +265,7 @@ export default function ChatComposer({
         {files.length > 0 && (
           <InputGroupAddon align="block-start">
             <Attachments
-              names={files.map((file) => file.name)}
+              names={files}
               onRemove={
                 locked
                   ? undefined
@@ -282,11 +320,11 @@ export default function ChatComposer({
             variant="outline"
             size="icon-sm"
             aria-label={tr("Attach files")}
-            title={tr("Attach UTF-8 text files (up to 8 files, 256 KB total)")}
+            title={tr("Attach images or text files")}
             disabled={locked || active}
             onClick={() => fileInput.current?.click()}
           >
-            <IconPaperclip />
+            {reading ? <Spinner /> : <IconPaperclip />}
           </InputGroupButton>
           {context && <ContextUsage {...context} />}
           <ModelPicker

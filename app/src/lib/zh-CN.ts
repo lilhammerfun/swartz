@@ -190,8 +190,11 @@ export default {
   "Enter a valid Tavily API key.": "请输入有效的 Tavily API 密钥。",
   "Choose Auto or an effort supported by this model.":
     "请选择自动或此模型支持的推理强度。",
-  "Attach up to 8 UTF-8 text files, at most 256 KB in total.":
-    "最多可添加 8 个 UTF-8 文本文件，总大小不超过 256 KB。",
+  "Choose PNG, JPEG, GIF, WebP or UTF-8 text files.":
+    "请选择 PNG、JPEG、GIF、WebP 图片或 UTF-8 文本文件。",
+  "Images have a 5 MB size limit.": "每张图片不能超过 5 MB。",
+  "File uploads are unavailable on this server.": "此服务器暂不支持上传文件。",
+  "Choose a model that supports images.": "请选择支持图片的模型。",
   "The provider rejected the API key. Check the key and base URL.":
     "服务商拒绝了此 API 密钥，请检查密钥和接口地址。",
   "The provider requires payment. Check your balance.":
@@ -303,8 +306,7 @@ export default {
   "How would you like to change the contents?": "你想如何调整目录？",
   "Ask about this passage": "针对这段内容提问",
   "Attach files": "添加附件",
-  "Attach UTF-8 text files (up to 8 files, 256 KB total)":
-    "添加 UTF-8 文本文件（最多 8 个，共 256 KB）",
+  "Attach images or text files": "添加图片或文本文件",
   "Reasoning effort": "推理强度",
   "This model does not list adjustable effort levels.":
     "此模型未提供可调节的推理强度。",
@@ -458,8 +460,8 @@ export default {
   "Unable to load chat: {{error}}": "无法加载对话，{{error}}",
   "Refresh status": "刷新状态",
   "Selected answer actions": "所选回答的操作",
-  "Attach up to 8 files, at most 256 KB in total.":
-    "最多添加 8 个文件，总大小不超过 256 KB。",
+  "Attach up to 8 files. Text files must total 256 KB or less.":
+    "最多添加 8 个文件，文本文件合计不能超过 256 KB。",
   "Choose a shorter file name.": "请缩短文件名。",
   "{{name}} cannot be read as UTF-8 text. Choose a text file.":
     "无法以 UTF-8 编码读取「{{name}}」，请选择文本文件。",

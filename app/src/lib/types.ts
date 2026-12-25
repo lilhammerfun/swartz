@@ -156,6 +156,8 @@ export type Run = {
   };
   context?: { used: number; limit: number };
   attachments?: string[];
+  /** Immutable originals available to the owner. */
+  files?: import("./files.ts").StoredFile[];
   /** Mention labels captured at admission, independent of later renames. */
   mentions?: MentionLabel[] | null;
   /** A turn-specific textbook reference, independent of uploaded documents. */

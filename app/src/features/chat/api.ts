@@ -17,7 +17,8 @@ export type PromptDraft = {
   text: string;
   /** Selection labels stay with the draft. Only source kinds and IDs cross the request boundary. */
   mentions?: Mention[];
-  attachments?: { name: string; text: string }[];
+  /** Original metadata for previews. Only IDs cross the admission boundary. */
+  attachments?: import("../../lib/files.ts").StoredFile[];
   /** Only an explicitly quoted passage is included when the learner sends. */
   textbook?: TextbookSelection;
   options?: {
@@ -112,11 +113,12 @@ export function saveFeedback(
 
 /** Submit one question to the server. The UI owns key retention and explicit retries. */
 export function sendQuestion(thread: string, request: SendRequest) {
-  const { mentions, ...payload } = request;
+  const { mentions, attachments, ...payload } = request;
   return api<Run>(`/threads/${thread}/runs`, {
     method: "POST",
     body: JSON.stringify({
       ...payload,
+      fileIds: attachments?.map((file) => file.id),
       mentions: mentions?.map(({ kind, id }) => ({ kind, id })),
     }),
   });
