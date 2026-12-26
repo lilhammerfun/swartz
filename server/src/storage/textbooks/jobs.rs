@@ -2,7 +2,7 @@
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
-    learning::{Coverage, Impact},
+    learning::{Coverage, Impact, Plan},
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
 use sqlx::{PgPool, types::Json};
@@ -173,6 +173,8 @@ pub(crate) struct Base {
     draft: Option<PendingReview>,
     /// Proposed goal carried through edits until the first publication.
     pub initial_goal: Option<String>,
+    /// Proposed teaching sequence, distinct from an approved learning revision.
+    pub initial_plan: Option<Plan>,
 }
 
 /// Read the approved context and the latest draft under the same short project lock.
@@ -190,6 +192,7 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     .await?;
     let mut draft = None;
     let mut initial_goal = None;
+    let mut initial_plan = None;
     let head = if let Some((id, version, Json(p))) = preview {
         if !base_is_current(&mut db, job.project_id, job.book_id, version, &p).await? {
             return Err(Error::Conflict("book_changed"));
@@ -200,6 +203,7 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
             impact: p.impact,
         });
         initial_goal = p.initial_goal;
+        initial_plan = p.initial_plan;
         Some((version, Arc::new(p.manuscript)))
     } else {
         revision(&mut db, job.book_id, None)
@@ -213,6 +217,7 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         head,
         draft,
         initial_goal,
+        initial_plan,
     })
 }
 
@@ -253,7 +258,16 @@ async fn publish(
             .ok_or(Error::Invalid("invalid_book_edit"))?;
         super::goals::append(db, project, None, goal).await?;
     }
-    append(db, book, version + 1, &p.manuscript, &p.reason, p.bump).await
+    append(
+        db,
+        book,
+        version + 1,
+        &p.manuscript,
+        &p.reason,
+        p.bump,
+        p.initial_plan.as_ref(),
+    )
+    .await
 }
 
 /// Keep the last review intact on no-op or failure. Replace it and expire its
@@ -292,6 +306,11 @@ pub(crate) async fn finish(
         if version == 0 {
             p.goal_version = base.learning.goal.as_ref().map(|g| g.version);
             p.plan_version = base.learning.plan_version;
+            // Reconcile a rolling first draft with its latest order. No planned
+            // node exists in the learning tables until this proposal publishes.
+            if let Some(plan) = &base.initial_plan {
+                p.initial_plan = Some(p.manuscript.plan(Some(plan)));
+            }
             p.initial_goal = if p.goal_version.is_some() {
                 None
             } else {
@@ -366,7 +385,7 @@ pub(crate) async fn finish(
             if job.review_required.unwrap_or(version > 0) || base.draft.is_some() {
                 // Only an actual reviewable preview starts a review clock.
                 p.proposed_at = Some(chrono::Utc::now());
-                proposal = Some(Json(p));
+                proposal = Some(Json(*p));
             } else {
                 publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
             }

@@ -100,7 +100,7 @@ pub(crate) async fn resolve(
             if thread_id == thread {
                 return Err(Error::Invalid("invalid_passage"));
             }
-            let (project, _) =
+            let (project, ..) =
                 crate::storage::projects::chat_context(&mut *db, user, thread).await?;
             let title:String=sqlx::query_scalar("SELECT title FROM swartz.threads WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND root_thread_id=id AND deleted_at IS NULL")
               .bind(thread_id).bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
@@ -125,7 +125,7 @@ pub(crate) async fn resolve(
             version,
             ref draft,
         } => {
-            let (project, _) =
+            let (project, ..) =
                 crate::storage::projects::chat_context(&mut *db, user, thread).await?;
             let (title, markdown) = note(db, user, project, note_id, version).await?;
             Ok(

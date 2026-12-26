@@ -209,6 +209,10 @@ pub(crate) struct Proposal {
     /// Initial objective for an answer-driven book. Never used to revise an existing goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_goal: Option<String>,
+    /// A first plan awaits the same decision as its manuscript. Its nodes share
+    /// section IDs so later draft edits can retain the teaching design by identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_plan: Option<Plan>,
     /// The version component for this exact proposal, based on the changed fields.
     #[serde(default)]
     pub bump: Impact,
@@ -292,11 +296,11 @@ struct Body {
 /// An unchanged exchange can still be a useful reference for an existing plan item.
 pub(crate) enum Change {
     Unchanged,
-    Revised(Proposal),
+    Revised(Box<Proposal>),
 }
 
 impl Manuscript {
-    /// Place existing prose under its approved heading. New topics start without a body.
+    /// Place existing prose under its planned heading. New topics start without a body.
     pub fn follow_plan(&mut self, plan: &Plan) -> Result<()> {
         let mut existing: HashMap<_, _> = self.sections.drain(..).map(|s| (s.id, s)).collect();
         for (index, node) in plan.nodes.iter().enumerate() {
@@ -356,7 +360,7 @@ impl Manuscript {
         }
     }
 
-    /// Seed the author's section keys from the approved plan before requesting any prose.
+    /// Seed the author's section keys from the supplied plan before requesting any prose.
     pub fn planned(plan: &Plan) -> Result<Self> {
         let mut book = Self {
             title: String::new(),
@@ -457,7 +461,7 @@ impl Manuscript {
     ) -> Result<Change> {
         let first = previous.is_none_or(|book| book.title.is_empty());
         if first && previous.is_some() {
-            // The approved tree already supplies every heading. Only fill in the bodies.
+            // The plan fixes the first outline. Only fill in the bodies.
             edit.outline.clear();
         }
         if edit.action == Action::Unchanged {
@@ -565,12 +569,13 @@ impl Manuscript {
             goal_version: None,
             plan_version: None,
             initial_goal: if first { edit.initial_goal } else { None },
+            initial_plan: None,
             bump: Impact::of(false, plan_changed),
             manuscript: book,
             reason: edit.reason,
             impact: edit.impact,
         };
-        Ok(Change::Revised(proposal))
+        Ok(Change::Revised(Box::new(proposal)))
     }
 }
 

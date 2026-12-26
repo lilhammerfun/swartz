@@ -6,7 +6,7 @@ pub(crate) mod jobs;
 use super::{connections, conversations, goals, learning, projects};
 use crate::models::{
     Error, Result,
-    learning::{Draft, Impact},
+    learning::{Draft, Impact, Plan},
     nonempty,
     textbook::{Manuscript, Proposal, Selection, Settings},
 };
@@ -90,7 +90,16 @@ pub(super) async fn revise_learning(
         (true, false) => "Updated the learning goal",
         _ => "Updated the learning plan",
     };
-    append(db, book, version + 1, &manuscript, reason, release.impact).await
+    append(
+        db,
+        book,
+        version + 1,
+        &manuscript,
+        reason,
+        release.impact,
+        None,
+    )
+    .await
 }
 
 /// Only a caller holding the project lock may advance the visible revision.
@@ -101,6 +110,7 @@ async fn append(
     manuscript: &Manuscript,
     reason: &str,
     impact: Impact,
+    initial_plan: Option<&Plan>,
 ) -> Result<()> {
     // Keep immutable editions readable after the active plan changes. Only an
     // actual change of headings advances the learning plan, never a prose edit.
@@ -109,10 +119,18 @@ async fn append(
         .fetch_one(&mut *db)
         .await?;
     let previous = learning::latest(db, project).await?;
-    let plan = manuscript.plan(previous.as_ref().map(|(_, p)| &p.0));
+    // The first proposed plan already follows this exact manuscript. Commit
+    // its overview and teaching notes instead of deriving a bare list of titles.
+    let derived;
+    let plan = if let Some(plan) = initial_plan {
+        plan
+    } else {
+        derived = manuscript.plan(previous.as_ref().map(|(_, p)| &p.0));
+        &derived
+    };
     let plan_version = match previous {
-        Some((v, p)) if p.0 == plan => v,
-        other => learning::append_plan(db, project, &plan, other.map(|(v, _)| v)).await?,
+        Some((v, p)) if &p.0 == plan => v,
+        other => learning::append_plan(db, project, plan, other.map(|(v, _)| v)).await?,
     };
     let goal_version = goals::latest(db, project).await?.map(|g| g.version);
     let label = match edition(db, project).await? {
@@ -308,7 +326,7 @@ pub(crate) async fn read(
                     .flat_map(|s| s.sources.iter().copied()),
             );
             pictures.extend(p.manuscript.image_urls());
-            job["proposal"] = json!({"initialGoal":p.initial_goal,"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
+            job["proposal"] = json!({"initialGoal":p.initial_goal,"initialPlan":p.initial_plan,"manuscript":p.manuscript.for_reader(),"reason":p.reason,"impact":p.impact});
             if job["baseVersion"] == 0 {
                 job["proposal"]["stale"] =
                     json!(!jobs::base_is_current(&mut tx, project, book, 0, &p).await?);
