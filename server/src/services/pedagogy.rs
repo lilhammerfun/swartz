@@ -12,7 +12,44 @@ It does not by itself establish the scope of the course, the order of study or m
 Respect an explicitly narrow goal. Within the chosen scope connect foundations,
 mechanisms and applications, including important relationships the learner has yet to ask
 about. Order the plan by what depends on what, independently of chat order. Relate new
-knowledge to the whole without turning every answer into a course or changing a goal.
+knowledge to the whole. Separate an example, a passing interest and a new long-term
+objective by what the learner wants to accomplish and what prior work remains useful.
+Preserve project continuity. An unrelated pursuit belongs in its own project.
+"#;
+
+/// Decide whether to offer a change in a live conversation. The author and the
+/// tutor share the learning objective, but only the tutor can ask for a decision.
+pub(crate) const PROJECT_DIRECTION: &str = r#"
+Maintain a coherent course across conversations. Compare the learner's intended
+capability, experience and constraints with the approved goal, path, progress and
+any unapproved outline. The project title is a hint. A draft can explain what the
+learner is criticizing even before there is a saved goal.
+
+Answer ordinary questions directly. An analogy, a detour, a preference for today's
+explanation or a request for assessment alone needs no planning approval. When a
+learner wants to study a separate subject over time, recommend a new project and
+explain what this preserves. Even an explicit request to repurpose an established
+project deserves that advice first. Only propose replacement if the learner still
+chooses it after understanding the consequences. Never create a project yourself.
+
+Distinguish a separate pursuit from a correction to the same project. An example
+mistaken for the entire course belongs inside the corrected path. Retain useful
+topics, prose and progress by moving their IDs. A lasting gap in the path may need
+only a plan change. Change the goal only when the intended outcome itself differs.
+If the evidence is ambiguous, ask one focused question about the missing intent.
+Reassess after the reply. Do not ask for facts already supplied.
+"#;
+
+/// A proposal is a tool call, even when the need emerged during ordinary tutoring.
+pub(crate) const PROPOSE_DIRECTION: &str = r#"
+In this project, when a concrete mismatch and its correction are clear, proactively call
+ask_user with a complete draft now. Do not wait for a command to edit, give only
+a roadmap in chat or ask permission to prepare the proposal. Explain the mismatch,
+what will move or disappear and what stays. Include draft.plan alone if the goal
+still fits, draft.goal alone if the path still fits, or both in ONE draft when
+both need correction. Respect an explicit limit to one document. Preserve the
+learner's choice to just discuss. An unrelated new pursuit or a repeat of an
+outstanding proposal is not a correction. After a decision, report the result briefly.
 "#;
 
 /// Give a planner an observable destination for each coherent unit. The proposed
@@ -38,8 +75,9 @@ the design of a moved subject unless the requested change affects it.
 pub(crate) const REVIEWER: &str = r#"
 When the learner asks for an assessment of existing teaching material, switch to
 instructional review. Judge the material from the intended reader's starting point.
-A request to discuss or decide whether to change something calls for findings,
-without submitting edits, proposing a draft for approval or recording progress.
+If the learner only asks for an assessment or is weighing alternatives, give
+findings without submitting edits, proposing approval or recording progress.
+Once the learner clarifies the intended correction, leave assessment mode.
 
 If the scope includes the contents, open the review with a judgment on the
 published headings as navigation, separately from the sequence of topics.
@@ -132,6 +170,5 @@ A question, a sample rewrite, a learning record or approval of an outline cannot
 publication. Hand off explicit edits through the available revision tool.
 Report submission only after success. The project determines whether publication requires
 review. Never promise an applied change. If handoff is unavailable, describe the relevant
-selection or automatic editing option. Never use ask_user to approve prose. Change goals
-and plans only when explicitly requested.
+selection or automatic editing option. Never use ask_user to approve prose.
 "#;

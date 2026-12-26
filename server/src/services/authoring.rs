@@ -68,8 +68,12 @@ result. Do not answer the conversation, quote its participants or write chapter 
 
 For a selection use only the selected answer as subject matter. For project exchanges
 retain all substantive topics in this batch. For an automatic candidate identify what
-adds reliable, reusable knowledge. A greeting, a status update or a planning decision
-alone adds no subject. In the brief use background only to identify relevant experience,
+adds reliable, reusable knowledge within the project. Use the goal and outline to
+judge relevance. A passing question about another field, a request to start a separate
+course, a greeting, a status update or a planning decision alone adds no subject.
+Return an empty subject and material for these. An analogy from another field may
+still teach an in-scope concept. Keep the concept as the subject. In the brief
+use background only to identify relevant experience,
 language, level and durable preferences. Exclude private and identifying details.
 
 When present, resolve references using the quotation and initial question. Apply
@@ -435,6 +439,17 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             exchange
         };
         records["background"] = json!(background);
+        if automatic {
+            records["projectTitle"] = json!(title);
+            records["goal"] = json!(approved_goal.or(base.initial_goal.as_ref()));
+            // Give the reader the effective scope without exposing book prose.
+            if let Some((_, book)) = &base.head {
+                records["outline"] =
+                    json!(book.sections.iter().map(|s| &s.title).collect::<Vec<_>>());
+            } else if let Some(plan) = &learning.plan {
+                records["outline"] = json!(plan.nodes.iter().map(|n| &n.title).collect::<Vec<_>>());
+            }
+        }
         let reader = AgentBuilder::new(model.clone())
             .add_hook(reader)
             .preamble(EXTRACT);
@@ -449,8 +464,6 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                     .map(|mut row| row["question"].take())
                     .collect(),
             );
-            records["projectTitle"] = json!(title);
-            records["goal"] = json!(approved_goal);
             records["maxLevels"] = json!(prefs.outline_depth);
             let opening: Opening = subject_notes(
                 reader
@@ -474,6 +487,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         } else {
             subject_notes(reader, records, tools).await?
         };
+        if automatic && notes.subject.trim().is_empty() {
+            return jobs::finish(&state.pool, job, &base, Change::Unchanged, vec![], &[]).await;
+        }
         ("subjectNotes", json!([notes]))
     };
     // A draft has its own effective order. Only a brand-new manuscript

@@ -161,7 +161,7 @@ impl Tool for AskUser {
 
     /// Separate model suggestions from the user's authoritative decision.
     fn description(&self) -> String {
-        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. For every Goal or Plan change supply the complete draft or restoration version. The app shows approval controls automatically. Only status=saved with new version numbers confirms a write.".into()
+        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. The app shows approval controls automatically. Only status=saved with new version numbers confirms a write.".into()
     }
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
@@ -337,7 +337,7 @@ pub(super) async fn respond(
         nonempty(&reply.feedback)?;
         study::talk(db, key.thread).await?;
         result["message"] = json!(
-            "Feedback only. No Goal or Plan was saved. To make a requested change, submit a complete draft via ask_user without options for explicit approval."
+            "Feedback only. No Goal or Plan was saved. If the reply establishes a needed correction within this project, submit a complete draft via ask_user without options for explicit approval."
         );
         return Ok(result);
     };

@@ -2086,7 +2086,20 @@ async fn plan_for_saved_goal(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn stale_first_draft(pool: PgPool) {
-    let model = SequencedHttpClient::new([answer("Push and pop.")]);
+    let model = SequencedHttpClient::new([
+        answer("Push and pop."),
+        learning_call(
+            "correct",
+            "ask_user",
+            json!({"question":"Move stacks into compiler design?", "draft":{
+                "goal":"Build a compiler.",
+                "plan":{"overview":"From syntax to execution.","nodes":[
+                    {"depth":0,"title":"Parsing","markdown":"Use a stack to parse expressions."}
+                ]}
+            }}),
+        ),
+        answer("Updated the goal and plan."),
+    ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
@@ -2110,14 +2123,27 @@ async fn stale_first_draft(pool: PgPool) {
         .unwrap();
     let path = format!("/projects/{project}/textbook");
     let endpoint = format!("{path}/jobs/{}", job.id);
-    let mut tx = pool.begin().await.unwrap();
-    storage::learning::lock(&mut tx, job.owner_id, job.project_id)
-        .await
-        .unwrap();
-    storage::goals::append(&mut tx, job.project_id, None, "Build a compiler.")
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Stacks were just an example. I want to build a compiler.",
+    )
+    .await;
+    let (url, preview) = pending_question(&user, &run).await;
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    assert_eq!(
+        user.context(&pool, &project).await["plan"],
+        preview["draft"]["plan"]
+    );
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
     assert_eq!(user.get(&path).await["jobs"][0]["proposal"]["stale"], true);
     user.request(
         Method::POST,
@@ -2137,5 +2163,240 @@ async fn stale_first_draft(pool: PgPool) {
     assert!(view["version"].is_null());
     assert_eq!(view["description"]["markdown"], "Build a compiler.");
     assert_eq!(view["jobs"], json!([]));
+    server.abort();
+}
+
+/// A regular conversation can correct an over-narrow book without publishing a
+/// pending draft or losing the original lesson when its chapter moves.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn project_direction(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("A service authenticates its caller."),
+        learning_call(
+            "clarify",
+            "ask_user",
+            json!({"question":"What should the course cover?"}),
+        ),
+        learning_call(
+            "offer",
+            "ask_user",
+            json!({"question":"Expand the scope?","draft":{
+            "goal":"Design backend systems.","plan":{"overview":"Services and storage.",
+            "nodes":[{"depth":0,"title":"Storage","markdown":"Design a schema."}]}}}),
+        ),
+        answer("Kept the draft."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Backend engineering"}))
+        .await;
+    let path = format!("/projects/{project}/textbook");
+    let first = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(
+        &user,
+        &first,
+        &connection,
+        "What does a gateway authenticate?",
+    )
+    .await;
+    user.completed(&run).await;
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let base = jobs::base(&pool, &job).await.unwrap();
+    // A legacy first draft has no initialPlan. It still has a real outline.
+    let change = crate::models::textbook::Manuscript::edit(
+        None,
+        serde_json::from_value(json!({
+            "action":"revise","title":"Service boundaries","initialGoal":"Identify each caller.",
+            "reason":"Opening","outline":[{"key":"a","level":1,"title":"Workload identity"}],
+            "changes":[{"key":"a","markdown":"Verify the peer certificate."}]
+        }))
+        .unwrap(),
+        Some(job.run_id),
+        3,
+    )
+    .unwrap();
+    jobs::finish(&pool, &job, &base, change, vec![], &[])
+        .await
+        .unwrap();
+    let endpoint = format!("{path}/jobs/{}", job.id);
+    user.request(
+        Method::POST,
+        &endpoint,
+        json!("defer"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "This course is far too narrow.",
+    )
+    .await;
+    let (question, clarification) = pending_question(&user, &run).await;
+    assert!(clarification["draft"].is_null());
+    let request: Value = serde_json::from_slice(&model.requests()[1].body).unwrap();
+    let prompt = system_text(&request);
+    assert!(prompt.contains(pedagogy::PROPOSE_DIRECTION));
+    assert!(prompt.contains("Backend engineering") && prompt.contains("Identify each caller."));
+    assert!(
+        prompt.contains("Workload identity") && !prompt.contains("Verify the peer certificate.")
+    );
+    user.request(
+        Method::POST,
+        &question,
+        json!({"decision":"answer","feedback":"Backend systems, including storage."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (proposal, preview) = pending_question(&user, &run).await;
+    assert!(preview["draft"]["plan"].is_object());
+    assert!(user.context(&pool, &project).await["goal"].is_null());
+    user.request(
+        Method::POST,
+        &proposal,
+        json!({"decision":"decline"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(user.context(&pool, &project).await["plan"].is_null());
+    let book = user.get(&path).await;
+    assert_eq!(book["jobs"][0]["status"], "deferred");
+    user.request(
+        Method::POST,
+        &endpoint,
+        json!("approve"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let before = user.context(&pool, &project).await;
+    let identity = &before["plan"]["nodes"][0];
+    server.abort();
+
+    // Use the actual topic ID supplied to the model in a fresh chat.
+    let goal = "Design and operate backend systems.";
+    let plan = json!({"overview":"From storage to service design.","nodes":[
+        {"depth":0,"title":"Databases","markdown":"Choose consistency guarantees."},
+        {"depth":0,"title":"Microservices","markdown":"Design trust boundaries."},
+        {"depth":1,"title":"Workload identity","markdown":"Identify peers.","id":identity["id"]}
+    ]});
+    let model = SequencedHttpClient::new([
+        learning_call(
+            "correct",
+            "ask_user",
+            json!({"question":"Keep identity under services?",
+            "draft":{"goal":goal,"plan":plan}}),
+        ),
+        answer("Saved both."),
+        answer("Braise over low heat."),
+        answer("Use a new cooking project to preserve your backend work."),
+        answer("A kitchen ticket identifies an order. A caller also needs proof of its identity."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "I meant backend system design for experienced developers. Use Rust examples and skip frameworks.",
+    ).await;
+    let (url, preview) = pending_question(&user, &run).await;
+    assert_eq!(preview["draft"]["release"]["to"], "1.0.0");
+    assert_eq!(user.context(&pool, &project).await, before);
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve","confirmGoal":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    let saved = user.context(&pool, &project).await;
+    assert_eq!(saved["goal"]["markdown"], goal);
+    assert_eq!(saved["plan"], preview["draft"]["plan"]);
+    let book = user.get(&path).await;
+    assert_eq!(book["history"][0]["edition"], "1.0.0");
+    let moved = &book["manuscript"]["sections"][2];
+    assert_eq!(moved["id"], identity["id"]);
+    assert_eq!(moved["markdown"], "Verify the peer certificate.");
+
+    // An approval without a lesson, a passing question and a separate pursuit
+    // all finish at extraction. The reader never needs to invoke a writer.
+    let reader =
+        SequencedHttpClient::new((0..3).map(|_| answer(r#"{"subject":"","material":""}"#)));
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(reader.clone());
+    let approved = jobs::claim(&pool).await.unwrap().unwrap();
+    authoring::write(&state, &approved).await.unwrap();
+    for text in [
+        "How do I braise pork?",
+        "Replace this course with a full cooking curriculum.",
+    ] {
+        let run = start_turn(&user, &thread, &connection, text).await;
+        user.completed(&run).await;
+        let job = jobs::claim(&pool).await.unwrap().unwrap();
+        authoring::write(&state, &job).await.unwrap();
+        assert_eq!(user.context(&pool, &project).await, saved);
+        assert_eq!(user.get(&path).await["jobs"], json!([]));
+    }
+    assert_eq!(reader.requests().len(), 3);
+    let request: Value = serde_json::from_slice(&reader.requests()[1].body).unwrap();
+    let data: Value = serde_json::from_str(
+        request["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["goal"], goal);
+    assert_eq!(
+        data["outline"],
+        json!(["Databases", "Microservices", "Workload identity"])
+    );
+
+    // The same domain can supply an analogy for an existing subject.
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Explain caller identity using a restaurant.",
+    )
+    .await;
+    user.completed(&run).await;
+    let lesson = jobs::claim(&pool).await.unwrap().unwrap();
+    let writer = SequencedHttpClient::new([
+        answer(
+            r#"{"subject":"Workload identity","material":"An order ticket is not proof of identity."}"#,
+        ),
+        learning_call(
+            "illustrate",
+            "final_result",
+            json!({
+                "action":"revise","reason":"Illustrate identity with a kitchen ticket.",
+                "changes":[{"key":"a","markdown":"Verify the peer certificate. An order ticket alone cannot identify the caller."}]
+            }),
+        ),
+    ]);
+    state.model_transport = ConnectOptions::new().http(writer);
+    authoring::write(&state, &lesson).await.unwrap();
+    let book = user.get(&path).await;
+    let example = &book["jobs"][0]["proposal"]["manuscript"]["sections"][2];
+    assert_eq!(example["id"], identity["id"]);
+    assert!(
+        example["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("order ticket")
+    );
+    assert_eq!(user.context(&pool, &project).await, saved);
     server.abort();
 }

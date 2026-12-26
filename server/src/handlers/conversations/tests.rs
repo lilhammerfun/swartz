@@ -91,6 +91,7 @@ impl Account {
             storage::learning::current(pool, self.id, project.parse().unwrap())
                 .await
                 .unwrap()
+                .0
         )
     }
 

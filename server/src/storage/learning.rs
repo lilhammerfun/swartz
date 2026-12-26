@@ -19,12 +19,30 @@ pub(super) async fn latest(
         .bind(project).fetch_optional(db).await?)
 }
 
-/// Load a consistent pair of current revisions with facts for active nodes only.
-pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<Learning> {
+/// Read the planning context under the same project lock as the approved facts.
+/// Only published IDs can be used in a learning draft. Project pending headings
+/// from the manuscript so older proposals without an initial plan are visible too.
+pub(crate) async fn current(pool: &PgPool, user: Uuid, project: Uuid) -> Result<(Learning, Value)> {
     let mut tx = pool.begin().await?;
     let learning = snapshot(&mut tx, user, project, true).await?;
+    let planning = sqlx::query_scalar(
+        "SELECT jsonb_build_object('maxLevels',p.outline_depth,'unapprovedDraft',
+            CASE WHEN j.id IS NOT NULL THEN jsonb_build_object(
+                'status',j.status,'title',j.proposal#>>'{manuscript,title}',
+                'goal',j.proposal->>'initialGoal','overview',j.proposal#>>'{initialPlan,overview}',
+                'headings',(SELECT jsonb_agg(jsonb_build_object(
+                    'level',s->'level','title',s->'title') ORDER BY position)
+                    FROM jsonb_array_elements(j.proposal#>'{manuscript,sections}')
+                    WITH ORDINALITY AS sections(s,position))) END)
+         FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
+         LEFT JOIN swartz.textbook_jobs j ON j.book_id=b.id AND j.status IN ('proposed','deferred')
+         WHERE p.id=$1",
+    )
+    .bind(project)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(learning)
+    Ok((learning, planning))
 }
 
 /// The home projection needs the same approved facts, without loading full assistant messages.

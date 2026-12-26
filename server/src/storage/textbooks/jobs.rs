@@ -40,8 +40,10 @@ impl Job {
 }
 
 /// Admit at most one job with the answer. An explicit request supersedes automatic
-/// extraction, even when automatic processing is disabled. Check project membership
-/// again in case the conversation moved while the model was answering.
+/// extraction, even when automatic processing is disabled. A declined or deferred
+/// plan must not reappear via automatic editing. An approved turn may also teach
+/// a lesson, unless an outstanding preview is still based on the earlier scope.
+/// Recheck membership in case the conversation moved while the model was answering.
 pub(crate) async fn enqueue_turn(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
@@ -54,6 +56,11 @@ pub(crate) async fn enqueue_turn(
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
         WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR (p.auto_systematize
+        AND NOT EXISTS(
+            SELECT FROM swartz.approval_decisions d WHERE d.run_id=r.id AND d.subject='learning'
+            AND (d.decision<>'approve' OR EXISTS(
+                SELECT FROM swartz.textbooks b JOIN swartz.textbook_jobs j ON j.book_id=b.id
+                WHERE b.project_id=p.id AND j.status IN ('proposed','deferred'))))
         AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))))",
         )
         .bind(project)
