@@ -2,25 +2,21 @@
 import { api, apiUrl } from "../../lib/api.ts";
 import type {
   Message,
-  Mention,
   PrimaryContent,
   Thread,
   Run,
-  TextbookSelection,
   SourceRange,
 } from "../../lib/types.ts";
+
+import { promptFiles, type PromptReference } from "./prompt-context.ts";
 
 export type Timeline = { items: Message[]; runs: Run[]; branches: Thread[] };
 
 /** The Learning panel may request project context, without granting any write permission. */
 export type PromptDraft = {
   text: string;
-  /** Selection labels stay with the draft. Only source kinds and IDs cross the request boundary. */
-  mentions?: Mention[];
-  /** Original metadata for previews. Only IDs cross the admission boundary. */
-  attachments?: import("../../lib/files.ts").StoredFile[];
-  /** Only an explicitly quoted passage is included when the learner sends. */
-  textbook?: TextbookSelection;
+  /** Preserve cross-source selection order until admission, including hidden items. */
+  references?: PromptReference[];
   options?: {
     /** Selected provider effort or the provider default when omitted. */
     effort?: string;
@@ -113,13 +109,31 @@ export function saveFeedback(
 
 /** Submit one question to the server. The UI owns key retention and explicit retries. */
 export function sendQuestion(thread: string, request: SendRequest) {
-  const { mentions, attachments, ...payload } = request;
+  const { references = [], text, ...payload } = request;
+  const mentions = references
+    .filter((item) => item.kind === "mention")
+    .map(({ mention: { kind, id } }) => ({ kind, id }));
+  const fileIds = promptFiles(references).map((file) => file.id);
+  const textbook = references.find(
+    (item) => item.kind === "textbook",
+  )?.selection;
+  // Compose Markdown only at the wire boundary. Retries always start with the original draft.
+  const quotes = references
+    .filter((item) => item.kind === "quote")
+    .map((item) =>
+      item.text
+        .split("\n")
+        .map((line) => "> " + line)
+        .join("\n"),
+    );
   return api<Run>(`/threads/${thread}/runs`, {
     method: "POST",
     body: JSON.stringify({
       ...payload,
-      fileIds: attachments?.map((file) => file.id),
-      mentions: mentions?.map(({ kind, id }) => ({ kind, id })),
+      text: [...quotes, text].filter(Boolean).join("\n\n"),
+      fileIds: fileIds.length ? fileIds : undefined,
+      mentions: mentions.length ? mentions : undefined,
+      textbook,
     }),
   });
 }

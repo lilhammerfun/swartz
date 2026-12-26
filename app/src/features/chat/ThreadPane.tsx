@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { IconButton } from "@/components/ui/controls";
 import ChatComposer, { type QuoteTarget } from "./ChatComposer";
+import { hasQuestion } from "./prompt-context";
 import { AnswerContent } from "./AnswerContent";
 import { BranchBlock, revealBranch } from "./BranchPreview";
 import { NoteProposals } from "./NoteProposals";
@@ -373,20 +374,14 @@ function ThreadContent({
   }, [thread.id, refreshVersion]);
   /** Keep unsent text in memory while its tab is closed. Never persist it across sign-out. */
   function updateDraft(next: ChatDraft) {
-    if (
-      next.text ||
-      next.attachments?.length ||
-      next.mentions?.length ||
-      next.textbook ||
-      next.options
-    )
+    if (next.text || next.references?.length || next.options)
       drafts.set(thread.id, next);
     else drafts.delete(thread.id);
     if (mounted.current) setDraft(next);
   }
   /** Preserve an admission key after transport uncertainty, so another click can only recover the same run. */
   async function send(message?: InitialMessage) {
-    const text = message?.text ?? draft.text;
+    const { text, options, references } = message ?? draft;
     const connection =
       draft.request?.connectionId ?? message?.connectionId ?? connectionId;
     const model = draft.request?.modelId ?? message?.modelId ?? modelId;
@@ -394,26 +389,23 @@ function ThreadContent({
       loading ||
       busy ||
       active ||
-      (!text.trim() && !(message ?? draft).attachments?.length) ||
+      !hasQuestion(message ?? draft) ||
       !connection ||
       !model
     )
       return;
     setBusy(true);
     setError("");
-    const { options, attachments, mentions, textbook } = message ?? draft;
     const request = draft.request ?? {
       primary,
       options,
-      attachments,
-      mentions,
-      textbook,
+      references,
       requestKey: crypto.randomUUID(),
       text,
       connectionId: connection,
       modelId: model,
     };
-    updateDraft({ text, options, attachments, mentions, textbook, request });
+    updateDraft({ text, options, references, request });
     try {
       const accepted = await sendQuestion(thread.id, request);
       // Naming is optional and independent of the stream. Keep the editable placeholder on failure.
@@ -449,9 +441,9 @@ function ThreadContent({
         e.status < 500 &&
         drafts.get(thread.id)?.request === request
       )
-        updateDraft({ text, options, attachments, mentions, textbook });
+        updateDraft({ text, options, references });
       setError(
-        textbook && e instanceof ApiError && e.code === "invalid_passage"
+        e instanceof ApiError && e.code === "invalid_passage"
           ? tr(
               "This passage is unavailable. Remove the quote or select it again in this project.",
             )

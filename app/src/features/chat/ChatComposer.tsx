@@ -5,6 +5,7 @@ import {
   type Ref,
   type RefObject,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -33,7 +34,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import MentionInput from "./MentionInput";
-import { Attachments, ContextUsage, TextbookQuote } from "./ChatElements";
+import { ContextUsage } from "./ChatElements";
+import PromptReferences from "./PromptReferences";
+import { appendQuote, hasQuestion, promptFiles } from "./prompt-context";
 import type { PromptDraft } from "./api";
 import { uploadFile } from "@/lib/files";
 import { validateFiles, modelEfforts } from "./prompt-options";
@@ -93,7 +96,13 @@ export default function ChatComposer({
   const input = inputRef ?? ownInput;
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState("");
-  const { text: value, options = {}, attachments: files = [] } = draft;
+  const { text: value, options = {}, references = [] } = draft;
+  const files = promptFiles(references);
+  // A paste can finish after typing or selecting another reference. Merge into the latest draft.
+  const latestDraft = useRef(draft);
+  useLayoutEffect(() => {
+    latestDraft.current = draft;
+  }, [draft]);
   const levels = modelEfforts(
     modelSelection.groups,
     modelSelection.connectionId,
@@ -109,17 +118,7 @@ export default function ChatComposer({
   // change its payload or race a pending local file read.
   useImperativeHandle(quoteRef, () => (selection) => {
     if (locked || active) return false;
-    // Answers and notes use Markdown quotations. Published sections retain their versioned link.
-    if (typeof selection === "string") {
-      const quote = selection
-        .split("\n")
-        .map((line) => "> " + line)
-        .join("\n");
-      onDraftChange({
-        ...draft,
-        text: [draft.text, quote].filter(Boolean).join("\n\n") + "\n\n",
-      });
-    } else onDraftChange({ ...draft, textbook: selection });
+    onDraftChange({ ...draft, references: appendQuote(references, selection) });
     // On small screens the primary composer is revealed by this same click.
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
     return true;
@@ -129,19 +128,23 @@ export default function ChatComposer({
     onDraftChange({ ...draft, options: next });
   }
   /** Upload once for paste, drop and picker and keep the existing draft intact if any new file fails to decode. */
-  async function addFiles(files: File[]) {
-    if (!files.length || locked || active) return;
+  async function addFiles(incoming: File[]) {
+    if (!incoming.length || locked || active) return;
     setReading(true);
     setFileError("");
     try {
-      await validateFiles(draft.attachments ?? [], files);
-      const added = [
-        ...(draft.attachments ?? []),
-        ...(await Promise.all(
-          files.map((file) => uploadFile(file, file.name)),
-        )),
-      ];
-      onDraftChange({ ...draft, attachments: added });
+      await validateFiles(files, incoming);
+      const added = await Promise.all(
+        incoming.map((file) => uploadFile(file, file.name)),
+      );
+      const current = latestDraft.current;
+      onDraftChange({
+        ...current,
+        references: [
+          ...(current.references ?? []),
+          ...added.map((file) => ({ kind: "file" as const, file })),
+        ],
+      });
     } catch (error) {
       setFileError(
         error instanceof Error
@@ -167,13 +170,9 @@ export default function ChatComposer({
     !loading &&
     !reading &&
     !imageUnsupported &&
-    (!!value.trim() || !!files.length) &&
+    hasQuestion(draft) &&
     (active
-      ? runStatus === "running" &&
-        !recovering &&
-        !files.length &&
-        !draft.mentions?.length &&
-        !draft.textbook
+      ? runStatus === "running" && !recovering && !references.length
       : recovering ||
         (!!modelSelection.connectionId && !!modelSelection.value));
   const sendLabel = active
@@ -247,51 +246,15 @@ export default function ChatComposer({
         className="bg-background dark:bg-background"
         aria-label={tr("Ask a question")}
       >
-        {draft.textbook && (
-          <InputGroupAddon align="block-start">
-            <TextbookQuote
-              quote={draft.textbook.quote}
-              onRemove={
-                locked
-                  ? undefined
-                  : () => {
-                      onDraftChange({ ...draft, textbook: undefined });
-                      input.current?.focus({ preventScroll: true });
-                    }
-              }
-            />
-          </InputGroupAddon>
-        )}
-        {files.length > 0 && (
-          <InputGroupAddon align="block-start">
-            <Attachments
-              names={files}
-              onRemove={
-                locked
-                  ? undefined
-                  : (index) => {
-                      onDraftChange({
-                        ...draft,
-                        attachments: files.filter((_, i) => i !== index),
-                      });
-                    }
-              }
-            />
-          </InputGroupAddon>
-        )}
-        {!!draft.mentions?.length && (
-          <InputGroupAddon align="block-start">
-            <Attachments
-              names={draft.mentions}
-              onRemove={
-                locked
-                  ? undefined
-                  : (index) =>
-                      onDraftChange({
-                        ...draft,
-                        mentions: draft.mentions?.filter((_, i) => i !== index),
-                      })
-              }
+        {references.length > 0 && (
+          <InputGroupAddon align="block-start" className="min-w-0 pb-0">
+            <PromptReferences
+              items={references}
+              locked={locked}
+              onRemove={(remaining, focusInput) => {
+                onDraftChange({ ...draft, references: remaining });
+                if (focusInput) input.current?.focus({ preventScroll: true });
+              }}
             />
           </InputGroupAddon>
         )}
@@ -300,7 +263,7 @@ export default function ChatComposer({
           draft={draft}
           onDraftChange={onDraftChange}
           options={active ? undefined : mentionOptions}
-          disabled={busy || reading}
+          disabled={busy}
           readOnly={recovering}
           placeholder={
             active
@@ -319,7 +282,7 @@ export default function ChatComposer({
             type="button"
             variant="outline"
             size="icon-sm"
-            aria-label={tr("Attach files")}
+            aria-label={reading ? tr("Uploading files") : tr("Attach files")}
             title={tr("Attach images or text files")}
             disabled={locked || active}
             onClick={() => fileInput.current?.click()}

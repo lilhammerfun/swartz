@@ -8,7 +8,6 @@ import {
   IconCircleDashed,
   IconFile,
   IconBrandWikipedia,
-  IconX,
 } from "@tabler/icons-react";
 import {
   Attachment,
@@ -28,13 +27,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 
 /** Render the learner's own selection, without inserting the surrounding lesson in the UI. */
-export function TextbookQuote({
-  quote,
-  onRemove,
-}: {
-  quote: string;
-  onRemove?: () => void;
-}) {
+export function TextbookQuote({ quote }: { quote: string }) {
   const { t: tr } = useTranslation();
 
   return (
@@ -53,17 +46,6 @@ export function TextbookQuote({
       >
         {quote}
       </span>
-      {onRemove && (
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label={tr("Remove textbook quote")}
-          onClick={onRemove}
-        >
-          <IconX />
-        </Button>
-      )}
     </div>
   );
 }
@@ -78,12 +60,10 @@ export function MentionIcon({ kind }: Pick<MentionLabel, "kind">) {
 export function Attachments({
   names,
   onAdd,
-  onRemove,
 }: {
   /** File names or the ordered note and section labels of a question. */
   names: string[] | MentionLabel[] | StoredFile[];
   onAdd?: (markdown: string) => void;
-  onRemove?: (index: number) => void;
 }) {
   const { t: tr } = useTranslation();
 
@@ -140,17 +120,6 @@ export function Attachments({
                   }
                 >
                   <IconBrandWikipedia />
-                </AttachmentAction>
-              </AttachmentActions>
-            )}
-            {onRemove && (
-              <AttachmentActions>
-                <AttachmentAction
-                  type="button"
-                  aria-label={tr("Remove {{name}}", { name })}
-                  onClick={() => onRemove(index)}
-                >
-                  <IconX />
                 </AttachmentAction>
               </AttachmentActions>
             )}

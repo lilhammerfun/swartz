@@ -149,10 +149,13 @@ test("a question identifies notes and sections by ID in selection order", async 
     connectionId: "connection",
     modelId: "model",
     text: "Compare these",
-    mentions: [
-      { kind: "note", id: "b", title: "Same" },
-      { kind: "section", id: "s", title: "1.2 Details" },
-      { kind: "note", id: "a", title: "Same" },
+    references: [
+      { kind: "mention", mention: { kind: "note", id: "b", title: "Same" } },
+      {
+        kind: "mention",
+        mention: { kind: "section", id: "s", title: "1.2 Details" },
+      },
+      { kind: "mention", mention: { kind: "note", id: "a", title: "Same" } },
     ],
   });
 });
@@ -258,4 +261,59 @@ test("a transport interruption leaves the stream open until a terminal snapshot 
   }
   assert.ok(source.closed);
   assert.deepEqual(updates, ["offline", "running", "succeeded"]);
+});
+
+test("resubmitting a mixed draft sends every original once without preview labels", async (t) => {
+  const passage = {
+    sectionId: "section",
+    version: 2,
+    occurrence: 1,
+    quote: "Selected text",
+  };
+  const quote = "Example ".repeat(100) + "\n\nLast line";
+  const draft = {
+    text: "Can you compare these?",
+    connectionId: "connection",
+    modelId: "model",
+    requestKey: "same",
+    references: [
+      { kind: "quote" as const, text: quote },
+      {
+        kind: "mention" as const,
+        mention: { kind: "note" as const, id: "a", title: "Long title" },
+      },
+      { kind: "textbook" as const, selection: passage },
+      {
+        kind: "file" as const,
+        file: {
+          id: "file",
+          name: "clipboard.png",
+          mime: "image/png",
+          size: 123,
+        },
+      },
+      { kind: "quote" as const, text: "Another excerpt" },
+    ],
+  };
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_path: string, init: RequestInit) => {
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        text:
+          "> " +
+          "Example ".repeat(100) +
+          "\n> \n> Last line\n\n> Another excerpt\n\nCan you compare these?",
+        connectionId: "connection",
+        modelId: "model",
+        requestKey: "same",
+        fileIds: ["file"],
+        textbook: passage,
+        mentions: [{ kind: "note", id: "a" }],
+      });
+      return Response.json({ id: "run" });
+    },
+  );
+  await sendQuestion("chat", draft);
+  await sendQuestion("chat", draft);
 });

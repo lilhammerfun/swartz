@@ -52,7 +52,7 @@ export default function MentionInput({
       restoreCaret.current,
     );
     restoreCaret.current = null;
-  }, [draft.mentions, input]);
+  }, [draft.references, input]);
   const open = !!options && !!token && !disabled && !readOnly;
   const query = token?.query.toLowerCase() ?? "";
   const untitled = tr("Untitled note");
@@ -60,9 +60,11 @@ export default function MentionInput({
     ? options.filter(
         (item) =>
           (item.title || untitled).toLowerCase().includes(query) &&
-          !draft.mentions?.some(
+          !draft.references?.some(
             (selected) =>
-              selected.kind === item.kind && selected.id === item.id,
+              selected.kind === "mention" &&
+              selected.mention.kind === item.kind &&
+              selected.mention.id === item.id,
           ),
       )
     : [];
@@ -76,7 +78,10 @@ export default function MentionInput({
     onDraftChange({
       ...draft,
       text,
-      mentions: [...(draft.mentions ?? []), item],
+      references: [
+        ...(draft.references ?? []),
+        { kind: "mention", mention: item },
+      ],
     });
     setToken(null);
   }
