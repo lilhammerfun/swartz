@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest a new capability or improvement for OpenSwartz.
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you submit
+      description: |
+        [Search open and closed issues](https://github.com/lilhammerfun/swartz/issues?q=is%3Aissue) using words that describe your goal.
+        If someone has already requested the same capability, add your use case to that issue.
+      options:
+        - label: I searched open and closed issues for similar reports or requests.
+          required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: What are you trying to do?
+      description: Describe a specific situation where this would help.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What gets in the way today?
+      description: Explain where the current workflow falls short and how that affects you.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would you like OpenSwartz to do?
+      description: Describe the change and what you would be able to accomplish with it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What have you tried or considered? What limitations remain?
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Share relevant examples or sketches. Remove personal information and private learning material before posting.

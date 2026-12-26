@@ -1,0 +1,70 @@
+name: Bug report
+description: Report unexpected behavior in OpenSwartz.
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you submit
+      description: |
+        [Search open and closed issues](https://github.com/lilhammerfun/swartz/issues?q=is%3Aissue) using a symptom or error message.
+        If someone has reported the same problem, add any new details to that issue.
+      options:
+        - label: I searched open and closed issues for similar reports or requests.
+          required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and how it affected your work.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Start with the page or project state, then list the actions you took.
+        If the problem is intermittent, tell us how often it happens.
+      placeholder: |
+        1. Open a project with no learning plan.
+        2. Ask a question in a new chat.
+        3. Open the first textbook draft.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where did you see the problem?
+      multiple: true
+      options:
+        - Web browser
+        - macOS desktop app
+        - Windows desktop app
+        - Linux desktop app
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Include the OpenSwartz version or commit, operating system and browser version if known.
+  - type: input
+    id: model
+    attributes:
+      label: AI provider and model
+      description: For AI behavior, include the provider and model name. Never include API keys.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Supporting details
+      description: |
+        A minimal example, screenshot or log excerpt can help us reproduce the problem.
+        This issue is public. Remove credentials, personal information and private learning material before posting.
