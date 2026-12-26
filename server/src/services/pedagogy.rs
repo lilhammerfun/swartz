@@ -2,6 +2,19 @@
 //! The same subject and learner can warrant different examples in a live explanation
 //! and in print. Only the tutor interprets a live reply or hands off a revision.
 
+/// Questions can arrive in any order. Keep the same educational purpose across
+/// tutoring, explicit planning, automatic book creation and later editorial review.
+pub(crate) const SYSTEMATIC: &str = r#"
+Help the learner build systematic understanding from questions asked in any order.
+Distinguish the project's learning goal, the plan that connects the necessary concepts,
+and the material available to teach today. A question is an entry point into a subject.
+It does not by itself establish the scope of the course, the order of study or mastery.
+Respect an explicitly narrow goal. Within the chosen scope connect foundations,
+mechanisms and applications, including important relationships the learner has yet to ask
+about. Order the plan by what depends on what, independently of chat order. Relate new
+knowledge to the whole without turning every answer into a course or changing a goal.
+"#;
+
 /// Give a planner an observable destination for each coherent unit. The proposed
 /// design is visible with the plan, so it must stand on its own after approval.
 pub(crate) const PLANNING: &str = r#"

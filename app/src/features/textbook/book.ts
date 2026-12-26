@@ -1,5 +1,5 @@
 /** Reader projections. Stable section IDs are independent of edition-local numbering. */
-import { outline, type Goal } from "../learning/types.ts";
+import { outline, type Goal, type Plan } from "../learning/types.ts";
 import { translate } from "../../lib/i18n.ts";
 import type { ImageSources } from "../chat/MessageText";
 import type { Thread } from "../../lib/types.ts";
@@ -39,6 +39,8 @@ export type Job = {
   proposal?: {
     /** Proposed description for an unpublished book with no saved goal. */
     initialGoal?: string | null;
+    /** Full teaching design awaiting the same decision as the first manuscript. */
+    initialPlan?: Plan | null;
     /** The approved goal or outline has advanced since the first draft was prepared. */
     stale?: boolean;
     release?: { from: string; to: string };

@@ -220,6 +220,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(!system_text(&request).contains(pedagogy::DESIGN));
     assert!(!system_text(&request).contains(pedagogy::REVIEWER));
     assert!(system_text(&request).contains(pedagogy::PLANNING));
+    assert!(system_text(&request).contains(r#""CLI""#));
     assert!(tool_names(&request).contains(&"ask_user"));
     assert!(!tool_names(&request).contains(&"record_learning"));
     assert!(jobs::claim(&pool).await.unwrap().is_none());
@@ -974,7 +975,8 @@ async fn legacy_project_job(pool: &PgPool, project: &str) {
     .unwrap();
 }
 
-/// Automatic edits can skip an exchange and still publish a subsequent first edition.
+/// Skip an inconclusive exchange, then start a course with a later chapter.
+/// The writer cannot narrow the proposed goal or discard unwritten topics.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn automatic_edits(pool: PgPool) {
@@ -992,7 +994,12 @@ async fn automatic_edits(pool: PgPool) {
             json!({"providerId":"deepseek","apiKey":"test-only"}),
         )
         .await;
-    let project = user.create("/projects", json!({"title":"Concepts"})).await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Backend engineering","background":"Private audience context"}),
+        )
+        .await;
     legacy_project(&pool, &project).await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let book = format!("/projects/{project}/textbook");
@@ -1001,7 +1008,7 @@ async fn automatic_edits(pool: PgPool) {
         &user,
         &thread,
         &connection,
-        "Before enabling automatic updates",
+        "How do I deploy without downtime?",
     )
     .await;
     user.completed(&run).await;
@@ -1033,35 +1040,33 @@ async fn automatic_edits(pool: PgPool) {
     )
     .await;
     let writer = SequencedHttpClient::new([
-        brief_response("No subject."),
-        learning_call("skip", "final_result", json!({"action":"unchanged"})),
-        brief_response("Two concepts."),
+        answer(&json!({"brief":{"subject":"","material":""},"plan":null,"initialGoal":null}).to_string()),
+        answer(&json!({
+            "brief":{"subject":"Service identity","material":"First concept. Third concept."},
+            "initialGoal":"Design and operate backend services.",
+            "plan":{"overview":"From request handling to safe delivery.","nodes":[
+                {"depth":0,"title":"Routing","markdown":"Trace a request."},
+                {"depth":0,"title":"Service identity","markdown":"Distinguish user and workload identity.",
+                 "design":{"objective":"Identify the immediate caller.","prerequisite":"Routing"}},
+                {"depth":0,"title":"Deployment","markdown":"Release without downtime."}
+            ]}
+        }).to_string()),
         learning_call(
             "draft",
             "final_result",
-            json!({"action":"revise","title":"Concepts","initialGoal":"Explain two concepts.","reason":"Opening","outline":[{"key":"a","level":1,"title":"First"}],"changes":[{"key":"a","markdown":"Two concepts."}]}),
+            json!({"action":"revise","title":"Backend services","reason":"Explain service identity",
+                "initialGoal":"Only service identity.",
+                "outline":[{"key":"n2","level":1,"title":"Only identity"}],
+                "changes":[{"key":"n2","markdown":"The caller and the end user can differ."}],
+                "topics":[2]}),
         ),
     ]);
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(writer.clone());
     authoring::write(&state, &automatic).await.unwrap();
     assert_corrected_exchange(&String::from_utf8_lossy(&writer.requests()[0].body));
-    let usage = user
-        .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
-        .await;
-    for stage in ["extract", "edit"] {
-        let row = usage
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["task"] == json!(automatic.id) && r["purpose"] == stage)
-            .unwrap();
-        assert_eq!(row["calls"], 1);
-        if stage == "extract" {
-            assert_eq!(row["partial"], 1);
-            assert!(row["total"].is_null());
-        }
-    }
+    assert_eq!(writer.requests().len(), 1);
+    assert!(user.context(&pool, &project).await["plan"].is_null());
     assert!(user.get(&book).await["version"].is_null());
     let run = start_turn(&user, &thread, &connection, "Another question").await;
     user.completed(&run).await;
@@ -1078,21 +1083,77 @@ async fn automatic_edits(pool: PgPool) {
     )
     .await
     .unwrap();
-    let run = start_turn(&user, &thread, &connection, "Explain two concepts").await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "Why use a service mesh after gateway authentication?",
+    )
+    .await;
     user.completed(&run).await;
     let job = jobs::claim(&pool).await.unwrap().unwrap();
     authoring::write(&state, &job).await.unwrap();
+    let usage = user
+        .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
+        .await;
+    for stage in ["extract", "edit"] {
+        let row = usage
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["task"] == json!(job.id) && r["purpose"] == stage)
+            .unwrap();
+        assert_eq!(row["calls"], 1);
+        if stage == "extract" {
+            assert_eq!(row["partial"], 1);
+            assert!(row["total"].is_null());
+        }
+    }
     let requests = writer.requests();
-    let extraction = String::from_utf8_lossy(&requests[2].body);
+    let extraction = String::from_utf8_lossy(&requests[1].body);
     assert!(extraction.contains("First concept.") && extraction.contains("Third concept."));
     assert!(!extraction.contains("Unrelated detail"));
-    let view = user.get(&book).await;
-    assert_eq!(view["description"]["markdown"], "Explain two concepts.");
-    assert_eq!(view["history"][0]["edition"], "0.1.0");
+    let input = |body: &[u8]| -> Value {
+        let request: Value = serde_json::from_slice(body).unwrap();
+        let prompt = request["messages"].as_array().unwrap().last().unwrap();
+        serde_json::from_str(prompt["content"].as_str().unwrap()).unwrap()
+    };
+    let reader = input(&requests[1].body);
+    assert_eq!(reader["projectTitle"], "Backend engineering");
+    assert_eq!(reader["background"], "Private audience context");
+    assert_eq!(reader["maxLevels"], 3);
     assert_eq!(
-        user.context(&pool, &project).await["plan"]["nodes"][0]["id"],
-        view["manuscript"]["sections"][0]["id"]
+        reader["recentQuestions"][0],
+        "How do I deploy without downtime?"
     );
+    assert_eq!(
+        reader["question"],
+        "Why use a service mesh after gateway authentication?"
+    );
+    let material = input(&requests[2].body);
+    assert!(!material.to_string().contains("Private audience context"));
+    assert!(
+        !material
+            .to_string()
+            .contains("How do I deploy without downtime?")
+    );
+    assert_eq!(material["goal"], "Design and operate backend services.");
+    assert_eq!(material["currentBook"]["sections"][1]["key"], "n2");
+    let view = user.get(&book).await;
+    assert_eq!(view["description"]["markdown"], material["goal"]);
+    assert_eq!(view["history"][0]["edition"], "0.1.0");
+    let context = user.context(&pool, &project).await;
+    assert_eq!(context["plan"], material["plan"]);
+    let sections = &view["manuscript"]["sections"];
+    assert_eq!(sections.as_array().unwrap().len(), 3);
+    assert_eq!(sections[0]["markdown"], "");
+    assert_eq!(sections[1]["id"], context["plan"]["nodes"][1]["id"]);
+    assert_eq!(
+        sections[1]["markdown"],
+        "The caller and the end user can differ."
+    );
+    assert_eq!(sections[2]["markdown"], "");
     assert_eq!(view["version"], 1);
     let run = start_turn(&user, &thread, &connection, "Explain again").await;
     user.completed(&run).await;
@@ -1755,10 +1816,9 @@ async fn rolling_review(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let path = format!("/projects/{project}/textbook");
     assert_eq!(user.get(&path).await["settings"]["reviewTextbook"], true);
-    let opening = json!({"action":"revise","title":"Containers","initialGoal":"Compare containers.",
-        "outline":[{"key":"a","level":1,"title":"Stacks"}],
-        "changes":[{"key":"a","markdown":"Last in first out."}],"reason":"Introduce stacks"});
-    let addition = json!({"action":"revise","outline":[{"key":"a","level":1,"title":"Stacks"},{"key":"b","level":1,"title":"Queues"}],
+    let opening = json!({"action":"revise","title":"Containers",
+        "changes":[{"key":"n1","markdown":"Last in first out."}],"reason":"Introduce stacks"});
+    let addition = json!({"action":"revise","outline":[{"key":"n1","level":1,"title":"Stacks"},{"key":"b","level":1,"title":"Queues"}],
         "changes":[{"key":"b","markdown":"First in first out."}],"reason":"Compare removal order"});
     let prose = json!({"action":"revise","changes":[{"key":"b","markdown":"Remove the oldest item first."}],"reason":"Explain FIFO"});
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
@@ -1795,7 +1855,18 @@ async fn rolling_review(pool: PgPool) {
             .await;
         }
         let writer = SequencedHttpClient::new([
-            brief_response("Containers"),
+            if index == 0 {
+                answer(
+                    &json!({"brief":{"subject":"Containers","material":"LIFO"},
+                    "initialGoal":"Compare containers.",
+                    "plan":{"overview":"Compare removal order.","nodes":[
+                        {"depth":0,"title":"Stacks","markdown":"Explain LIFO."}
+                    ]}})
+                    .to_string(),
+                )
+            } else {
+                brief_response("Containers")
+            },
             learning_call("draft", "final_result", edit),
         ]);
         state.model_transport = ConnectOptions::new().http(writer.clone());
@@ -1806,6 +1877,13 @@ async fn rolling_review(pool: PgPool) {
         assert!(view["version"].is_null() && view["description"].is_null());
         assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
         assert_eq!(view["jobs"][0]["baseVersion"], 0);
+        assert!(user.context(&pool, &project).await["plan"].is_null());
+        let plan = &view["jobs"][0]["proposal"]["initialPlan"];
+        assert_eq!(plan["overview"], "Compare removal order.");
+        assert_eq!(plan["nodes"][0]["markdown"], "Explain LIFO.");
+        if index > 0 {
+            assert_eq!(plan["nodes"][1]["title"], "Queues");
+        }
         if index == 2 {
             assert_eq!(
                 previous,
@@ -1852,13 +1930,19 @@ async fn rolling_review(pool: PgPool) {
     )
     .await;
     let first = user.get(&path).await;
+    let context = user.context(&pool, &project).await;
+    assert_eq!(context["plan"]["nodes"][0]["markdown"], "Explain LIFO.");
+    assert_eq!(
+        context["plan"]["nodes"][1]["id"],
+        first["manuscript"]["sections"][1]["id"]
+    );
     assert_eq!(first["history"].as_array().unwrap().len(), 1);
     assert_eq!(first["description"]["markdown"], "Compare containers.");
     assert_eq!(
         first["manuscript"]["sections"][1]["markdown"],
         "Remove the oldest item first."
     );
-    let rename = json!({"action":"revise","outline":[{"key":"a","level":1,"title":"Using stacks"},{"key":"b","level":1,"title":"Queues"}],"reason":"Rename"});
+    let rename = json!({"action":"revise","outline":[{"key":"n1","level":1,"title":"Using stacks"},{"key":"b","level":1,"title":"Queues"}],"reason":"Rename"});
     let update =
         json!({"action":"revise","changes":[{"key":"b","markdown":"Edited."}],"reason":"Edit"});
     for (index, edit) in [rename, update.clone()].into_iter().enumerate() {
@@ -1922,6 +2006,78 @@ async fn rolling_review(pool: PgPool) {
         user.get(&format!("/projects/{another}/textbook")).await["settings"]["reviewTextbook"],
         false
     );
+    server.abort();
+}
+
+/// A learner can explicitly choose a narrow scope in a broad project. Neither
+/// planner nor writer can replace that goal, even before a plan exists.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn plan_for_saved_goal(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("A queue removes the oldest item first.")]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Computer science"}))
+        .await;
+    let goal = "Choose between a stack and a queue.";
+    let mut tx = pool.begin().await.unwrap();
+    let id = project.parse().unwrap();
+    storage::learning::lock(&mut tx, user.id, id).await.unwrap();
+    storage::goals::append(&mut tx, id, None, goal)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let run = start_turn(&user, &thread, &connection, "What is FIFO?").await;
+    user.completed(&run).await;
+    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let writer = SequencedHttpClient::new([
+        answer(
+            &json!({"brief":{"subject":"Queues","material":"FIFO"},
+            "initialGoal":"Learn computer science.",
+            "plan":{"overview":"Compare two removal orders.","nodes":[
+                {"depth":0,"title":"Stacks","markdown":"Explore LIFO."},
+                {"depth":0,"title":"Queues","markdown":"Explore FIFO."}
+            ]}})
+            .to_string(),
+        ),
+        learning_call(
+            "draft",
+            "final_result",
+            json!({"action":"revise","title":"Stacks and queues",
+            "initialGoal":"Understand queues.","reason":"Explain FIFO.",
+            "changes":[{"key":"n2","markdown":"Remove the oldest item first."}]}),
+        ),
+    ]);
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(writer.clone());
+    authoring::write(&state, &job).await.unwrap();
+    for request in writer.requests() {
+        assert!(String::from_utf8_lossy(&request.body).contains(goal));
+    }
+    let path = format!("/projects/{project}/textbook");
+    let pending = user.get(&path).await;
+    let proposal = &pending["jobs"][0]["proposal"];
+    assert!(proposal["initialGoal"].is_null());
+    assert_eq!(proposal["initialPlan"]["nodes"][1]["title"], "Queues");
+    user.request(
+        Method::POST,
+        &format!("{path}/jobs/{}", job.id),
+        json!("decline"),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let context = user.context(&pool, &project).await;
+    assert_eq!(context["goal"]["markdown"], goal);
+    assert!(context["plan"].is_null());
+    assert!(user.get(&path).await["version"].is_null());
     server.abort();
 }
 

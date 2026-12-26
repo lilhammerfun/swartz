@@ -35,7 +35,7 @@ pub(crate) async fn resolve_mentions(
     if mentions.is_empty() {
         return Ok(Vec::new());
     }
-    let (project, _) = projects::chat_context(&mut *db, user, thread).await?;
+    let (project, ..) = projects::chat_context(&mut *db, user, thread).await?;
     let mut note_ids = Vec::new();
     let mut section_ids = std::collections::HashSet::new();
     for &item in mentions {

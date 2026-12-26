@@ -46,6 +46,7 @@ import {
   MissingLearningGoal,
   type LearningActions,
 } from "@/features/learning/LearningGoal";
+import { ProposedPlan } from "@/features/learning/AskUser";
 import MessageText from "@/features/chat/MessageText";
 import FirstEdition from "./FirstEdition";
 import { EditionPicker } from "./BookDialogs";
@@ -687,6 +688,9 @@ export default function Textbook({
                     current.description?.markdown ??
                     ""}
                 </MessageText>
+                {review.proposal.initialPlan && (
+                  <ProposedPlan plan={review.proposal.initialPlan} />
+                )}
                 {numbered(review.proposal.manuscript).map((section) => (
                   <section key={section.id} className="space-y-2">
                     <h3 className="text-lg font-semibold">

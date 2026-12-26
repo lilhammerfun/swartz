@@ -58,7 +58,8 @@ async fn resolve(
     supported: bool,
 ) -> Result<(Uuid, bool)> {
     let RunKey { user, thread, id } = key;
-    let (project, background) = storage::projects::chat_context(&state.pool, user, thread).await?;
+    let (project, title, background) =
+        storage::projects::chat_context(&state.pool, user, thread).await?;
     if checkpoint.instructions.is_some() && checkpoint.project != Some(project) {
         return Err(Error::Conflict("project_changed"));
     }
@@ -70,7 +71,7 @@ async fn resolve(
     }
     checkpoint.project = Some(project);
     let options = &input.options;
-    let mut instructions = String::new();
+    let mut instructions = String::from(pedagogy::SYSTEMATIC);
     let planning = contents || planning_action(input);
     let context = storage::learning::current(&state.pool, user, project).await?;
     if let Some(background) = background {
@@ -108,6 +109,8 @@ async fn resolve(
         }
     }
     if planning {
+        instructions.push_str("\nProject title (a scope hint only, possibly generated): ");
+        instructions.push_str(&serde_json::json!(title).to_string());
         if contents {
             instructions.push_str(
                 "\nOnly when drafting a requested plan change, follow this planning guidance:",

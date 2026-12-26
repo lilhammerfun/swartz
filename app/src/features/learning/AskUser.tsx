@@ -229,6 +229,31 @@ function PlanPreview({ plan, item }: { plan: Plan; item?: Question }) {
   );
 }
 
+/** Show the same proposed curriculum in a chat approval or a first book draft.
+ * Only chat has a restoration request and a message scroller to notify. */
+export function ProposedPlan({
+  plan,
+  item,
+  previewRef = null,
+}: {
+  plan: Plan;
+  item?: Question;
+  previewRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <DraftDocument
+      previewRef={previewRef}
+      kind="plan"
+      restore={item?.restorePlan ?? null}
+      restoredAt={item?.restorePlanAt}
+      pending={!!item}
+      count={plan.nodes.length}
+    >
+      <PlanPreview plan={plan} item={item} />
+    </DraftDocument>
+  );
+}
+
 /** Reuse the original card in history. Only a server-issued pending request
  * enables reply controls or supplies a destination for a decision. */
 export function AskUser({
@@ -321,16 +346,7 @@ export function AskUser({
           </DraftDocument>
         )}
         {draft?.plan && (
-          <DraftDocument
-            previewRef={previewRef}
-            kind="plan"
-            restore={item?.restorePlan ?? null}
-            restoredAt={item?.restorePlanAt}
-            pending={!!item}
-            count={draft.plan.nodes.length}
-          >
-            <PlanPreview plan={draft.plan} item={item} />
-          </DraftDocument>
+          <ProposedPlan plan={draft.plan} item={item} previewRef={previewRef} />
         )}
         {/* Archived restoration calls contain a version reference only. */}
         {prompt.draft?.restoreGoal != null && (
