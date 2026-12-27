@@ -34,7 +34,7 @@ pub(super) async fn snapshot(
     project: Uuid,
     include_discussion: bool,
 ) -> Result<Learning> {
-    let focus:Option<Uuid>=sqlx::query_scalar("SELECT focus_id FROM swartz.projects WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE")
+    let (focus,audience):(Option<Uuid>,String)=sqlx::query_as("SELECT focus_id,background FROM swartz.projects WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE")
         .bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
     let goal = goals::latest(db, project).await?;
     let (plan_version, plan) = latest(db, project).await?.map(|(v, p)| (v, p.0)).unzip();
@@ -70,9 +70,11 @@ pub(super) async fn snapshot(
     } else {
         None
     };
-    let edition = super::textbooks::edition(db, project).await?;
+    let (edition, book_title) = super::textbooks::headline(db, project).await?.unzip();
     Ok(Learning {
         edition,
+        book_title,
+        audience,
         goal,
         plan_version,
         plan,
@@ -129,7 +131,7 @@ pub(crate) async fn approve(
         return Err(Error::Invalid("goal_requires_main_chat"));
     }
     let saved = save(tx, project, draft).await?;
-    if saved.0.is_some() || saved.1.is_some() {
+    if saved.0.is_some() || saved.1.is_some() || draft.book_title.is_some() {
         super::textbooks::revise_learning(tx, project, draft, saved.0.is_some(), saved.1.is_some())
             .await?;
     }

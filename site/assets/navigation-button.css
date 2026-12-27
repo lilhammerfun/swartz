@@ -1,0 +1,24 @@
+/* Shared navigation actions inherit the host theme and leave placement to the layout. */
+.launch,
+.nav-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height, 36px);
+  padding-inline: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nav-outline {
+  color: var(--action);
+  border: 1px solid currentColor;
+}
+.nav-outline:hover {
+  background: color-mix(in srgb, var(--action) 5%, var(--surface, white));
+  color: var(--action-hover);
+}
+.nav-outline:active {
+  background: color-mix(in srgb, var(--action) 10%, var(--surface, white));
+  color: var(--action-pressed);
+}

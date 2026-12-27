@@ -27,7 +27,7 @@ export default function ProjectForm({
 
   const [title, setTitle] = useState(project?.title ?? "");
   const [background, setBackground] = useState(project?.background ?? "");
-  const [reviewTextbook, setReviewTextbook] = useState(true);
+  const [reviewTextbook, setReviewTextbook] = useState(false);
   const [showPreview, setShowPreview] = useState(project?.showAnswerPreview);
   const lineInput = useRef<HTMLInputElement>(null);
   const [lines, setLines] = useState(
@@ -36,7 +36,7 @@ export default function ProjectForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState(false);
-  /** Save the complete settings; subsequent model requests resolve this current background. */
+  /** Save the complete settings; subsequent model requests resolve the learner profile. */
   async function save() {
     if (busy || !title.trim()) return;
     setBusy(true);
@@ -49,7 +49,7 @@ export default function ProjectForm({
           method: project ? "PATCH" : "POST",
           body: JSON.stringify({
             title,
-            background,
+            background: project ? background : undefined,
             reviewTextbook: project ? undefined : reviewTextbook,
             showAnswerPreview: showPreview,
             answerPreviewLines: project ? Number(lines) : undefined,
@@ -81,23 +81,30 @@ export default function ProjectForm({
         disabled={busy}
         onChange={(event) => setTitle(event.target.value)}
       />
-      <Label htmlFor="project-background">
-        {tr("Background")}{" "}
-        <span className="text-muted-foreground">{tr("(optional)")}</span>
-      </Label>
-      <Textarea
-        id="project-background"
-        rows={6}
-        value={background}
-        disabled={busy}
-        onChange={(event) => setBackground(event.target.value)}
-        aria-describedby="project-background-help"
-      />
-      <p id="project-background-help" className="text-sm text-muted-foreground">
-        {tr(
-          "Used for future responses in this project’s chats and subthreads, including existing chats.",
-        )}
-      </p>
+      {project && (
+        <>
+          <Label htmlFor="project-background">
+            {tr("Learner profile")}{" "}
+            <span className="text-muted-foreground">{tr("(optional)")}</span>
+          </Label>
+          <Textarea
+            id="project-background"
+            rows={6}
+            value={background}
+            disabled={busy}
+            onChange={(event) => setBackground(event.target.value)}
+            aria-describedby="project-background-help"
+          />
+          <p
+            id="project-background-help"
+            className="text-sm text-muted-foreground"
+          >
+            {tr(
+              "Swartz automatically updates this profile from your chats about prior knowledge, reading level and learning preferences. You can edit it here.",
+            )}
+          </p>
+        </>
+      )}
       {!project && (
         <TextbookReviewChoice
           creating

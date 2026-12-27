@@ -302,7 +302,7 @@ async fn refreshed_model_in_chat(pool: PgPool) {
     assert_eq!(body["model"], "gpt-fixture");
     assert_eq!(body["reasoning"]["effort"], "high");
     assert!(
-        body["tools"]
+        !body["tools"]
             .as_array()
             .unwrap()
             .iter()
@@ -563,10 +563,9 @@ async fn automatic_chat_tools(pool: PgPool) {
             "ask_user",
             "bash",
             "list_jobs",
-            "note_read",
-            "note_search",
             "record_learning",
-            "subagent"
+            "subagent",
+            "update_learner_profile"
         ]
     );
     assert_eq!(
@@ -575,10 +574,9 @@ async fn automatic_chat_tools(pool: PgPool) {
             "ask_user",
             "bash",
             "list_jobs",
-            "note_read",
-            "note_search",
             "record_learning",
             "subagent",
+            "update_learner_profile",
             "web_fetch",
             "web_search"
         ]
@@ -589,10 +587,9 @@ async fn automatic_chat_tools(pool: PgPool) {
         [
             "ask_user",
             "list_jobs",
-            "note_read",
-            "note_search",
             "record_learning",
-            "subagent"
+            "subagent",
+            "update_learner_profile"
         ]
     );
     server.abort();
@@ -661,7 +658,7 @@ async fn hosted_search(pool: PgPool) {
             tools.iter().any(|tool| tool["type"] == kind),
             "{provider} {tools:?}"
         );
-        assert!(tools.iter().any(|tool| tool["name"] == "note_read"));
+        assert!(!tools.iter().any(|tool| tool["name"] == "note_read"));
     }
     server.abort();
 }
@@ -832,127 +829,86 @@ async fn personal_web_settings(pool: PgPool) {
     server.abort();
 }
 
-/// Model tools may consult notes. Only the manual note endpoint saves the resulting answer.
+/// Account notes are searchable by the owner but never automatically exposed to a model.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
-async fn notebook_tools_are_read_only(pool: PgPool) {
-    let search = json!({"query":"radius"});
-    let second = json!({"query":"3 cm"});
-    let call = |id: &str, name: &str, args: &Value| {
-        json!({"role":"assistant","content": format!("Before {name}."),"tool_calls":[{
-            "id":id,"type":"function","index":0,"function":{"name":name,"arguments":args.to_string()}
-        }]})
-    };
-    let response = "Diameter is twice the radius.";
-    let model = SequencedHttpClient::new([
-        notebook_turn(call("lookup", "note_search", &search), "tool_calls", 100),
-        notebook_turn(call("again", "note_search", &second), "tool_calls", 200),
-        notebook_turn(json!({"role":"assistant","content":response}), "stop", 300),
-    ]);
+async fn account_library(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Please mention a note.")]);
     let (server, user, other) = test_server(&pool, &model, None).await;
-    let connection = user
-        .create(
-            "/model-connections",
-            json!({
-                "providerId":"deepseek","apiKey":"fixture-only"
-            }),
-        )
-        .await;
-    let project = user
-        .create("/projects", json!({"title":"Geometry","background":""}))
-        .await;
-    let thread = user.create("/threads", json!({"projectId":project})).await;
-    let source = user
+    let (connection, project, thread) = {
+        let connection = user
+            .create(
+                "/model-connections",
+                json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+            )
+            .await;
+        let project = user.create("/projects", json!({"title":"Geometry"})).await;
+        let thread = user.create("/threads", json!({"projectId":project})).await;
+        (connection, project, thread)
+    };
+    let id = user
         .create(
             "/notes",
-            json!({"title":"Radius","projectId":project,"markdown":"The radius is 3 cm."}),
+            json!({"title":"Formula","markdown":format!("{}PrivateNeedle", "a".repeat(300))}),
         )
         .await;
-    let text = "Search my notes and draft a new definition.";
-    let runs = format!("/threads/{thread}/runs");
-    let request = json!({
-        "requestKey": Uuid::new_v4(),
-        "connectionId": connection,
-        "modelId": rig::providers::deepseek::DEEPSEEK_FLASH,
-        "text": text,
-        "options": {"effort":"high"},
-        "attachments": [{"name":"lesson.md","text":"Use metric units."}]
-    });
-    let run = user
-        .request(Method::POST, &runs, request.clone(), StatusCode::ACCEPTED)
+    let path = format!("/notes/{id}");
+    let target = json!({"noteId":id});
+    other
+        .request(
+            Method::PUT,
+            "/favorites",
+            target.clone(),
+            StatusCode::NOT_FOUND,
+        )
         .await;
-    let mut changed = request.clone();
-    changed["attachments"][0]["text"] = json!("A different file.");
-    user.request(Method::POST, &runs, changed, StatusCode::CONFLICT)
+    for _ in 0..2 {
+        user.request(
+            Method::PUT,
+            "/favorites",
+            target.clone(),
+            StatusCode::NO_CONTENT,
+        )
         .await;
-    assert_eq!(
-        user.request(Method::POST, &runs, request, StatusCode::ACCEPTED)
-            .await["id"],
-        run["id"]
-    );
-    let path = format!("{runs}/{}", run["id"].as_str().unwrap());
-    let saved = user.completed(&path).await;
-    let timeline = user.get(&format!("/threads/{thread}/messages")).await;
-    assert_eq!(timeline["items"].as_array().unwrap().len(), 2);
-    assert_eq!(timeline["items"][0]["text"], text);
-    assert_eq!(timeline["items"][1]["text"], response);
-    assert_eq!(timeline["runs"][0]["tools"], saved["tools"]);
-    assert_eq!(
-        saved["leadIns"],
-        json!({"0":"Before note_search.", "1":"Before note_search."})
-    );
-    assert_eq!(timeline["runs"][0]["leadIns"], saved["leadIns"]);
-    assert_eq!(saved["attachments"], json!(["lesson.md"]));
-    assert_eq!(saved["usage"], json!({"input":600,"output":30,"total":630}));
-    assert_eq!(saved["context"]["used"], 300);
-    assert!(saved["context"]["limit"].as_u64().unwrap() > 300);
-    let tools = saved["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
-    for (tool, name, args) in [
-        (&tools[0], "note_search", &search),
-        (&tools[1], "note_search", &second),
-    ] {
-        assert_eq!(tool["name"], name);
-        assert_eq!(tool["status"], "completed");
-        assert_eq!(
-            serde_json::from_str::<Value>(tool["input"].as_str().unwrap()).unwrap(),
-            *args
-        );
     }
-    assert!(tools[0]["output"].as_str().unwrap().contains(&source));
-    assert!(tools[1]["output"].as_str().unwrap().contains(&source));
-
-    // Both tool results must reach the model before the final response.
-    let requests = model.requests();
-    assert_eq!(requests.len(), 3);
-    let body = |index: usize| serde_json::from_slice::<Value>(&requests[index].body).unwrap();
+    assert_eq!(other.get("/favorites").await["items"], json!([]));
+    let query = "/notes?q=privateneedle";
+    let hits = user.get(query).await;
+    assert_eq!(hits["items"][0]["id"], id);
+    assert!(hits["items"][0].get("projectId").is_none());
+    assert_eq!(other.get(query).await["items"], json!([]));
+    other.assert_missing(&path).await;
+    user.ask(&thread, &connection, "Find my notes").await;
+    let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
     assert!(
-        body(0)["messages"]
-            .to_string()
-            .contains("Use metric units.")
+        !tool_names(&request)
+            .iter()
+            .any(|name| name.starts_with("note_"))
     );
-    assert_eq!(body(0)["reasoning_effort"], "high");
-    for (index, expected) in [(1, source.as_str()), (2, source.as_str())] {
-        let request = body(index);
-        let result = request["messages"].as_array().unwrap().last().unwrap();
-        assert_eq!(result["role"], "tool");
-        assert_eq!(result["tool_call_id"], ["lookup", "again"][index - 1]);
-        assert!(result["content"].to_string().contains(expected), "{result}");
-    }
-
-    assert!(!tool_names(&body(0)).contains(&"note_create"));
-    let notes = format!("/notes?projectId={project}&q=Diameter");
-    assert_eq!(user.get(&notes).await["items"], json!([]));
-    let note_id = user
-        .create(
-            "/notes",
-            json!({"title":"Diameter","projectId":project,"markdown":response}),
+    assert!(!request.to_string().contains("PrivateNeedle"));
+    user.request(
+        Method::PUT,
+        &path,
+        json!({"expectedVersion":1,"title":"Updated","markdown":"Saved"}),
+        StatusCode::OK,
+    )
+    .await;
+    user.delete(&format!("/projects/{project}")).await;
+    let saved = user.get("/favorites").await;
+    assert_eq!(saved["items"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["items"][0]["title"], "Updated");
+    let shortcut = format!("/favorites/{}", saved["items"][0]["id"].as_str().unwrap());
+    other
+        .request(
+            Method::DELETE,
+            &shortcut,
+            Value::Null,
+            StatusCode::NOT_FOUND,
         )
         .await;
-    let note_path = format!("/notes/{note_id}");
-    assert_eq!(user.get(&note_path).await["markdown"], response);
-    other.assert_missing(&note_path).await;
-    assert_eq!(model.requests().len(), 3);
+    user.delete(&shortcut).await;
+    assert_eq!(user.get("/favorites").await["items"], json!([]));
+    assert_eq!(user.get(&path).await["markdown"], "Saved");
     server.abort();
 }
 
@@ -1115,9 +1071,6 @@ async fn project_study_activity(pool: PgPool) {
     let project = user
         .create("/projects", json!({"title":"Geometry","background":""}))
         .await;
-    let second = user
-        .create("/projects", json!({"title":"Physics","background":""}))
-        .await;
     let path = format!("/projects/{project}/study/activity");
     other.assert_missing(&path).await;
     let empty = user.get(&path).await;
@@ -1130,10 +1083,8 @@ async fn project_study_activity(pool: PgPool) {
         .await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     user.ask(&thread, &connection, "Diameter?").await;
-    for id in [&project, &second] {
-        user.create("/notes", json!({"projectId":id,"markdown":"A note"}))
-            .await;
-    }
+    user.create("/notes", json!({"markdown":"Account note"}))
+        .await;
     let today = empty["end"]
         .as_str()
         .unwrap()
@@ -1141,19 +1092,16 @@ async fn project_study_activity(pool: PgPool) {
         .unwrap();
     let start = today - chrono::Duration::days(364);
     assert_eq!(empty["start"], json!(start));
+    // Simulate notes created before the Library became account-wide.
     for offset in [0, -1] {
-        let note = user
-            .create(
-                "/notes",
-                json!({"projectId":project,"markdown":"Past note"}),
-            )
-            .await;
-        sqlx::query("UPDATE swartz.notes SET created_at=$2 WHERE id=$1")
+        let note = user.create("/notes", json!({"markdown":"Past note"})).await;
+        sqlx::query("UPDATE swartz.notes SET created_at=$2,project_id=$3 WHERE id=$1")
             .bind(note.parse::<Uuid>().unwrap())
             .bind(
                 start.and_time(chrono::NaiveTime::MIN).and_utc()
                     + chrono::Duration::seconds(offset),
             )
+            .bind(project.parse::<Uuid>().unwrap())
             .execute(&pool)
             .await
             .unwrap();
@@ -1162,11 +1110,11 @@ async fn project_study_activity(pool: PgPool) {
         user.get(&path).await["days"],
         json!([
             {"date":start,"questions":0,"notes":1},
-            {"date":today,"questions":1,"notes":1}
+            {"date":today,"questions":1,"notes":0}
         ])
     );
     user.delete(&format!("/threads/{thread}")).await;
-    assert_eq!(user.get(&path).await["days"][1]["questions"], 0);
+    assert_eq!(user.get(&path).await["days"].as_array().unwrap().len(), 1);
     server.abort();
 }
 
@@ -1257,35 +1205,20 @@ async fn excerpt_placement(pool: PgPool) {
     let other_project = user
         .create("/projects", json!({"title":"Other","background":""}))
         .await;
-    let foreign_project = other
-        .create("/projects", json!({"title":"Private","background":""}))
-        .await;
-    let missing_note_project = user
-        .request(
-            Method::POST,
-            "/notes",
-            json!({"title":"Missing project"}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
-    assert_eq!(missing_note_project["error"]["code"], "project_required");
     let note = user
         .create(
             "/notes",
-            json!({"title":"Circles", "projectId":project, "markdown":"## Radius\n\nDefinition"}),
+            json!({"title":"Circles", "markdown":"## Radius\n\nDefinition"}),
         )
         .await;
     let unrelated = user
         .create(
             "/notes",
-            json!({"title":"Outside", "projectId":other_project, "markdown":"Hidden body"}),
+            json!({"title":"Outside", "markdown":"Hidden body"}),
         )
         .await;
     let foreign = other
-        .create(
-            "/notes",
-            json!({"title":"Private note", "projectId":foreign_project}),
-        )
+        .create("/notes", json!({"title":"Private note"}))
         .await;
     let mut input = json!({"connectionId":connection, "modelId":llm::models(rig::catalog::Catalog::builtin(), "groq")[0]["id"],
         "projectId":project,"step":"note","excerpt":"Diameter is twice the radius.",
@@ -1299,10 +1232,11 @@ async fn excerpt_placement(pool: PgPool) {
     let chosen = user
         .request(Method::POST, path, input.clone(), StatusCode::OK)
         .await;
-    assert_eq!(chosen["noteId"], note);
+    assert_eq!(chosen["noteId"], note.as_str().min(unrelated.as_str()));
     let mut position = json!({"connectionId":connection, "modelId":input["modelId"],"excerpt":input["excerpt"],
         "projectId":project, "step":"position", "blocks":["## Radius","Draft definition","## Area"]});
-    for id in [&foreign, &unrelated] {
+    {
+        let id = &foreign;
         position["noteId"] = json!(id);
         user.request(Method::POST, path, position.clone(), StatusCode::NOT_FOUND)
             .await;
@@ -1343,11 +1277,11 @@ async fn excerpt_placement(pool: PgPool) {
     assert_eq!(requests.len(), 4);
     let first = String::from_utf8_lossy(&requests[0].body);
     assert!(first.contains("Unsaved title") && first.contains("Radius"));
-    assert!(!first.contains("Hidden") && !first.contains("Private") && !first.contains(&note));
+    assert!(first.contains("Hidden draft") && !first.contains("Private") && !first.contains(&note));
     let second_project_prompt = String::from_utf8_lossy(&requests[2].body);
     assert!(
         second_project_prompt.contains("Hidden body")
-            && !second_project_prompt.contains("Circles")
+            && second_project_prompt.contains("Circles")
             && !second_project_prompt.contains("Private note")
     );
     server.abort();
@@ -1463,10 +1397,7 @@ async fn subthread_lifecycle(pool: PgPool) {
         .await;
     let root = user.create("/threads", json!({"projectId":project})).await;
     let note = user
-        .create(
-            "/notes",
-            json!({"projectId":project,"markdown":"Independent note"}),
-        )
+        .create("/notes", json!({"markdown":"Independent note"}))
         .await;
     assert!(user.get("/notes").await["items"][0]["lastOpenedAt"].is_null());
     user.request(
@@ -1733,27 +1664,17 @@ async fn subthread_lifecycle(pool: PgPool) {
     let moved = user.get(&nested_path).await;
     assert_eq!(moved["rootThreadId"], root);
     assert_eq!(moved["projectId"], destination);
-    assert_eq!(
-        user.get(&format!("/notes/{note}")).await["projectId"],
-        project
+    assert!(
+        user.get(&format!("/notes/{note}"))
+            .await
+            .get("projectId")
+            .is_none()
     );
     user.ask(&nested, &connection, "Explain the factor.").await;
-    let moved_note = user
-        .create("/notes", json!({"projectId":destination, "title":"Radius"}))
-        .await;
-    let missing_search_project = user
-        .request(
-            Method::GET,
-            "/notes?q=Radius",
-            Value::Null,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
-    assert_eq!(missing_search_project["error"]["code"], "project_required");
+    let library_note = user.create("/notes", json!({"title":"Radius"})).await;
     assert_eq!(
-        user.get(&format!("/notes?projectId={destination}&q=Radius"))
-            .await["items"][0]["id"],
-        moved_note
+        user.get("/notes?q=Radius").await["items"][0]["id"],
+        library_note
     );
     user.request(
         Method::PATCH,
@@ -1783,10 +1704,9 @@ async fn subthread_lifecycle(pool: PgPool) {
         [
             "ask_user",
             "list_jobs",
-            "note_read",
-            "note_search",
             "record_learning",
             "subagent",
+            "update_learner_profile",
             "web_fetch",
             "web_search"
         ]
@@ -1828,7 +1748,7 @@ async fn subthread_lifecycle(pool: PgPool) {
     assert_eq!(remaining["items"][0]["id"], sibling);
 
     // Deleting a project stops active runs and soft-deletes all of its chats,
-    // subthreads and notes while keeping other projects intact.
+    // subthreads while keeping account notes intact.
     let project_events = user.events(&active_sibling).await;
     user.delete(&format!("/projects/{destination}")).await;
     let deleted_project_stream = project_events.text().await.unwrap();
@@ -1841,7 +1761,10 @@ async fn subthread_lifecycle(pool: PgPool) {
     user.assert_missing(&format!("/threads/{root}")).await;
     user.assert_missing(&format!("/threads/{sibling}")).await;
     user.assert_missing(&active_sibling).await;
-    user.assert_missing(&format!("/notes/{moved_note}")).await;
+    assert_eq!(
+        user.get(&format!("/notes/{library_note}")).await["title"],
+        "Radius"
+    );
     assert_eq!(
         user.get(&format!("/notes/{note}")).await["markdown"],
         "Independent note"
@@ -1972,10 +1895,9 @@ async fn delegated_answer_and_feedback(pool: PgPool) {
         [
             "ask_user",
             "list_jobs",
-            "note_read",
-            "note_search",
             "record_learning",
             "subagent",
+            "update_learner_profile",
             "web_fetch",
             "web_search"
         ]
@@ -2071,6 +1993,85 @@ fn learning_call(id: &str, name: &str, args: Value) -> MockHttpResponse {
         "tool_calls",
         100,
     )
+}
+
+/// A new goal chat should use prior project discussions and wait for approval before saving.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn goal_from_project_chats(pool: PgPool) {
+    let goal = "Trace software dependencies";
+    let model = SequencedHttpClient::new([
+        answer("Unrelated response"),
+        answer("Start with edges."),
+        answer("One"),
+        answer("Two"),
+        answer("Three"),
+        answer("Four"),
+        answer("Five"),
+        learning_call(
+            "goal",
+            "ask_user",
+            json!({"question":"Based on the dependency example, is this useful?","draft":{"goal":goal}}),
+        ),
+        answer("Saved."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture-only"}),
+        )
+        .await;
+    let project = user.create("/projects", json!({"title":"Design"})).await;
+    let other = user
+        .create("/projects", json!({"title":"Another project"}))
+        .await;
+    for (id, questions) in [
+        (&other, vec!["Private biology question"]),
+        (
+            &project,
+            vec![
+                "Trace dependencies between modules",
+                "How about A?",
+                "And B?",
+                "And C?",
+                "And D?",
+                "What about cycles?",
+            ],
+        ),
+    ] {
+        let thread = user.create("/threads", json!({"projectId":id})).await;
+        for text in questions {
+            let run = start_turn(&user, &thread, &connection, text).await;
+            user.completed(&run).await;
+        }
+    }
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let path = format!("/threads/{thread}/runs");
+    let run=user.request(Method::POST,&path,json!({"requestKey":Uuid::new_v4(),"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"text":"Suggest a goal","options":{"learningRequest":"goal"}}),StatusCode::ACCEPTED).await;
+    let path = format!("{path}/{}", run["id"].as_str().unwrap());
+    let (url, preview) = pending_question(&user, &path).await;
+    let input: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
+    let messages = input["messages"].to_string();
+    assert!(
+        messages.contains("Trace dependencies between modules")
+            && messages.contains("What about cycles?")
+    );
+    assert!(!messages.contains("Private biology question"));
+    assert_eq!(preview["draft"]["goal"], goal);
+    assert!(user.context(&pool, &project).await["goal"].is_null());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&path).await;
+    let saved = user.context(&pool, &project).await;
+    assert_eq!(saved["goal"]["markdown"], goal);
+    assert!(saved["plan"].is_null());
+    server.abort();
 }
 
 /// An affirmative option can guide a proposed goal-only edit but cannot save it.
@@ -2497,6 +2498,8 @@ async fn learning_collaboration(pool: PgPool) {
         .await
         .unwrap();
     let stale = crate::models::learning::Draft {
+        book_title: None,
+        previous_book_title: None,
         release: None,
         goal: Some("Stale".into()),
         goal_version: Some(3),

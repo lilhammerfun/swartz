@@ -58,6 +58,8 @@ export type Question = {
   previousTitles: Record<string, string>;
   /** Only the server's frozen draft is writable. */
   draft: {
+    bookTitle?: string;
+    previousBookTitle?: string;
     plan: Plan | null;
     planVersion: number | null;
     goal: string | null;

@@ -3,7 +3,8 @@
 /** Present account notes and search results as cards. The workspace owns navigation and mutations. */
 import { i18n } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
-import Link from "next/link";
+import { FavoriteAction } from "@/features/workspace/Favorites";
+import LibraryCard from "@/features/workspace/LibraryCard";
 import { useLayoutEffect, useRef, useState } from "react";
 import LibraryFilters from "@/features/workspace/LibraryFilters";
 import LibrarySection, {
@@ -11,7 +12,7 @@ import LibrarySection, {
 } from "@/features/workspace/LibrarySection";
 import { notesHref } from "@/features/workspace/navigation";
 import {
-  IconBrandWikipedia,
+  IconFeather,
   IconSearch,
   IconPlus,
   IconDots,
@@ -25,7 +26,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { Item, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -35,8 +35,8 @@ import {
 } from "@/components/ui/empty";
 import { Alert } from "@/components/ui/alert";
 import { NoteCardsSkeleton } from "@/components/LoadingViews";
-import type { NoteSummary, Project } from "@/lib/types";
-import ProjectPicker from "@/features/projects/ProjectPicker";
+import type { NoteSummary } from "@/lib/types";
+import { useNoteSearch } from "./useNoteSearch";
 import { recentNotes } from "./NoteBrowser";
 import { imageCaptions } from "./image-captions";
 
@@ -54,12 +54,8 @@ type NoteCardGridProps = {
   query: string;
   /** Cards in library or search order. */
   items: NoteSummary[];
-  /** Available destinations for moving a note. */
-  projects: Project[];
   /** Open the workspace rename dialog without opening an editor. */
   onRename: (note: NoteSummary) => void;
-  /** Move the current draft to the selected project ID. */
-  onMove: (note: NoteSummary, destination: string) => void;
   /** Request confirmation before removing the note. */
   onDelete: (note: NoteSummary) => void;
 };
@@ -74,79 +70,65 @@ function notePreview(markdown: string) {
 }
 
 /** Each card links directly to its editor. Its menu is a separate keyboard target. */
-function NoteCardGrid({
-  query,
-  items,
-  projects,
-  onRename,
-  onMove,
-  onDelete,
-}: NoteCardGridProps) {
+function NoteCardGrid({ query, items, onRename, onDelete }: NoteCardGridProps) {
   const { t: tr } = useTranslation();
 
   return (
-    <ul className="note-card-grid">
+    <ul className="library-card-grid">
       {items.map((note) => {
         const title = note.title || tr("Untitled note");
         const preview = notePreview(note.preview);
         return (
-          <li key={note.id} className="relative">
-            <Item variant="outline" asChild className="note-card">
-              <Link
-                href={notesHref(note.projectId, query, note.id)}
-                scroll={false}
-              >
-                <ItemTitle className="note-card-heading w-full text-base">
-                  <IconBrandWikipedia size={20} aria-hidden="true" />
-                  <strong className="truncate" title={title}>
-                    {title}
-                  </strong>
-                </ItemTitle>
-                {preview && (
-                  <ItemDescription className="line-clamp-3">
-                    {preview}
-                  </ItemDescription>
-                )}
-                {note.lastUsedAt && (
+          <LibraryCard
+            key={note.id}
+            href={notesHref(query, note.id)}
+            icon={IconFeather}
+            title={title}
+            preview={preview}
+            metadata={
+              note.lastUsedAt && (
+                <>
+                  <IconClock size={14} aria-hidden="true" />
                   <time dateTime={note.lastUsedAt} title={tr("Last used")}>
-                    <IconClock size={14} aria-hidden="true" />
                     <span className="sr-only">{tr("Last used")} </span>
                     {usageDate(note.lastUsedAt)}
                   </time>
-                )}
-              </Link>
-            </Item>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="absolute top-2 right-2"
-                  aria-label={tr("Actions for {{title}}", { title })}
-                >
-                  <IconDots size={16} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onRename(note)}>
-                  <IconPencil size={15} />
-                  {tr("Rename note")}
-                </DropdownMenuItem>
-                <ProjectPicker
-                  projects={projects}
-                  projectId={note.projectId}
-                  onChange={(destination) => onMove(note, destination)}
-                />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => onDelete(note)}
-                >
-                  <IconTrash size={14} />
-                  {tr("Delete")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </li>
+                </>
+              )
+            }
+            actions={
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="absolute top-2 right-2"
+                    aria-label={tr("Actions for {{title}}", { title })}
+                  >
+                    <IconDots size={16} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <FavoriteAction
+                    target={{ noteId: note.id }}
+                    title={title}
+                    menu
+                  />
+                  <DropdownMenuItem onSelect={() => onRename(note)}>
+                    <IconPencil size={15} />
+                    {tr("Rename note")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => onDelete(note)}
+                  >
+                    <IconTrash size={14} />
+                    {tr("Delete")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            }
+          />
         );
       })}
     </ul>
@@ -157,18 +139,19 @@ function NoteCardGrid({
 export default function NotesHome({
   items,
   onCreate,
-  destination,
+  creating,
   onSearch,
   query,
-  searching,
-  error,
-  onRetry,
+  searching: loading,
+  error: listError,
+  onRetry: retryList,
   scrollKey,
   scrollPositions,
   ...noteActions
 }: NoteCardGridProps & {
   onCreate: () => void;
-  destination?: string;
+  /** Both Library shortcuts share the same pending request. */
+  creating: boolean;
   onSearch: (value: string) => void;
   searching: boolean;
   error: string;
@@ -178,6 +161,16 @@ export default function NotesHome({
 }) {
   const { t: tr } = useTranslation();
 
+  const term = query.trim();
+  const {
+    searchResults,
+    searching: pending,
+    searchError,
+    retry,
+  } = useNoteSearch(term, items, 250);
+  const searching = term ? pending : loading;
+  const error = term ? searchError : listError;
+  const onRetry = term ? retry : retryList;
   const scrollArea = useRef<HTMLElement>(null);
   // The workspace scrolls inside this element, so browser document scroll restoration cannot restore it.
   // Store only offsets, not a second navigation stack or a copy of query state.
@@ -186,17 +179,10 @@ export default function NotesHome({
     if (element) element.scrollTop = scrollPositions.get(scrollKey) ?? 0;
   }, [scrollKey, searching, items.length]);
   const [byTitle, setByTitle] = useState(false);
-  const term = query.trim().toLocaleLowerCase();
   const recent = recentNotes(items).slice(0, 3);
   // Skip shortcuts that would simply repeat the first cards of the library.
   const showRecent = !term && recent.some((note, i) => note.id !== items[i].id);
-  const matches = term
-    ? items.filter((note) =>
-        [note.title, note.preview].some((text) =>
-          text.toLocaleLowerCase().includes(term),
-        ),
-      )
-    : items;
+  const matches = term ? searchResults : items;
   const visible = byTitle
     ? [...matches].sort((a, b) => a.title.localeCompare(b.title, i18n.language))
     : matches;
@@ -215,25 +201,16 @@ export default function NotesHome({
       }
       aria-label={term ? tr("Note search results") : tr("Notes")}
     >
-      <LibraryHeading title={tr("Notes")} count={group ? undefined : count}>
-        <Button
-          variant="default"
-          onClick={onCreate}
-          title={
-            destination
-              ? tr("Save new notes in {{project}}", { project: destination })
-              : undefined
-          }
-        >
+      <LibraryHeading title={tr("Notes")}>
+        <Button variant="default" disabled={creating} onClick={onCreate}>
           <IconPlus data-icon="inline-start" />
           {tr("New note")}
         </Button>
       </LibraryHeading>
       <LibraryFilters
-        label={tr("Search titles and previews")}
+        label={tr("Search notes")}
         query={query}
         onSearch={onSearch}
-        defaultOrder={tr("Recently updated")}
         byTitle={byTitle}
         onOrder={setByTitle}
       />
@@ -261,14 +238,14 @@ export default function NotesHome({
           <Alert variant="destructive" className="error-bar">
             {error}
             <Button variant="outline" onClick={onRetry}>
-              {tr("Retry notes")}
+              {term ? tr("Retry search") : tr("Retry notes")}
             </Button>
           </Alert>
         ) : visible.length > 0 ? (
           <NoteCardGrid items={visible} query={query} {...noteActions} />
         ) : (
           <Empty className="page-empty">
-            {term ? <IconSearch size={28} /> : <IconBrandWikipedia size={32} />}
+            {term ? <IconSearch size={28} /> : <IconFeather size={32} />}
             <EmptyHeader>
               <EmptyTitle>
                 {term ? tr("No matching notes") : tr("No notes yet")}

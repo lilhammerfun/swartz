@@ -46,7 +46,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { IconEdit, IconBrandWikipedia, IconQuote } from "@tabler/icons-react";
+import { IconEdit, IconFeather, IconQuote } from "@tabler/icons-react";
 import {
   type SendRequest,
   type PromptDraft,
@@ -289,6 +289,10 @@ function ThreadContent({
         stream.current = null;
         if (lastTerminal.current !== value.id) {
           lastTerminal.current = value.id;
+          if (
+            value.tools?.some((tool) => tool.name === "update_learner_profile")
+          )
+            void client.invalidateQueries({ queryKey: ["projects"] });
           void client.invalidateQueries({ queryKey: ["learning"] });
           void client.invalidateQueries({
             queryKey: ["textbook", thread.projectId],
@@ -940,7 +944,7 @@ function ThreadContent({
                                 disabled={!assistant.message.text.trim()}
                                 onClick={() => excerpt(assistant.message)}
                               >
-                                <IconBrandWikipedia />
+                                <IconFeather />
                               </IconButton>
                             </AnswerActions>
                           )}

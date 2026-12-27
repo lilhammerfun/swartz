@@ -2,7 +2,8 @@
 /** Show the first automatic draft and its review state without starting editorial work. */
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
-import { IconBook2, IconLoader2, IconPlus } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconLoader2, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -19,7 +20,6 @@ export default function FirstEdition({
   embedded,
   working,
   failed,
-  automatic,
   review,
   onNewChat,
 }: {
@@ -28,7 +28,6 @@ export default function FirstEdition({
   embedded: boolean;
   working: boolean;
   failed: boolean;
-  automatic: boolean;
   /** Open the pending draft for review. */
   review?: () => void;
   onNewChat: () => void;
@@ -36,11 +35,11 @@ export default function FirstEdition({
   const { t: tr } = useTranslation();
   const action = review ? (
     <Button onClick={review}>{tr("Review draft")}</Button>
-  ) : working || failed || !automatic ? null : (
+  ) : working || failed ? null : (
     <Button variant="default" asChild>
       <Link href={newChatHref(projectId)} scroll={false} onNavigate={onNewChat}>
         <IconPlus data-icon="inline-start" />
-        {tr("Create new chat")}
+        {tr("New chat")}
       </Link>
     </Button>
   );
@@ -54,7 +53,7 @@ export default function FirstEdition({
         {working && !review ? (
           <IconLoader2 className="animate-spin" size={32} aria-hidden="true" />
         ) : (
-          <IconBook2 size={32} aria-hidden="true" />
+          <IconTextbook size={32} aria-hidden="true" />
         )}
         <EmptyHeader>
           <EmptyTitle>
@@ -66,7 +65,7 @@ export default function FirstEdition({
                   ? tr("The first draft couldn’t be completed")
                   : tr("No textbook yet")}
           </EmptyTitle>
-          {(review || working || (automatic && !failed)) && (
+          {(review || working || !failed) && (
             <EmptyDescription>
               {review
                 ? tr(

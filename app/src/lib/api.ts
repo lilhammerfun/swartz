@@ -95,7 +95,7 @@ export function errorText(error: unknown): string {
           "Enter a positive whole number of lines.",
         ),
         invalid_note_reference: translate(
-          "A referenced note is unavailable in this project. Remove it or select it again.",
+          "A referenced note is unavailable. Remove it or select it again.",
         ),
         invalid_section_reference: translate(
           "A referenced textbook section is unavailable. Remove it or select it again.",

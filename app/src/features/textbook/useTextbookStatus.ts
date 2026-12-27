@@ -14,6 +14,8 @@ type Status = {
   title: string | null;
   /** Semantic version paired with the title of the same published snapshot. */
   edition: string | null;
+  /** Publication time of the current edition, null until the first release. */
+  publishedAt: string | null;
   /** Outstanding operations in queue order. Their private input stays on the server. */
   jobs: (Pick<Job, "id" | "status"> & {
     /** Public failure code, omitted for jobs that have not failed. */
@@ -64,6 +66,7 @@ export function useTextbookStatus(project?: string) {
       published.current.version !== data.version
     ) {
       void client.invalidateQueries({ queryKey: ["learning"] });
+      void client.invalidateQueries({ queryKey: ["favorites"] });
       void client.invalidateQueries({
         queryKey: ["textbook", project, "settings"],
       });

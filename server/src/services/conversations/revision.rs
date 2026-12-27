@@ -13,7 +13,7 @@ for this request. Earlier requests and other background jobs do not cover new in
 For a combined heading and prose change, first use ask_user for the outline. After it is saved,
 call request_textbook_revision with the approved headings and requested body changes before
 answering. Saving titles or plan descriptions does not rewrite the section text or submit it
-to the author. Respect a declined or deferred change. Do not request prose for a title-only edit.
+to the author. Respect a declined or deferred change. For a book rename use ask_user with draft.bookTitle. Do not request prose for a title-only edit.
 Write a standalone editorial brief in the learner's language. Resolve references like 'that
 example'. Convert a complaint into the intended change to the book. Keep the target and
 binding constraints exact. An assistant's suggestion is optional material unless the learner

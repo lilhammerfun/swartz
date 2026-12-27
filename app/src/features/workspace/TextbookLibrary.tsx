@@ -1,12 +1,13 @@
 /** Browse the account's published textbooks and drafts without changing the active chat. */
 import { useState } from "react";
-import Link from "next/link";
+import { FavoriteAction } from "./Favorites";
+import LibraryCard from "./LibraryCard";
 import { useQueries } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { IconBook2 } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LibraryCardSkeleton } from "@/components/LoadingViews";
 import { errorText } from "@/lib/api";
 import type { Project } from "@/lib/types";
 import {
@@ -36,27 +37,31 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
       )
     )
       return [];
-    return [{ project, title, status }];
+    // Unpublished books have only their queue history. Reading a book never changes its order.
+    const updatedAt = status.publishedAt ?? status.jobs.at(-1)?.createdAt;
+    return [
+      {
+        project,
+        title,
+        status,
+        updatedAt: updatedAt ? Date.parse(updatedAt) : 0,
+      },
+    ];
   });
   books.sort((a, b) =>
-    (byTitle ? a.title : a.project.title).localeCompare(
-      byTitle ? b.title : b.project.title,
-      i18n.language,
-    ),
+    byTitle
+      ? a.title.localeCompare(b.title, i18n.language)
+      : b.updatedAt - a.updatedAt,
   );
   const loading = statuses.some((result) => result.isPending);
   const failed = statuses.some((result) => result.isError);
   return (
     <section className="library-home" aria-label={tr("Textbooks")}>
-      <LibraryHeading
-        title={tr("Textbooks")}
-        count={loading || failed ? undefined : books.length}
-      />
+      <LibraryHeading title={tr("Textbooks")} />
       <LibraryFilters
         label={tr("Search textbooks or projects")}
         query={query}
         onSearch={setQuery}
-        defaultOrder={tr("Project")}
         byTitle={byTitle}
         onOrder={setByTitle}
       />
@@ -76,36 +81,47 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
             </Alert>
           ),
       )}
-      <ul className="grid gap-3">
-        {books.map(({ project, title, status }) => (
-          <li key={project.id}>
-            <Link
+      <ul className="library-card-grid">
+        {books.map(({ project, title, status }) => {
+          const label = editorLabel(status, tr);
+          return (
+            <LibraryCard
+              key={project.id}
               href={textbookHref(project.id)}
-              scroll={false}
-              className="flex items-center gap-3 border border-border px-4 py-3 hover:bg-muted focus-visible:ring-2"
-            >
-              <IconBook2
-                aria-hidden="true"
-                className="size-6 shrink-0 text-[var(--accent-ink)]"
-              />
-              <div className="min-w-0 flex-1">
-                <strong className="block truncate font-semibold">
-                  {title}
-                </strong>
-                <div className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
-                  {title !== project.title && <span>{project.title}</span>}
-                  {status.edition && <span>{status.edition}</span>}
-                </div>
-              </div>
-              <span className="text-sm text-[var(--accent-ink)]">
-                {editorLabel(status, tr)}
-              </span>
-            </Link>
-          </li>
-        ))}
+              icon={IconTextbook}
+              actions={
+                status.version ? (
+                  <FavoriteAction
+                    card
+                    target={{ projectId: project.id }}
+                    title={title}
+                  />
+                ) : undefined
+              }
+              title={title}
+              metadata={
+                (title !== project.title || status.edition || label) && (
+                  <>
+                    {title !== project.title && (
+                      <span className="truncate" title={project.title}>
+                        {project.title}
+                      </span>
+                    )}
+                    {status.edition && <span>{status.edition}</span>}
+                    {label && (
+                      <span className="shrink-0 text-[var(--accent-ink)]">
+                        {label}
+                      </span>
+                    )}
+                  </>
+                )
+              }
+            />
+          );
+        })}
         {loading && (
-          <li>
-            <Skeleton className="h-16 w-full" />
+          <li role="status" aria-label={tr("Loading textbook…")}>
+            <LibraryCardSkeleton />
           </li>
         )}
       </ul>

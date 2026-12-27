@@ -1,7 +1,7 @@
 //! Exercise project search using authenticated clients and persisted conversations.
 use super::*;
 
-/// A hit belongs to its exact public resource and never crosses a project or account.
+/// A hit belongs to its exact public resource and respects project chats and account notes.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn project_search(pool: PgPool) {
@@ -17,7 +17,6 @@ async fn project_search(pool: PgPool) {
         )
         .await;
     let project = user.create("/projects", json!({"title":"Geometry"})).await;
-    let second = user.create("/projects", json!({"title":"Other"})).await;
     let path = format!("/projects/{project}/search");
     other.assert_missing(&path).await;
     let root = user.create("/threads", json!({"projectId":project})).await;
@@ -30,8 +29,7 @@ async fn project_search(pool: PgPool) {
         .await;
     let reply = user.ask(&child, &connection, "Where do I start?").await;
     let note=user.create("/notes",json!({"projectId":project,"title":"Units","markdown":format!("{}跨午夜 50%_off", "段落".repeat(200))})).await;
-    user.create("/notes", json!({"projectId":second,"markdown":"50%_off"}))
-        .await;
+    other.create("/notes", json!({"markdown":"50%_off"})).await;
     assert_eq!(user.get(&path).await["items"], json!([]));
     for thread in [&root, &child] {
         user.request(

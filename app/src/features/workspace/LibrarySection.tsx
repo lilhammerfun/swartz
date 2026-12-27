@@ -1,17 +1,14 @@
 /** Shared page and group headings for the notes library and textbook reader. */
 import { type ReactNode, useId } from "react";
 
-/** Pair the library title and any ungrouped count with the collection actions. */
+/** Pair the library title with the collection actions. */
 export function LibraryHeading({
   title,
-  count,
   embedded,
   children,
 }: {
   /** The collection or book name. */
   title: ReactNode;
-  /** Only the collection heading needs the count when there are no groups. */
-  count?: number;
   /** Use a subordinate heading inside a chat's source tab. */
   embedded?: boolean;
   /** Actions for this page, separate from navigation and individual list items. */
@@ -21,12 +18,7 @@ export function LibraryHeading({
   return (
     <div className="library-heading">
       <div className="library-title">
-        <Heading>
-          {title}
-          {count !== undefined && (
-            <span className="library-count">{count}</span>
-          )}
-        </Heading>
+        <Heading>{title}</Heading>
       </div>
       {children && <div className="library-actions">{children}</div>}
     </div>

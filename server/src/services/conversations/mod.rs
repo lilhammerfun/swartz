@@ -2,7 +2,6 @@
 mod activity;
 mod generation;
 mod learning;
-mod notes;
 mod revision;
 use crate::{
     AppState,
@@ -48,9 +47,7 @@ pub(crate) async fn resolve_mentions(
     }
     let mut documents = std::collections::HashMap::new();
     if !note_ids.is_empty() {
-        for (id, title, body) in
-            crate::storage::notes::mentioned(db, user, project, &note_ids).await?
-        {
+        for (id, title, body) in crate::storage::notes::mentioned(db, user, &note_ids).await? {
             documents.insert(Mention::Note(id), (title, body));
         }
     }

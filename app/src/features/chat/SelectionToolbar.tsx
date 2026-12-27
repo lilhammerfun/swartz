@@ -11,7 +11,7 @@ import {
   offset,
   shift,
 } from "@floating-ui/dom";
-import { IconBrandWikipedia, IconGitBranch, IconX } from "@tabler/icons-react";
+import { IconFeather, IconGitBranch, IconX } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import { Spinner } from "@/components/ui/spinner";
@@ -199,7 +199,7 @@ export function SelectionToolbar({
             window.getSelection()?.removeAllRanges();
           }}
         >
-          <IconBrandWikipedia />
+          <IconFeather />
         </IconButton>
       )}
       {children}

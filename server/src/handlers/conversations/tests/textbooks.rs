@@ -86,6 +86,8 @@ async fn edit(pool: &PgPool, response: Value) {
     let material = input(&body);
     assert!(!system_text(&reader).contains(pedagogy::TUTOR));
     assert!(!system_text(&reader).contains(pedagogy::DESIGN));
+    assert!(system_text(&body).contains(pedagogy::CORE));
+    assert!(!system_text(&body).contains(pedagogy::CONVERSATION));
     assert!(!system_text(&body).contains(pedagogy::TUTOR));
     assert!(system_text(&body).contains(pedagogy::DESIGN));
     assert!(records.get("currentBook").is_none());
@@ -198,7 +200,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     other.assert_missing(&status).await;
     assert_eq!(
         user.get(&status).await,
-        json!({"version":null,"title":null,"edition":null,"jobs":[]})
+        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"jobs":[]})
     );
     assert!(user.get(&book).await["manuscript"].is_null());
     let thread = user.create("/threads", json!({"projectId":project})).await;
@@ -216,6 +218,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     let run = format!("{runs}/{}", turn["id"].as_str().unwrap());
     let (approval, _) = pending_question(&user, &run).await;
     let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    assert!(system_text(&request).contains(pedagogy::CORE));
+    assert!(system_text(&request).contains(pedagogy::CONVERSATION));
     assert!(!system_text(&request).contains(pedagogy::TUTOR));
     assert!(!system_text(&request).contains(pedagogy::DESIGN));
     assert!(!system_text(&request).contains(pedagogy::REVIEWER));
@@ -243,6 +247,8 @@ async fn textbook_lifecycle(pool: PgPool) {
     let run = start_turn(&user, &thread, &connection, "Explain borrowing").await;
     user.completed(&run).await;
     let lesson: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
+    assert!(system_text(&lesson).contains(pedagogy::CORE));
+    assert!(system_text(&lesson).contains(pedagogy::CONVERSATION));
     assert!(system_text(&lesson).contains(pedagogy::TUTOR));
     assert!(system_text(&lesson).contains(pedagogy::DESIGN));
     assert!(system_text(&lesson).contains("Review disjoint fields"));
@@ -253,7 +259,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(created.is_string());
     assert_eq!(
         overview,
-        json!({"version":null,"title":null,"edition":null,"jobs":[{
+        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"jobs":[{
             "id":pending["jobs"][0]["id"],"status":"queued","source":"automatic","createdAt":created
         }]})
     );
@@ -265,6 +271,36 @@ async fn textbook_lifecycle(pool: PgPool) {
     let v1 = user.get(&book).await;
     assert_eq!(v1["version"], 1);
     let headings = user.get(&sections).await;
+    let chapter = json!({"projectId":project,"sectionId":headings[0]["id"]});
+    other
+        .request(
+            Method::PUT,
+            "/favorites",
+            chapter.clone(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    user.request(
+        Method::PUT,
+        "/favorites",
+        json!({"projectId":project,"sectionId":Uuid::new_v4()}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    user.request(
+        Method::PUT,
+        "/favorites",
+        json!({"projectId":project}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(Method::PUT, "/favorites", chapter, StatusCode::NO_CONTENT)
+        .await;
+    let favorites = user.get("/favorites").await;
+    assert_eq!(favorites["items"][0]["sectionId"], headings[0]["id"]);
+    assert_eq!(favorites["items"][0]["title"], "Ownership");
+    assert_eq!(favorites["items"][1]["title"], "Using Rust");
+    assert_eq!(other.get("/favorites").await["items"], json!([]));
     let hits = user
         .get(&format!("{root}/search?q=MOVING&kind=textbook"))
         .await;
@@ -302,7 +338,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(!v1["manuscript"].to_string().contains("Build a Rust CLI"));
     assert_eq!(
         user.get(&status).await,
-        json!({"version":1,"title":"Using Rust","edition":"0.1.0","jobs":[]})
+        json!({"version":1,"title":"Using Rust","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
     );
     assert_eq!(
         v1["manuscript"]["sections"][0]["sources"]
@@ -790,6 +826,7 @@ async fn quote_in_chat(pool: PgPool) {
         1
     );
     let review = &requests[5];
+    assert!(system_text(review).contains(pedagogy::CORE));
     assert!(system_text(review).contains(pedagogy::REVIEWER));
     assert!(!system_text(review).contains(pedagogy::TUTOR));
     let tools = tool_names(review);
@@ -1112,6 +1149,9 @@ async fn automatic_edits(pool: PgPool) {
     }
     let requests = writer.requests();
     let extraction = String::from_utf8_lossy(&requests[1].body);
+    let opening: Value = serde_json::from_str(&extraction).unwrap();
+    assert!(system_text(&opening).contains(pedagogy::CORE));
+    assert!(!system_text(&opening).contains(pedagogy::CONVERSATION));
     assert!(extraction.contains("First concept.") && extraction.contains("Third concept."));
     assert!(!extraction.contains("Unrelated detail"));
     let input = |body: &[u8]| -> Value {
@@ -1582,9 +1622,21 @@ async fn first_edition_from_project(pool: PgPool) {
         learning_call(
             "contents",
             "ask_user",
-            json!({"question":"Replace the path?","draft":{"plan":{"overview":"Indexes","nodes":[{"depth":0,"title":"Graph traversal","markdown":"Search."}]}}}),
+            json!({"question":"Replace the path?","draft":{"bookTitle":"Graph indexes","plan":{"overview":"Indexes","nodes":[{"depth":0,"title":"Graph traversal","markdown":"Search."}]}}}),
         ),
         answer("New path."),
+        learning_call(
+            "rename",
+            "ask_user",
+            json!({"question":"Rename?","draft":{"bookTitle":"Index design"}}),
+        ),
+        answer("Renamed."),
+        learning_call(
+            "profile",
+            "update_learner_profile",
+            json!({"profile":"Comfortable with graph traversal."}),
+        ),
+        answer("Profile saved."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
@@ -1663,6 +1715,8 @@ async fn first_edition_from_project(pool: PgPool) {
     plan.nodes[1].depth = 0;
     plan.nodes.swap(0, 1);
     let draft = crate::models::learning::Draft {
+        book_title: None,
+        previous_book_title: None,
         release: Some(crate::models::learning::Release {
             from: "0.1.0".into(),
             to: "0.2.0".into(),
@@ -1755,6 +1809,10 @@ async fn first_edition_from_project(pool: PgPool) {
     let run = start_turn(&user, &discussion, &connection, "Change the path").await;
     let (url, preview) = pending_question(&user, &run).await;
     assert_eq!(preview["draft"]["release"]["to"], "2.1.0");
+    assert_eq!(
+        preview["draft"]["previousBookTitle"],
+        changed["manuscript"]["title"]
+    );
     user.request(
         Method::POST,
         &url,
@@ -1765,6 +1823,7 @@ async fn first_edition_from_project(pool: PgPool) {
     user.completed(&run).await;
     let updated = user.get(&book).await;
     assert_eq!(updated["history"][0]["edition"], "2.1.0");
+    assert_eq!(updated["manuscript"]["title"], "Graph indexes");
     assert_eq!(
         updated["manuscript"]["sections"][0]["title"],
         "Graph traversal"
@@ -1776,6 +1835,8 @@ async fn first_edition_from_project(pool: PgPool) {
         serde_json::from_value(current["plan"].clone()).unwrap();
     notes.overview = "Study traversal first".into();
     let update = crate::models::learning::Draft {
+        book_title: None,
+        previous_book_title: None,
         goal: None,
         goal_version: Some(3),
         plan: Some(notes),
@@ -1793,6 +1854,55 @@ async fn first_edition_from_project(pool: PgPool) {
     tx.commit().await.unwrap();
     assert_eq!(user.get(&book).await["history"][0]["edition"], "2.2.0");
     assert_eq!(user.get(&book).await["manuscript"], updated["manuscript"]);
+
+    // Renaming alone advances only the book. Updating the profile has no publishing effect.
+    {
+        let run = start_turn(&user, &chat, &connection, "Rename my textbook").await;
+        let (url, preview) = pending_question(&user, &run).await;
+        assert_eq!(preview["draft"]["bookTitle"], "Index design");
+        assert_eq!(preview["draft"]["release"]["to"], "2.2.1");
+        user.request(
+            Method::POST,
+            &url,
+            json!({"decision":"approve"}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        user.completed(&run).await;
+    }
+    let run = start_turn(
+        &user,
+        &chat,
+        &connection,
+        "I am comfortable with graph traversal.",
+    )
+    .await;
+    user.completed(&run).await;
+    let before = user.context(&pool, &project).await;
+    assert_eq!(before["audience"], "Comfortable with graph traversal.");
+    assert_eq!(before["bookTitle"], "Index design");
+    assert_eq!(before["edition"], "2.2.1");
+    let prior = user.get(&book).await["version"].as_i64().unwrap();
+    let edit = json!({"edition":"2.2.1","title":"Designing indexes"});
+    user.request(Method::PATCH, &book, edit.clone(), StatusCode::NO_CONTENT)
+        .await;
+    user.request(Method::PATCH, &book, edit, StatusCode::CONFLICT)
+        .await;
+    let renamed = user.get(&book).await;
+    assert_eq!(renamed["history"][0]["edition"], "2.2.2");
+    assert_eq!(renamed["manuscript"]["title"], "Designing indexes");
+    assert_eq!(
+        renamed["manuscript"]["sections"],
+        updated["manuscript"]["sections"]
+    );
+    assert_eq!(
+        user.context(&pool, &project).await["planVersion"],
+        before["planVersion"]
+    );
+    assert_eq!(
+        user.get(&format!("{book}?version={prior}")).await["manuscript"]["title"],
+        "Index design"
+    );
     assert!(jobs::claim(&pool).await.unwrap().is_none());
     server.abort();
 }
@@ -1811,7 +1921,10 @@ async fn rolling_review(pool: PgPool) {
         )
         .await;
     let project = user
-        .create("/projects", json!({"title":"Containers"}))
+        .create(
+            "/projects",
+            json!({"title":"Containers","reviewTextbook":true}),
+        )
         .await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let path = format!("/projects/{project}/textbook");
@@ -1996,12 +2109,7 @@ async fn rolling_review(pool: PgPool) {
     assert_eq!(latest["jobs"], json!([]));
     assert_eq!(latest["history"][0]["edition"], "0.1.1");
     assert_eq!(latest["manuscript"]["sections"][1]["markdown"], "Edited.");
-    let another = user
-        .create(
-            "/projects",
-            json!({"title":"Automatic","reviewTextbook":false}),
-        )
-        .await;
+    let another = user.create("/projects", json!({"title":"Automatic"})).await;
     assert_eq!(
         user.get(&format!("/projects/{another}/textbook")).await["settings"]["reviewTextbook"],
         false
@@ -2023,7 +2131,10 @@ async fn plan_for_saved_goal(pool: PgPool) {
         )
         .await;
     let project = user
-        .create("/projects", json!({"title":"Computer science"}))
+        .create(
+            "/projects",
+            json!({"title":"Computer science","reviewTextbook":true}),
+        )
         .await;
     let goal = "Choose between a stack and a queue.";
     let mut tx = pool.begin().await.unwrap();
@@ -2094,7 +2205,9 @@ async fn stale_first_draft(pool: PgPool) {
             json!({"providerId":"deepseek","apiKey":"fixture"}),
         )
         .await;
-    let project = user.create("/projects", json!({"title":"Stacks"})).await;
+    let project = user
+        .create("/projects", json!({"title":"Stacks","reviewTextbook":true}))
+        .await;
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let run = start_turn(&user, &thread, &connection, "How do stacks work?").await;
     user.completed(&run).await;

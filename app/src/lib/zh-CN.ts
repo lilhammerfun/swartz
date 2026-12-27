@@ -1,6 +1,12 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
   Account: "账户",
+  Favorites: "我的收藏",
+  "Add to favorites": "添加到收藏",
+  "Remove from favorites": "取消收藏",
+  "No favorites yet": "暂无收藏",
+  "Star a note, textbook or section to find it here.":
+    "收藏笔记、教材或章节后，就能在这里快速找到它们。",
   "Project details": "项目详情",
   "Per question": "每次提问",
   "Per edit, excluding source extraction": "每次编辑，不含素材提取",
@@ -8,7 +14,6 @@ export default {
   Preferences: "偏好设置",
   Learning: "学习",
   Library: "资料",
-  "Search titles and previews": "搜索笔记标题和摘要",
   "Search textbooks or projects": "搜索教材或项目",
   "Sort by": "排序方式",
   "Recently updated": "最近更新",
@@ -80,8 +85,8 @@ export default {
     "帮我回顾「{{project}}」已经讲过的内容，先看看我还记得多少，再往下学。",
   "Check my goal": "回顾学习目标",
   "Set a learning goal": "定个学习目标",
-  "Help me clarify my goal for “{{project}}” and show me a draft for approval.":
-    "帮我梳理「{{project}}」的学习目标，先给我看草案，等我确认。",
+  "Review my goal against our chats in “{{project}}” and suggest any changes.":
+    "请结合我们在「{{project}}」里的对话，看看我的学习目标是否需要调整，给出建议。",
   "Learn from a real problem": "从实际问题学 SQL",
   "I want to learn SQL. How can I find the three best-selling products in a table of orders?":
     "我想学 SQL。怎么从订单表里找出销量最高的三件商品？",
@@ -527,8 +532,8 @@ export default {
   "Daily study time is estimated in UTC.": "每天按世界协调时（UTC）统计。",
   "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.":
     "超过设定天数未发消息，学习时间只计到上次对话当天。再次发消息后恢复估算。",
-  "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.":
-    "请帮我为「{{project}}」制定{{kind}}。请结合项目背景和以往讨论，只询问缺失的信息，然后提供完整草稿供我确认。",
+  "Based on our chats in “{{project}}”, suggest a learning goal for me to review.":
+    "请结合我们在「{{project}}」里的对话，拟一个学习目标供我确认。",
   "In New chat, choose a model that supports tools to start a learning chat.":
     "请在「新建对话」中选择支持工具调用的模型，再开始学习对话。",
   Outline: "大纲",
@@ -540,7 +545,6 @@ export default {
   Destination: "保存到",
   "Untitled note": "无标题笔记",
   "New note": "新建笔记",
-  "Save new notes in {{project}}": "新笔记将保存到「{{project}}」",
   "Change note": "更换笔记",
   "Insert at": "插入位置",
   "Beginning of note": "笔记开头",
@@ -552,8 +556,8 @@ export default {
   "Retry notes": "重新加载笔记",
   "Finding a location…": "正在查找位置…",
   "Suggest a location": "推荐位置",
-  "Shares this excerpt, note outlines and previews in this project with":
-    "将把选段、本项目的笔记大纲和预览发送给",
+  "Shares this excerpt, note outlines and previews from your Library with":
+    "将把选段、资料库中的笔记大纲和预览发送给",
   ". Up to two model requests.": "，最多调用两次模型。",
   "Insert into note": "插入笔记",
   "Create note": "创建笔记",
@@ -568,8 +572,9 @@ export default {
   Dismiss: "关闭",
   "Find a note": "查找笔记",
   "Workspace tools": "工作区工具",
-  "Search project content": "搜索项目内容",
-  "Search in {{project}}": "在「{{project}}」中搜索",
+  Search: "搜索",
+  "Search project and notes": "搜索项目和笔记",
+  "Search {{project}} and all notes": "搜索「{{project}}」和全部笔记",
   "Content type": "内容类型",
   All: "全部",
   "Recently opened": "最近打开",
@@ -606,8 +611,8 @@ export default {
   "Clear search": "清除搜索",
   "Loading notes": "正在加载笔记",
   "Retry search": "重新搜索",
-  "A referenced note is unavailable in this project. Remove it or select it again.":
-    "引用的笔记在当前项目中不可用，请移除或重新选择。",
+  "A referenced note is unavailable. Remove it or select it again.":
+    "引用的笔记不可用，请移除或重新选择。",
   "Mention a note or textbook section": "引用笔记或教材章节",
   "A referenced textbook section is unavailable. Remove it or select it again.":
     "引用的教材章节已不可用，请移除或重新选择。",
@@ -624,14 +629,18 @@ export default {
   "This note is no longer available.": "这篇笔记已不可用。",
   "Resolve the note’s version conflict first.": "请先解决笔记的版本冲突。",
   "This note is saving. Try again in a moment.": "笔记正在保存，请稍后再试。",
-  "This note moved. Choose another note in this project.":
-    "笔记已移走，请选择本项目中的其他笔记。",
   "New project": "新建项目",
   Name: "名称",
-  Background: "背景",
+  "Not saved": "未保存",
+  Pending: "等待保存",
+  "Learner profile": "学习者画像",
+  "Textbook title": "教材书名",
+  "Rename textbook": "修改书名",
+  "Only the textbook title changes.": "仅修改教材书名。",
+  "Your goal and plan will stay the same.": "学习目标和计划保持不变。",
   "(optional)": "（可选）",
-  "Used for future responses in this project’s chats and subthreads, including existing chats.":
-    "本项目所有对话和子对话的后续回答都会参考此背景，包括已有对话。",
+  "Swartz automatically updates this profile from your chats about prior knowledge, reading level and learning preferences. You can edit it here.":
+    "Swartz 会根据对话自动更新你的知识基础、阅读水平和学习偏好。你也可以在这里修改。",
   "Save project": "保存项目",
   Chats: "对话",
   "Retry chats": "重新加载对话",
@@ -757,17 +766,12 @@ export default {
   "No approval": "无需审批",
   "After each exchange, AI checks what to add to your textbook. This uses your API quota.":
     "每轮交流结束后，AI 会判断是否需要更新教材，消耗你的 API 额度。",
-  "Choose a mode and save to start automatic updates.":
-    "选择成书方式并保存后，才会开始自动整理。",
   "Changes accumulate in one draft until you approve or decline it.":
     "新改动会累积在同一份草稿里。批准后一起发布，拒绝则全部丢弃。",
   "Edits publish immediately, including the first edition.":
     "从首版开始，每次改动都直接更新教材。",
   "Edits publish immediately unless a draft is awaiting review. New edits join that draft until you decide.":
     "新改动直接发布。若已有待审批稿，后续改动会继续合并到该稿，直到你处理它。",
-  "Choose how to publish": "选择成书方式",
-  "Automatic textbook updates are off for this project.":
-    "本项目尚未开启自动成书。",
   "Review draft": "审批草稿",
   "Your first draft is ready": "首版教材待审批",
   "The draft has changed. Review the latest version before deciding.":
@@ -855,8 +859,8 @@ export default {
   "The textbook has changed. Ask for an updated proposal.":
     "教材已更新，请在对话中重新拟定修改方案。",
   "No learning goal yet": "暂无学习目标",
-  "Describe what you want to learn in chat. Your confirmed goal will appear here.":
-    "在对话中说说你想学会什么，确认后的目标会显示在这里。",
+  "Swartz can suggest a goal from your chats in this project. You can review it before saving.":
+    "Swartz 会结合本项目的对话建议学习目标，确认后再保存。",
   "Switch edition, reading {{edition}}": "切换版本，正在阅读 {{edition}}",
   "Textbook {{from}} → {{to}}": "教材版本 {{from}} → {{to}}。",
   "Any goal change advances the major version.":
@@ -940,7 +944,6 @@ export default {
   "Unable to load chat": "无法加载对话",
   "New chat": "新建对话",
   Home: "主页",
-  "Create new chat": "创建新会话",
   "Study activity": "学习活动",
   "Active days in the past year: {{days}}": "过去一年活跃 {{days}} 天",
   "{{date}} UTC, questions: {{questions}}, new notes: {{notes}}":
@@ -951,16 +954,14 @@ export default {
   "Quiz me on this topic": "出道题考考我",
   "Unable to update recent notes: {{error}}": "无法更新最近的笔记，{{error}}",
   "Delete “{{title}}”?": "删除“{{title}}”？",
-  "This permanently removes this project along with its chats, subthreads, notes, learning history and private textbook. Any active responses will stop. Move anything you want to keep to another project first.":
-    "此操作会删除本项目及其全部对话、子对话、笔记、学习记录和个人教材，正在生成的回答会停止。如需保留某些对话或笔记，请先将其移至其他项目。",
+  "This permanently removes this project along with its chats, subthreads, learning history and private textbook. Any active responses will stop. Your notes will be kept. Move chats you want to keep to another project first.":
+    "此操作会删除本项目及其全部对话、子对话、学习记录和个人教材，正在生成的回答会停止。笔记会保留。如需保留某些对话，请先将其移至其他项目。",
   "This chat and all its subthreads will be removed from the list. Any active responses will stop. Notes will be kept.":
     "此对话及其所有子对话将从列表移除，正在生成的回答会停止。笔记会保留。",
   "This subthread and its descendants will be removed from the list. Any active responses will stop. Notes will be kept.":
     "此子对话及其下级对话将从列表移除，正在生成的回答会停止。笔记会保留。",
   "Delete subthread": "删除子对话",
   "Delete chat": "删除对话",
-  "This note has already moved. Check its current project.":
-    "笔记已移走，请检查所在项目。",
   "This note will be removed from the list and its open tabs will close. Chats will be kept.":
     "这篇笔记会从列表中移除，已打开的标签页也会关闭。对话会保留。",
   "Delete note": "删除笔记",

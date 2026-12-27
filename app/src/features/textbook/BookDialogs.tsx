@@ -55,7 +55,9 @@ export function BookSettings({
 }) {
   const { t: tr } = useTranslation();
 
-  const [reviewTextbook, setReviewTextbook] = useState(settings.reviewTextbook);
+  const [reviewTextbook, setReviewTextbook] = useState(
+    settings.reviewTextbook ?? false,
+  );
   const [dedicated, setDedicated] = useState(!!settings.authorConnection);
   const [choice, setChoice] = useState({
     connectionId: settings.authorConnection ?? model.connectionId,

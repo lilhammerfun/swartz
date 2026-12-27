@@ -2,7 +2,7 @@
 /** Recent note ordering and choices shared by the library, support pane and excerpt picker. */
 import { useTranslation } from "react-i18next";
 import { useId, useState } from "react";
-import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
+import { IconFeather, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { NoteSearchInput } from "@/features/notes/NoteSearchInput";
 import {
@@ -22,7 +22,7 @@ export function recentNotes(items: NoteSummary[]) {
     .toSorted((a, b) => Date.parse(b.lastUsedAt!) - Date.parse(a.lastUsedAt!));
 }
 
-/** Use the same note target in the project picker, excerpt dialog and recent list. */
+/** Use the same note target in the excerpt dialog and recent list. */
 export function NoteChoice({
   note,
   onChoose,
@@ -43,22 +43,20 @@ export function NoteChoice({
       disabled={disabled}
       onClick={() => onChoose(note)}
     >
-      <IconBrandWikipedia size={16} aria-hidden="true" />
+      <IconFeather size={16} aria-hidden="true" />
       <span>{note.title || tr("Untitled note")}</span>
     </Button>
   );
 }
 
-/** Select an existing excerpt destination or start a new note in the current project. */
+/** Select an existing excerpt destination or start a new note in the Library. */
 export default function NoteBrowser({
   items,
-  projectId,
   disabled = false,
   onChoose,
   onCreate,
 }: {
   items: NoteSummary[];
-  projectId: string;
   disabled?: boolean;
   onChoose: (note: NoteSummary) => void;
   onCreate: () => void;
@@ -74,7 +72,7 @@ export default function NoteBrowser({
     searchResults,
     searchError: error,
     retry,
-  } = useNoteSearch(projectId, term, items, 200);
+  } = useNoteSearch(term, items, 200);
   const visible = term
     ? searchResults
     : mode === "recent"

@@ -72,6 +72,7 @@ export function useWorkspaceData() {
   /** Keep mounted editors and local drafts independent of the summary refresh. */
   const refreshNotes = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["notes"] });
+    void client.invalidateQueries({ queryKey: ["favorites"] });
   }, [client]);
   /** Membership and recency may change after a chat operation. */
   const refreshThreads = useCallback(() => {

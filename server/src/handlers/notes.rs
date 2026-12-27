@@ -1,4 +1,4 @@
-//! Project-scoped Markdown note API, preserving expected-version semantics at the HTTP boundary.
+//! Account-owned Markdown note API, preserving expected-version semantics at the HTTP boundary.
 use crate::middleware::User;
 use crate::{
     AppState,
@@ -23,8 +23,6 @@ struct NoteInput {
     #[serde(default)]
     /// Complete Markdown body saved as one document, not individual blocks.
     pub markdown: String,
-    /// Required owned project; omission returns project_required.
-    pub project_id: Option<Uuid>,
     /// Version read by the editor; required for updates and ignored on creation.
     pub expected_version: Option<i64>,
 }
@@ -32,23 +30,17 @@ struct NoteInput {
 #[serde(rename_all = "camelCase")]
 /// Filter summaries without returning every document body.
 struct Filter {
-    /// Restrict results to this owned project. Required when searching by `q`.
-    pub project_id: Option<Uuid>,
     #[serde(default)]
     /// Literal substring search in titles and bodies; an empty string disables search.
     pub q: String,
 }
-/// Unfiltered summaries populate workspace navigation. Searches require an explicit project
-/// so queries never silently span unrelated projects.
+/// Search live notes across the account, including full Markdown bodies.
 async fn list(
     State(s): State<AppState>,
     User(u): User,
     Query(f): Query<Filter>,
 ) -> Result<Json<Value>> {
-    if f.project_id.is_none() && !f.q.is_empty() {
-        return Err(Error::Invalid("project_required"));
-    }
-    let items = storage::notes::list(&s.pool, u, f.project_id, &f.q).await?;
+    let items = storage::notes::list(&s.pool, u, &f.q).await?;
     Ok(Json(json!({"items":items,"nextCursor":null})))
 }
 /// Load a live note's full Markdown for editing.
@@ -70,13 +62,12 @@ async fn open(
     Ok(Json(storage::notes::open(&s.pool, u, id).await?))
 }
 
-/// Create an independent note inside an owned project without requiring a conversation.
+/// Create an independent note in the account library without requiring a conversation.
 async fn create(
     State(s): State<AppState>,
     User(u): User,
     Json(i): Json<NoteInput>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
     Ok((
         StatusCode::CREATED,
         Json(
@@ -86,7 +77,6 @@ async fn create(
                 None,
                 i.title.as_deref().unwrap_or("Untitled note"),
                 &i.markdown,
-                project,
             )
             .await?,
         ),
@@ -99,7 +89,6 @@ async fn save(
     Path(id): Path<Uuid>,
     Json(i): Json<NoteInput>,
 ) -> Result<Json<Value>> {
-    let project = i.project_id.ok_or(Error::Invalid("project_required"))?;
     Ok(Json(
         write_note(
             &s.pool,
@@ -111,12 +100,11 @@ async fn save(
             )),
             i.title.as_deref().ok_or(Error::Invalid("title_required"))?,
             &i.markdown,
-            project,
         )
         .await?,
     ))
 }
-/// Lock the destination before writing so project deletion cannot strand a note.
+/// Commit document and attachment references in the same transaction.
 #[tracing::instrument(target = "swartz.telemetry", name = "note.write", skip_all)]
 async fn write_note(
     pool: &sqlx::PgPool,
@@ -124,7 +112,6 @@ async fn write_note(
     target: Option<(Uuid, i64)>,
     title: &str,
     markdown: &str,
-    project: Uuid,
 ) -> Result<Value> {
     let start = std::time::Instant::now();
     let result = async {
@@ -132,11 +119,10 @@ async fn write_note(
         let normalized = crate::services::files::externalize(pool, user, markdown, false).await?;
         let markdown = normalized.as_str();
         let mut tx = pool.begin().await?;
-        storage::projects::destination(&mut tx, user, project).await?;
         let value = if let Some((id, version)) = target {
-            storage::notes::save_note(&mut tx, user, id, title, markdown, project, version).await?
+            storage::notes::save_note(&mut tx, user, id, title, markdown, version).await?
         } else {
-            storage::notes::create_note(&mut tx, user, title, markdown, project).await?
+            storage::notes::create_note(&mut tx, user, title, markdown).await?
         };
         let id = serde_json::from_value(value["id"].clone()).map_err(anyhow::Error::from)?;
         storage::files::note(

@@ -43,12 +43,12 @@ export function MissingLearningGoal({
   const tools = catalog?.models.find((m) => m.id === model.value)?.tools;
   const start = tools && !creating ? onStart : undefined;
 
-  /** Creation can start with the project background and ask for missing information. */
+  /** Request a reviewable suggestion from this project's conversations. */
   function create() {
     start?.(
       tr(
-        "Help me create my {{kind}} for “{{project}}”. Use the project background and our discussions. Ask only for missing information, then show the full draft for my approval.",
-        { kind: tr("goal"), project: project.title },
+        "Based on our chats in “{{project}}”, suggest a learning goal for me to review.",
+        { project: project.title },
       ),
     );
   }
@@ -67,7 +67,7 @@ export function MissingLearningGoal({
         <EmptyTitle>{tr("No learning goal yet")}</EmptyTitle>
         <EmptyDescription>
           {tr(
-            "Describe what you want to learn in chat. Your confirmed goal will appear here.",
+            "Swartz can suggest a goal from your chats in this project. You can review it before saving.",
           )}
         </EmptyDescription>
       </EmptyHeader>

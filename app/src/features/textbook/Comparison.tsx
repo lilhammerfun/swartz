@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { IconTextbook } from "@/components/IconTextbook";
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -14,7 +15,6 @@ import {
   IconLayoutList,
   IconMessagePlus,
   IconBulb,
-  IconBook2,
 } from "@tabler/icons-react";
 import DocumentHeading from "@/components/DocumentHeading";
 import { SelectionToolbar } from "../chat/SelectionToolbar";
@@ -357,7 +357,7 @@ export default function Comparison({
       >
         <DocumentHeading
           title={tr("Compare editions")}
-          icon={IconBook2}
+          icon={IconTextbook}
           ancestors={[bookLink]}
           embedded={embedded}
           actions={

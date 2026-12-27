@@ -133,10 +133,30 @@ async fn discuss(
     Ok((StatusCode::CREATED, Json(json!({"id":id}))))
 }
 
+/// Direct edits target a specific public edition and cannot overwrite a newer publication.
+#[derive(Deserialize)]
+struct Rename {
+    /// Label of the edition visible when the dialog opened.
+    edition: String,
+    /// New title for the complete textbook.
+    title: String,
+}
+
+/// A manual title edit is already confirmed by its author and needs no generation job.
+async fn rename(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(project): Path<Uuid>,
+    Json(input): Json<Rename>,
+) -> Result<StatusCode> {
+    textbooks::rename(&s.pool, user, project, &input.edition, &input.title).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The project determines the private workspace. Public publishing is separate.
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
-        .route("/projects/{id}/textbook", get(read))
+        .route("/projects/{id}/textbook", get(read).patch(rename))
         .route("/projects/{id}/textbook/sections", get(sections))
         .route(
             "/projects/{id}/textbook/revisions/{version}/sections/{section}/open",

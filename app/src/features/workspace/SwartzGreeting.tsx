@@ -75,8 +75,7 @@ export default function SwartzGreeting({
     section?.lastOpenedAt,
     note?.lastOpenedAt,
   ]);
-  const topic =
-    data?.next || data?.goal || section?.title || note?.title || project.title;
+  const topic = data?.next || data?.goal || section?.title || project.title;
   const review = mode === "review" || mode === "reorient";
   const finished = data?.hasPlan && !data.next;
   const practice: Suggestion = {
@@ -124,10 +123,15 @@ export default function SwartzGreeting({
   };
   const goal: Suggestion = {
     label: data?.goal ? t("Check my goal") : t("Set a learning goal"),
-    prompt: t(
-      "Help me clarify my goal for “{{project}}” and show me a draft for approval.",
-      { project: project.title },
-    ),
+    prompt: data?.goal
+      ? t(
+          "Review my goal against our chats in “{{project}}” and suggest any changes.",
+          { project: project.title },
+        )
+      : t(
+          "Based on our chats in “{{project}}”, suggest a learning goal for me to review.",
+          { project: project.title },
+        ),
     request: "goal",
   };
   // Real study history takes precedence even if the naming request never completed.
@@ -244,7 +248,7 @@ export default function SwartzGreeting({
                       notesLink: (
                         <Link
                           className="whitespace-nowrap"
-                          href={notesHref(project.id)}
+                          href={notesHref()}
                           scroll={false}
                           onNavigate={onNavigate}
                         />

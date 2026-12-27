@@ -15,10 +15,9 @@
 .markdown-latin {
   font-family: var(--font-reading);
 }
-/* Latin chat replies use the same compact type as the prompt. */
-.thread-pane .markdown-reading.markdown-latin {
-  font-size: var(--text-body);
-  line-height: 24px;
+/* Keep replies at the same scale across scripts without resizing documents. */
+.thread-pane .markdown-reading {
+  font-size: var(--text-chat);
 }
 
 /* Outline buttons share heading colors but retain their own control size.

@@ -1,13 +1,13 @@
 "use client";
-/** A transient, project-scoped search. Only selecting a result changes the workspace. */
+/** Search project conversations, textbook sections and account notes. Only selecting a result changes the workspace. */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { IconTextbook } from "@/components/IconTextbook";
 import {
-  IconBook2,
   IconGitBranch,
   IconMessageCircle,
-  IconBrandWikipedia,
+  IconFeather,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -24,8 +24,8 @@ import type { Project } from "@/lib/types";
 const icons = {
   chat: IconMessageCircle,
   annotation: IconGitBranch,
-  textbook: IconBook2,
-  note: IconBrandWikipedia,
+  textbook: IconTextbook,
+  note: IconFeather,
 };
 const filters = ["all", "chat", "annotation", "textbook", "note"] as const;
 
@@ -33,7 +33,7 @@ const filters = ["all", "chat", "annotation", "textbook", "note"] as const;
 export type SearchHit = {
   /** Determines which pane and route own the result. */
   kind: keyof typeof icons;
-  /** Stable resource identifier within the selected project. */
+  /** Stable identifier of the matched resource. */
   id: string;
   /** Message to reveal in the chat or annotation, if the body matched. */
   messageId: string | null;
@@ -130,7 +130,7 @@ function SearchList({
       onValueChange={setSelection}
       shouldFilter={false}
       loop
-      label={tr("Search project content")}
+      label={tr("Search project and notes")}
       className="min-h-0 [&_[data-slot=command-input-wrapper]]:h-12 [&_[data-slot=command-input-wrapper]]:pl-4 [&_[data-slot=command-input-wrapper]]:pr-12"
     >
       <CommandInput
@@ -142,7 +142,9 @@ function SearchList({
         }}
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={() => setComposing(false)}
-        placeholder={tr("Search in {{project}}", { project: project.title })}
+        placeholder={tr("Search {{project}} and all notes", {
+          project: project.title,
+        })}
         className="min-w-0 text-base"
       />
       <div
@@ -266,7 +268,7 @@ export default function ProjectSearch({
   onOpenChange,
   onSelect,
 }: {
-  /** Scope every query to the active project. */
+  /** Scope chats and textbook sections to the active project. */
   project: Project;
   /** Shared by the navigation button and the workspace shortcut. */
   open: boolean;
@@ -323,7 +325,7 @@ export default function ProjectSearch({
         }}
       >
         <DialogTitle className="sr-only">
-          {tr("Search project content")}
+          {tr("Search project and notes")}
         </DialogTitle>
         <SearchList
           project={project}

@@ -68,7 +68,7 @@ export default function ThreadActions({
           })}
           disabled={disabled}
         >
-          <IconDots className="size-5" />
+          <IconDots className="size-(--icon-action)" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

@@ -51,16 +51,64 @@ async fn revision(
     Ok(row.map(|(v, m)| (v, m.0)))
 }
 
-/// Resolve the public version under the same project lock as the learning documents.
-pub(super) async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar::<_, String>(
-        "SELECT r.edition FROM swartz.textbooks b
+/// Read the version and title together so the tutor can compare scope with the approved plan.
+pub(super) async fn headline(
+    db: &mut PgConnection,
+    project: Uuid,
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT r.edition,r.manuscript->>'title' FROM swartz.textbooks b
         JOIN swartz.textbook_revisions r ON r.book_id=b.id WHERE b.project_id=$1
         ORDER BY r.version DESC LIMIT 1",
     )
     .bind(project)
     .fetch_optional(db)
     .await?)
+}
+
+/// Resolve the visible edition while holding the same project lock as the learning documents.
+async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
+    Ok(headline(db, project).await?.map(|(edition, _)| edition))
+}
+
+/// Rename the edition the user actually saw. A title-only edit preserves even a legacy
+/// manuscript with no plan and never derives a new curriculum from its headings.
+pub(crate) async fn rename(
+    pool: &PgPool,
+    user: Uuid,
+    project: Uuid,
+    expected: &str,
+    title: &str,
+) -> Result<()> {
+    let title = title.trim();
+    crate::models::nonempty(title)?;
+    let mut tx = pool.begin().await?;
+    learning::lock(&mut tx, user, project).await?;
+    let (edition, current) = headline(&mut tx, project).await?.ok_or(Error::NotFound)?;
+    if edition != expected {
+        return Err(Error::Conflict("book_changed"));
+    }
+    if title != current {
+        rename_locked(&mut tx, project, &edition, title).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Both direct and chat-approved renames append a patch without modifying previous snapshots.
+async fn rename_locked(
+    db: &mut PgConnection,
+    project: Uuid,
+    edition: &str,
+    title: &str,
+) -> Result<()> {
+    let next = Impact::Patch.next(edition)?;
+    sqlx::query("INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition,goal_version,plan_version)
+        SELECT r.book_id,r.version+1,jsonb_set(r.manuscript,'{title}',to_jsonb($3::text)),'Renamed the textbook',$4,r.goal_version,r.plan_version
+        FROM swartz.textbooks b JOIN swartz.textbook_revisions r ON r.book_id=b.id
+        WHERE b.project_id=$1 AND r.edition=$2 RETURNING version")
+        .bind(project).bind(edition).bind(title).bind(next).fetch_one(db).await?;
+    Ok(())
 }
 
 /// An approved batch produces one edition. The goal, plan, and existing prose advance atomically.
@@ -79,16 +127,29 @@ pub(super) async fn revise_learning(
         .as_ref()
         .filter(|r| r.from == current)
         .ok_or(Error::Conflict("book_changed"))?;
+    if !goal
+        && !plan
+        && let Some(title) = &draft.book_title
+    {
+        return rename_locked(db, project, &current, title).await;
+    }
     let book = first(db, project).await?.ok_or(Error::NotFound)?;
     let (version, mut manuscript) = revision(db, book, None).await?.ok_or(Error::NotFound)?;
+    if let Some(title) = &draft.book_title {
+        manuscript.title.clone_from(title);
+    }
     if plan && let Some(outline) = &draft.plan {
         manuscript.follow_plan(outline)?;
         manuscript.validate(settings(db, project).await?.outline_depth)?;
     }
-    let reason = match (goal, plan) {
-        (true, true) => "Updated the learning goal and contents",
-        (true, false) => "Updated the learning goal",
-        _ => "Updated the learning plan",
+    let reason = if draft.book_title.is_some() {
+        "Updated the textbook title and learning scope"
+    } else {
+        match (goal, plan) {
+            (true, true) => "Updated the learning goal and contents",
+            (true, false) => "Updated the learning goal",
+            _ => "Updated the learning plan",
+        }
     };
     append(
         db,

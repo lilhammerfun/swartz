@@ -1,8 +1,8 @@
 "use client";
-/** Give the chat pane direct access to the current project's notebook without leaving the chat. */
+/** Give the chat pane direct access to the account Library without leaving the chat. */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { IconBrandWikipedia, IconPlus } from "@tabler/icons-react";
+import { IconFeather, IconPlus } from "@tabler/icons-react";
 import SupportList from "./SupportList";
 import { NoteChoice } from "@/features/notes/NoteBrowser";
 import type { NoteSummary } from "@/lib/types";
@@ -53,7 +53,7 @@ export default function SupportNotes({
       error={error}
       onRetry={onRetry}
       empty={{
-        icon: <IconBrandWikipedia aria-hidden="true" />,
+        icon: <IconFeather aria-hidden="true" />,
         title: tr("No notes yet"),
         description: tr(
           "Create a note or select text in a chat and choose Add to note.",

@@ -389,8 +389,8 @@ async fn steer_running_and_paused_stream(pool: PgPool) {
 async fn pause_between_tools(pool: PgPool) {
     let batch = notebook_turn(
         json!({"role":"assistant","content":"Checking notes.","tool_calls":[
-            {"index":0,"id":"first","type":"function","function":{"name":"note_search","arguments":json!({"query":"radius"}).to_string()}},
-            {"index":1,"id":"second","type":"function","function":{"name":"note_search","arguments":json!({"query":"diameter"}).to_string()}}
+            {"index":0,"id":"first","type":"function","function":{"name":"list_jobs","arguments":json!({}).to_string()}},
+            {"index":1,"id":"second","type":"function","function":{"name":"list_jobs","arguments":json!({}).to_string()}}
         ]}),
         "tool_calls",
         100,
@@ -401,11 +401,11 @@ async fn pause_between_tools(pool: PgPool) {
     for steer in [false, true] {
         let (connection, _, thread) = course(&user).await;
         let mut lock = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE swartz.notes IN ACCESS EXCLUSIVE MODE")
+        sqlx::query("LOCK TABLE swartz.approval_decisions IN ACCESS EXCLUSIVE MODE")
             .execute(&mut *lock)
             .await
             .unwrap();
-        let run = start_turn(&user, &thread, &connection, "Check my notes").await;
+        let run = start_turn(&user, &thread, &connection, "Check background jobs").await;
         let path = format!("{run}/control");
         tokio::time::timeout(Duration::from_secs(5), async {
             while user.get(&run).await["tools"][0]["status"] != "running" {
@@ -637,10 +637,10 @@ async fn resume_partial_batch(pool: PgPool) {
     let model = SequencedHttpClient::new([
         notebook_turn(
             json!({"role":"assistant","content":"First, a question.","tool_calls":[
-                call(0,"lookup","note_search",json!({"query":"geometry"})),
+                call(0,"lookup","list_jobs",json!({})),
                 call(1,"ask","ask_user",json!({"question":"Example?"})),
                 call(2,"change","ask_user",json!({"question":"New goal?","draft":{"goal":"Geometry"}})),
-                call(3,"lookup-again","note_search",json!({"query":"square"})),
+                call(3,"lookup-again","list_jobs",json!({})),
             ]}),
             "tool_calls",
             100,
@@ -1067,7 +1067,8 @@ async fn retry_reuses_original_prompt_and_attachments(pool: PgPool) {
         "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
         "text":"Read this file","attachments":[{"name":"lesson.md","text":"Measure the radius"}]
     });
-    for account in [&user, &other] {
+    {
+        let account = &other;
         let elsewhere = account.create("/projects", json!({"title":"Other"})).await;
         let private = account
             .create(

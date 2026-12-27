@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { Run } from "@/lib/types";
-import { notesHref } from "@/features/workspace/navigation";
+import { noteHref } from "@/features/workspace/navigation";
 
 /** Previously saved notes keep their links. Unresolved drafts use the regular excerpt editor. */
 export function NoteProposals({
@@ -33,7 +33,7 @@ export function NoteProposals({
             <Link
               className="text-primary underline underline-offset-4 wrap-anywhere"
               key={tool.id}
-              href={notesHref(run.notebookId, undefined, tool.noteId)}
+              href={noteHref(tool.noteId)}
             >
               {tr("Open note “{{title}}”", { title: draft.title })}
             </Link>

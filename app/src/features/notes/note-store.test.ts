@@ -8,7 +8,6 @@ const initial: Note = {
   id: "note",
   title: "Notes",
   markdown: "old",
-  projectId: "first",
   version: 1,
 };
 test("renaming keeps the authored heading and the latest unsaved body intact", async () => {
@@ -77,95 +76,6 @@ test("a rejected rename cannot leak into the next body autosave", async () => {
   store.clear();
 });
 
-test("a move saves the draft once and applies the confirmed project to later typing", async () => {
-  const writes: Note[] = [];
-  const store = new NoteStore(async (note) => {
-    writes.push(note);
-    return { ...note, version: note.version + 1 };
-  }, 60_000);
-  store.seed(initial);
-  store.edit(initial.id, { markdown: "draft" });
-  const moving = store.flush(initial.id, { projectId: "next" });
-  assert.equal(store.get(initial.id)?.note.projectId, "first");
-  store.edit(initial.id, { markdown: "typed while moving" });
-  await moving;
-  await store.flush(initial.id);
-  await store.flush(initial.id, { projectId: "third" });
-  assert.deepEqual(writes, [
-    { ...initial, projectId: "next", markdown: "draft" },
-    {
-      ...initial,
-      projectId: "next",
-      markdown: "typed while moving",
-      version: 2,
-    },
-    {
-      ...initial,
-      projectId: "third",
-      markdown: "typed while moving",
-      version: 3,
-    },
-  ]);
-  assert.equal(store.get(initial.id)?.note.projectId, "third");
-  assert.equal(store.hasUnsaved(), false);
-  store.clear();
-});
-
-test("a failed move keeps the draft in its original project and never replays on autosave", async () => {
-  const writes: Note[] = [];
-  const store = new NoteStore(async (note) => {
-    writes.push(note);
-    if (note.projectId === "gone") throw new ApiError("not_found", 404);
-    return { ...note, version: note.version + 1 };
-  }, 60_000);
-  store.seed(initial);
-  store.edit(initial.id, { markdown: "keep" });
-  await assert.rejects(
-    store.flush(initial.id, { projectId: "gone" }),
-    /not_found/,
-  );
-  assert.equal(store.get(initial.id)?.note.projectId, "first");
-  assert.equal(store.hasUnsaved(), true);
-  await store.flush(initial.id);
-  assert.deepEqual(writes[1], { ...initial, markdown: "keep" });
-  store.clear();
-});
-
-test("a stale move cannot overwrite a newer note or hide a version conflict", async () => {
-  const store = new NoteStore(async () => {
-    throw new ApiError("version_conflict", 409);
-  });
-  store.seed(initial);
-  await assert.rejects(
-    store.flush(initial.id, { projectId: "next" }),
-    /version_conflict/,
-  );
-  assert.equal(store.get(initial.id)?.status, "conflict");
-  assert.deepEqual(store.get(initial.id)?.note, initial);
-  await assert.rejects(
-    store.flush(initial.id, { projectId: "next" }),
-    /Resolve/,
-  );
-  store.clear();
-});
-
-test("deleting a project discards pending drafts for its notes without touching other projects", async () => {
-  const saved: Note[] = [];
-  const store = new NoteStore(async (note) => {
-    saved.push(note);
-    return { ...note, version: note.version + 1 };
-  }, 5);
-  store.seed({ ...initial, projectId: "first" });
-  store.seed({ ...initial, id: "other", projectId: "second" });
-  store.edit("note", { markdown: "in progress" });
-  store.removeProject("first");
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(store.get("note"), undefined);
-  assert.deepEqual(saved, []);
-  assert.equal(store.get("other")?.note.projectId, "second");
-  assert.equal(store.hasUnsaved(), false);
-  store.clear();
-});
 test("typing during save preserves new text and uses the returned version", async () => {
   let resolve!: (note: Note) => void;
   const requests: Note[] = [];

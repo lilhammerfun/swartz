@@ -163,7 +163,6 @@ export type Run = {
   /** A turn-specific textbook reference, independent of uploaded documents. */
   textbook?: TextbookSelection | null;
   resultMessageId?: string;
-  notebookId?: string | null;
   id: string;
   threadId: string;
   /** Saved routing pair for this turn. Progress-only events may omit both fields. */
@@ -183,8 +182,6 @@ export type Note = {
   title: string;
   markdown: string;
   lastUsedAt?: string | null;
-  /** Project owning this note. */
-  projectId: string;
   version: number;
 };
 /** List entries contain a bounded source preview, never a complete editable document. */
@@ -236,7 +233,7 @@ export type Tab = {
   | { kind: "textbook"; bookRoute: BookRoute }
 );
 
-/** Shared grouping for chats and notes; background is current shared context, never message history. */
+/** Project context for chats, the learning path and its textbook. */
 export type Project = {
   /** Stable project identity scoped to the authenticated account. */
   id: string;
@@ -244,7 +241,7 @@ export type Project = {
   title: string;
   /** Only an untouched starter project can be named from the first question. */
   autoName: boolean;
-  /** Optional shared instructions; an empty string adds no context. */
+  /** Optional learner profile, stored under the original project field. */
   background: string;
   /** Display the first reply in inline chat and textbook discussions. */
   showAnswerPreview: boolean;

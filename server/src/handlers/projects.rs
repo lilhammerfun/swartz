@@ -17,12 +17,12 @@ use uuid::Uuid;
 /// Explicitly saved settings; an omitted background clears it on replacement.
 #[derive(Deserialize)]
 struct Settings {
-    /// New projects review the cumulative draft unless the creator selects direct publication.
+    /// Only an explicit opt-in requires review before publication.
     #[serde(rename = "reviewTextbook")]
     review_textbook: Option<bool>,
     /// Required project display name; whitespace-only values are rejected before persistence.
     pub title: String,
-    /// Shared model instructions; omission means no additional instructions.
+    /// Optional project learner profile stored under the original background key.
     #[serde(default)]
     pub background: String,
 }
@@ -45,7 +45,7 @@ async fn list(State(s): State<AppState>, User(u): User) -> Result<Json<Value>> {
     Ok(Json(json!({"items":store::list(&s.pool,u).await?})))
 }
 
-/// Create a project whose notes and chats share a single identity.
+/// Create a project for related chats and a textbook.
 async fn create(
     State(s): State<AppState>,
     User(u): User,
@@ -61,7 +61,7 @@ async fn create(
                 i.title.trim(),
                 &i.background,
                 false,
-                i.review_textbook.unwrap_or(true),
+                i.review_textbook.unwrap_or_default(),
             )
             .await?,
         ),
@@ -93,7 +93,7 @@ async fn update(
     ))
 }
 
-/// Soft-delete the project along with its notes, chats, subthreads and active runs.
+/// Soft-delete the project along with its chats, subthreads and active runs.
 async fn delete(
     State(s): State<AppState>,
     User(u): User,

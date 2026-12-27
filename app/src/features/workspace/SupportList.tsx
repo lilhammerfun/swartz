@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IconArrowRight } from "@tabler/icons-react";
-import { recentlyOpened } from "./navigation";
+import { supportPreview } from "./navigation";
 import LibrarySection from "./LibrarySection";
 
 /** Only the floating summary condenses actions and omits empty cards. */
@@ -44,7 +44,7 @@ export default function SupportList<
     status?: string | null;
   };
   items: T[];
-  /** Present only on the home screen, where visits determine the preview. */
+  /** Present only on the overview, which previews up to three items. */
   onMore?: () => void;
   loading: boolean;
   error: string;
@@ -54,7 +54,7 @@ export default function SupportList<
 }) {
   const { t: tr } = useTranslation();
   const compact = useContext(CompactSupport);
-  const visible = onMore ? recentlyOpened(items) : items;
+  const visible = onMore ? supportPreview(items) : items;
   return (
     <LibrarySection
       title={title}
@@ -106,7 +106,7 @@ export default function SupportList<
             </li>
           ))}
         </ul>
-      ) : items.length || error ? null : loading ? (
+      ) : error ? null : loading ? (
         <div
           role="status"
           aria-label={tr("Loading {{name}}", { name: title.toLowerCase() })}

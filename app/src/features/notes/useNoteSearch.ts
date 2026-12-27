@@ -1,19 +1,18 @@
 "use client";
-/** Share the project-scoped search lifecycle between the library and excerpt picker. */
+/** Share the account-wide search lifecycle between the library and excerpt picker. */
 import { useState, useEffect } from "react";
 import { api, errorText } from "@/lib/api";
 import type { NoteSummary } from "@/lib/types";
 
-/** Scope every note search to one live project. */
-function noteSearchPath(projectId: string, query: string) {
-  const params = new URLSearchParams({ projectId, q: query });
+/** Search titles and full Markdown without downloading all documents. */
+function noteSearchPath(query: string) {
+  const params = new URLSearchParams({ q: query });
   return `/notes?${params}`;
 }
 
-/** A pending search belongs to one project and query. Invalidate saved results when
+/** A pending search belongs to one query. Invalidate saved results when
  * the caller refreshes its list, and discard a late result after a route change. */
 export function useNoteSearch(
-  projectId: string | null,
   query: string,
   items: NoteSummary[],
   delay: number,
@@ -24,8 +23,7 @@ export function useNoteSearch(
     items: NoteSummary[];
     error: string;
   } | null>(null);
-  const path =
-    projectId && query.trim() ? noteSearchPath(projectId, query) : "";
+  const path = query.trim() ? noteSearchPath(query.trim()) : "";
   useEffect(() => {
     setResult(null);
     if (!path) return;

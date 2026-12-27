@@ -28,7 +28,7 @@ pub(crate) enum Kind {
 pub(crate) struct Hit {
     /// Primary chat, annotation, textbook or note.
     kind: Kind,
-    /// Thread, book or note identity within the requested project.
+    /// Project thread, textbook or account note identity.
     id: Uuid,
     /// Timeline key for a saved message or a mid-answer intervention.
     message_id: Option<String>,
@@ -139,7 +139,7 @@ pub(crate) async fn find(
         WHERE $3<>'' AND part.body<>''
         UNION ALL
         SELECT 'note',id,NULL,NULL,title,markdown,NULL,NULL,last_opened_at,updated_at
-        FROM swartz.notes WHERE project_id=$2 AND owner_id=$1 AND deleted_at IS NULL
+        FROM swartz.notes WHERE owner_id=$1 AND deleted_at IS NULL
         UNION ALL
         SELECT 'textbook',id,NULL,NULL,title,coalesce((SELECT markdown FROM swartz.goal_revisions
             WHERE project_id=$2 ORDER BY version DESC LIMIT 1),''),NULL,NULL,NULL,created_at FROM book

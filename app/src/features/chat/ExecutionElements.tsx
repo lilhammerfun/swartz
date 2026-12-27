@@ -5,8 +5,9 @@ import type { ComponentProps, ReactNode } from "react";
 import { TeachingDetails } from "@/features/learning/TeachingDetails";
 import type { LearningEvidence } from "@/features/learning/types";
 import type { ToolActivity } from "@/lib/types";
+import { IconTextbook } from "@/components/IconTextbook";
 import {
-  IconBook2,
+  IconFeather,
   IconRobot,
   IconStack2,
   IconTerminal2,
@@ -114,7 +115,7 @@ export function Tool({
     const result = request && output ? JSON.parse(output).status : undefined;
     return (
       <Step
-        icon={<IconBook2 />}
+        icon={<IconTextbook />}
         title={tr("Textbook revision request")}
         description={
           result === "queued"
@@ -165,7 +166,7 @@ export function Tool({
   if (name === "list_jobs" || name === "read_sections") {
     return (
       <Step
-        icon={name === "list_jobs" ? <IconStack2 /> : <IconBook2 />}
+        icon={name === "list_jobs" ? <IconStack2 /> : <IconTextbook />}
         title={
           name === "list_jobs"
             ? tr("Check background tasks")
@@ -174,6 +175,25 @@ export function Tool({
         description={label}
         status={tone}
       />
+    );
+  }
+  if (name === "update_learner_profile" && status === "completed" && output) {
+    const result = (JSON.parse(output) as { status: string }).status;
+    return (
+      <Step
+        icon={<IconTool />}
+        title={tr("Learner profile")}
+        description={
+          result === "saved"
+            ? tr("Saved")
+            : result === "not_saved"
+              ? tr("Not saved")
+              : tr("Pending")
+        }
+        status={tone}
+      >
+        <span className="whitespace-pre-wrap">{JSON.parse(input).profile}</span>
+      </Step>
     );
   }
   if (name === "record_learning" && status === "completed" && output) {
@@ -299,13 +319,15 @@ export function Tool({
       : label;
   return (
     <Step
-      icon={<IconTool />}
+      icon={name.startsWith("note_") ? <IconFeather /> : <IconTool />}
       title={
         name === "record_learning"
           ? tr("Learning progress")
-          : name === "ask_user"
-            ? tr("Ask user")
-            : tr(name)
+          : name === "update_learner_profile"
+            ? tr("Learner profile")
+            : name === "ask_user"
+              ? tr("Ask user")
+              : tr(name)
       }
       description={description}
       status={tone}

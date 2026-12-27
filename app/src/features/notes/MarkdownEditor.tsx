@@ -9,7 +9,8 @@ import {
   type RefCallback,
 } from "react";
 import dynamic from "next/dynamic";
-import { IconBrandWikipedia, IconX } from "@tabler/icons-react";
+import { IconFeather, IconX } from "@tabler/icons-react";
+import { FavoriteAction } from "@/features/workspace/Favorites";
 import DocumentHeading from "@/components/DocumentHeading";
 import { markdownClass } from "@/lib/markdown-typography";
 import { Alert } from "@/components/ui/alert";
@@ -62,6 +63,8 @@ const externalReplacement = Annotation.define<boolean>();
 
 /** The file name lives above Markdown so it never changes source offsets or undo history. */
 type EditorHeading = {
+  /** Stable note identity for Library shortcuts. */
+  id: string;
   /** Current name in the same draft as the body. */
   title: string;
   /** Link back to the collection, including its search filter. */
@@ -537,7 +540,13 @@ export default function MarkdownEditor({
           >
             {heading && (
               <DocumentHeading
-                icon={IconBrandWikipedia}
+                icon={IconFeather}
+                actions={
+                  <FavoriteAction
+                    target={{ noteId: heading.id }}
+                    title={heading.title}
+                  />
+                }
                 title={
                   <NoteTitle
                     heading={heading}

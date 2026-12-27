@@ -1,35 +1,40 @@
 /** List-local search and ordering keep project navigation out of the library. */
 import { useTranslation } from "react-i18next";
-import { IconSearch } from "@tabler/icons-react";
-import { Input } from "@/components/ui/input";
+import { IconChevronDown, IconSearch } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 
-/** Both collections support title order in addition to their own default order. */
+/** Both collections start with the most recent updates and can switch to title order. */
 export default function LibraryFilters({
   label,
   query,
   onSearch,
-  defaultOrder,
   byTitle,
   onOrder,
 }: {
   label: string;
   query: string;
   onSearch: (value: string) => void;
-  defaultOrder: string;
   byTitle: boolean;
   onOrder: (value: boolean) => void;
 }) {
   const { t: tr } = useTranslation();
+  const defaultOrder = tr("Recently updated");
+  const titleOrder = tr("Title");
+  const sortLabel = tr("Sort by");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className="relative min-w-0 flex-[1_1_12rem]">
         <IconSearch
           aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 left-2.5 size-(--icon-action) -translate-y-1/2 text-muted-foreground"
         />
         <Input
           type="search"
@@ -40,15 +45,46 @@ export default function LibraryFilters({
           onChange={(event) => onSearch(event.target.value)}
         />
       </label>
-      <NativeSelect
-        size="sm"
-        aria-label={tr("Sort by")}
-        value={byTitle ? "title" : "default"}
-        onChange={(event) => onOrder(event.target.value === "title")}
-      >
-        <NativeSelectOption value="default">{defaultOrder}</NativeSelectOption>
-        <NativeSelectOption value="title">{tr("Title")}</NativeSelectOption>
-      </NativeSelect>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" className="font-normal">
+            <span className="sr-only">{sortLabel} </span>
+            {/* Reserve space for both labels so sorting never resizes the search field. */}
+            <span className="grid text-start">
+              <span
+                className="col-start-1 row-start-1 aria-hidden:invisible"
+                aria-hidden={byTitle}
+              >
+                {defaultOrder}
+              </span>
+              <span
+                className="col-start-1 row-start-1 aria-hidden:invisible"
+                aria-hidden={!byTitle}
+              >
+                {titleOrder}
+              </span>
+            </span>
+            <IconChevronDown aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="min-w-(--radix-dropdown-menu-trigger-width)"
+        >
+          <DropdownMenuRadioGroup
+            aria-label={sortLabel}
+            value={byTitle ? "title" : "default"}
+            onValueChange={(value) => onOrder(value === "title")}
+          >
+            <DropdownMenuRadioItem value="default">
+              {defaultOrder}
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="title">
+              {titleOrder}
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

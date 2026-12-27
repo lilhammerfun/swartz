@@ -1,6 +1,7 @@
 //! HTTP routes, request extraction, response projection and safe error mapping.
 mod connections;
 mod conversations;
+mod favorites;
 mod goals;
 mod health;
 mod notes;
@@ -54,4 +55,5 @@ pub(crate) fn router() -> axum::Router<crate::AppState> {
         .merge(textbooks::router())
         .merge(conversations::router())
         .merge(notes::router())
+        .merge(favorites::router())
 }

@@ -100,7 +100,7 @@ async fn workspace_annotations(pool: PgPool) {
         Method::POST,
         "/threads",
         json!({"projectId":different,"origin":excerpt}),
-        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::CREATED,
     )
     .await;
     server.abort();
