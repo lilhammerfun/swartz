@@ -1,14 +1,11 @@
 "use client";
-/** The navigation footer separates account actions from the sidebar control. */
+/** The account avatar opens settings, theme and sign-out actions from the navigation rail. */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import Link from "next/link";
-import { SidebarFooter, useSidebar } from "@/components/ui/sidebar";
-import { IconButton, type useTheme } from "@/components/ui/controls";
+import type { useTheme } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
-  IconArrowBarToLeft,
-  IconArrowBarToRight,
   IconSettings,
   IconMoon,
   IconSun,
@@ -71,80 +68,61 @@ export default function AccountMenu({
   logout: () => Promise<void>;
 }) {
   const { t: tr } = useTranslation();
-  const { open, isMobile, setOpen, toggleSidebar } = useSidebar();
-  // Only a temporary desktop drawer can become a pinned column.
-  const canPin = !isMobile && !open;
-
   // GitHub profiles without a public name use the login as their display name.
   const name = user.displayName.trim();
   const showName = name && name !== user.login;
   return (
-    <SidebarFooter className="workspace-utilities">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            className="account-trigger"
-            aria-label={tr("Account menu for {{account}}", {
-              account: user.login,
-            })}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="mb-0.5 rounded-full data-[state=open]:bg-accent"
+          title={user.login}
+          aria-label={tr("Account menu for {{account}}", {
+            account: user.login,
+          })}
+        >
+          <AccountAvatar account={user} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" align="end" className="w-48">
+        <DropdownMenuLabel>
+          {showName && <div className="truncate">{name}</div>}
+          <div
+            className={
+              showName
+                ? "truncate text-xs font-normal text-muted-foreground"
+                : "truncate"
+            }
           >
-            <AccountAvatar account={user} size="sm" />
-            <span className="truncate">{user.login}</span>
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="w-48">
-          <DropdownMenuLabel>
-            {showName && <div className="truncate">{name}</div>}
-            <div
-              className={
-                showName
-                  ? "truncate text-xs font-normal text-muted-foreground"
-                  : "truncate"
-              }
-            >
-              {user.identities[0].provider === "github" ? "@" : ""}
-              {user.login}
-            </div>
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem asChild>
-            <Link
-              href={settingsLink}
-              scroll={false}
-              onNavigate={finishNavigation}
-            >
-              <IconSettings />
-              {tr("Settings")}
-            </Link>
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => theme.applyTheme(theme.dark ? "light" : "dark")}
+            {user.identities[0].provider === "github" ? "@" : ""}
+            {user.login}
+          </div>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link
+            href={settingsLink}
+            scroll={false}
+            onNavigate={finishNavigation}
           >
-            {theme.dark ? <IconSun /> : <IconMoon />}
-            {theme.dark
-              ? tr("Switch to light mode")
-              : tr("Switch to dark mode")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void logout()}>
-            <IconLogout />
-            {tr("Sign out")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <IconButton
-        label={
-          isMobile
-            ? tr("Close sidebar")
-            : canPin
-              ? tr("Pin sidebar open")
-              : tr("Collapse sidebar")
-        }
-        onClick={canPin ? () => setOpen(true) : toggleSidebar}
-      >
-        {canPin ? <IconArrowBarToRight /> : <IconArrowBarToLeft />}
-      </IconButton>
-    </SidebarFooter>
+            <IconSettings />
+            {tr("Settings")}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => theme.applyTheme(theme.dark ? "light" : "dark")}
+        >
+          {theme.dark ? <IconSun /> : <IconMoon />}
+          {theme.dark ? tr("Switch to light mode") : tr("Switch to dark mode")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void logout()}>
+          <IconLogout />
+          {tr("Sign out")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

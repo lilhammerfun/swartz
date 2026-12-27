@@ -7,6 +7,15 @@ export default {
   "{{limit}} (default)": "{{limit}}（默认）",
   Preferences: "偏好设置",
   Learning: "学习",
+  Library: "资料",
+  "Search titles and previews": "搜索笔记标题和摘要",
+  "Search textbooks or projects": "搜索教材或项目",
+  "Sort by": "排序方式",
+  "Recently updated": "最近更新",
+  "No matching textbooks": "没有匹配的教材",
+  "No textbooks yet": "暂无教材",
+  "Your textbooks will appear here as you learn.":
+    "学习过程中生成的教材会显示在这里。",
   Agent: "Agent",
   Usage: "用量统计",
   "The model reached its call limit. Open Settings → Agent → Model call limits to adjust it.":
@@ -531,6 +540,7 @@ export default {
   Destination: "保存到",
   "Untitled note": "无标题笔记",
   "New note": "新建笔记",
+  "Save new notes in {{project}}": "新笔记将保存到「{{project}}」",
   "Change note": "更换笔记",
   "Insert at": "插入位置",
   "Beginning of note": "笔记开头",

@@ -20,8 +20,8 @@ import {
 import { returnMode, type Resume } from "./resume";
 import type { useTextbookSections } from "./SupportHome";
 
-/** Navigation intent and the mounted page share one project-scoped read. */
-export function resumeQuery(id: string) {
+/** Load the latest learning activity for the selected project. */
+function resumeQuery(id: string) {
   return queryOptions({
     queryKey: ["learning", "resume", id],
     queryFn: ({ signal }) =>

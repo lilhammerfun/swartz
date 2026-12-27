@@ -27,7 +27,7 @@ const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
 const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
 const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
 
-test("textbook opens only for a named project and survives sign-in without selecting a chat", () => {
+test("the textbook collection is global and a project opens its own reader", () => {
   const path = textbookHref(projectId);
   assert.equal(path, "/textbook/?project=" + projectId);
   assert.equal(workspaceReturnHref(path), path);
@@ -38,7 +38,19 @@ test("textbook opens only for a named project and survives sign-in without selec
   assert.equal(target.project, projectId);
   assert.equal(target.thread, null);
   assert.equal(target.invalid, false);
-  for (const query of ["", "project=ungrouped", "project=../chat"]) {
+  const collection = workspaceLocation("/textbook/", new URLSearchParams());
+  assert.equal(collection.invalid, false);
+  assert.equal(collection.project, null);
+  for (const query of [
+    "project=",
+    "project=ungrouped",
+    "project=../chat",
+    "section=" + noteId,
+    "compare=history",
+    "version=2",
+    "discussion=" + threadId,
+    "passage=" + noteId,
+  ]) {
     const invalid = workspaceLocation("/textbook/", new URLSearchParams(query));
     assert.equal(invalid.invalid, true);
     assert.equal(invalid.project, null);
@@ -113,10 +125,6 @@ test("a textbook deep link preserves the selected edition and discussion without
       true,
     );
   }
-  assert.equal(
-    workspaceLocation("/textbook/", new URLSearchParams()).invalid,
-    true,
-  );
 });
 
 /** Build related conversations in a shared project with independent root identities. */

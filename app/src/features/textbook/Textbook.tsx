@@ -14,7 +14,6 @@ import LibrarySection, {
   LibraryHeading,
 } from "@/features/workspace/LibrarySection";
 import DocumentHeading from "@/components/DocumentHeading";
-import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { type Ref, useEffect, useEffectEvent, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -431,12 +430,6 @@ export default function Textbook({
   return (
     <div className="primary-pane book-reader">
       {!embedded && <title>{pageTitle}</title>}
-      {!embedded &&
-        !comparing &&
-        (editingError ||
-          (book?.manuscript && route.bookSection && !section)) && (
-          <WorkspaceToolbar />
-        )}
       <div className="reader-surface" hidden={comparing}>
         {current && (
           <div className="book-alerts">

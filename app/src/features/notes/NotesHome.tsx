@@ -1,10 +1,11 @@
 "use client";
 
-/** Present project notes and search results as cards. The workspace owns navigation and mutations. */
+/** Present account notes and search results as cards. The workspace owns navigation and mutations. */
 import { i18n } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import LibraryFilters from "@/features/workspace/LibraryFilters";
 import LibrarySection, {
   LibraryHeading,
 } from "@/features/workspace/LibrarySection";
@@ -47,7 +48,7 @@ function usageDate(value: string) {
   }).format(new Date(value));
 }
 
-/** All library sections operate on the same project-scoped note summaries. */
+/** All library sections operate on the same account-wide note summaries. */
 type NoteCardGridProps = {
   /** Preserve the current search when returning via the library breadcrumb. */
   query: string;
@@ -156,8 +157,8 @@ function NoteCardGrid({
 export default function NotesHome({
   items,
   onCreate,
-  onClearSearch,
-  results,
+  destination,
+  onSearch,
   query,
   searching,
   error,
@@ -167,8 +168,8 @@ export default function NotesHome({
   ...noteActions
 }: NoteCardGridProps & {
   onCreate: () => void;
-  onClearSearch: () => void;
-  results: NoteSummary[];
+  destination?: string;
+  onSearch: (value: string) => void;
   searching: boolean;
   error: string;
   onRetry: () => void;
@@ -184,11 +185,21 @@ export default function NotesHome({
     const element = scrollArea.current;
     if (element) element.scrollTop = scrollPositions.get(scrollKey) ?? 0;
   }, [scrollKey, searching, items.length]);
-  const term = query.trim();
+  const [byTitle, setByTitle] = useState(false);
+  const term = query.trim().toLocaleLowerCase();
   const recent = recentNotes(items).slice(0, 3);
   // Skip shortcuts that would simply repeat the first cards of the library.
   const showRecent = !term && recent.some((note, i) => note.id !== items[i].id);
-  const visible = term ? results : items;
+  const matches = term
+    ? items.filter((note) =>
+        [note.title, note.preview].some((text) =>
+          text.toLocaleLowerCase().includes(term),
+        ),
+      )
+    : items;
+  const visible = byTitle
+    ? [...matches].sort((a, b) => a.title.localeCompare(b.title, i18n.language))
+    : matches;
   const count = !searching && !error ? visible.length : undefined;
   const group = term
     ? tr("Matching notes")
@@ -205,11 +216,27 @@ export default function NotesHome({
       aria-label={term ? tr("Note search results") : tr("Notes")}
     >
       <LibraryHeading title={tr("Notes")} count={group ? undefined : count}>
-        <Button variant="default" onClick={onCreate}>
+        <Button
+          variant="default"
+          onClick={onCreate}
+          title={
+            destination
+              ? tr("Save new notes in {{project}}", { project: destination })
+              : undefined
+          }
+        >
           <IconPlus data-icon="inline-start" />
           {tr("New note")}
         </Button>
       </LibraryHeading>
+      <LibraryFilters
+        label={tr("Search titles and previews")}
+        query={query}
+        onSearch={onSearch}
+        defaultOrder={tr("Recently updated")}
+        byTitle={byTitle}
+        onOrder={setByTitle}
+      />
       {showRecent && (
         <LibrarySection title={tr("Recently used")}>
           <NoteCardGrid items={recent} query={query} {...noteActions} />
@@ -222,7 +249,7 @@ export default function NotesHome({
         count={count}
         actions={
           term && (
-            <Button variant="ghost" size="sm" onClick={onClearSearch}>
+            <Button variant="ghost" size="sm" onClick={() => onSearch("")}>
               {tr("Clear search")}
             </Button>
           )
@@ -234,7 +261,7 @@ export default function NotesHome({
           <Alert variant="destructive" className="error-bar">
             {error}
             <Button variant="outline" onClick={onRetry}>
-              {term ? tr("Retry search") : tr("Retry notes")}
+              {tr("Retry notes")}
             </Button>
           </Alert>
         ) : visible.length > 0 ? (

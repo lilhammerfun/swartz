@@ -75,6 +75,52 @@ small {
   overflow: hidden;
   padding: 0;
 }
+.workspace-rail {
+  display: flex;
+  flex: 0 0 64px;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-block: var(--spacing);
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+}
+/* The modal drawer contains its own rail. Keep the underlying column in place. */
+.workspace[data-drawer-open] > .workspace-rail {
+  visibility: hidden;
+}
+.workspace-rail .rail-item {
+  width: 100%;
+  height: 58px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--muted);
+}
+.workspace-rail .rail-item svg {
+  width: 40px;
+  height: 32px;
+  padding: 4px 8px;
+  stroke-width: 1.75;
+}
+.workspace-rail .rail-item:hover {
+  background: transparent;
+  color: var(--ink);
+}
+.workspace-rail .rail-item:hover svg {
+  background: var(--panel);
+}
+.workspace-rail .rail-item[aria-current] svg {
+  background: color-mix(in srgb, var(--selected) 60%, var(--sidebar));
+  box-shadow: inset 2px 0 var(--accent-ink);
+}
+.workspace-rail .rail-item[aria-current] {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
 .workspace-sidebar {
   /* Keep navigation hover states neutral below the project header. */
   --sidebar-accent: var(--control);
@@ -135,20 +181,7 @@ small {
   flex: none;
   margin-top: auto;
   flex-direction: row;
-  align-items: center;
   padding: 8px 12px;
-  gap: 4px;
-}
-.account-trigger {
-  flex: 1;
-  min-width: 0;
-  height: var(--control-height);
-  padding: 4px 8px;
-  gap: 8px;
-  justify-content: flex-start;
-}
-.account-trigger[data-state="open"] {
-  background: var(--panel);
 }
 .nav-content {
   flex: 1;
@@ -223,13 +256,8 @@ small {
 }
 
 .chat-list-heading {
-  justify-content: space-between;
   margin: 0 0 2px 10px;
   min-height: var(--control-height);
-}
-.chat-list-heading [aria-current="page"] {
-  color: var(--accent-ink);
-  background: var(--panel);
 }
 
 .main-workspace {
@@ -1526,6 +1554,7 @@ small {
   .workspace-toolbar {
     gap: 4px;
   }
+  .workspace > .workspace-rail,
   .boot-navigation {
     display: none;
   }
@@ -1932,9 +1961,6 @@ a.note-card:hover {
 .edition-meta button[data-variant="ghost"]:hover,
 .page-breadcrumbs :is(a, button):hover {
   color: var(--ink);
-}
-.page-breadcrumbs > button {
-  margin-inline-start: calc(-2 * var(--spacing));
 }
 .page-breadcrumbs li {
   gap: var(--spacing);

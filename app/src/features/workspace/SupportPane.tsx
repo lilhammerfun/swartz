@@ -175,11 +175,11 @@ export default function SupportPane({
   tabs: Tab[];
   active?: string;
   visible: boolean;
-  onSelect: (id: string) => void;
+  onSelect?: (id: string) => void;
   onClose: (id: string) => void;
   renderTab: (tab: Tab) => ReactNode;
   titleFor: (tab: Tab) => string;
-  onNew: () => void;
+  onNew?: () => void;
 }) {
   const { t: tr } = useTranslation();
 
@@ -267,9 +267,11 @@ export default function SupportPane({
             );
           })}
         </TabsList>
-        <IconButton label={tr("New tab")} onClick={onNew} side="bottom">
-          <IconPlus />
-        </IconButton>
+        {onNew && (
+          <IconButton label={tr("New tab")} onClick={onNew} side="bottom">
+            <IconPlus />
+          </IconButton>
+        )}
         {projectTabs.length > 1 && (
           <IconButton
             label={split ? tr("Unstack tabs") : tr("Stack two tabs")}

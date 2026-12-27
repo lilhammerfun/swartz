@@ -226,7 +226,12 @@ export function workspaceLocation(
       ? (!settingsPage && !projectSettingsPage) ||
         (detail !== null && !editions)
       : !area ||
-        (view === "textbook" && !project) ||
+        // The collection has no project. Reading positions still require one.
+        (view === "textbook" &&
+          !project &&
+          [bookSection, compare, version, discussion, passage].some(
+            (value) => value !== null,
+          )) ||
         (compare !== null && compare !== "history" && !isUuid(compare)) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||

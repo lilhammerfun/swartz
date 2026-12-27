@@ -1,6 +1,5 @@
 /** Shared page and group headings for the notes library and textbook reader. */
 import { type ReactNode, useId } from "react";
-import { useSidebarOpener } from "./WorkspaceToolbar";
 
 /** Pair the library title and any ungrouped count with the collection actions. */
 export function LibraryHeading({
@@ -19,11 +18,9 @@ export function LibraryHeading({
   children?: ReactNode;
 }) {
   const Heading = embedded ? "h2" : "h1";
-  const opener = useSidebarOpener();
   return (
     <div className="library-heading">
       <div className="library-title">
-        {!embedded && opener}
         <Heading>
           {title}
           {count !== undefined && (

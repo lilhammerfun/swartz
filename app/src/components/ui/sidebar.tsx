@@ -151,6 +151,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  drawerRail,
   onDrawerCloseAutoFocus,
   className,
   children,
@@ -159,6 +160,8 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  /** Include the area switcher inside the modal focus boundary. */
+  drawerRail?: React.ReactNode;
   /** A navigation action may move focus to its destination instead of the opener. */
   onDrawerCloseAutoFocus?: React.ComponentProps<
     typeof SheetContent
@@ -188,8 +191,13 @@ function Sidebar({
     return (
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen} {...props}>
         <SheetContent
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             opener.current = document.activeElement as HTMLElement | null;
+            // Focus the drawer itself so the first icon's tooltip does not cover the project.
+            if (drawerRail && event.target instanceof HTMLElement) {
+              event.preventDefault();
+              event.target.focus({ preventScroll: true });
+            }
           }}
           onCloseAutoFocus={(event) => {
             onDrawerCloseAutoFocus?.(event);
@@ -213,9 +221,8 @@ function Sidebar({
           )}
           style={
             {
-              "--sidebar-width": isMobile
-                ? SIDEBAR_WIDTH_MOBILE
-                : SIDEBAR_WIDTH,
+              "--sidebar-width":
+                isMobile || drawerRail ? SIDEBAR_WIDTH_MOBILE : SIDEBAR_WIDTH,
             } as React.CSSProperties
           }
           side={side}
@@ -226,7 +233,10 @@ function Sidebar({
               {tr("Navigate chats, notes or settings.")}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <div className="flex h-full min-h-0 w-full">
+            {drawerRail}
+            <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+          </div>
         </SheetContent>
       </Sheet>
     );

@@ -178,19 +178,16 @@ export function ProjectLinksSkeleton() {
       <Skeleton className="h-8 w-full" />
       <Skeleton className="h-8 w-full" />
       <Skeleton className="h-8 w-2/3" />
-      <Skeleton className="h-8 w-1/2" />
-      <Skeleton className="h-8 w-2/3" />
     </div>
   );
 }
 
-/** Reserve the chat heading and create action until ProjectNavigation can render the project-specific list. */
+/** Reserve the chat heading until the project conversation list loads. */
 export function ChatListSkeleton() {
   return (
     <>
       <div className="section-label chat-list-heading" aria-hidden="true">
         <Skeleton className="h-[1lh] w-16" />
-        <Skeleton className="mr-2 size-4" />
       </div>
       <NavigationSkeleton />
     </>
@@ -201,6 +198,7 @@ export function ChatListSkeleton() {
 export function WorkspaceSkeleton() {
   const { t: tr } = useTranslation();
   const { area } = useParams();
+  const library = area === "notes" || area === "textbook";
   // Each static area has one HTML file for both overview and detail links.
   // Select the visible placeholder before paint, without exposing any ID or
   // interpreting it as a valid route. WorkspaceContent owns URL validation.
@@ -212,19 +210,41 @@ export function WorkspaceSkeleton() {
       role="status"
       aria-label={tr("Loading workspace")}
     >
+      <div className="workspace-rail" aria-hidden="true">
+        <img
+          src="/logo.png"
+          alt=""
+          width={32}
+          height={32}
+          className="mb-1 shrink-0 rounded-sm bg-white"
+        />
+        <Skeleton className="h-[58px] w-full" />
+        <Skeleton className="h-[58px] w-full" />
+        <Skeleton className="mt-auto mb-1 size-8 rounded-full" />
+      </div>
       <div className="boot-navigation" aria-hidden="true">
         <div className="primary-navigation">
           {area === "settings" ? (
             <Skeleton className="h-8 w-full" />
+          ) : library ? (
+            <div className="flex flex-col gap-1">
+              <Skeleton className="h-8 w-1/2" />
+              <Skeleton className="h-8 w-2/3" />
+              <Skeleton className="h-8 w-2/3" />
+            </div>
           ) : (
             <ProjectLinksSkeleton />
           )}
         </div>
         <div className="nav-content">
-          {area === "settings" ? <NavigationSkeleton /> : <ChatListSkeleton />}
+          {area === "settings" ? (
+            <NavigationSkeleton />
+          ) : library ? null : (
+            <ChatListSkeleton />
+          )}
         </div>
         <div className="workspace-utilities">
-          <Skeleton className="h-8 w-2/3" />
+          <Skeleton className="h-8 w-28" />
         </div>
       </div>
       <section className="main-workspace" aria-hidden="true">
