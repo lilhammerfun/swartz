@@ -7,7 +7,7 @@ export type Account = {
   /** The server-issued account identifier checked when confirming desktop access. */
   id: string;
   /** Saved for the reader across projects, devices and linked identities. */
-  reading: { themedDiagrams: boolean };
+  reading: { themedDiagrams: boolean; textbookIdleMinutes?: number };
   displayName: string;
   login: string;
   githubLogin: string | null;

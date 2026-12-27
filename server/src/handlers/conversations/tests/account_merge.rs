@@ -90,7 +90,7 @@ async fn merge_and_continue(pool: PgPool) {
         .await
         .unwrap();
     // Complete the automatic task before transferring ownership.
-    let job = storage::textbooks::jobs::claim(&pool)
+    let job = super::textbooks::claim_after_idle(&pool)
         .await
         .unwrap()
         .unwrap();
@@ -452,7 +452,7 @@ async fn finish_work_before_merge(pool: PgPool) {
     source.completed(&run).await;
     // The successful exchange itself now queues the author.
     assert_busy().await;
-    let job = storage::textbooks::jobs::claim(&pool)
+    let job = super::textbooks::claim_after_idle(&pool)
         .await
         .unwrap()
         .unwrap();

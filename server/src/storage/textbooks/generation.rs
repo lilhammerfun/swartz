@@ -1,5 +1,5 @@
 //! Read completed exchanges for automatic editing and verify previously queued project snapshots.
-use crate::models::{Error, Result, textbook::Generation};
+use crate::models::{Error, Result};
 use crate::storage::conversations::{answer_text, display_text};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -57,7 +57,7 @@ pub(super) async fn check(
     db: &mut PgConnection,
     project: Uuid,
     user: Uuid,
-    generation: &Generation,
+    runs: &[Uuid],
 ) -> Result<()> {
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM (SELECT id FROM swartz.textbook_material
@@ -65,10 +65,10 @@ pub(super) async fn check(
     )
     .bind(project)
     .bind(user)
-    .bind(&generation.runs)
+    .bind(runs)
     .fetch_one(&mut *db)
     .await?;
-    if count as usize != generation.runs.len() {
+    if count as usize != runs.len() {
         return Err(Error::Conflict("book_changed"));
     }
     Ok(())

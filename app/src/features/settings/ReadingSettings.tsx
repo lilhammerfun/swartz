@@ -3,6 +3,7 @@
 /** Manage reading preferences on the account, independently of the browser's UI theme. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { TextbookTiming } from "../textbook/TextbookReviewChoice";
 import type { Account } from "@/features/auth/session";
 import { SettingRow, SettingChoices } from "./SettingsLayout";
 import { api, errorText } from "@/lib/api";
@@ -54,6 +55,14 @@ export default function ReadingSettings({
           }
         />
       </SettingRow>
+      <TextbookTiming
+        minutes={reading.textbookIdleMinutes}
+        disabled={save.isPending}
+        onChange={(value) => {
+          if (value !== null)
+            save.mutate({ ...reading, textbookIdleMinutes: value });
+        }}
+      />
       {save.error && <p role="alert">{errorText(save.error)}</p>}
     </section>
   );

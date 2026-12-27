@@ -3,6 +3,7 @@ export const purposes = {
   chat: "Chat",
   subagent: "Second opinion",
   extract: "Textbook extraction",
+  commission: "Textbook structure planning",
   edit: "Textbook editing",
   title: "Project naming",
   notes: "Note placement",

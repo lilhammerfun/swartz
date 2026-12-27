@@ -140,7 +140,7 @@ impl ThreadView {
 /// Record root and annotation visits without changing conversation activity order.
 pub(crate) async fn open_thread(pool: &PgPool, user: Uuid, id: Uuid) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>(
-        "UPDATE swartz.threads t SET last_opened_at=statement_timestamp()
+        "UPDATE swartz.threads t SET last_opened_at=statement_timestamp(),last_left_at=NULL
          FROM swartz.threads root WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
          AND root.id=t.root_thread_id AND root.owner_id=t.owner_id AND root.deleted_at IS NULL
          RETURNING t.id",

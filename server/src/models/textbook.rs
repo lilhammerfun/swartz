@@ -120,6 +120,9 @@ impl Selection {
 pub(crate) struct Settings {
     /// Require approval before publication. None only for legacy projects awaiting opt-in.
     pub review_textbook: Option<bool>,
+    /// Minutes of inactivity before automatic editing. None inherits the account setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub textbook_idle_minutes: Option<i32>,
     /// Maximum number of levels, counting a chapter as one.
     pub outline_depth: i32,
     /// Owned model connection, if the reader configured an independent editor.
@@ -248,7 +251,7 @@ pub(crate) struct Edit {
     guide: String,
     /// Complete preorder, or empty if the existing outline stays identical.
     #[serde(default)]
-    outline: Vec<Heading>,
+    pub outline: Vec<Heading>,
     /// Only sections whose text, evidence or links need to change.
     #[serde(default)]
     changes: Vec<Body>,
@@ -266,8 +269,8 @@ pub(crate) enum Action {
 }
 
 /// A complete heading in a proposed reading order.
-#[derive(Deserialize, JsonSchema)]
-struct Heading {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct Heading {
     /// Existing key or a new, unique key for a genuinely new subject.
     key: String,
     /// Chapters start at 1.
@@ -455,15 +458,11 @@ impl Manuscript {
     /// identifiers and exchange provenance are never chosen by the model.
     pub fn edit(
         previous: Option<&Self>,
-        mut edit: Edit,
-        source: Option<Uuid>,
+        edit: Edit,
+        sources: &[Uuid],
         depth: i32,
     ) -> Result<Change> {
         let first = previous.is_none_or(|book| book.title.is_empty());
-        if first && previous.is_some() {
-            // The plan fixes the first outline. Only fill in the bodies.
-            edit.outline.clear();
-        }
         if edit.action == Action::Unchanged {
             // A casual first exchange need not create an empty edition.
             return Ok(Change::Unchanged);
@@ -484,7 +483,14 @@ impl Manuscript {
             .iter()
             .map(|s| (s.key.clone(), s.id))
             .collect();
-        if !edit.outline.is_empty() {
+        // A first edition can insert missing lessons into the saved plan.
+        // A partial outline must not delete planned chapters before publication.
+        if !edit.outline.is_empty()
+            && (!first
+                || keys
+                    .keys()
+                    .all(|key| edit.outline.iter().any(|h| &h.key == key)))
+        {
             let mut existing: HashMap<_, _> = book.sections.drain(..).map(|s| (s.id, s)).collect();
             let mut seen = HashSet::new();
             for h in edit.outline {
@@ -543,10 +549,10 @@ impl Manuscript {
                 section.evidence = change.evidence;
                 section.see_also = links;
                 section.incomplete_links = missing;
-                if let Some(source) = source
-                    && !section.sources.contains(&source)
-                {
-                    section.sources.push(source);
+                for &source in sources {
+                    if !section.sources.contains(&source) {
+                        section.sources.push(source);
+                    }
                 }
             }
         }
@@ -590,7 +596,7 @@ mod tests {
         Manuscript::edit(
             previous,
             serde_json::from_value(edit).unwrap(),
-            Some(Uuid::new_v4()),
+            &[Uuid::new_v4()],
             3,
         )
         .unwrap()
@@ -610,6 +616,26 @@ mod tests {
             panic!("The initial draft must be readable")
         };
         p.manuscript
+    }
+
+    /// A missing prerequisite can be inserted before the first publication.
+    #[test]
+    fn extend_planned_outline() {
+        let mut planned = opening();
+        planned.title.clear();
+        let Change::Revised(draft) = apply(
+            Some(&planned),
+            json!({
+              "action":"revise","title":"References","reason":"Explain aliasing first",
+              "outline":[{"key":"root","level":1,"title":"Borrowing"},{"key":"alias","level":2,"title":"Aliasing"},
+                         {"key":"rules","level":2,"title":"Access"},{"key":"scope","level":2,"title":"Duration"}],
+              "changes":[{"key":"alias","markdown":"Two references can denote one value."}]
+            }),
+        ) else {
+            panic!("Expected a new planned section")
+        };
+        assert_eq!(draft.manuscript.sections[2].id, planned.sections[1].id);
+        assert_eq!(draft.manuscript.sections[1].title, "Aliasing");
     }
 
     /// Resolve the second occurrence in the exact block, preserving a table
@@ -655,7 +681,7 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(
-            Manuscript::edit(Some(&book), edit, Some(Uuid::new_v4()), 3),
+            Manuscript::edit(Some(&book), edit, &[Uuid::new_v4()], 3),
             Err(Error::Invalid("invalid_book_edit"))
         ));
         assert!(matches!(

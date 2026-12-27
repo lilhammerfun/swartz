@@ -24,14 +24,23 @@ type Status = {
     source: "project" | "revision" | "selection" | "automatic";
     /** Server timestamp of the submission, displayed in the reader's time zone. */
     createdAt: string;
+    /** Inactivity deadline while this conversation can still receive follow-ups. */
+    readyAt?: string;
     /** Aggregate across reader, author and retries when calls have been recorded. */
     usage?: { total: number | null; partial: boolean };
   })[];
 };
 
-/** A pending preview remains readable while later exchanges are being edited. */
-function editing(jobs: Status["jobs"]) {
-  return jobs.some((j) => j.status === "queued" || j.status === "writing");
+/** Sleeping discussions need a wake-up at the deadline, not constant polling. */
+function pollInterval(jobs: Status["jobs"]) {
+  const waits = jobs
+    .filter((j) => j.status === "writing" || j.status === "queued")
+    .map((j) =>
+      j.readyAt
+        ? Math.max(3000, Date.parse(j.readyAt) - Date.now() + 1000)
+        : 3000,
+    );
+  return waits.length ? Math.min(60000, ...waits) : false;
 }
 
 /** The library reads the same lightweight status as the reader, never the manuscript. */
@@ -42,8 +51,7 @@ export function textbookStatusOptions(project?: string) {
     queryFn: ({ signal }) =>
       api<Status>("/projects/" + project + "/textbook/status", { signal }),
     refetchOnWindowFocus: true,
-    refetchInterval: (query) =>
-      editing(query.state.data?.jobs ?? []) ? 3000 : false,
+    refetchInterval: (query) => pollInterval(query.state.data?.jobs ?? []),
   });
 }
 
@@ -102,7 +110,9 @@ export function editorLabel(data: Status, tr: (key: string) => string) {
   if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");
   if (data.jobs.some((j) => j.status === "deferred")) return tr("Deferred");
   if (data.jobs.some((j) => j.status === "failed")) return tr("Edit failed");
-  if (data.jobs.some((j) => j.status === "queued")) return tr("Queued");
+  if (data.jobs.some((j) => j.status === "queued" && !j.readyAt))
+    return tr("Queued");
+  if (data.jobs.some((j) => j.readyAt)) return tr("Waiting for follow-ups");
 }
 
 /** Share current preferences with the reader even when it displays a past edition. */

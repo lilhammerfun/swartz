@@ -18,6 +18,8 @@ pub(crate) struct Job {
     pub book_id: Uuid,
     /// Conversation turn that supplied the question and model selection.
     pub run_id: Uuid,
+    /// Ordered automatic lesson turns. Older jobs use only run_id.
+    pub batch_runs: Option<Vec<Uuid>>,
     /// Project of the source conversation, rechecked at commit.
     pub project_id: Uuid,
     /// Account authorized to use project resources and model credentials.
@@ -33,7 +35,7 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    /// Automatic candidates read one complete exchange without an explicit selection.
+    /// Automatic candidates read a complete discussion without an explicit selection.
     pub(crate) fn automatic(&self) -> bool {
         self.excerpt.is_none() && self.generation.is_none() && self.revision_requests.is_none()
     }
@@ -78,6 +80,31 @@ pub(crate) async fn enqueue_turn(
         .execute(&mut *tx)
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
+    // The completing run already holds the thread lock. Follow-ups extend the
+    // same unclaimed job, even when the previous deadline passed during generation.
+    if requests.is_none() {
+        let (thread,departed,minutes):(Uuid,bool,i32)=sqlx::query_as(
+            "SELECT t.id,coalesce(t.last_left_at>=r.started_at,false),coalesce(p.textbook_idle_minutes,u.textbook_idle_minutes)
+             FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
+             JOIN swartz.users u ON u.id=t.owner_id JOIN swartz.projects p ON p.id=$2 WHERE r.id=$1")
+             .bind(run).bind(project).fetch_one(&mut *tx).await?;
+        // A follow-up started after expiry belongs to a new discussion even if
+        // the worker was busy when the previous deadline elapsed.
+        sqlx::query("UPDATE swartz.textbook_jobs j SET batch_thread=NULL,ready_at=NULL
+          FROM swartz.runs r WHERE r.id=$1 AND j.batch_thread=$2 AND j.status='queued' AND j.ready_at<=r.started_at")
+          .bind(run).bind(thread).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO swartz.textbook_jobs AS j(book_id,run_id,review_required,batch_thread,batch_runs,ready_at)
+            SELECT $1,$2,review_textbook,$3,ARRAY[$2::uuid],statement_timestamp()+make_interval(mins=>$4)
+            FROM swartz.projects WHERE id=$5
+            ON CONFLICT (book_id,batch_thread) WHERE status='queued' AND batch_thread IS NOT NULL
+            DO UPDATE SET run_id=excluded.run_id, batch_runs=array_append(ARRAY(SELECT m.id FROM swartz.textbook_material m WHERE m.id=ANY(j.batch_runs) AND m.project_id=$5 ORDER BY m.finished_at,m.id),excluded.run_id),
+                ready_at=excluded.ready_at, review_required=excluded.review_required")
+            .bind(book).bind(run).bind(thread).bind(minutes).bind(project).execute(&mut *tx).await?;
+        if departed {
+            release(tx, thread).await?;
+        }
+        return Ok(true);
+    }
     let inserted = sqlx::query(
         "INSERT INTO swartz.textbook_jobs(book_id,run_id,revision_requests,review_required)
         SELECT $1,$2,$3,CASE WHEN auto_systematize THEN review_textbook END
@@ -94,6 +121,42 @@ pub(crate) async fn enqueue_turn(
     Ok(inserted > 0)
 }
 
+/// End a discussion on navigation. A running answer joins the batch before release.
+pub(crate) async fn leave(pool: &PgPool, user: Uuid, thread: Uuid) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query_scalar::<_, Uuid>(
+        "UPDATE swartz.threads SET last_left_at=clock_timestamp()
+        WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL RETURNING id",
+    )
+    .bind(thread)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
+    if !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM swartz.runs WHERE thread_id=$1 AND status IN ('running','cancelling') AND questions='{}')")
+        .bind(thread).fetch_one(&mut *tx).await? {
+        release(&mut tx,thread).await?;
+    } else {
+        // A cancelled or failed answer may never enqueue another turn.
+        sqlx::query("UPDATE swartz.textbook_jobs SET ready_at=statement_timestamp() WHERE batch_thread=$1 AND status='queued'")
+            .bind(thread).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Freeze the source list so a return visit starts a separate discussion.
+async fn release(tx: &mut sqlx::PgConnection, thread: Uuid) -> Result<()> {
+    sqlx::query(
+        "UPDATE swartz.textbook_jobs SET ready_at=NULL,batch_thread=NULL
+        WHERE batch_thread=$1 AND status='queued'",
+    )
+    .bind(thread)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// A process interruption could already have incurred a model charge. Offer
 /// explicit retry instead of replaying it automatically on every restart.
 pub async fn interrupt(pool: &PgPool) -> Result<()> {
@@ -107,11 +170,14 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
     Ok(sqlx::query_as("WITH next AS (
         SELECT j.id,b.project_id,p.owner_id FROM swartz.textbook_jobs j
         JOIN swartz.textbooks b ON b.id=j.book_id JOIN swartz.projects p ON p.id=b.project_id
-        WHERE j.status='queued' AND p.deleted_at IS NULL AND NOT EXISTS (
+        WHERE j.status='queued' AND p.deleted_at IS NULL AND (j.ready_at IS NULL OR
+            (j.ready_at<=statement_timestamp() AND NOT EXISTS (
+               SELECT FROM swartz.runs r WHERE r.thread_id=j.batch_thread AND r.status IN ('running','cancelling') AND r.questions='{}')))
+        AND NOT EXISTS (
             SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status='writing')
         ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
-        UPDATE swartz.textbook_jobs j SET status='writing'
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
+        UPDATE swartz.textbook_jobs j SET status='writing',batch_thread=NULL,ready_at=NULL
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.batch_runs,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -291,7 +357,9 @@ pub(crate) async fn finish(
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, job.owner_id, job.project_id).await?;
     if let Some(generation) = &job.generation {
-        super::generation::check(&mut tx, job.project_id, job.owner_id, generation).await?;
+        super::generation::check(&mut tx, job.project_id, job.owner_id, &generation.runs).await?;
+    } else if let Some(runs) = &job.batch_runs {
+        super::generation::check(&mut tx, job.project_id, job.owner_id, runs).await?;
     }
     let succeeded:bool=sqlx::query_scalar("SELECT r.status='succeeded' FROM swartz.runs r
         JOIN swartz.threads t ON t.id=r.thread_id JOIN swartz.threads root ON root.id=t.root_thread_id

@@ -17,7 +17,7 @@ use uuid::Uuid;
 /// Project-level preferences apply before the first draft and to future edits.
 async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
-        "SELECT CASE WHEN auto_systematize THEN review_textbook END AS review_textbook,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
+        "SELECT CASE WHEN auto_systematize THEN review_textbook END AS review_textbook,textbook_idle_minutes,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
     )
     .bind(project)
     .fetch_one(db)
@@ -445,6 +445,7 @@ pub(crate) async fn configure(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, user, project).await?;
+    super::reading::validate_idle(prefs.textbook_idle_minutes)?;
     if prefs.outline_depth < 1 {
         return Err(Error::Invalid("invalid_outline_depth"));
     }
@@ -465,13 +466,14 @@ pub(crate) async fn configure(
     sqlx::query(
         "UPDATE swartz.projects SET outline_depth=$2,author_connection=$3,author_model=$4,
         auto_systematize=auto_systematize OR $5::boolean IS NOT NULL,
-        review_textbook=coalesce($5,review_textbook) WHERE id=$1",
+        review_textbook=coalesce($5,review_textbook),textbook_idle_minutes=$6 WHERE id=$1",
     )
     .bind(project)
     .bind(prefs.outline_depth)
     .bind(prefs.author_connection)
     .bind(prefs.author_model)
     .bind(prefs.review_textbook)
+    .bind(prefs.textbook_idle_minutes)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

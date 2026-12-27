@@ -222,7 +222,9 @@ export default function BackgroundTasks({
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
                     data-status={job.status}
                   >
-                    {states[job.status]}
+                    {job.readyAt
+                      ? tr("Waiting for follow-ups")
+                      : states[job.status]}
                     {href && (
                       <IconArrowRight aria-hidden="true" className="size-3.5" />
                     )}

@@ -48,35 +48,47 @@ fn brief_response(material: &str) -> MockHttpResponse {
     answer(&json!({"subject":"Data structures", "material":material}).to_string())
 }
 
-/// Only the extractor sees the exchange. Only the writer reads the current edition.
+/// Supply a structural decision independently of the final writing call.
+fn commission(edit: &Value) -> MockHttpResponse {
+    answer(
+        &json!({"action":"revise","rationale":"Keep the lesson discoverable.",
+        "assignments":"Teach the central distinction before the example.",
+        "outline":edit.get("outline").cloned().unwrap_or(json!([]))})
+        .to_string(),
+    )
+}
+
+/// Only the extractor sees the exchange. Both editorial stages can inspect the book.
 async fn edit(pool: &PgPool, response: Value) {
-    let job = jobs::claim(pool).await.unwrap().unwrap();
+    let job = claim_after_idle(pool).await.unwrap().unwrap();
     let head = jobs::base(pool, &job).await.unwrap().head;
     let notes = json!({
         "subject":"Borrowing", "material":"The scope of exclusive access.",
         "audience":"Familiar with Python",
         "design":{"objective":"Explain which accesses overlap","demonstration":"Two uses of a mutable slice"}
     });
-    let extraction = answer(&notes.to_string());
-    let result = learning_call("draft", "final_result", response);
-    let model = if head.is_some() {
-        SequencedHttpClient::new([
-            extraction,
-            learning_call("inspect", "read_sections", json!({"keys":["n1"]})),
-            result,
-        ])
-    } else {
-        SequencedHttpClient::new([extraction, result])
-    };
+    let mut replies = vec![answer(&notes.to_string())];
+    if job.automatic() {
+        replies.push(commission(&response));
+    }
+    if head.is_some() {
+        replies.push(learning_call(
+            "inspect",
+            "read_sections",
+            json!({"keys":["n1"]}),
+        ));
+    }
+    replies.push(learning_call("draft", "final_result", response));
+    let model = SequencedHttpClient::new(replies);
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
     authoring::write(&state, &job).await.unwrap();
     let sent = model.requests();
-    let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM swartz.model_usage WHERE task_id=$1 AND purpose IN ('extract','edit')")
+    let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM swartz.model_usage WHERE task_id=$1 AND purpose IN ('extract','commission','edit')")
         .bind(job.id).fetch_one(pool).await.unwrap();
     assert_eq!(calls as usize, sent.len());
     let reader: Value = serde_json::from_slice(&sent[0].body).unwrap();
-    let body: Value = serde_json::from_slice(&sent[1].body).unwrap();
+    let body: Value = serde_json::from_slice(&sent[1 + usize::from(job.automatic())].body).unwrap();
     let draft: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
     let input = |request: &Value| -> Value {
         let prompt = request["messages"].as_array().unwrap().last().unwrap();
@@ -84,6 +96,19 @@ async fn edit(pool: &PgPool, response: Value) {
     };
     let records = input(&reader);
     let material = input(&body);
+    if job.automatic() {
+        let chief: Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(input(&chief)["subjectNotes"], json!([notes]));
+        assert!(input(&chief).get("answer").is_none());
+        assert_eq!(
+            tool_names(&chief).contains(&"read_sections"),
+            head.is_some()
+        );
+        assert_eq!(
+            material["commission"]["assignments"],
+            "Teach the central distinction before the example."
+        );
+    }
     assert!(!system_text(&reader).contains(pedagogy::TUTOR));
     assert!(!system_text(&reader).contains(pedagogy::DESIGN));
     assert!(system_text(&body).contains(pedagogy::CORE));
@@ -227,7 +252,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(system_text(&request).contains(r#""CLI""#));
     assert!(tool_names(&request).contains(&"ask_user"));
     assert!(!tool_names(&request).contains(&"record_learning"));
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     user.request(
         Method::POST,
         &approval,
@@ -257,10 +282,12 @@ async fn textbook_lifecycle(pool: PgPool) {
     let overview = user.get(&status).await;
     let created = &overview["jobs"][0]["createdAt"];
     assert!(created.is_string());
+    let ready = &overview["jobs"][0]["readyAt"];
+    assert!(ready.is_string());
     assert_eq!(
         overview,
         json!({"version":null,"title":null,"edition":null,"publishedAt":null,"jobs":[{
-            "id":pending["jobs"][0]["id"],"status":"queued","source":"automatic","createdAt":created
+            "id":pending["jobs"][0]["id"],"status":"queued","source":"automatic","createdAt":created,"readyAt":ready
         }]})
     );
     let initial = json!({"action":"revise","title":"Using Rust","guide":"Private notes",
@@ -353,7 +380,7 @@ async fn textbook_lifecycle(pool: PgPool) {
         v1["manuscript"]["sections"][0]["seeAlso"][0],
         v1["manuscript"]["sections"][1]["id"]
     );
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     user.request(
         Method::PUT,
         &prefs,
@@ -588,7 +615,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     );
     let run = start_turn(&user, &thread, &connection, "More material").await;
     user.completed(&run).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     jobs::interrupt(&pool).await.unwrap();
     assert_eq!(
         user.get(&book).await["jobs"][0]["error"],
@@ -597,7 +624,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     // Identical errors on separate edits must remain independently actionable.
     let next = start_turn(&user, &thread, &connection, "Another example").await;
     user.completed(&next).await;
-    let second = jobs::claim(&pool).await.unwrap().unwrap();
+    let second = claim_after_idle(&pool).await.unwrap().unwrap();
     jobs::interrupt(&pool).await.unwrap();
     let tasks = user.get(&status).await;
     let failures = tasks["jobs"].as_array().unwrap();
@@ -855,7 +882,7 @@ async fn quote_in_chat(pool: PgPool) {
     )
     .await;
     user.completed(&edit).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     assert_eq!(job.run_id.to_string(), edit.rsplit('/').next().unwrap());
     assert_eq!(json!(job.revision_requests)[0]["target"], "Caching");
     server.abort();
@@ -893,7 +920,7 @@ async fn illustrated_edition(pool: PgPool) {
     .await;
     let run = start_turn(&user, &thread, &connection, "Keep the original diagram.").await;
     user.completed(&run).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let base = jobs::base(&pool, &job).await.unwrap();
     let url = "https://images.example.org/data.gif";
     let page = "https://docs.example.org/architecture";
@@ -904,7 +931,7 @@ async fn illustrated_edition(pool: PgPool) {
     let change = Manuscript::edit(
         None,
         serde_json::from_value(draft).unwrap(),
-        Some(job.run_id),
+        &[job.run_id],
         base.settings.outline_depth,
     )
     .unwrap();
@@ -1021,6 +1048,7 @@ async fn automatic_edits(pool: PgPool) {
         answer("First **concept**.\n\nUnrelated detail.\n\nThird concept."),
         answer("See you tomorrow."),
         answer("One more answer."),
+        answer("The gateway authenticates the user."),
         answer("First concept. Third concept."),
         answer("Another explanation."),
     ]);
@@ -1059,14 +1087,14 @@ async fn automatic_edits(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let run = start_turn(&user, &thread, &connection, "Bye").await;
     user.completed(&run).await;
     assert_eq!(
         user.get(&format!("{book}/status")).await["jobs"][0]["source"],
         "automatic"
     );
-    let automatic = jobs::claim(&pool).await.unwrap().unwrap();
+    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
     corrected_exchange(&pool, &run).await;
     assert!(automatic.excerpt.is_none());
     user.request(
@@ -1088,6 +1116,7 @@ async fn automatic_edits(pool: PgPool) {
                 {"depth":0,"title":"Deployment","markdown":"Release without downtime."}
             ]}
         }).to_string()),
+        commission(&Value::Null),
         learning_call(
             "draft",
             "final_result",
@@ -1107,7 +1136,7 @@ async fn automatic_edits(pool: PgPool) {
     assert!(user.get(&book).await["version"].is_null());
     let run = start_turn(&user, &thread, &connection, "Another question").await;
     user.completed(&run).await;
-    let direct = jobs::claim(&pool).await.unwrap().unwrap();
+    let direct = claim_after_idle(&pool).await.unwrap().unwrap();
     assert!(direct.automatic() && direct.review_required == Some(false));
     let base = jobs::base(&pool, &direct).await.unwrap();
     jobs::finish(
@@ -1121,6 +1150,25 @@ async fn automatic_edits(pool: PgPool) {
     .await
     .unwrap();
     let thread = user.create("/threads", json!({"projectId":project})).await;
+    user.request(
+        Method::PUT,
+        "/reading-settings",
+        json!({"themedDiagrams":false,"textbookIdleMinutes":15}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let first = start_turn(&user, &thread, &connection, "What does the gateway do?").await;
+    user.completed(&first).await;
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    let delay=sqlx::query_scalar::<_,bool>("SELECT ready_at BETWEEN now()+interval '14 minutes' AND now()+interval '15 minutes' FROM swartz.textbook_jobs WHERE status='queued'").fetch_one(&pool).await.unwrap();
+    assert!(delay);
+    user.request(
+        Method::PUT,
+        &settings,
+        json!({"outlineDepth":3,"reviewTextbook":false,"textbookIdleMinutes":60}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let run = start_turn(
         &user,
         &thread,
@@ -1129,12 +1177,30 @@ async fn automatic_edits(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
+    let pending = user.get(&format!("{book}/status")).await;
+    assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
+    assert!(sqlx::query_scalar::<_,bool>("SELECT ready_at BETWEEN now()+interval '59 minutes' AND now()+interval '60 minutes' FROM swartz.textbook_jobs WHERE status='queued'").fetch_one(&pool).await.unwrap());
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    user.request(
+        Method::POST,
+        &format!("/threads/{thread}/leave"),
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let job = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(
+        json!(job.batch_runs),
+        json!([
+            first.rsplit('/').next().unwrap(),
+            run.rsplit('/').next().unwrap()
+        ])
+    );
     authoring::write(&state, &job).await.unwrap();
     let usage = user
         .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
         .await;
-    for stage in ["extract", "edit"] {
+    for stage in ["extract", "commission", "edit"] {
         let row = usage
             .as_array()
             .unwrap()
@@ -1160,6 +1226,14 @@ async fn automatic_edits(pool: PgPool) {
         serde_json::from_str(prompt["content"].as_str().unwrap()).unwrap()
     };
     let reader = input(&requests[1].body);
+    assert_eq!(
+        reader["earlierExchanges"][0]["question"],
+        "What does the gateway do?"
+    );
+    assert_eq!(
+        reader["earlierExchanges"][0]["answer"],
+        "The gateway authenticates the user."
+    );
     assert_eq!(reader["projectTitle"], "Backend engineering");
     assert_eq!(reader["background"], "Private audience context");
     assert_eq!(reader["maxLevels"], 3);
@@ -1171,7 +1245,7 @@ async fn automatic_edits(pool: PgPool) {
         reader["question"],
         "Why use a service mesh after gateway authentication?"
     );
-    let material = input(&requests[2].body);
+    let material = input(&requests[3].body);
     assert!(!material.to_string().contains("Private audience context"));
     assert!(
         !material
@@ -1197,7 +1271,7 @@ async fn automatic_edits(pool: PgPool) {
     assert_eq!(view["version"], 1);
     let run = start_turn(&user, &thread, &connection, "Explain again").await;
     user.completed(&run).await;
-    let full = jobs::claim(&pool).await.unwrap().unwrap();
+    let full = claim_after_idle(&pool).await.unwrap().unwrap();
     assert!(full.automatic());
 
     // The reader and editor have separate budgets. The first edit must stop
@@ -1218,8 +1292,10 @@ async fn automatic_edits(pool: PgPool) {
     };
     let mut replies = vec![
         brief_response("Subject"),
+        commission(&Value::Null),
         read(0),
         brief_response("Subject"),
+        commission(&Value::Null),
     ];
     replies.extend((1..=6).map(read));
     replies.push(learning_call(
@@ -1231,7 +1307,7 @@ async fn automatic_edits(pool: PgPool) {
     state.model_transport = ConnectOptions::new().http(model.clone());
     let error = authoring::write(&state, &full).await.unwrap_err();
     assert_eq!(error.to_string(), "model_turn_limit");
-    assert_eq!(model.requests().len(), 2);
+    assert_eq!(model.requests().len(), 3);
     jobs::fail(&pool, full.id, &error.to_string())
         .await
         .unwrap();
@@ -1254,9 +1330,9 @@ async fn automatic_edits(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
-    let retry = jobs::claim(&pool).await.unwrap().unwrap();
+    let retry = claim_after_idle(&pool).await.unwrap().unwrap();
     authoring::write(&state, &retry).await.unwrap();
-    assert_eq!(model.requests().len(), 10);
+    assert_eq!(model.requests().len(), 12);
     let report = user
         .get("/token-usage?start=2000-01-01T00:00:00Z&end=2100-01-01T00:00:00Z")
         .await;
@@ -1317,7 +1393,7 @@ async fn chat_revision(pool: PgPool) {
     legacy_project_job(&pool, &project).await;
     let overview = format!("{book}/status");
     assert_eq!(user.get(&overview).await["jobs"][0]["source"], "project");
-    let opening = jobs::claim(&pool).await.unwrap().unwrap();
+    let opening = claim_after_idle(&pool).await.unwrap().unwrap();
     let original = "A stack uses LIFO.";
     let revised = "A stack uses last in, first out. Push A then B. Pop returns B.";
     let writer = SequencedHttpClient::new([
@@ -1358,7 +1434,7 @@ async fn chat_revision(pool: PgPool) {
         json!({"status":"queued"}).to_string()
     );
     assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let source = jobs::source(&pool, &job).await.unwrap();
     assert!(source.pages.is_empty());
     authoring::write(&state, &job).await.unwrap();
@@ -1455,7 +1531,7 @@ async fn chat_revision(pool: PgPool) {
         failure["tools"][0]["output"],
         json!({"status":"not_submitted"}).to_string()
     );
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
 
     user.request(
         Method::PUT,
@@ -1467,7 +1543,7 @@ async fn chat_revision(pool: PgPool) {
     let next = start_turn(&user, &thread, &connection, "Update the wording").await;
     user.completed(&next).await;
     assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
-    let explicit = jobs::claim(&pool).await.unwrap().unwrap();
+    let explicit = claim_after_idle(&pool).await.unwrap().unwrap();
     assert_eq!(json!(explicit.revision_requests), json!([correction]));
     server.abort();
 
@@ -1523,7 +1599,7 @@ async fn chat_revision(pool: PgPool) {
     )
     .await;
     user.completed(&check).await;
-    let automatic = jobs::claim(&pool).await.unwrap().unwrap();
+    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
     assert!(automatic.automatic());
     let base = jobs::base(&pool, &automatic).await.unwrap();
     jobs::finish(
@@ -1593,7 +1669,7 @@ async fn chat_revision(pool: PgPool) {
     );
     assert_eq!(published["manuscript"]["sections"][0]["markdown"], revised);
     assert_eq!(published["jobs"].as_array().unwrap().len(), 1);
-    let fresh = jobs::claim(&pool).await.unwrap().unwrap();
+    let fresh = claim_after_idle(&pool).await.unwrap().unwrap();
     assert_eq!(fresh.run_id.to_string(), mixed.rsplit('/').next().unwrap());
     assert_eq!(json!(fresh.revision_requests), json!([update]));
     server.abort();
@@ -1668,7 +1744,7 @@ async fn first_edition_from_project(pool: PgPool) {
     let queued = user.context(&pool, &project).await;
     assert!(queued["goal"].is_null() && queued["plan"].is_null());
     assert_eq!(model.requests().len(), 3);
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let writer = SequencedHttpClient::new([
         brief_response("LIFO and FIFO"),
         learning_call(
@@ -1903,7 +1979,7 @@ async fn first_edition_from_project(pool: PgPool) {
         user.get(&format!("{book}?version={prior}")).await["manuscript"]["title"],
         "Index design"
     );
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     server.abort();
 }
 
@@ -1938,7 +2014,7 @@ async fn rolling_review(pool: PgPool) {
     let send = |text: &'static str| async {
         let run = start_turn(&user, &thread, &connection, text).await;
         user.completed(&run).await;
-        jobs::claim(&pool).await.unwrap().unwrap()
+        claim_after_idle(&pool).await.unwrap().unwrap()
     };
     let mut previous = String::new();
     for (index, edit) in [
@@ -1980,10 +2056,20 @@ async fn rolling_review(pool: PgPool) {
             } else {
                 brief_response("Containers")
             },
-            learning_call("draft", "final_result", edit),
+            if index == 2 {
+                answer(r#"{"action":"unchanged","rationale":"Already covered.","assignments":""}"#)
+            } else {
+                commission(&edit)
+            },
+            learning_call("draft", "final_result", {
+                let mut prose = edit;
+                prose.as_object_mut().unwrap().remove("outline");
+                prose
+            }),
         ]);
         state.model_transport = ConnectOptions::new().http(writer.clone());
         authoring::write(&state, &job).await.unwrap();
+        assert_eq!(writer.requests().len(), if index == 2 { 2 } else { 3 });
         let input: Value = serde_json::from_slice(&writer.requests()[1].body).unwrap();
         assert!(!input["messages"].to_string().contains("Introduce stacks"));
         let view = user.get(&path).await;
@@ -2072,6 +2158,7 @@ async fn rolling_review(pool: PgPool) {
         let job = send("Improve the book").await;
         state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
             brief_response("Details"),
+            commission(&edit),
             learning_call("update", "final_result", edit),
         ]));
         authoring::write(&state, &job).await.unwrap();
@@ -2102,6 +2189,7 @@ async fn rolling_review(pool: PgPool) {
     );
     state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
         brief_response("Details"),
+        commission(&update),
         learning_call("update", "final_result", update),
     ]));
     authoring::write(&state, &direct).await.unwrap();
@@ -2148,7 +2236,7 @@ async fn plan_for_saved_goal(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let run = start_turn(&user, &thread, &connection, "What is FIFO?").await;
     user.completed(&run).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let writer = SequencedHttpClient::new([
         answer(
             &json!({"brief":{"subject":"Queues","material":"FIFO"},
@@ -2159,6 +2247,7 @@ async fn plan_for_saved_goal(pool: PgPool) {
             ]}})
             .to_string(),
         ),
+        commission(&Value::Null),
         learning_call(
             "draft",
             "final_result",
@@ -2224,13 +2313,13 @@ async fn stale_first_draft(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let run = start_turn(&user, &thread, &connection, "How do stacks work?").await;
     user.completed(&run).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let base = jobs::base(&pool, &job).await.unwrap();
     let change = crate::models::textbook::Manuscript::edit(None, serde_json::from_value(json!({
         "action":"revise","title":"Stacks","initialGoal":"Explain stacks.","reason":"Introduction",
         "outline":[{"key":"a","level":1,"title":"Stacks"}],
         "changes":[{"key":"a","markdown":"Push and pop."}]
-    })).unwrap(), Some(job.run_id),3).unwrap();
+    })).unwrap(), &[job.run_id],3).unwrap();
     jobs::finish(&pool, &job, &base, change, vec![], &[])
         .await
         .unwrap();
@@ -2256,7 +2345,7 @@ async fn stale_first_draft(pool: PgPool) {
         user.context(&pool, &project).await["plan"],
         preview["draft"]["plan"]
     );
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     assert_eq!(user.get(&path).await["jobs"][0]["proposal"]["stale"], true);
     user.request(
         Method::POST,
@@ -2324,7 +2413,7 @@ async fn project_direction(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
-    let job = jobs::claim(&pool).await.unwrap().unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let base = jobs::base(&pool, &job).await.unwrap();
     // A legacy first draft has no initialPlan. It still has a real outline.
     let change = crate::models::textbook::Manuscript::edit(
@@ -2335,7 +2424,7 @@ async fn project_direction(pool: PgPool) {
             "changes":[{"key":"a","markdown":"Verify the peer certificate."}]
         }))
         .unwrap(),
-        Some(job.run_id),
+        &[job.run_id],
         3,
     )
     .unwrap();
@@ -2385,7 +2474,7 @@ async fn project_direction(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
-    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     assert!(user.context(&pool, &project).await["plan"].is_null());
     let book = user.get(&path).await;
     assert_eq!(book["jobs"][0]["status"], "deferred");
@@ -2453,7 +2542,7 @@ async fn project_direction(pool: PgPool) {
         SequencedHttpClient::new((0..3).map(|_| answer(r#"{"subject":"","material":""}"#)));
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(reader.clone());
-    let approved = jobs::claim(&pool).await.unwrap().unwrap();
+    let approved = claim_after_idle(&pool).await.unwrap().unwrap();
     authoring::write(&state, &approved).await.unwrap();
     for text in [
         "How do I braise pork?",
@@ -2461,7 +2550,7 @@ async fn project_direction(pool: PgPool) {
     ] {
         let run = start_turn(&user, &thread, &connection, text).await;
         user.completed(&run).await;
-        let job = jobs::claim(&pool).await.unwrap().unwrap();
+        let job = claim_after_idle(&pool).await.unwrap().unwrap();
         authoring::write(&state, &job).await.unwrap();
         assert_eq!(user.context(&pool, &project).await, saved);
         assert_eq!(user.get(&path).await["jobs"], json!([]));
@@ -2489,16 +2578,18 @@ async fn project_direction(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
-    let lesson = jobs::claim(&pool).await.unwrap().unwrap();
+    let lesson = claim_after_idle(&pool).await.unwrap().unwrap();
     let writer = SequencedHttpClient::new([
         answer(
             r#"{"subject":"Workload identity","material":"An order ticket is not proof of identity."}"#,
         ),
+        commission(&Value::Null),
         learning_call(
             "illustrate",
             "final_result",
             json!({
                 "action":"revise","reason":"Illustrate identity with a kitchen ticket.",
+                "outline":[{"key":"a","level":1,"title":"Restaurant operations"}],
                 "changes":[{"key":"a","markdown":"Verify the peer certificate. An order ticket alone cannot identify the caller."}]
             }),
         ),
@@ -2516,4 +2607,10 @@ async fn project_direction(pool: PgPool) {
     );
     assert_eq!(user.context(&pool, &project).await, saved);
     server.abort();
+}
+
+/// Advance only the editorial deadline for fixtures that exercise downstream publishing.
+pub(super) async fn claim_after_idle(pool: &PgPool) -> crate::models::Result<Option<jobs::Job>> {
+    sqlx::query("UPDATE swartz.textbook_jobs SET ready_at=now() WHERE status='queued' AND ready_at IS NOT NULL").execute(pool).await?;
+    jobs::claim(pool).await
 }

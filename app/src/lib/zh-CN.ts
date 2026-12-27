@@ -55,6 +55,7 @@ export default {
   Chat: "聊天",
   "Second opinion": "子 Agent",
   "Textbook extraction": "教材素材提取",
+  "Textbook structure planning": "教材结构规划",
   "Textbook editing": "教材编辑",
   "Project naming": "项目命名",
   "Note placement": "笔记定位",
@@ -764,8 +765,16 @@ export default {
   "Automatic textbook updates": "自动成书",
   "Require approval": "先审批再更新",
   "No approval": "无需审批",
-  "After each exchange, AI checks what to add to your textbook. This uses your API quota.":
-    "每轮交流结束后，AI 会判断是否需要更新教材，消耗你的 API 额度。",
+  "AI checks each discussion for useful textbook updates. This uses your API quota.":
+    "AI 会在讨论告一段落后判断哪些内容值得写入教材。这会使用你的 API 配额。",
+  "Wait before updating the textbook": "自动更新教材前的等待时间",
+  "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.":
+    "追问会重新计时。切换或关闭会话会结束等待。明确要求修改教材时立即处理。",
+  "Account default": "跟随账号设置",
+  "15 min": "15 分钟",
+  "30 min": "30 分钟",
+  "1 hour": "1 小时",
+  "Waiting for follow-ups": "等待追问",
   "Changes accumulate in one draft until you approve or decline it.":
     "新改动会累积在同一份草稿里。批准后一起发布，拒绝则全部丢弃。",
   "Edits publish immediately, including the first edition.":

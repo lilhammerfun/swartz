@@ -25,7 +25,7 @@ export function TextbookReviewChoice({
       hint={
         <>
           {tr(
-            "After each exchange, AI checks what to add to your textbook. This uses your API quota.",
+            "AI checks each discussion for useful textbook updates. This uses your API quota.",
           )}
           <span className="block mt-1">
             {review
@@ -51,6 +51,44 @@ export function TextbookReviewChoice({
         ]}
         value={review ? "review" : "direct"}
         onChange={(value) => onChange(value === "review")}
+      />
+    </SettingRow>
+  );
+}
+
+/** Share the inactivity options across the account and per-book override. */
+export function TextbookTiming({
+  minutes,
+  inherit = false,
+  disabled,
+  onChange,
+}: {
+  minutes?: number | null;
+  inherit?: boolean;
+  disabled: boolean;
+  onChange: (value: number | null) => void;
+}) {
+  const { t: tr } = useTranslation();
+  const label = tr("Wait before updating the textbook");
+  return (
+    <SettingRow
+      label={label}
+      hint={tr(
+        "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.",
+      )}
+    >
+      <SettingChoices
+        name="textbookIdleMinutes"
+        label={label}
+        disabled={disabled}
+        options={[
+          ...(inherit ? [["inherit", tr("Account default")] as const] : []),
+          ["15", tr("15 min")],
+          ["30", tr("30 min")],
+          ["60", tr("1 hour")],
+        ]}
+        value={String(minutes ?? (inherit ? "inherit" : 30))}
+        onChange={(v) => onChange(v === "inherit" ? null : Number(v))}
       />
     </SettingRow>
   );

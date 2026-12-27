@@ -53,6 +53,8 @@ export type Job = {
 export type Preferences = {
   /** Null until a legacy project opts into automatic editing. */
   reviewTextbook: boolean | null;
+  /** Inherit the account delay when omitted. */
+  textbookIdleMinutes?: number | null;
   /** Maximum number of levels, including chapters. */
   outlineDepth: number;
   /** Use the originating chat's connection when null. */

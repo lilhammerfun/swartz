@@ -19,6 +19,7 @@ export default function FirstEdition({
   projectId,
   embedded,
   working,
+  waiting,
   failed,
   review,
   onNewChat,
@@ -27,6 +28,8 @@ export default function FirstEdition({
   /** The support tab shares the main page with a conversation. */
   embedded: boolean;
   working: boolean;
+  /** An open discussion can still receive follow-ups. */
+  waiting: boolean;
   failed: boolean;
   /** Open the pending draft for review. */
   review?: () => void;
@@ -61,9 +64,11 @@ export default function FirstEdition({
               ? tr("Your first draft is ready")
               : working
                 ? tr("Preparing your first edition")
-                : failed
-                  ? tr("The first draft couldn’t be completed")
-                  : tr("No textbook yet")}
+                : waiting
+                  ? tr("Waiting for follow-ups")
+                  : failed
+                    ? tr("The first draft couldn’t be completed")
+                    : tr("No textbook yet")}
           </EmptyTitle>
           {(review || working || !failed) && (
             <EmptyDescription>
@@ -75,7 +80,11 @@ export default function FirstEdition({
                   ? tr(
                       "You can keep learning in chat. The outline and opening will appear here when ready.",
                     )
-                  : tr("Your textbook grows automatically as you chat.")}
+                  : waiting
+                    ? tr(
+                        "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.",
+                      )
+                    : tr("Your textbook grows automatically as you chat.")}
             </EmptyDescription>
           )}
         </EmptyHeader>

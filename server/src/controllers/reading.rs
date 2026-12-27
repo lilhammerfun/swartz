@@ -9,6 +9,8 @@ use serde::Deserialize;
 struct ReadingSettings {
     /// Use the workspace accent for diagram nodes instead of neutral gray.
     themed_diagrams: bool,
+    /// Idle interval across projects, omitted by clients editing diagram colors alone.
+    textbook_idle_minutes: Option<i32>,
 }
 
 /// Change only the signed-in account. The session projection supplies subsequent reads.
@@ -17,7 +19,13 @@ async fn save(
     User(reader): User,
     Json(settings): Json<ReadingSettings>,
 ) -> Result<StatusCode> {
-    storage::reading::set_themed_diagrams(&state.pool, reader, settings.themed_diagrams).await?;
+    storage::reading::save(
+        &state.pool,
+        reader,
+        settings.themed_diagrams,
+        settings.textbook_idle_minutes,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

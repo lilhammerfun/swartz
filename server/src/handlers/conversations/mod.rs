@@ -267,6 +267,17 @@ async fn open_thread(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Signal a conversation boundary independently of whether a reply is still streaming.
+async fn leave_thread(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    crate::storage::textbooks::jobs::leave(&s.pool, user, id).await?;
+    s.editor.notify_one();
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// List all subthreads flat, regardless of their provenance depth.
 async fn related(
     State(s): State<AppState>,
@@ -285,6 +296,7 @@ async fn related(
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/threads", axum::routing::get(list).post(create))
+        .route("/threads/{id}/leave", axum::routing::post(leave_thread))
         .route("/threads/{id}/open", axum::routing::post(open_thread))
         .route("/threads/{id}/project", axum::routing::put(move_project))
         .route(

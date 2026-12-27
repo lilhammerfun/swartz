@@ -25,7 +25,7 @@ import ModelPicker, {
   type ModelPickerProps,
 } from "@/features/chat/ModelPicker";
 
-import { TextbookReviewChoice } from "./TextbookReviewChoice";
+import { TextbookReviewChoice, TextbookTiming } from "./TextbookReviewChoice";
 import { type BookView, type Preferences } from "./book";
 
 type Actions = {
@@ -55,6 +55,9 @@ export function BookSettings({
 }) {
   const { t: tr } = useTranslation();
 
+  const [idle, setIdle] = useState<number | null>(
+    settings.textbookIdleMinutes ?? null,
+  );
   const [reviewTextbook, setReviewTextbook] = useState(
     settings.reviewTextbook ?? false,
   );
@@ -77,6 +80,7 @@ export function BookSettings({
         if (missing || busy) return;
         save({
           reviewTextbook,
+          textbookIdleMinutes: idle,
           outlineDepth: Number(depth),
           authorConnection: dedicated ? choice.connectionId : null,
           authorModel: dedicated ? choice.modelId : null,
@@ -87,6 +91,12 @@ export function BookSettings({
         review={reviewTextbook}
         disabled={busy}
         onChange={setReviewTextbook}
+      />
+      <TextbookTiming
+        inherit
+        minutes={idle}
+        disabled={busy}
+        onChange={setIdle}
       />
       <SettingRow
         label={

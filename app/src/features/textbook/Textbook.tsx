@@ -184,8 +184,12 @@ export default function Textbook({
   }, [active, comparing, section?.id, book?.version, client, path, project.id]);
   const failedCount =
     current?.jobs.filter((j) => j.status === "failed").length ?? 0;
-  const working = current?.jobs.some(
-    (j) => j.status === "writing" || j.status === "queued",
+  const jobs = taskStatus.data?.jobs ?? current?.jobs;
+  const waiting = jobs?.some((j) => "readyAt" in j && j.readyAt);
+  const working = jobs?.some(
+    (j) =>
+      j.status === "writing" ||
+      (j.status === "queued" && !("readyAt" in j && j.readyAt)),
   );
   const updating = current?.jobs.some((j) => j.status === "writing");
   const editingError = latest.error ?? (needsHistory ? historical.error : null);
@@ -636,6 +640,7 @@ export default function Textbook({
                 projectId={project.id}
                 embedded={embedded}
                 working={!!working}
+                waiting={!!waiting}
                 failed={failedCount > 0}
                 review={pending ? openDraft : undefined}
                 onNewChat={onNewChat}

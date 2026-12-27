@@ -1373,6 +1373,36 @@ function WorkspaceContent({
   const activeThread =
     visibleTab?.kind === "thread" ? visibleTab.id : undefined;
   const tabNoteId = visibleTab?.kind === "note" ? visibleTab.id : undefined;
+  // Track both panes independently. Opening a subthread keeps its parent visible.
+  const visibleChats = useRef<string[]>([]);
+  useEffect(() => {
+    const next = [relatedRoot, activeThread].filter((id): id is string => !!id);
+    for (const id of visibleChats.current) {
+      if (!next.includes(id)) void leaveChat(id);
+    }
+    visibleChats.current = next;
+    /** The durable idle deadline still applies if navigation interrupts delivery. */
+    async function leaveChat(id: string) {
+      try {
+        await api<void>("/threads/" + id + "/leave", {
+          method: "POST",
+          keepalive: true,
+        });
+        await client.invalidateQueries({
+          queryKey: ["textbook"],
+          predicate: (q) => q.queryKey[2] === "status",
+        });
+      } catch {
+        /* The browser may already be offline. */
+      }
+    }
+    /** Page dismissal does not necessarily unmount the workspace. */
+    function leavePage() {
+      for (const id of visibleChats.current) void leaveChat(id);
+    }
+    window.addEventListener("pagehide", leavePage);
+    return () => window.removeEventListener("pagehide", leavePage);
+  }, [relatedRoot, activeThread, client]);
   // Rank document and chat sessions only after the server has recorded the visit.
   // Read the latest scope if the learner changed pages during the request.
   const refreshVisited = useEffectEvent((id: string) => {

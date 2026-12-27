@@ -31,6 +31,8 @@ pub async fn start(state: AppState) -> Result<()> {
             }
             tokio::select! {
                 _=state.editor.notified()=>{},
+                // Persisted idle deadlines also mature without a new chat or a connected browser.
+                _=tokio::time::sleep(std::time::Duration::from_secs(10)), if active.len()<4=>{},
                 _=active.join_next(), if !active.is_empty()=>{},
             }
         }
