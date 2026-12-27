@@ -3,12 +3,8 @@
 import { fileUrl, type StoredFile } from "@/lib/files";
 import type { MentionLabel } from "@/lib/types";
 import { useTranslation } from "react-i18next";
-import {
-  IconBook2,
-  IconCircleDashed,
-  IconFile,
-  IconBrandWikipedia,
-} from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconCircleDashed, IconFile, IconFeather } from "@tabler/icons-react";
 import {
   Attachment,
   AttachmentGroup,
@@ -36,7 +32,7 @@ export function TextbookQuote({ quote }: { quote: string }) {
       aria-label={tr("Textbook quote")}
       role="group"
     >
-      <IconBook2
+      <IconTextbook
         className="mt-0.5 size-4 shrink-0 text-primary"
         aria-hidden="true"
       />
@@ -52,7 +48,7 @@ export function TextbookQuote({ quote }: { quote: string }) {
 
 /** Use the same source icon in the picker, draft and sent message. */
 export function MentionIcon({ kind }: Pick<MentionLabel, "kind">) {
-  const Icon = kind === "section" ? IconBook2 : IconBrandWikipedia;
+  const Icon = kind === "section" ? IconTextbook : IconFeather;
   return <Icon aria-hidden="true" className="size-4 shrink-0" />;
 }
 
@@ -119,7 +115,7 @@ export function Attachments({
                     )
                   }
                 >
-                  <IconBrandWikipedia />
+                  <IconFeather />
                 </AttachmentAction>
               </AttachmentActions>
             )}

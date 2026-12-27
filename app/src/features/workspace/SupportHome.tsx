@@ -9,7 +9,8 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { IconArrowLeft, IconBook2 } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconArrowLeft } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { api, errorText } from "@/lib/api";
 import { outline } from "@/features/learning/types";
@@ -69,7 +70,7 @@ function SupportChapters({
         status.data
           ? {
               label: tr("Open textbook"),
-              icon: IconBook2,
+              icon: IconTextbook,
               onClick: () => onOpen(null),
               // The full pane shows first-edition progress in its empty card.
               status: version || compact ? status.label : undefined,
@@ -82,7 +83,7 @@ function SupportChapters({
       onRetry={() => void (status.error ? status : chapters).refetch()}
       onMore={onMore}
       empty={{
-        icon: <IconBook2 aria-hidden="true" />,
+        icon: <IconTextbook aria-hidden="true" />,
         title: status.label ?? tr("No textbook yet"),
         description:
           !status.label &&

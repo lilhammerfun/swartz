@@ -121,7 +121,6 @@ pub(super) async fn send(
     let options = RunOptions {
         learning_request: requested.learning_request,
         restore_version: requested.restore_version,
-        notebook: requested.notebook.unwrap_or(supports_tools),
         subagent: requested.subagent.unwrap_or(supports_tools),
         terminal: requested.terminal.unwrap_or(supports_tools && has_terminal),
         web: requested.web.unwrap_or(web_connection.is_some()),

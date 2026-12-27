@@ -3,7 +3,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Dialog as RadixDialog } from "radix-ui";
 import { useTranslation } from "react-i18next";
-import { IconBook2, IconFile, IconQuote, IconX } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconFile, IconQuote, IconX } from "@tabler/icons-react";
 import {
   Attachment,
   AttachmentAction,
@@ -97,7 +98,7 @@ function ReferenceItem({
         ) : item.kind === "mention" ? (
           <MentionIcon kind={item.mention.kind} />
         ) : item.kind === "textbook" ? (
-          <IconBook2 />
+          <IconTextbook />
         ) : excerpt ? (
           <IconQuote />
         ) : (

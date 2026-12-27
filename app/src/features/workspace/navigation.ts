@@ -37,6 +37,7 @@ export function threadSubtree(id: string, threads: Thread[]) {
 /** The signed-in routes exported by Next and accepted as local sign-in destinations. */
 export const workspaceAreas = [
   "chat",
+  "favorites",
   "notes",
   "textbook",
   "settings",
@@ -49,21 +50,19 @@ function href(area: (typeof workspaceAreas)[number], params: URLSearchParams) {
 
 /** Keep a notebook search and the selected note together when the link is reopened. */
 export function notesHref(
-  project?: string | null,
   query?: string,
   note?: string | null,
   discussion?: string | null,
 ) {
   const params = new URLSearchParams();
-  if (project) params.set("project", project);
   if (note) params.set("note", note);
   if (note && discussion) params.set("discussion", discussion);
   if (query) params.set("q", query);
   return href("notes", params);
 }
 
-/** A note keeps its own identity when renamed or moved to another project. */
-export const noteHref = (id: string) => notesHref(null, undefined, id);
+/** A note keeps its own identity when renamed. */
+export const noteHref = (id: string) => notesHref(undefined, id);
 
 /** Include the project on every category so reloads cannot target the last active project. */
 export function projectSettingsHref(
@@ -196,7 +195,7 @@ export function workspaceLocation(
   const path = pathname.replace(/\/$/, "");
   const area = workspaceAreas.find((name) => path === "/" + name);
   const view = !area || area === "chat" ? "chats" : area;
-  const project = params.get("project");
+  const project = view === "favorites" ? null : params.get("project");
   const projectScope = view === "settings" && project !== null;
   const section =
     params.get("section") ?? (projectScope ? "general" : settingsPages[0].id);
@@ -226,7 +225,12 @@ export function workspaceLocation(
       ? (!settingsPage && !projectSettingsPage) ||
         (detail !== null && !editions)
       : !area ||
-        (view === "textbook" && !project) ||
+        // The collection has no project. Reading positions still require one.
+        (view === "textbook" &&
+          !project &&
+          [bookSection, compare, version, discussion, passage].some(
+            (value) => value !== null,
+          )) ||
         (compare !== null && compare !== "history" && !isUuid(compare)) ||
         (bookSection !== null && !isUuid(bookSection)) ||
         (discussion !== null && !isUuid(discussion)) ||
@@ -289,12 +293,26 @@ export function documentSourceTab(thread: Thread): Tab | undefined {
     };
 }
 
-/** Select actual visits without changing the collection's native order or filling gaps with edits. */
+const previewLimit = 3;
+
+/** Only actual visits can be used to resume a learning session. */
 export function recentlyOpened<T extends { lastOpenedAt?: string | null }>(
   items: readonly T[],
 ) {
   return items
     .filter((item) => item.lastOpenedAt)
     .sort((a, b) => Date.parse(b.lastOpenedAt!) - Date.parse(a.lastOpenedAt!))
-    .slice(0, 3);
+    .slice(0, previewLimit);
+}
+
+/** Show recent visits first, then fill the overview in the collection's original order. */
+export function supportPreview<T extends { lastOpenedAt?: string | null }>(
+  items: readonly T[],
+) {
+  const preview = recentlyOpened(items);
+  for (const item of items) {
+    if (preview.length === previewLimit) break;
+    if (!item.lastOpenedAt) preview.push(item);
+  }
+  return preview;
 }

@@ -14,7 +14,12 @@ export type Prompt = {
   /** Preserve all choices in history without making them actionable again. */
   options: string[];
   /** Archived proposals contain the submitted content, never approval authority. */
-  draft?: Partial<Pick<NonNullable<Question["draft"]>, "goal" | "plan">> &
+  draft?: Partial<
+    Pick<
+      NonNullable<Question["draft"]>,
+      "goal" | "plan" | "bookTitle" | "previousBookTitle"
+    >
+  > &
     Partial<Pick<Question, "restoreGoal" | "restorePlan">>;
   /** Only the outstanding request can accept input. */
   pending?: { id: string; item: Question };

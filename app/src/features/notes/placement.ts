@@ -1,4 +1,4 @@
-/** Resolve project-scoped note previews. Only confirmPlacement may modify a draft or create a note. */
+/** Resolve account-wide note previews. Only confirmPlacement may modify a draft or create a note. */
 import { translate } from "../../lib/i18n.ts";
 import { api } from "../../lib/api.ts";
 import type { Note, NoteSummary } from "../../lib/types.ts";
@@ -19,16 +19,9 @@ export type Placement = {
 };
 
 /** Read without opening a tab or changing recency. Prefer an unsaved draft to the server body. */
-async function readTarget(id: string, projectId: string, signal?: AbortSignal) {
+async function readTarget(id: string, signal?: AbortSignal) {
   const saved = await api<Note>("/notes/" + id, { signal });
   const draft = notes.get(id);
-  if (
-    saved.projectId !== projectId ||
-    (draft && draft.note.projectId !== projectId)
-  )
-    throw new Error(
-      translate("This note moved. Choose another note in this project."),
-    );
   if (
     draft &&
     (draft.status !== "saved" || draft.note.version >= saved.version)
@@ -37,20 +30,15 @@ async function readTarget(id: string, projectId: string, signal?: AbortSignal) {
   return saved;
 }
 
-/** Supply only unsaved changes to the project outlines the server can already read. */
-function changedOutlines(items: NoteSummary[], projectId: string) {
+/** Supply only unsaved changes to the Library outlines the server can already read. */
+function changedOutlines(items: NoteSummary[]) {
   const drafts: Record<
     string,
     { title: string; preview: string; headings: string[] }
   > = {};
   for (const item of items) {
     const draft = notes.get(item.id);
-    if (
-      !draft ||
-      draft.status === "saved" ||
-      draft.note.projectId !== projectId
-    )
-      continue;
+    if (!draft || draft.status === "saved") continue;
     const { markdown, title } = draft.note;
     drafts[item.id] = {
       title,
@@ -85,7 +73,7 @@ export async function previewPlacement(
       body: JSON.stringify({
         ...route,
         step: "note",
-        drafts: changedOutlines(items, projectId),
+        drafts: changedOutlines(items),
       }),
     });
     id = noteId;
@@ -93,7 +81,7 @@ export async function previewPlacement(
     id = target?.id ?? null;
   }
   if (!id) return { note: null, blocks: [], index: 0, suggested };
-  const note = await readTarget(id, projectId, signal);
+  const note = await readTarget(id, signal);
   const blocks = markdownBlocks(note.markdown);
   if (!suggested || !blocks.length)
     return { note, blocks, index: blocks.length, suggested };
@@ -114,7 +102,6 @@ export async function previewPlacement(
  * their shared autosave pipeline. A new note is created with its content atomically. */
 export async function confirmPlacement(
   placement: Placement,
-  projectId: string,
   text: string,
   title: string,
 ) {
@@ -123,7 +110,6 @@ export async function confirmPlacement(
     const created = await api<Note>("/notes", {
       method: "POST",
       body: JSON.stringify({
-        projectId,
         title: title.trim() || translate("Untitled note"),
         markdown: text,
       }),
@@ -131,7 +117,7 @@ export async function confirmPlacement(
     notes.seed(created);
     return { note: created, range: { before: "", from: 0, to: text.length } };
   }
-  const latest = await readTarget(note.id, projectId);
+  const latest = await readTarget(note.id);
   const draft = notes.get(note.id);
   if (!draft) notes.seed(latest);
   else if (draft.status === "saved" && draft.note.version < latest.version)

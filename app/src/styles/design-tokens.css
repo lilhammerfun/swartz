@@ -50,18 +50,50 @@
   --radius-detail: 0px;
   --radius-pill: 999px;
   --text-title: 22px;
-  --text-section: 14px;
-  --text-body: 14px;
-  --text-ui: 13px;
-  --text-detail: 12px;
-  --control-height: 32px;
-  --text-reading: 15px;
+  --text-section: 15px;
+  --text-body: 16px;
+  --text-chat: var(--text-body);
+  --text-input: 16px;
+  --text-ui: 14px;
+  --text-detail: 13px;
+  --text-rail: 11px;
+  --control-height: 36px;
+  --icon-inline: 12px;
+  --icon-action: 18px;
+  --icon-nav: 20px;
+  --icon-rail: 20px;
+  --icon-stroke: 1.5;
+  --brand-size: 28px;
+  --avatar-size: 28px;
+  --rail-width: 70px;
+  --rail-item-width: 52px;
+  --rail-item-height: 68px;
+  --rail-item-padding: 8px;
+  --rail-icon-box: 36px;
+  --rail-label-gap: 4px;
+  --rail-label-height: 12px;
+  --rail-label-weight: 700;
+  --sidebar-width: 224px;
+  --drawer-width: min(280px, 86vw);
+  --nav-inset: 8px;
+  --nav-gap: 8px;
+  --pane-min-compact: 300px;
+  /* The workspace uses this resolved length for its split-pane media query. */
+  --compact-width: calc(
+    var(--rail-width) + var(--sidebar-width) + 2 * var(--pane-min-compact)
+  );
+  --text-reading: var(--text-body);
   --leading-reading: 1.6;
   --text-subheading: 18px;
   /* Resolve the column against the current pane, independently of language and font. */
   --reading-width: 760px;
-  --reading-inset-main: max(24px, calc((100cqi - var(--reading-width)) / 2));
-  --reading-inset-support: 16px;
+  --reading-center-inset: calc((100cqi - var(--reading-width)) / 2);
+  --reading-edge-main: 24px;
+  --reading-inset-main: max(
+    var(--reading-edge-main),
+    var(--reading-center-inset)
+  );
+  --reading-inset-support: max(16px, var(--reading-center-inset));
   --reading-inset: var(--reading-inset-main);
   /* Lists and documents share a title scale and top rhythm. Text uses the chat measure. */
   --document-title: clamp(23px, 3.5cqi, 28px);
@@ -81,12 +113,12 @@
 }
 @media (max-width: 1100px) {
   :root {
-    --reading-inset-main: 20px;
+    --reading-edge-main: 20px;
   }
 }
 @media (max-width: 640px) {
   :root {
-    --reading-inset-main: 12px;
+    --reading-edge-main: 12px;
   }
 }
 :root[data-theme="dark"] {
@@ -128,4 +160,15 @@
   --markdown-heading-6: #22d3ee;
   --markdown-text: var(--ink);
   --markdown-code: var(--control);
+}
+
+/* Keep the drawer and touch controls spacious on small screens. */
+@media (max-width: 640px), (pointer: coarse) {
+  :root {
+    --icon-action: 16px;
+    --nav-inset: 10px;
+    --nav-gap: 10px;
+    --text-ui: 13px;
+    --text-detail: 12px;
+  }
 }

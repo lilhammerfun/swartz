@@ -1,6 +1,6 @@
 //! Turn an exchange into subject material for an independent author. When
 //! automatic editing starts without a plan, the reader designs one first.
-//! Only the reader sees raw exchanges and project background.
+//! Only the reader sees raw exchanges and the project learner profile.
 //! Approval, publication and the record of earlier changes belong to textbook jobs.
 use crate::{
     AppState,
@@ -163,6 +163,8 @@ Scope of work:
   no plan needs a new outline. Write substantial prose with a worked case where the
   available material belongs, even if earlier chapters remain unwritten. Leave
   unsupported topics as headings. An explicit wholeProject generation needs prose.
+- Preserve the published book title on subsequent prose edits. The learner reviews
+  title changes separately or alongside changes to the goal or plan.
 - On later automatic edits, locate the new knowledge in the effective outline. Connect
   related sections and fill relevant gaps. Preserve the course scope and unrelated
   chapters. Change the outline only for a genuine structural need within that scope.
@@ -457,7 +459,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             // Reuse the normal extraction call. Only bounded question previews
             // inform scope. Earlier answers are not source material for this job.
             let prior =
-                conversations::recent_discussions(&state.pool, project, user, job.run_id).await?;
+                conversations::recent_discussions(&state.pool, project, user, job.run_id, false)
+                    .await?;
             records["recentQuestions"] = Value::Array(
                 prior
                     .into_iter()
@@ -467,6 +470,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             records["maxLevels"] = json!(prefs.outline_depth);
             let opening: Opening = subject_notes(
                 reader
+                    .append_preamble(pedagogy::CORE)
                     .append_preamble(pedagogy::SYSTEMATIC)
                     .append_preamble(pedagogy::PLANNING)
                     .append_preamble(OPENING),
@@ -521,7 +525,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     });
     let mut builder = AgentBuilder::new(model)
         .add_hook(editor)
-        .preamble(AUTHOR)
+        .preamble(pedagogy::CORE)
+        .append_preamble(AUTHOR)
         .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::DESIGN)
         .output_schema::<Edit>()

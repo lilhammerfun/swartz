@@ -67,6 +67,7 @@
   --radius-xl: var(--radius-surface);
   --text-xs: var(--text-detail);
   --text-sm: var(--text-ui);
+  --text-input-field: var(--text-input);
   --text-base: var(--text-body);
   --text-lg: 16px;
   --shadow-xs: 0 0 #0000;
@@ -89,7 +90,7 @@
 @layer base {
   /* Keep outline icons light at UI sizes; filled artwork retains its own geometry. */
   .tabler-icon[fill="none"] {
-    stroke-width: 1.5;
+    stroke-width: var(--icon-stroke);
   }
   * {
     border-color: var(--line);

@@ -1,4 +1,4 @@
-//! Project SQL and membership of notes and root chats; every public lookup is scoped to its owner.
+//! Project SQL and membership of root chats; every public lookup is scoped to its owner.
 use crate::models::{Error, Result, project::Project};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -18,7 +18,7 @@ pub async fn create<'a>(
     title: &str,
     background: &str,
 ) -> Result<Project> {
-    insert(pool, user, title, background, false, true).await
+    insert(pool, user, title, background, false, false).await
 }
 
 /// Serialize empty-workspace initialization before re-reading the account's live projects.
@@ -96,21 +96,13 @@ pub async fn lock_for_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Res
     Ok(())
 }
 
-/// Soft-delete all live notes, root threads and subthreads belonging to the locked project,
+/// Soft-delete live root threads and subthreads belonging to the locked project,
 /// and mark any active runs on those threads as cancelling so the caller can stop their tasks.
 ///
 /// Locking root threads first with `project_id = $2` ensures a concurrent move out of this
 /// project cannot have its thread deleted after waiting on the lock. Locking descendants
 /// under those locked roots prevents concurrent branching while the subtree is removed.
 pub async fn delete_content(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<Vec<Uuid>> {
-    sqlx::query(
-        "UPDATE swartz.notes SET deleted_at=now(),version=version+1,updated_at=now()
-         WHERE owner_id=$1 AND project_id=$2 AND deleted_at IS NULL",
-    )
-    .bind(user)
-    .bind(id)
-    .execute(&mut *db)
-    .await?;
     let roots: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM swartz.threads
          WHERE owner_id=$1 AND project_id=$2 AND id=root_thread_id AND deleted_at IS NULL
@@ -227,7 +219,7 @@ mod tests {
     use std::borrow::Cow;
 
     /// Run migrations 1..18, seed pre-migration accounts, apply the remaining migrations,
-    /// and verify both migrated data and the enforced non-null constraints.
+    /// and verify both migrated data and current membership constraints.
     #[sqlx::test(migrations = false)]
     #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
     async fn migration_0019_migrates_only_ungrouped_accounts(pool: PgPool) {
@@ -434,18 +426,15 @@ mod tests {
         assert_eq!(clean_projects[0].id, clean_project);
         assert!(list(&pool, empty_user).await.unwrap().is_empty());
 
-        // Table constraints reject null projects on notes and root threads, and non-null on subthreads.
-        assert!(
-            sqlx::query(
-                "INSERT INTO swartz.notes(id,owner_id,title,markdown,project_id)
-                 VALUES ($1,$2,'Bad','',NULL)",
-            )
-            .bind(Uuid::new_v4())
-            .bind(live_user)
-            .execute(&pool)
-            .await
-            .is_err()
-        );
+        // Migration 0042 permits account notes without changing root or child constraints.
+        sqlx::query(
+            "INSERT INTO swartz.notes(id,owner_id,title,markdown) VALUES ($1,$2,'Library','')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(live_user)
+        .execute(&pool)
+        .await
+        .unwrap();
         assert!(
             sqlx::query(
                 "INSERT INTO swartz.threads(id,owner_id,title,project_id,root_thread_id)

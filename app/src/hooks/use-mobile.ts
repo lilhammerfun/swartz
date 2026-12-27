@@ -1,19 +1,22 @@
 /** shadcn/ui use-mobile primitives, adapted to Swartz tokens. Source: https://ui.shadcn.com/r/styles/new-york-v4/use-mobile.json (MIT). */
 import * as React from "react";
 
-/** Match the navigation or workspace breakpoint after hydration and track viewport changes. */
-export function useIsMobile(maxWidth = 640) {
+/** Resolve the workspace breakpoint from the same CSS lengths as the pinned columns. */
+export function useIsMobile(breakpoint?: "--compact-width") {
   const [isMobile, setIsMobile] = React.useState<boolean | undefined>(
     undefined,
   );
 
   React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${maxWidth}px)`);
+    const maxWidth = breakpoint
+      ? getComputedStyle(document.documentElement).getPropertyValue(breakpoint)
+      : "640px";
+    const mql = window.matchMedia(`(max-width: ${maxWidth})`);
     const onChange = () => setIsMobile(mql.matches);
     mql.addEventListener("change", onChange);
     onChange();
     return () => mql.removeEventListener("change", onChange);
-  }, [maxWidth]);
+  }, [breakpoint]);
 
   return !!isMobile;
 }

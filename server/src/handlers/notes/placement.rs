@@ -19,7 +19,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Placement {
-    /// Required owned project whose notebook is searched; omission returns project_required.
+    /// Source chat project for usage metering.
     project_id: Option<Uuid>,
     /// Account-owned model connection chosen in this chat.
     connection_id: Uuid,
@@ -45,7 +45,7 @@ enum Target {
         drafts: HashMap<Uuid, Outline>,
     },
     Position {
-        /// Owned target whose membership must still match the requested project.
+        /// Selected note owned by the caller.
         note_id: Uuid,
         /// Ordered snippets for complete top-level Markdown blocks in the local draft.
         blocks: Vec<String>,
@@ -93,11 +93,11 @@ pub(super) async fn suggest(
     nonempty(&input.excerpt)?;
     nonempty(&input.model_id)?;
     let project_id = input.project_id.ok_or(Error::Invalid("project_required"))?;
+    storage::projects::destination(&mut *state.pool.acquire().await?, user, project_id).await?;
     let connection = connections::load(&state, user, input.connection_id).await?;
     let (task, choices, ids) = match input.target {
         Target::Note { mut drafts } => {
-            let candidates =
-                storage::notes::placement_candidates(&state.pool, user, project_id).await?;
+            let candidates = storage::notes::placement_candidates(&state.pool, user).await?;
             let (ids, choices): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
                 .map(|(id, title, body)| {
@@ -118,11 +118,7 @@ pub(super) async fn suggest(
             )
         }
         Target::Position { note_id, blocks } => {
-            let note =
-                storage::notes::note(&mut *state.pool.acquire().await?, user, note_id).await?;
-            if note["projectId"] != json!(project_id) {
-                return Err(Error::NotFound);
-            }
+            storage::notes::note(&mut *state.pool.acquire().await?, user, note_id).await?;
             (
                 "Pick the block AFTER which this excerpt belongs. Each choice is a Markdown block snippet in reading order. \
               Prefer the end of the most relevant passage, before the next unrelated section. \

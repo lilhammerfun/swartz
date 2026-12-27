@@ -3,7 +3,7 @@
  * revision history are fetched once when the current reader needs an update. */
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { BookView, Job } from "./book";
 
@@ -14,6 +14,8 @@ type Status = {
   title: string | null;
   /** Semantic version paired with the title of the same published snapshot. */
   edition: string | null;
+  /** Publication time of the current edition, null until the first release. */
+  publishedAt: string | null;
   /** Outstanding operations in queue order. Their private input stays on the server. */
   jobs: (Pick<Job, "id" | "status"> & {
     /** Public failure code, omitted for jobs that have not failed. */
@@ -32,12 +34,9 @@ function editing(jobs: Status["jobs"]) {
   return jobs.some((j) => j.status === "queued" || j.status === "writing");
 }
 
-/** Share the same invalidation key as book decisions and saved chat replies. */
-export function useTextbookStatus(project?: string) {
-  const { t: tr } = useTranslation();
-
-  const client = useQueryClient();
-  const { data, isPending, error, refetch } = useQuery({
+/** The library reads the same lightweight status as the reader, never the manuscript. */
+export function textbookStatusOptions(project?: string) {
+  return queryOptions({
     queryKey: ["textbook", project, "status"],
     enabled: !!project,
     queryFn: ({ signal }) =>
@@ -46,6 +45,16 @@ export function useTextbookStatus(project?: string) {
     refetchInterval: (query) =>
       editing(query.state.data?.jobs ?? []) ? 3000 : false,
   });
+}
+
+/** Share the same invalidation key as book decisions and saved chat replies. */
+export function useTextbookStatus(project?: string) {
+  const { t: tr } = useTranslation();
+
+  const client = useQueryClient();
+  const { data, isPending, error, refetch } = useQuery(
+    textbookStatusOptions(project),
+  );
   const published = useRef<{ project: string; version: number | null } | null>(
     null,
   );
@@ -57,6 +66,7 @@ export function useTextbookStatus(project?: string) {
       published.current.version !== data.version
     ) {
       void client.invalidateQueries({ queryKey: ["learning"] });
+      void client.invalidateQueries({ queryKey: ["favorites"] });
       void client.invalidateQueries({
         queryKey: ["textbook", project, "settings"],
       });
@@ -86,7 +96,7 @@ export function useTextbookStatus(project?: string) {
 }
 
 /** Summarize the editor state in the support pane’s textbook collection. */
-function editorLabel(data: Status, tr: (key: string) => string) {
+export function editorLabel(data: Status, tr: (key: string) => string) {
   if (data.jobs.some((j) => j.status === "writing"))
     return data.version ? tr("Editing…") : tr("Drafting…");
   if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");

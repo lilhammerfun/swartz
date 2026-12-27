@@ -1,6 +1,6 @@
 "use client";
 
-/** Open subthreads, project notes and the textbook without leaving the primary workspace. */
+/** Open subthreads, Library notes and the textbook without leaving the primary workspace. */
 import { useTranslation } from "react-i18next";
 import { type ReactNode, useState, useRef } from "react";
 import { createReactComponent } from "@tabler/icons-react";

@@ -1,5 +1,6 @@
 "use client";
 /** Present live and answered questions in the same card and keep replies in their own bubbles. */
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { useId, useState, type ReactNode, type Ref } from "react";
@@ -273,6 +274,7 @@ export function AskUser({
   const [error, setError] = useState("");
   const hint = useId();
   const confirmation = useConfirmation();
+  const client = useQueryClient();
   const { pending, question, options } = prompt;
   const item = pending?.item;
   const draft = item ? item.draft : prompt.draft;
@@ -283,7 +285,7 @@ export function AskUser({
       {
         major: tr("Any goal change advances the major version."),
         minor: tr("A change to the contents advances the minor version."),
-        patch: tr("Only the textbook text changes."),
+        patch: tr("Only the textbook title changes."),
       }[release.impact]
     : tr("This will replace the current learning goal.");
   /** A second, explicit decision is required for a change to an existing objective. */
@@ -317,6 +319,12 @@ export function AskUser({
           body: JSON.stringify({ decision, feedback: text, confirmGoal }),
         },
       );
+      if (decision === "approve") {
+        if (draft?.bookTitle) {
+          for (const key of ["textbook", "favorites", "learning"])
+            void client.invalidateQueries({ queryKey: [key] });
+        }
+      }
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -334,6 +342,17 @@ export function AskUser({
         variant="outline"
         className="@container grid min-w-0 grid-cols-1 gap-0 p-0"
       >
+        {draft?.bookTitle && (
+          <div className="grid gap-1 border-b p-3 whitespace-pre-wrap">
+            <strong>{tr("Textbook title")}</strong>
+            {draft.previousBookTitle && (
+              <del className="text-muted-foreground">
+                {draft.previousBookTitle}
+              </del>
+            )}
+            <span>{draft.bookTitle}</span>
+          </div>
+        )}
         {draft?.goal != null && (
           <DraftDocument
             previewRef={previewRef}
@@ -369,21 +388,23 @@ export function AskUser({
             >
               {!item?.draft
                 ? tr("Your answer won’t change the goal or plan.")
-                : item.draft.plan && !item.draft.planVersion
-                  ? tr(
-                      "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
-                    )
-                  : item.draft.plan
+                : !item.draft.goal && !item.draft.plan
+                  ? tr("Your goal and plan will stay the same.")
+                  : item.draft.plan && !item.draft.planVersion
                     ? tr(
-                        "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
+                        "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
                       )
-                    : item.draft.planVersion
+                    : item.draft.plan
                       ? tr(
-                          "The new goal becomes the textbook description. The contents stay the same.",
+                          "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
                         )
-                      : tr(
-                          "The approved goal becomes the textbook description.",
-                        )}
+                      : item.draft.planVersion
+                        ? tr(
+                            "The new goal becomes the textbook description. The contents stay the same.",
+                          )
+                        : tr(
+                            "The approved goal becomes the textbook description.",
+                          )}
             </p>
             {release && <p className="font-medium">{warning}</p>}
             {!draft && options.length > 0 && (
@@ -464,7 +485,7 @@ export function AskUser({
                         disabled={busy}
                         onClick={approve}
                       >
-                        {draft.goal != null && draft.plan
+                        {draft.goal != null && draft.plan && !draft.bookTitle
                           ? tr("Approve goal and plan")
                           : tr("Approve and save")}
                       </Button>

@@ -1,5 +1,5 @@
 "use client";
-/** Share project identities and destinations across navigation, chats and notes. */
+/** Share project identities and destinations across navigation and chats. */
 import { useTranslation } from "react-i18next";
 import { createAvatar } from "@dicebear/core";
 import * as initials from "@dicebear/initials";
@@ -30,7 +30,7 @@ export function ProjectAvatar({ project }: { project: Project }) {
     [title],
   );
   return (
-    <Avatar aria-hidden="true" className="size-5 rounded-[8px]">
+    <Avatar aria-hidden="true" className="size-(--icon-nav) rounded-[8px]">
       <AvatarImage src={src} alt="" />
     </Avatar>
   );

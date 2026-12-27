@@ -161,6 +161,11 @@ pub(crate) struct Release {
 pub(crate) struct Learning {
     /// None before the first published textbook.
     pub edition: Option<String>,
+    /// Title of the current edition, used to review the scope of a proposed revision.
+    pub book_title: Option<String>,
+    /// Project-specific learner experience and preferences, kept separate from outcomes.
+    #[serde(default)]
+    pub audience: String,
     /// Latest approved goal or no goal.
     pub goal: Option<GoalRevision>,
     /// Current plan number, absent exactly when the plan is absent.
@@ -179,6 +184,12 @@ pub(crate) struct Learning {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
+    /// Replacement title for this edition only, shown together with its previous title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_title: Option<String>,
+    /// Reader-visible title at the time of the proposal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_book_title: Option<String>,
     /// Only published textbooks have a public version to advance.
     pub release: Option<Release>,
     /// Version shown to the agent, absent before first creation.

@@ -59,7 +59,7 @@ pub(crate) async fn list(
            LIMIT $6 OFFSET $7
          )
          SELECT jsonb_build_object(
-           'version',r.version,'title',r.title,'edition',r.edition,
+           'version',r.version,'title',r.title,'edition',r.edition,'publishedAt',r.created_at,
            'jobs',coalesce((
              SELECT jsonb_agg(jsonb_build_object(
                'id',j.id,'status',j.status,'createdAt',j.created_at,'source',j.source)
@@ -86,7 +86,7 @@ pub(crate) async fn list(
              FROM page j
            ), '[]'))
          FROM owned LEFT JOIN LATERAL (
-           SELECT version,manuscript->>'title' AS title,edition FROM swartz.textbook_revisions
+           SELECT version,manuscript->>'title' AS title,edition,created_at FROM swartz.textbook_revisions
            WHERE book_id=owned.book_id ORDER BY version DESC LIMIT 1
          ) r ON true",
     )

@@ -53,7 +53,7 @@ export default function ExcerptDialog({
 }) {
   const { t: tr } = useTranslation();
 
-  const { projectId, question, connectionId, modelId } = excerpt;
+  const { question, connectionId, modelId } = excerpt;
   const [includeQuestion, setIncludeQuestion] = useState(!!question);
   const text = excerptText(
     excerpt.text,
@@ -106,7 +106,7 @@ export default function ExcerptDialog({
     setBusy(true);
     setError("");
     try {
-      const result = await confirmPlacement(placement, projectId, text, title);
+      const result = await confirmPlacement(placement, text, title);
       completed.current = true;
       onAdded(result.note, result.range);
     } catch (error) {
@@ -266,7 +266,7 @@ export default function ExcerptDialog({
                 </Button>
                 <p className="excerpt-caption">
                   {tr(
-                    "Shares this excerpt, note outlines and previews in this project with",
+                    "Shares this excerpt, note outlines and previews from your Library with",
                   )}{" "}
                   <span className="inline-block max-w-full wrap-anywhere">
                     <ModelLogo
@@ -282,7 +282,6 @@ export default function ExcerptDialog({
             )}
             <NoteBrowser
               items={items}
-              projectId={projectId}
               disabled={loading === "read"}
               onChoose={(note) => void preview(note)}
               onCreate={() => void preview(null)}

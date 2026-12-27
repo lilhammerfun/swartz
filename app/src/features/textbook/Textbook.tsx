@@ -13,15 +13,17 @@ import { useTranslation } from "react-i18next";
 import LibrarySection, {
   LibraryHeading,
 } from "@/features/workspace/LibrarySection";
+import { FavoriteAction } from "@/features/workspace/Favorites";
 import DocumentHeading from "@/components/DocumentHeading";
-import WorkspaceToolbar from "@/features/workspace/WorkspaceToolbar";
 import { type Ref, useEffect, useEffectEvent, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { IconTextbook } from "@/components/IconTextbook";
+import RenameDialog from "@/components/RenameDialog";
 import {
-  IconBook2,
   IconChevronDown,
   IconMessagePlus,
+  IconPencil,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
@@ -35,7 +37,6 @@ import { savedAt } from "@/components/RevisionStamp";
 import type { DocumentExcerpt, BookRoute } from "@/lib/types";
 import type { Project, TextbookSelection } from "@/lib/types";
 import {
-  projectSettingsHref,
   textbookComparisonHref,
   textbookHref,
 } from "@/features/workspace/navigation";
@@ -115,6 +116,7 @@ export default function Textbook({
   const [contentsOpen, setContentsOpen] = useState(false);
   const comparing = !!route.compare;
   const returnFocus = useRef<HTMLElement | null>(null);
+  const [rename, setRename] = useState<{ title: string; edition: string }>();
   const [pinned, setPinned] = useState<BookView>();
   const latest = useTextbook(project.id);
   const current = latest.data;
@@ -431,31 +433,9 @@ export default function Textbook({
   return (
     <div className="primary-pane book-reader">
       {!embedded && <title>{pageTitle}</title>}
-      {!embedded &&
-        !comparing &&
-        (editingError ||
-          (book?.manuscript && route.bookSection && !section)) && (
-          <WorkspaceToolbar />
-        )}
       <div className="reader-surface" hidden={comparing}>
         {current && (
           <div className="book-alerts">
-            {current.settings.reviewTextbook === null && (
-              <div role="status">
-                <span>
-                  {tr("Automatic textbook updates are off for this project.")}
-                </span>
-                <Button
-                  variant="link"
-                  size="sm"
-                  onClick={() =>
-                    router.push(projectSettingsHref(project.id, "textbook"))
-                  }
-                >
-                  {tr("Choose how to publish")}
-                </Button>
-              </div>
-            )}
             {pending && current.version && (
               <div role="status">
                 <span>{pending.proposal?.manuscript.title}</span>
@@ -535,7 +515,51 @@ export default function Textbook({
                   <LibraryHeading
                     title={book.manuscript.title}
                     embedded={embedded}
-                  />
+                  >
+                    {!old && edition && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={tr("Rename textbook")}
+                        title={tr("Rename textbook")}
+                        onClick={() =>
+                          setRename({
+                            title: book.manuscript!.title,
+                            edition: edition.edition,
+                          })
+                        }
+                      >
+                        <IconPencil />
+                      </Button>
+                    )}
+                    {!old && (
+                      <FavoriteAction
+                        target={{ projectId: project.id }}
+                        title={book.manuscript.title}
+                      />
+                    )}
+                  </LibraryHeading>
+                  {rename && (
+                    <RenameDialog
+                      heading={tr("Rename textbook")}
+                      label={tr("Textbook title")}
+                      initialName={rename.title}
+                      onClose={() => setRename(undefined)}
+                      onSave={async (title) => {
+                        await api<void>(path, {
+                          method: "PATCH",
+                          body: JSON.stringify({
+                            title,
+                            edition: rename.edition,
+                          }),
+                        });
+                        setRename(undefined);
+                        for (const key of ["textbook", "learning", "favorites"])
+                          void client.invalidateQueries({ queryKey: [key] });
+                        if (route.version) navigate(null, null, true);
+                      }}
+                    />
+                  )}
                   <div className="edition-meta">
                     {current && edition && (
                       <EditionPicker
@@ -613,7 +637,6 @@ export default function Textbook({
                 embedded={embedded}
                 working={!!working}
                 failed={failedCount > 0}
-                automatic={book.settings.reviewTextbook !== null}
                 review={pending ? openDraft : undefined}
                 onNewChat={onNewChat}
               />
@@ -622,7 +645,7 @@ export default function Textbook({
         ) : !section ? (
           <div className="book-scroll p-4 @[520px]/reader:p-6">
             <Empty className="page-empty mx-auto max-w-[var(--reading-width)]">
-              <IconBook2 size={32} aria-hidden="true" />
+              <IconTextbook size={32} aria-hidden="true" />
               <EmptyHeader>
                 <EmptyTitle role="heading" aria-level={2}>
                   {tr("Section unavailable in this edition")}
@@ -643,7 +666,15 @@ export default function Textbook({
               <DocumentHeading
                 embedded={embedded}
                 title={section.title}
-                icon={IconBook2}
+                actions={
+                  !old && (
+                    <FavoriteAction
+                      target={{ projectId: project.id, sectionId: section.id }}
+                      title={section.title}
+                    />
+                  )
+                }
+                icon={IconTextbook}
                 ancestors={ancestors}
               >
                 {contents}
@@ -667,7 +698,7 @@ export default function Textbook({
           <section className="book-comparison" aria-label={tr("Review draft")}>
             <DocumentHeading
               embedded={embedded}
-              icon={IconBook2}
+              icon={IconTextbook}
               title={tr("Review draft")}
               ancestors={[ancestors[0]]}
               actions={

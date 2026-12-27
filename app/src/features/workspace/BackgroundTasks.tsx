@@ -7,7 +7,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 import { bookError } from "@/features/textbook/book";
 import { useTranslation } from "react-i18next";
-import { IconArrowRight, IconBook2, IconStack2 } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconArrowRight, IconStack2 } from "@tabler/icons-react";
 import { savedAt } from "@/components/RevisionStamp";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -191,7 +192,7 @@ export default function BackgroundTasks({
                   : undefined;
               const content = (
                 <>
-                  <IconBook2
+                  <IconTextbook
                     aria-hidden="true"
                     className="size-4 shrink-0 text-muted-foreground"
                   />

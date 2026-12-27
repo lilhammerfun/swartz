@@ -1,6 +1,5 @@
 "use client";
 /** List chats in the selected project and keep membership changes in their action menu. */
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import ProjectPicker from "./ProjectPicker";
@@ -15,7 +14,6 @@ import type { Project, Thread } from "@/lib/types";
 
 /** Show only the selected project’s root conversations in the sidebar. */
 export default function ProjectNavigation({
-  createAction,
   projects,
   threads,
   pages,
@@ -26,8 +24,6 @@ export default function ProjectNavigation({
   onMoveChat,
   movingProject,
 }: {
-  /** The workspace owns draft focus and drawer dismissal for the new chat link. */
-  createAction: ReactNode;
   projects: Project[];
   threads: Thread[];
   pages: ReturnType<typeof useChatPages>;
@@ -42,10 +38,12 @@ export default function ProjectNavigation({
 
   return (
     <nav aria-labelledby="project-conversations-label">
-      <div className="section-label chat-list-heading">
-        <h2 id="project-conversations-label">{tr("Chats")}</h2>
-        {createAction}
-      </div>
+      <h2
+        id="project-conversations-label"
+        className="section-label chat-list-heading"
+      >
+        {tr("Chats")}
+      </h2>
       {pages.isLoading && <NavigationSkeleton />}
       <ul>
         {threads.map((thread) => (

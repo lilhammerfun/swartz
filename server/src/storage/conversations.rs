@@ -212,7 +212,7 @@ pub enum ThreadList {
     Related(Uuid),
     /// Discussions and their replies grouped by the original section in this project.
     Section(Uuid, Uuid),
-    /// Discussions and their replies attached to an owned project note.
+    /// Discussions and their replies attached to an owned Library note.
     Note(Uuid, Uuid),
     /// Only direct branches of a source thread, optionally for one answer.
     Children(Uuid, Option<Uuid>),
@@ -249,7 +249,7 @@ pub async fn list(
         }
         ThreadList::Note(project, note) => {
             query.push(" AND root.project_id=").push_bind(project)
-              .push(" AND EXISTS (SELECT FROM swartz.note_quotes x JOIN swartz.notes n ON n.id=x.note_id WHERE x.thread_id=root.id AND n.owner_id=t.owner_id AND n.project_id=root.project_id AND n.deleted_at IS NULL AND x.note_id=").push_bind(note).push(")");
+              .push(" AND EXISTS (SELECT FROM swartz.note_quotes x JOIN swartz.notes n ON n.id=x.note_id WHERE x.thread_id=root.id AND n.owner_id=t.owner_id AND n.deleted_at IS NULL AND x.note_id=").push_bind(note).push(")");
         }
         ThreadList::Section(project, section) => {
             query.push(" AND root.project_id=").push_bind(project)
@@ -491,12 +491,14 @@ pub async fn answer_feedback(
 
 /// Give an explicit learning request the recent exchanges and any topic-specific
 /// learner work observed in those turns. Only live discussions in this project
-/// qualify. The textbook author never receives this conversational history.
+/// qualify. Goal suggestions include more learner questions, keeping just five full exchanges.
+/// The textbook author never receives this conversational history.
 pub(crate) async fn recent_discussions(
     db: impl sqlx::PgExecutor<'_>,
     project: Uuid,
     user: Uuid,
     run: Uuid,
+    for_goal: bool,
 ) -> Result<Vec<Value>> {
     let rows: Vec<(Value, Vec<Value>, Option<Value>)> = sqlx::query_as(
         "SELECT q.native_message, ARRAY(SELECT m.native_message FROM swartz.messages m
@@ -509,10 +511,14 @@ pub(crate) async fn recent_discussions(
          JOIN swartz.current_messages q ON q.id=r.user_message_id
          WHERE root.project_id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL AND root.deleted_at IS NULL
          AND r.status='succeeded' AND r.finished_at < (SELECT started_at FROM swartz.runs WHERE id=$3)
-         ORDER BY r.finished_at DESC LIMIT 5",
-    ).bind(project).bind(user).bind(run).fetch_all(db).await?;
+         ORDER BY r.finished_at DESC, r.id DESC LIMIT $4",
+    ).bind(project).bind(user).bind(run).bind(if for_goal {20_i64}else{5}).fetch_all(db).await?;
     let mut discussions = Vec::new();
-    for (q, a, evidence) in rows.into_iter().rev() {
+    for (i, (q, a, evidence)) in rows.into_iter().enumerate().rev() {
+        if i >= 5 {
+            discussions.push(json!({"question":preview_text(&display_text(q,None)?,400)}));
+            continue;
+        }
         let mut discussion = json!({"question":preview_text(&display_text(q,None)?,400),
             "answer":preview_text(&answer_text(a)?,900)});
         if let Some(evidence) = evidence {
@@ -867,12 +873,13 @@ pub async fn finish(
     let queued = result.is_some_and(|(_, queued)| queued);
     let result = result.map(|(id, _)| id);
     let mut activity = outcome.live_activity();
+    let mut profile_saved = false;
     let saved = if let Some((project, items)) = &outcome.learning {
         // The exchange can outlive its original project membership. Lock the root
         // before attributing it. A move or cancellation preserves the answer's
         // actual outcome without recording a lesson against the wrong project.
         let saved = result.is_some()
-            && !items.is_empty()
+            && (!items.is_empty() || outcome.profile.is_some())
             && sqlx::query_scalar::<_, Uuid>(
                 "SELECT root.id FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
              JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -883,7 +890,12 @@ pub async fn finish(
             .fetch_optional(&mut *db)
             .await?
             .is_some();
-        if saved {
+        // A concurrent settings edit wins without discarding the learner's answer.
+        if saved && let Some((previous, profile)) = &outcome.profile {
+            profile_saved=sqlx::query("UPDATE swartz.projects SET background=$2 WHERE id=$1 AND background=$3 AND deleted_at IS NULL")
+            .bind(project).bind(profile).bind(previous).execute(&mut *db).await?.rows_affected()==1;
+        }
+        if saved && !items.is_empty() {
             super::learning::record(db, *project, id, items).await?;
         }
         saved
@@ -895,6 +907,13 @@ pub async fn finish(
     if let Some(tools) = activity["tools"].as_array_mut() {
         for tool in tools.iter_mut().filter(|t| t["status"] == "completed") {
             let status = match tool["name"].as_str() {
+                Some("update_learner_profile") => {
+                    if profile_saved {
+                        "saved"
+                    } else {
+                        "not_saved"
+                    }
+                }
                 Some("record_learning") => {
                     if saved {
                         "linked"

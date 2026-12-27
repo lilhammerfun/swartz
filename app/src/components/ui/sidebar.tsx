@@ -25,8 +25,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-const SIDEBAR_WIDTH = "216px";
-const SIDEBAR_WIDTH_MOBILE = "min(280px, 86vw)";
 const SIDEBAR_WIDTH_ICON = "3rem";
 
 /** Desktop pinning is independent of the temporary navigation drawer. */
@@ -128,7 +126,6 @@ function SidebarProvider({
           data-slot="sidebar-wrapper"
           style={
             {
-              "--sidebar-width": SIDEBAR_WIDTH,
               "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
               ...style,
             } as React.CSSProperties
@@ -151,6 +148,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  drawerRail,
   onDrawerCloseAutoFocus,
   className,
   children,
@@ -159,6 +157,8 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  /** Include the area switcher inside the modal focus boundary. */
+  drawerRail?: React.ReactNode;
   /** A navigation action may move focus to its destination instead of the opener. */
   onDrawerCloseAutoFocus?: React.ComponentProps<
     typeof SheetContent
@@ -188,8 +188,13 @@ function Sidebar({
     return (
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen} {...props}>
         <SheetContent
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             opener.current = document.activeElement as HTMLElement | null;
+            // Focus the drawer itself so the first icon's tooltip does not cover the project.
+            if (drawerRail && event.target instanceof HTMLElement) {
+              event.preventDefault();
+              event.target.focus({ preventScroll: true });
+            }
           }}
           onCloseAutoFocus={(event) => {
             onDrawerCloseAutoFocus?.(event);
@@ -212,11 +217,11 @@ function Sidebar({
             className,
           )}
           style={
-            {
-              "--sidebar-width": isMobile
-                ? SIDEBAR_WIDTH_MOBILE
-                : SIDEBAR_WIDTH,
-            } as React.CSSProperties
+            isMobile
+              ? { width: "var(--drawer-width)" }
+              : drawerRail
+                ? { width: "calc(var(--rail-width) + var(--sidebar-width))" }
+                : undefined
           }
           side={side}
         >
@@ -226,7 +231,10 @@ function Sidebar({
               {tr("Navigate chats, notes or settings.")}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <div className="flex h-full min-h-0 w-full">
+            {drawerRail}
+            <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+          </div>
         </SheetContent>
       </Sheet>
     );
@@ -314,7 +322,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm ring-sidebar-ring outline-hidden transition-[width,height,padding] group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+  "flex w-full items-center gap-(--nav-gap) overflow-hidden rounded-md px-(--nav-inset) text-left text-sm ring-sidebar-ring outline-hidden transition-[width,height,padding] group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-(--icon-nav) [&>svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -323,7 +331,7 @@ const sidebarMenuButtonVariants = cva(
           "bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--sidebar-accent)]",
       },
       size: {
-        default: "h-8 text-sm",
+        default: "h-(--control-height) text-sm",
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
       },

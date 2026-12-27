@@ -6,7 +6,7 @@ import { checkImageSize, portableMarkdown } from "./editor/images";
 import { Alert } from "@/components/ui/alert";
 import { NoteSkeleton } from "@/components/LoadingViews";
 import DocumentHeading from "@/components/DocumentHeading";
-import { IconBrandWikipedia } from "@tabler/icons-react";
+import { IconFeather } from "@tabler/icons-react";
 import {
   type RefCallback,
   useDeferredValue,
@@ -89,7 +89,7 @@ export default function NotePane(
         {!props.readOnly && props.libraryHref && (
           <DocumentHeading
             title={tr("Note")}
-            icon={IconBrandWikipedia}
+            icon={IconFeather}
             ancestors={[{ label: tr("Notes"), href: props.libraryHref }]}
           />
         )}
@@ -214,6 +214,7 @@ export default function NotePane(
         heading={
           props.libraryHref
             ? {
+                id,
                 title: note.title,
                 libraryHref: props.libraryHref,
                 status,

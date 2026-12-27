@@ -80,6 +80,8 @@ pub(super) struct Ask {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Proposal {
+    /// A replacement for the published title, independent of the outline.
+    book_title: Option<String>,
     /// Proposed goal, omitted for a plan-only change.
     goal: Option<String>,
     /// Proposed full outline, including unchanged nodes.
@@ -116,10 +118,21 @@ impl AskUser {
         } else {
             args.plan.take()
         };
-        if goal.is_none() && plan.is_none() {
+        if goal.is_none() && plan.is_none() && args.book_title.is_none() {
             return Err(Error::Invalid("supply_goal_plan_or_restore_version"));
         }
         let context = &self.context;
+        let book_title = args
+            .book_title
+            .take()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| Some(s) != context.book_title.as_ref());
+        if let Some(title) = &book_title {
+            nonempty(title)?;
+            if context.book_title.is_none() {
+                return Err(Error::Invalid("no_textbook"));
+            }
+        }
         if args.restore_plan.is_none()
             && let Some(p) = &mut plan
         {
@@ -132,7 +145,7 @@ impl AskUser {
             .as_ref()
             .is_some_and(|p| context.plan.as_ref() != Some(p));
         let release = if let Some(from) = &context.edition
-            && (goal_changed || plan_changed)
+            && (goal_changed || plan_changed || book_title.is_some())
         {
             let impact = Impact::of(goal_changed, plan_changed);
             Some(Release {
@@ -144,6 +157,8 @@ impl AskUser {
             None
         };
         Ok(Draft {
+            previous_book_title: book_title.as_ref().and(context.book_title.clone()),
+            book_title,
             release,
             goal_version: context.goal.as_ref().map(|g| g.version),
             plan_version: context.plan_version,
@@ -161,7 +176,7 @@ impl Tool for AskUser {
 
     /// Separate model suggestions from the user's authoritative decision.
     fn description(&self) -> String {
-        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. The app shows approval controls automatically. Only status=saved with new version numbers confirms a write.".into()
+        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. The app shows approval controls automatically. Include bookTitle for textbook title changes. Only status=saved confirms a write.".into()
     }
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
@@ -187,6 +202,7 @@ impl Tool for AskUser {
                 "properties":{
                     "goal":{"type":"string","description":"Complete reader-facing Markdown. State the desired ability, context and scope in the learner's language."},
                     "plan":plan,
+                    "bookTitle":{"type":"string","description":"New title of an existing textbook. Supply alone for a rename or alongside a scope change."},
                     "restoreGoal":{"type":"integer","description":"Exact goal version to restore instead of providing goal."},
                     "restorePlan":{"type":"integer","description":"Exact plan version to restore instead of providing plan."}
                 }
@@ -273,6 +289,10 @@ pub(crate) async fn answer(
     if call.name().as_str() != AskUser::NAME {
         return Err(Error::Conflict("question_closed"));
     }
+    checkpoint.metadata_review |= question
+        .draft
+        .as_ref()
+        .is_some_and(|d| d.book_title.is_some());
     let kind = if question.draft.is_some() && matches!(reply.decision, Decision::Review(_)) {
         "swartz.decision"
     } else {
@@ -337,7 +357,7 @@ pub(super) async fn respond(
         nonempty(&reply.feedback)?;
         study::talk(db, key.thread).await?;
         result["message"] = json!(
-            "Feedback only. No Goal or Plan was saved. If the reply establishes a needed correction within this project, submit a complete draft via ask_user without options for explicit approval."
+            "Feedback only. No changes were saved. If the reply establishes a needed correction within this project, submit a complete draft via ask_user without options for explicit approval."
         );
         return Ok(result);
     };
@@ -373,7 +393,7 @@ pub(super) async fn respond(
     let Some((goal, version)) = saved else {
         return Ok(result);
     };
-    if goal.is_none() && version.is_none() {
+    if goal.is_none() && version.is_none() && draft.book_title.is_none() {
         result["status"] = json!("unchanged");
         return Ok(result);
     }
@@ -399,6 +419,10 @@ pub(super) async fn respond(
     }
     result["status"] = json!("saved");
     result["saved"] = json!({"projectId":project,"goalVersion":goal.as_ref().map(|g|g.version),"planVersion":version});
+    if let Some(title) = draft.book_title {
+        result["saved"]["bookTitle"] = json!(title);
+        context.book_title = Some(title);
+    }
     if goal.is_some() {
         context.goal = goal;
     }
@@ -458,6 +482,45 @@ impl Tool for RecordLearning {
                 "Use current plan node IDs.",
             ));
         }
+        ctx.insert_result(args)
+            .map_err(|e| ToolExecutionError::other(e.to_string()))?;
+        Ok(json!({"status":"pending_answer"}))
+    }
+}
+
+/// Stage learner facts independently of approval for curriculum edits.
+pub(super) struct UpdateLearnerProfile;
+
+/// The model replaces the project profile with one consolidated short description.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Profile {
+    /// Preserve relevant prior details. Empty clears the profile on an explicit request.
+    pub profile: String,
+}
+
+impl ContextValue for Profile {
+    const KEY: &'static str = "swartz.learner_profile";
+}
+
+impl Tool for UpdateLearnerProfile {
+    const NAME: &'static str = "update_learner_profile";
+    type Args = Profile;
+    type Output = Value;
+    type Error = ToolExecutionError;
+
+    /// Describe the automatic write separately from an approval request.
+    fn description(&self) -> String {
+        "Update this project's learner profile without asking for confirmation. Use only clear, durable learner statements about prior knowledge, reading level or learning preferences. Preserve relevant details. Never infer mastery or copy private material. The update commits with the successful answer unless settings changed concurrently.".into()
+    }
+
+    /// Keep project identity and the starting profile under server control.
+    fn parameters(&self) -> Value {
+        json!({"type":"object","additionalProperties":false,"required":["profile"],"properties":{"profile":{"type":"string","description":"Complete updated profile in the learner's language. Empty only if the learner asks to clear it."}}})
+    }
+
+    /// Stage the replacement in the same checkpoint as other learning observations.
+    async fn call(&self, ctx: &mut ToolContext, args: Profile) -> Result<Value, Self::Error> {
         ctx.insert_result(args)
             .map_err(|e| ToolExecutionError::other(e.to_string()))?;
         Ok(json!({"status":"pending_answer"}))

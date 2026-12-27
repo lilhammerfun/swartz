@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   recentlyOpened,
+  supportPreview,
   chatsHref,
   newChatHref,
   notesHref,
@@ -27,7 +28,7 @@ const projectId = "3096aa22-3467-4c81-8915-f6436ce9939c";
 const threadId = "46c61046-b7ce-4e94-ad57-8165d4c6dafa";
 const noteId = "f94b2358-94c1-431a-98ef-218bc8dbe4c5";
 
-test("textbook opens only for a named project and survives sign-in without selecting a chat", () => {
+test("the textbook collection is global and a project opens its own reader", () => {
   const path = textbookHref(projectId);
   assert.equal(path, "/textbook/?project=" + projectId);
   assert.equal(workspaceReturnHref(path), path);
@@ -38,7 +39,19 @@ test("textbook opens only for a named project and survives sign-in without selec
   assert.equal(target.project, projectId);
   assert.equal(target.thread, null);
   assert.equal(target.invalid, false);
-  for (const query of ["", "project=ungrouped", "project=../chat"]) {
+  const collection = workspaceLocation("/textbook/", new URLSearchParams());
+  assert.equal(collection.invalid, false);
+  assert.equal(collection.project, null);
+  for (const query of [
+    "project=",
+    "project=ungrouped",
+    "project=../chat",
+    "section=" + noteId,
+    "compare=history",
+    "version=2",
+    "discussion=" + threadId,
+    "passage=" + noteId,
+  ]) {
     const invalid = workspaceLocation("/textbook/", new URLSearchParams(query));
     assert.equal(invalid.invalid, true);
     assert.equal(invalid.project, null);
@@ -113,10 +126,6 @@ test("a textbook deep link preserves the selected edition and discussion without
       true,
     );
   }
-  assert.equal(
-    workspaceLocation("/textbook/", new URLSearchParams()).invalid,
-    true,
-  );
 });
 
 /** Build related conversations in a shared project with independent root identities. */
@@ -216,15 +225,12 @@ test("each private area has a direct URL and ignores identifiers from other area
   assert.equal(chatsHref(null, projectId), "/chat/?project=" + projectId);
   assert.equal(notesHref(), "/notes/");
   assert.equal(settingsHref(), "/settings/");
-  const notes = new URL(
-    notesHref(projectId, "圆 & π", noteId),
-    "https://localhost",
-  );
+  const notes = new URL(notesHref("圆 & π", noteId), "https://localhost");
   notes.searchParams.set("thread", "unrelated");
   const result = workspaceLocation(notes.pathname, notes.searchParams);
   assert.equal(result.view, "notes");
   assert.equal(result.query, "圆 & π");
-  assert.equal(result.project, projectId);
+  assert.equal(result.project, null);
   assert.equal(result.note, noteId);
   assert.equal(result.thread, null);
   const settings = new URL(settingsHref("connections"), notes);
@@ -271,7 +277,7 @@ test("mistyped locations never send an invalid identifier to a resource endpoint
 test("login returns only to a workspace path with its query and fragment intact", () => {
   for (const target of [
     "/chat/#answer",
-    notesHref(projectId, "a & b", noteId) + "#section",
+    notesHref("a & b", noteId) + "#section",
     settingsHref("web"),
   ]) {
     assert.equal(workspaceReturnHref(target), target);
@@ -390,7 +396,7 @@ test("project preferences stay separate from account settings", () => {
 
 test("standalone documents accept saved discussion links without writing new tab addresses", () => {
   for (const href of [
-    notesHref(projectId, "topic", noteId, threadId),
+    notesHref("topic", noteId, threadId),
     textbookHref(projectId, noteId, 4, threadId),
   ]) {
     const url = new URL(href, "https://app.example");
@@ -415,18 +421,32 @@ test("a sibling editor returns the chat address to its root", () => {
   );
 });
 
-test("support previews only rank visits and leave the full collection in its original order", () => {
+test("recent visits lead the preview without reordering the full collection", () => {
   const items = [1, 4, 2, 3, 0].map((id) => ({
     id,
     lastOpenedAt: id ? new Date(id * 1000).toISOString() : null,
   }));
   assert.deepEqual(
-    recentlyOpened(items).map((i) => i.id),
+    supportPreview(items).map((i) => i.id),
     [4, 3, 2],
   );
   assert.deepEqual(recentlyOpened(items.slice(3)), [items[3]]);
+  assert.deepEqual(supportPreview(items.slice(3)), items.slice(3));
   assert.deepEqual(
     items.map((i) => i.id),
     [1, 4, 2, 3, 0],
   );
+});
+
+test("support previews include unopened items without treating them as visits", () => {
+  const unopened = [1, 2, 3, 4].map((id) => ({ id, lastOpenedAt: null }));
+  const recent = { id: 5, lastOpenedAt: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(recentlyOpened(unopened), []);
+  assert.deepEqual(supportPreview(unopened.slice(0, 1)), [unopened[0]]);
+  assert.deepEqual(supportPreview(unopened), unopened.slice(0, 3));
+  assert.deepEqual(supportPreview([...unopened, recent]), [
+    recent,
+    unopened[0],
+    unopened[1],
+  ]);
 });

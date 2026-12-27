@@ -24,17 +24,25 @@ export function ConversationSkeleton() {
   );
 }
 
-/** Match navigation rows without presenting an empty list before its request settles. */
+/** Use the same control dimensions for every sidebar action and list row. */
+function NavigationRowSkeleton() {
+  return (
+    <Skeleton className="h-(--control-height) w-full" aria-hidden="true" />
+  );
+}
+
+/** The surrounding navigation supplies the inset for the entire list. */
 export function NavigationSkeleton() {
   const { t: tr } = useTranslation();
-
   return (
-    <div role="status" aria-label={tr("Loading list")} className="nav-skeleton">
-      <div aria-hidden="true" className="skeleton-lines">
-        <Skeleton className="h-7 w-full" />
-        <Skeleton className="h-7 w-5/6" />
-        <Skeleton className="h-7 w-2/3" />
-      </div>
+    <div
+      role="status"
+      aria-label={tr("Loading list")}
+      className="nav-skeleton flex w-full flex-col gap-1"
+    >
+      <NavigationRowSkeleton />
+      <NavigationRowSkeleton />
+      <NavigationRowSkeleton />
     </div>
   );
 }
@@ -76,25 +84,32 @@ export function NoteSkeleton({
   );
 }
 
+/** Match the card dimensions while a library collection is loading. */
+export function LibraryCardSkeleton() {
+  return (
+    <div className="library-card" aria-hidden="true">
+      <div className="library-card-heading">
+        <Skeleton className="size-5" />
+        <Skeleton className="h-5 w-2/3" />
+      </div>
+      <Skeleton className="h-3 w-full" />
+      <Skeleton className="h-3 w-4/5" />
+      <Skeleton className="mt-auto h-3 w-16" />
+    </div>
+  );
+}
+
 /** Share the grid between the static notes entry and pending list or search results. */
 export function NoteCardsSkeleton() {
   const { t: tr } = useTranslation();
   return (
     <div
-      className="note-card-grid"
+      className="library-card-grid"
       role="status"
       aria-label={tr("Loading notes")}
     >
       {[0, 1, 2].map((index) => (
-        <div key={index} className="note-card" aria-hidden="true">
-          <div className="note-card-heading">
-            <Skeleton className="size-5" />
-            <Skeleton className="h-5 w-2/3" />
-          </div>
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-4/5" />
-          <Skeleton className="mt-auto h-3 w-16" />
-        </div>
+        <LibraryCardSkeleton key={index} />
       ))}
     </div>
   );
@@ -155,9 +170,9 @@ function ComposerSkeleton() {
           <Skeleton className="h-4 w-32" />
         </div>
         <div className="flex gap-1.5 px-3 pt-1.5 pb-3">
-          <Skeleton className="size-8" />
-          <Skeleton className="ml-auto h-8 w-32" />
-          <Skeleton className="size-8" />
+          <Skeleton className="size-(--control-height)" />
+          <Skeleton className="ml-auto h-(--control-height) w-32" />
+          <Skeleton className="size-(--control-height)" />
         </div>
       </div>
       <div className="swartz-questions" />
@@ -166,7 +181,7 @@ function ComposerSkeleton() {
   );
 }
 
-/** Keep the switcher, search field and destinations in place while the project loads. */
+/** Reserve the project switcher and new chat action while projects load. */
 export function ProjectLinksSkeleton() {
   const { t: tr } = useTranslation();
   return (
@@ -175,22 +190,18 @@ export function ProjectLinksSkeleton() {
       role="status"
       aria-label={tr("Loading projects")}
     >
-      <Skeleton className="h-8 w-full" />
-      <Skeleton className="h-8 w-full" />
-      <Skeleton className="h-8 w-2/3" />
-      <Skeleton className="h-8 w-1/2" />
-      <Skeleton className="h-8 w-2/3" />
+      <NavigationRowSkeleton />
+      <NavigationRowSkeleton />
     </div>
   );
 }
 
-/** Reserve the chat heading and create action until ProjectNavigation can render the project-specific list. */
+/** Reserve the chat heading until the project conversation list loads. */
 export function ChatListSkeleton() {
   return (
     <>
       <div className="section-label chat-list-heading" aria-hidden="true">
         <Skeleton className="h-[1lh] w-16" />
-        <Skeleton className="mr-2 size-4" />
       </div>
       <NavigationSkeleton />
     </>
@@ -201,6 +212,8 @@ export function ChatListSkeleton() {
 export function WorkspaceSkeleton() {
   const { t: tr } = useTranslation();
   const { area } = useParams();
+  const library =
+    area === "favorites" || area === "notes" || area === "textbook";
   // Each static area has one HTML file for both overview and detail links.
   // Select the visible placeholder before paint, without exposing any ID or
   // interpreting it as a valid route. WorkspaceContent owns URL validation.
@@ -212,19 +225,38 @@ export function WorkspaceSkeleton() {
       role="status"
       aria-label={tr("Loading workspace")}
     >
+      <div className="workspace-rail" aria-hidden="true">
+        <img
+          src="/logo.png"
+          alt=""
+          width={32}
+          height={32}
+          className="mb-1 shrink-0 rounded-sm bg-white"
+        />
+        <Skeleton className="h-(--rail-item-height) w-full" />
+        <Skeleton className="h-(--rail-item-height) w-full" />
+        <Skeleton className="h-(--rail-item-height) w-full" />
+        <Skeleton className="mt-auto mb-1 size-(--avatar-size) rounded-full" />
+      </div>
       <div className="boot-navigation" aria-hidden="true">
         <div className="primary-navigation">
           {area === "settings" ? (
-            <Skeleton className="h-8 w-full" />
+            <NavigationRowSkeleton />
+          ) : library ? (
+            <NavigationSkeleton />
           ) : (
             <ProjectLinksSkeleton />
           )}
         </div>
         <div className="nav-content">
-          {area === "settings" ? <NavigationSkeleton /> : <ChatListSkeleton />}
+          {area === "settings" ? (
+            <NavigationSkeleton />
+          ) : library ? null : (
+            <ChatListSkeleton />
+          )}
         </div>
         <div className="workspace-utilities">
-          <Skeleton className="h-8 w-2/3" />
+          <NavigationRowSkeleton />
         </div>
       </div>
       <section className="main-workspace" aria-hidden="true">
@@ -245,7 +277,7 @@ export function WorkspaceSkeleton() {
             <div className="boot-overview">
               {area === "textbook" ? (
                 <TextbookSkeleton chapter={false} />
-              ) : area === "notes" ? (
+              ) : area === "notes" || area === "favorites" ? (
                 <div className="library-home">
                   <div className="library-heading">
                     <Skeleton className="h-8 w-24" />

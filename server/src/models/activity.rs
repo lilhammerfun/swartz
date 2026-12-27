@@ -55,8 +55,6 @@ pub struct Activity {
     /// Learner messages ordered by acceptance within the current attempt.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steers: Vec<Steer>,
-    /// Project notebook resolved for note tools at execution, when recorded.
-    pub notebook_id: Option<uuid::Uuid>,
     /// Executed calls, in order of dispatch.
     pub tools: Vec<ToolActivity>,
     /// Web results and provider citations reduced to link, title and preview.

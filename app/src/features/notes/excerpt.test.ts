@@ -9,7 +9,6 @@ import { confirmPlacement, previewPlacement } from "./placement.ts";
 const saved: Note = {
   id: "first",
   title: "Database",
-  projectId: "study",
   markdown: "## MVCC\n\nSnapshots 📖\n\n## Locks\n\nDetails",
   version: 1,
 };
@@ -109,7 +108,7 @@ test("suggest and preview use the unsaved draft; a changed note or project requi
   t.after(() => notes.clear());
   notes.seed(saved);
   notes.edit(saved.id, { markdown: "## Draft\n\nLocal text\n\n## Next" });
-  let current = saved;
+
   const calls: string[] = [];
   t.mock.method(
     globalThis,
@@ -126,7 +125,7 @@ test("suggest and preview use the unsaved draft; a changed note or project requi
         return Response.json({ index: 2 });
       }
       assert.equal(options.method, undefined);
-      return Response.json(current);
+      return Response.json(saved);
     },
   );
   const preview = await previewPlacement(
@@ -139,15 +138,7 @@ test("suggest and preview use the unsaved draft; a changed note or project requi
   assert.deepEqual(calls, ["note", "/api/v1/notes/first", "position"]);
   assert.equal(notes.get(saved.id)!.revision, 1);
   notes.edit(saved.id, { markdown: "New local text" });
-  await assert.rejects(
-    confirmPlacement(preview, "study", source.text, ""),
-    /changed/,
-  );
-  current = { ...saved, projectId: "another" };
-  await assert.rejects(
-    confirmPlacement(preview, "study", source.text, ""),
-    /moved/,
-  );
+  await assert.rejects(confirmPlacement(preview, source.text, ""), /changed/);
   assert.equal(notes.get(saved.id)!.note.markdown, "New local text");
 });
 
@@ -163,7 +154,6 @@ test("new note preview is local and confirmation creates exactly one populated n
       assert.deepEqual(input, {
         title: "Example",
         markdown: source.text,
-        projectId: "study",
       });
       return Response.json({ ...saved, ...input });
     },
@@ -176,12 +166,7 @@ test("new note preview is local and confirmation creates exactly one populated n
     new AbortController().signal,
   );
   assert.equal(create.mock.callCount(), 0);
-  const { range } = await confirmPlacement(
-    preview,
-    "study",
-    source.text,
-    "Example",
-  );
+  const { range } = await confirmPlacement(preview, source.text, "Example");
   assert.equal(create.mock.callCount(), 1);
   assert.equal(range.before, "");
   assert.equal(notes.hasUnsaved(), false);

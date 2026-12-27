@@ -1,3 +1,5 @@
+@import "./navigation-button.css";
+
 @font-face {
   font-family: "Source Serif";
   src: url("fonts/source-serif-4-latin-400-normal.woff2") format("woff2");
@@ -97,27 +99,7 @@ a:focus-visible {
 }
 .launch,
 .nav-outline {
-  display: inline-flex;
   margin-inline-start: 25px;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding-inline: 16px;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.nav-outline {
-  color: var(--action);
-  border: 1px solid currentColor;
-}
-.nav-outline:hover {
-  background: color-mix(in srgb, var(--action) 5%, white);
-  color: var(--action-hover);
-}
-.nav-outline:active {
-  background: color-mix(in srgb, var(--action) 10%, white);
-  color: var(--action-pressed);
 }
 .nav-outline + .launch {
   margin-inline-start: 10px;

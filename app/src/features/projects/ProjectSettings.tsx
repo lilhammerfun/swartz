@@ -2,7 +2,8 @@
 /** Project-owned preferences use the account settings layout and existing domain APIs. */
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
-import { IconArrowRight, IconBook2 } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
+import { IconArrowRight } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -153,7 +154,9 @@ export default function ProjectSettings({
       page={page}
       project={project.id}
       detail={
-        editions ? { title: tr("Edition changes"), icon: IconBook2 } : undefined
+        editions
+          ? { title: tr("Edition changes"), icon: IconTextbook }
+          : undefined
       }
     >
       {page.id === "general" && (

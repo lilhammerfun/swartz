@@ -4,6 +4,7 @@ pub(crate) mod approvals;
 pub mod auth;
 pub mod connections;
 pub mod conversations;
+pub(crate) mod favorites;
 pub(crate) mod goals;
 pub(crate) mod jobs;
 pub(crate) mod learning;

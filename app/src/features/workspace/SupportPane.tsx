@@ -1,5 +1,5 @@
 "use client";
-/** Layout for project notes, textbooks and subthreads beside the primary workspace. */
+/** Layout for Library notes, textbooks and subthreads beside the primary workspace. */
 import { useTranslation } from "react-i18next";
 import {
   type ReactNode,
@@ -18,11 +18,11 @@ import { Separator } from "@/components/ui/separator";
 import { dragWidth } from "@/lib/drag-width";
 import { IconButton } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
+import { IconTextbook } from "@/components/IconTextbook";
 import {
   IconArrowsMinimize,
-  IconBook2,
   IconMessageCircle,
-  IconBrandWikipedia,
+  IconFeather,
   IconLayoutRows,
   IconPlus,
   IconArrowsMaximize,
@@ -32,9 +32,9 @@ import type { Tab } from "@/lib/types";
 
 const tabIcons = {
   empty: IconPlus,
-  note: IconBrandWikipedia,
+  note: IconFeather,
   thread: IconMessageCircle,
-  textbook: IconBook2,
+  textbook: IconTextbook,
 };
 
 // Separate entry and release distances in CSS pixels prevent jitter around the snap point.

@@ -35,17 +35,15 @@ pub(crate) enum Origin {
     },
 }
 
-/// Fetch the exact saved content the caller saw, without exposing a different
-/// project's notes or silently substituting another revision.
+/// Read the exact version selected by its owner for a discussion.
 async fn note(
     db: &mut PgConnection,
     user: Uuid,
-    project: Uuid,
     id: Uuid,
     version: i64,
 ) -> Result<(String, String)> {
-    sqlx::query_as("SELECT title,markdown FROM swartz.notes WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND version=$4 AND deleted_at IS NULL")
-    .bind(id).bind(user).bind(project).bind(version).fetch_optional(db).await?.ok_or(Error::Invalid("invalid_passage"))
+    sqlx::query_as("SELECT title,markdown FROM swartz.notes WHERE id=$1 AND owner_id=$2 AND version=$3 AND deleted_at IS NULL")
+    .bind(id).bind(user).bind(version).fetch_optional(db).await?.ok_or(Error::Invalid("invalid_passage"))
 }
 
 /// Create a source link and an empty session atomically. Only a submitted question
@@ -72,7 +70,7 @@ pub(crate) async fn start(
             quote,
             source_ranges,
         } => {
-            let (title, markdown) = note(db, user, project, note_id, version).await?;
+            let (title, markdown) = note(db, user, note_id, version).await?;
             match (&quote, &source_ranges) {
                 (Some(text), Some(ranges)) => validate_excerpt(&markdown, text, ranges)?,
                 (None, None) => {}
@@ -125,9 +123,7 @@ pub(crate) async fn resolve(
             version,
             ref draft,
         } => {
-            let (project, ..) =
-                crate::storage::projects::chat_context(&mut *db, user, thread).await?;
-            let (title, markdown) = note(db, user, project, note_id, version).await?;
+            let (title, markdown) = note(db, user, note_id, version).await?;
             Ok(
                 json!({"kind":"note","noteId":note_id,"version":version,"title":title,
                 "markdown":draft.as_deref().unwrap_or(&markdown)}),

@@ -13,7 +13,7 @@ export type Insertion = {
 };
 /** A single local editing history shared by every view of this note. */
 export type Draft = {
-  /** Latest local text with the last confirmed project and server version. */
+  /** Latest local text with the last confirmed server version. */
   note: Note;
   /** Local edit counter, independent of the server version. */
   revision: number;
@@ -37,7 +37,7 @@ export class NoteStore {
   private listeners = new Set<() => void>();
   /** Pending debounce timers, cancelled when a save starts or a draft is removed. */
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Document identities with an outstanding write, including renames and moves. */
+  /** Document identities with an outstanding write, including renames. */
   private saving = new Set<string>();
   /** Save a full document using its last confirmed version. */
   private save: Save;
@@ -75,7 +75,7 @@ export class NoteStore {
       });
     }
   }
-  /** The inline title and body share one autosave. A move or a library rename still
+  /** The inline title and body share one autosave. A library rename still
    * uses flush with explicit metadata, applied only after the server accepts it. */
   edit(id: string, patch: Pick<Note, "markdown"> | Pick<Note, "title">) {
     const d = this.drafts.get(id);
@@ -89,7 +89,7 @@ export class NoteStore {
     if (d.status !== "conflict") this.schedule(id);
   }
   /** Apply the reviewed location once. A save acknowledgement may advance the
-   * version while previewing, but an edit or move invalidates the preview. */
+   * version while previewing, but an edit invalidates the preview. */
   insert(
     preview: Note,
     markdown: string,
@@ -99,7 +99,6 @@ export class NoteStore {
     const before = preview.markdown;
     if (
       !live ||
-      live.projectId !== preview.projectId ||
       live.markdown !== before ||
       live.title !== preview.title ||
       !Number.isInteger(offset) ||
@@ -132,29 +131,14 @@ export class NoteStore {
     this.drafts.delete(id);
     this.emit();
   }
-  /** Drop cached drafts and pending autosaves for notes removed with their project. */
-  removeProject(projectId: string) {
-    let changed = false;
-    for (const [id, draft] of [...this.drafts]) {
-      if (draft.note.projectId !== projectId) continue;
-      clearTimeout(this.timers.get(id));
-      this.timers.delete(id);
-      this.drafts.delete(id);
-      changed = true;
-    }
-    if (changed) this.emit();
-  }
   /** Adopt explicit server content only after the user chooses to discard the local draft. */
   reload(note: Note) {
     clearTimeout(this.timers.get(note.id));
     this.put(note.id, { note, revision: 0, savedRevision: 0, status: "saved" });
   }
-  /** Save the current draft and apply a library rename or move only after acknowledgement.
+  /** Save the current draft and apply a library rename only after acknowledgement.
    * A failed metadata change must never be replayed by a later autosave. */
-  async flush(
-    id: string,
-    metadata?: Pick<Note, "projectId"> | Pick<Note, "title">,
-  ): Promise<void> {
+  async flush(id: string, metadata?: Pick<Note, "title">): Promise<void> {
     const d = this.drafts.get(id);
     if (!d || this.saving.has(id) || d.status === "conflict") {
       if (!metadata) return;
@@ -179,7 +163,6 @@ export class NoteStore {
         ...current,
         note: {
           ...current.note,
-          projectId: saved.projectId,
           // A title typed during this request belongs to the next revision.
           title:
             current.note.title === d.note.title

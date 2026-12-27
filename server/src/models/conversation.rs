@@ -21,8 +21,6 @@ pub struct RunOptions {
     /// Keep the selected revision stable across retries without parsing the displayed local date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) restore_version: Option<i64>,
-    /// Restrict note tools to the authenticated user's current notebook.
-    pub notebook: bool,
     /// Permit public web requests through the account's selected connection for this turn.
     pub web: bool,
     /// The selected web provider and connection ID only; old runs have no personal connection.
@@ -56,7 +54,7 @@ impl RunOptions {
 
     /// Tool-enabled turns need model support and at least one follow-up after dispatch.
     pub fn uses_tools(&self) -> bool {
-        self.notebook || self.web || self.subagent || self.terminal
+        self.web || self.subagent || self.terminal
     }
 }
 
@@ -64,7 +62,7 @@ impl RunOptions {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "camelCase")]
 pub(crate) enum Mention {
-    /// A saved project note.
+    /// A saved Library note.
     Note(Uuid),
     /// One heading in the current published textbook.
     Section(Uuid),
@@ -201,7 +199,7 @@ pub(crate) enum Primary {
     None,
     /// Use the current history of the visible main chat.
     Chat { thread_id: Uuid },
-    /// Read the selected saved note within the active project.
+    /// Read the selected saved note from the learner’s Library.
     Note {
         /// Note shown in the primary reader.
         note_id: Uuid,
@@ -374,6 +372,12 @@ pub(crate) struct Checkpoint {
     pub instructions: Option<String>,
     /// Validated lesson links, applied only with a successful answer.
     pub coverage: Vec<super::learning::Coverage>,
+    /// Last complete learner profile proposed during this turn. Saved only with the answer.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// A title discussion alone supplies no material for the textbook author.
+    #[serde(default)]
+    pub metadata_review: bool,
     /// One successful answer submits its revision requests together, even across a pause.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revisions: Vec<super::textbook::RevisionRequest>,
@@ -389,6 +393,8 @@ impl Checkpoint {
             learning: None,
             instructions: None,
             coverage: Vec::new(),
+            metadata_review: false,
+            profile: None,
             revisions: Vec::new(),
         }
     }
@@ -411,6 +417,8 @@ pub struct Outcome {
     pub(crate) book: Option<(Uuid, Vec<super::textbook::RevisionRequest>)>,
     /// Validated lesson links staged by Rig for this project's successful answer.
     pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,
+    /// Original and proposed learner profile. The original guards concurrent manual edits.
+    pub(crate) profile: Option<(String, String)>,
     /// Monotonic display revision shared by durable boundaries and coalesced deltas.
     pub(crate) revision: i64,
     /// Display-safe tool activity, provider accounting and source metadata for this attempt.

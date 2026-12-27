@@ -26,7 +26,7 @@ struct ActivityDay {
     date: NaiveDate,
     /// Learner prompts across main and related conversations. Retries reuse the prompt.
     questions: i64,
-    /// Newly created notes, counted once regardless of edits.
+    /// Historical note creations attributed to this project before the account Library.
     notes: i64,
 }
 
