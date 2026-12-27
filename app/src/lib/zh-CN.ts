@@ -775,20 +775,18 @@ export default {
   "30 min": "30 分钟",
   "1 hour": "1 小时",
   "Waiting for follow-ups": "等待追问",
-  "Changes accumulate in one draft until you approve or decline it.":
-    "新改动会累积在同一份草稿里。批准后一起发布，拒绝则全部丢弃。",
+  "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.":
+    "草稿经你批准后才会发布。拒绝后，原始讨论会在下次有新学习内容时一起重新考虑。",
   "Edits publish immediately, including the first edition.":
     "从首版开始，每次改动都直接更新教材。",
-  "Edits publish immediately unless a draft is awaiting review. New edits join that draft until you decide.":
-    "新改动直接发布。若已有待审批稿，后续改动会继续合并到该稿，直到你处理它。",
   "Review draft": "审批草稿",
   "Your first draft is ready": "首版教材待审批",
   "The draft has changed. Review the latest version before deciding.":
     "草稿已有新改动，请查看最新内容后再审批。",
   "The editor is updating this draft. Review it when editing finishes.":
     "草稿正在更新，完成后即可审批。",
-  "The goal or outline changed. Decline this draft before editing from the latest version.":
-    "学习目标或目录已更新。请先拒绝这份旧稿，再基于最新内容整理。",
+  "This draft is out of date. The next update will use the latest edition and the original discussions.":
+    "这份草稿已过期。下次成书会根据最新教材和原始讨论重新编写。",
   "Review latest draft": "查看最新草稿",
   "Planned section": "计划中的章节",
   "1 unchanged block": "未改动的内容（1 段）",

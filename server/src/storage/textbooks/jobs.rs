@@ -2,7 +2,7 @@
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
-    learning::{Coverage, Impact, Plan},
+    learning::{Coverage, Plan},
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
 use sqlx::{PgPool, types::Json};
@@ -44,7 +44,7 @@ impl Job {
 /// Admit at most one job with the answer. An explicit request supersedes automatic
 /// extraction, even when automatic processing is disabled. A declined or deferred
 /// plan must not reappear via automatic editing. An approved turn may also teach
-/// a lesson, unless an outstanding preview is still based on the earlier scope.
+/// a lesson. Unpublished proposals never determine eligibility.
 /// Recheck membership in case the conversation moved while the model was answering.
 pub(crate) async fn enqueue_turn(
     tx: &mut sqlx::PgConnection,
@@ -60,9 +60,7 @@ pub(crate) async fn enqueue_turn(
         WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR (p.auto_systematize
         AND NOT EXISTS(
             SELECT FROM swartz.approval_decisions d WHERE d.run_id=r.id AND d.subject='learning'
-            AND (d.decision<>'approve' OR EXISTS(
-                SELECT FROM swartz.textbooks b JOIN swartz.textbook_jobs j ON j.book_id=b.id
-                WHERE b.project_id=p.id AND j.status IN ('proposed','deferred'))))
+            AND d.decision<>'approve')
         AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))))",
         )
         .bind(project)
@@ -223,75 +221,121 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
     .ok_or(Error::NotFound)
 }
 
-/// Outstanding review metadata stays on the publication side of the handoff.
-/// Only the effective manuscript needs to go back to the author.
-struct PendingReview {
-    /// Exact job being extended, invalidated atomically on replacement.
-    id: Uuid,
-    /// Notes describing the still unapproved work.
-    reason: String,
-    /// Consequences for the reviewer, including moved or removed content.
-    impact: String,
+/// A source is scoped exactly as it was submitted, even after its preview is rejected.
+#[derive(sqlx::FromRow)]
+struct Submission {
+    /// A terminal job whose input has not reached a published edition.
+    root: Uuid,
+    /// Live runs, restricted to this project and owner.
+    runs: Vec<Uuid>,
+    /// An explicit selection grants access to the excerpt alone.
+    excerpt: Option<String>,
+    /// Explicit corrections retain their original scope, not the underlying chat.
+    revision_requests: Option<Json<Vec<RevisionRequest>>>,
 }
 
-/// Input snapshot retained until the final compare-and-append.
+/// Published context and original source material for one independent writing pass.
 pub(crate) struct Base {
-    /// Goal and outline used by the writer, including any pre-book revisions.
+    /// Approved goal and outline at the start of the pass.
     pub learning: crate::models::learning::Learning,
     /// Model selection and depth as seen by the editor.
     pub settings: Settings,
-    /// Published version and effective body. Version zero denotes an unpublished draft.
+    /// Only a published revision can supply prose, keys or the editorial guide.
     pub head: Option<(i64, Arc<Manuscript>)>,
-    /// A cumulative draft awaiting a decision, absent for an ordinary published base.
-    draft: Option<PendingReview>,
-    /// Proposed goal carried through edits until the first publication.
+    /// Source jobs replaced atomically by a successful new proposal or edition.
+    predecessors: Vec<Uuid>,
+    /// Prior complete exchanges, never selected or explicitly scoped messages.
+    pub earlier: Vec<Uuid>,
+    /// Selected passages from earlier submissions.
+    pub excerpts: Vec<String>,
+    /// Previously requested changes that still need to reach the book.
+    pub requests: Vec<RevisionRequest>,
+    /// Live source identities rechecked before a revision commits.
+    pub sources: Vec<Uuid>,
+    /// Goal proposed by this pass alone, before first publication.
     pub initial_goal: Option<String>,
-    /// Proposed teaching sequence, distinct from an approved learning revision.
+    /// Plan proposed by this pass alone, before first publication.
     pub initial_plan: Option<Plan>,
 }
 
-/// Read the approved context and the latest draft under the same short project lock.
-/// The writer then releases all locks before requesting model output.
+/// Follow replacement links backwards only from unpublished submissions. Publication
+/// closes a chain. A decline leaves it dormant until another discussion triggers work.
+/// No proposal column is read, including for chains written by previous releases.
 pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     let mut db = pool.begin().await?;
     let learning = learning::snapshot(&mut db, job.owner_id, job.project_id, false).await?;
-    let prefs = settings(&mut db, job.project_id).await?;
-    let preview: Option<(Uuid, i64, Json<Proposal>)> = sqlx::query_as(
-        "SELECT id,base_version,proposal FROM swartz.textbook_jobs
-         WHERE book_id=$1 AND status IN ('proposed','deferred')",
+    let settings = settings(&mut db, job.project_id).await?;
+    let head = revision(&mut db, job.book_id, None)
+        .await?
+        .map(|(v, book)| (v, Arc::new(book)));
+    let prior = sqlx::query_as::<_, Submission>(
+        "WITH RECURSIVE inputs(root,id) AS (
+           SELECT id,id FROM swartz.textbook_jobs
+           WHERE book_id=$1 AND superseded_by IS NULL AND
+             (status IN ('proposed','deferred') OR (status='declined' AND base_version IS NOT NULL)
+              OR (status='failed' AND batch_runs IS NOT NULL))
+           UNION ALL
+           SELECT i.root,j.id FROM inputs i JOIN swartz.textbook_jobs j ON j.superseded_by=i.id
+           WHERE j.book_id=$1
+         )
+         SELECT i.root,j.excerpt,j.revision_requests,
+             ARRAY(SELECT m.id FROM swartz.textbook_material m
+               WHERE m.owner_id=$2 AND m.project_id=$3 AND m.id=ANY(
+                 CASE WHEN j.generation IS NOT NULL THEN
+                   ARRAY(SELECT jsonb_array_elements_text(j.generation->'runs')::uuid)
+                 ELSE coalesce(j.batch_runs,ARRAY[j.run_id]) END)
+               ORDER BY m.finished_at,m.id) AS runs
+         FROM inputs i JOIN swartz.textbook_jobs j ON j.id=i.id ORDER BY j.created_at,j.id",
     )
     .bind(job.book_id)
-    .fetch_optional(&mut *db)
+    .bind(job.owner_id)
+    .bind(job.project_id)
+    .fetch_all(&mut *db)
     .await?;
-    let mut draft = None;
-    let mut initial_goal = None;
-    let mut initial_plan = None;
-    let head = if let Some((id, version, Json(p))) = preview {
-        if !base_is_current(&mut db, job.project_id, job.book_id, version, &p).await? {
-            return Err(Error::Conflict("book_changed"));
-        }
-        draft = Some(PendingReview {
-            id,
-            reason: p.reason,
-            impact: p.impact,
-        });
-        initial_goal = p.initial_goal;
-        initial_plan = p.initial_plan;
-        Some((version, Arc::new(p.manuscript)))
-    } else {
-        revision(&mut db, job.book_id, None)
-            .await?
-            .map(|(v, book)| (v, Arc::new(book)))
-    };
     db.commit().await?;
-    Ok(Base {
+    let current = job
+        .generation
+        .as_ref()
+        .map(|g| g.runs.as_slice())
+        .or(job.batch_runs.as_deref())
+        .unwrap_or(std::slice::from_ref(&job.run_id));
+    let mut base = Base {
         learning,
-        settings: prefs,
+        settings,
         head,
-        draft,
-        initial_goal,
-        initial_plan,
-    })
+        predecessors: vec![],
+        earlier: vec![],
+        excerpts: vec![],
+        requests: vec![],
+        sources: current.to_vec(),
+        initial_goal: None,
+        initial_plan: None,
+    };
+    let mut seen: std::collections::HashSet<_> = current.iter().copied().collect();
+    for input in prior {
+        if !base.predecessors.contains(&input.root) {
+            base.predecessors.push(input.root);
+        }
+        if input.runs.is_empty() {
+            continue;
+        }
+        let full = input.excerpt.is_none() && input.revision_requests.is_none();
+        if let Some(text) = input.excerpt {
+            base.excerpts.push(text);
+        }
+        if let Some(Json(requests)) = input.revision_requests {
+            base.requests.extend(requests);
+        }
+        for run in input.runs {
+            if seen.insert(run) {
+                base.sources.push(run);
+            }
+            if full && !current.contains(&run) && !base.earlier.contains(&run) {
+                base.earlier.push(run);
+            }
+        }
+    }
+    Ok(base)
 }
 
 /// Before edition one, the goal and outline can advance independently in chat.
@@ -356,10 +400,8 @@ pub(crate) async fn finish(
     let originals = super::images::prepare(pool, job.owner_id, originals).await?;
     let mut tx = pool.begin().await?;
     learning::lock(&mut tx, job.owner_id, job.project_id).await?;
-    if let Some(generation) = &job.generation {
-        super::generation::check(&mut tx, job.project_id, job.owner_id, &generation.runs).await?;
-    } else if let Some(runs) = &job.batch_runs {
-        super::generation::check(&mut tx, job.project_id, job.owner_id, runs).await?;
+    if job.generation.is_some() || job.batch_runs.is_some() || !base.predecessors.is_empty() {
+        super::generation::check(&mut tx, job.project_id, job.owner_id, &base.sources).await?;
     }
     let succeeded:bool=sqlx::query_scalar("SELECT r.status='succeeded' FROM swartz.runs r
         JOIN swartz.threads t ON t.id=r.thread_id JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -381,7 +423,7 @@ pub(crate) async fn finish(
         if version == 0 {
             p.goal_version = base.learning.goal.as_ref().map(|g| g.version);
             p.plan_version = base.learning.plan_version;
-            // Reconcile a rolling first draft with its latest order. No planned
+            // Align this pass’s proposed teaching plan with its final order. No planned
             // node exists in the learning tables until this proposal publishes.
             if let Some(plan) = &base.initial_plan {
                 p.initial_plan = Some(p.manuscript.plan(Some(plan)));
@@ -402,68 +444,37 @@ pub(crate) async fn finish(
         if !base_is_current(&mut tx, job.project_id, job.book_id, version, &p).await? {
             return Err(Error::Conflict("book_changed"));
         }
-        let mut reverted = false;
-        if let Some(pending) = &base.draft {
-            // Keep the reviewer's record of earlier edits without making the author
-            // imitate or summarize conversations from previous writing sessions.
-            for (prior, current) in [
-                (&pending.reason, &mut p.reason),
-                (&pending.impact, &mut p.impact),
-            ] {
-                if !prior.is_empty() && prior != current {
-                    if !current.is_empty() {
-                        current.insert_str(0, "\n\n");
-                    }
-                    current.insert_str(0, prior);
-                }
-            }
-            // A later prose-only edit must retain a pending change to the outline.
-            if let Some((_, published)) = revision(&mut tx, job.book_id, None).await? {
-                p.bump = Impact::of(false, published.plan(None) != p.manuscript.plan(None));
-                reverted = published.same_content(&p.manuscript);
-            }
-            let replaced = sqlx::query(
-                "UPDATE swartz.textbook_jobs SET status='done',proposal=NULL,superseded_by=$2
-                WHERE id=$1 AND status IN ('proposed','deferred')",
-            )
-            .bind(pending.id)
-            .bind(job.id)
-            .execute(&mut *tx)
-            .await?;
-            if replaced.rows_affected() != 1 {
-                return Err(Error::Conflict("book_changed"));
-            }
-        }
-        if !reverted {
-            // Count new chapter identities relative to the actual input draft.
-            // Carrying a pending chapter into another revision is not new work.
-            let previous = base
-                .head
-                .as_ref()
-                .map(|(_, m)| {
-                    m.sections
-                        .iter()
-                        .filter(|s| s.level == 1)
-                        .map(|s| s.id)
-                        .collect::<std::collections::HashSet<_>>()
-                })
-                .unwrap_or_default();
-            chapters = p
-                .manuscript
-                .sections
-                .iter()
-                .filter(|s| s.level == 1 && !previous.contains(&s.id))
-                .count();
-            super::images::save(&mut tx, job.book_id, originals).await?;
-            changed_base = Some(version);
-            // Switching to direct publication never silently accepts an outstanding preview.
-            if job.review_required.unwrap_or(version > 0) || base.draft.is_some() {
-                // Only an actual reviewable preview starts a review clock.
-                p.proposed_at = Some(chrono::Utc::now());
-                proposal = Some(Json(*p));
-            } else {
-                publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
-            }
+        // Keep the original inputs reachable until this replacement is published.
+        // A failed pass never invalidates a review or consumes its sources.
+        sqlx::query("UPDATE swartz.textbook_jobs SET status=CASE WHEN status='declined' THEN status ELSE 'done' END,
+            error=NULL,proposal=NULL,superseded_by=$2 WHERE id=ANY($1) AND book_id=$3
+            AND status IN ('proposed','deferred','declined','failed') AND superseded_by IS NULL")
+            .bind(&base.predecessors).bind(job.id).bind(job.book_id).execute(&mut *tx).await?;
+        let previous = base
+            .head
+            .as_ref()
+            .map(|(_, m)| {
+                m.sections
+                    .iter()
+                    .filter(|s| s.level == 1)
+                    .map(|s| s.id)
+                    .collect::<std::collections::HashSet<_>>()
+            })
+            .unwrap_or_default();
+        chapters = p
+            .manuscript
+            .sections
+            .iter()
+            .filter(|s| s.level == 1 && !previous.contains(&s.id))
+            .count();
+        super::images::save(&mut tx, job.book_id, originals).await?;
+        changed_base = Some(version);
+        if job.review_required.unwrap_or(version > 0) {
+            // Only an actual reviewable preview starts a review clock.
+            p.proposed_at = Some(chrono::Utc::now());
+            proposal = Some(Json(*p));
+        } else {
+            publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
         }
     }
     let status = if proposal.is_some() {
@@ -514,6 +525,8 @@ pub(crate) struct Pending {
     pub book_id: Uuid,
     /// Only proposed or deferred previews can receive a decision.
     pub status: String,
+    /// Automatic batches may be included in an ongoing editorial pass.
+    pub batch: bool,
     /// A review can only be applied to this exact head.
     pub base_version: Option<i64>,
     /// Complete preview for a pending or deferred review, absent after a decision.
@@ -538,7 +551,7 @@ pub(crate) async fn pending(
     id: Uuid,
 ) -> Result<Pending> {
     sqlx::query_as(
-        "SELECT j.run_id,j.book_id,j.status,j.base_version,j.proposal FROM swartz.textbook_jobs j
+        "SELECT j.run_id,j.book_id,j.status,j.batch_runs IS NOT NULL AS batch,j.base_version,j.proposal FROM swartz.textbook_jobs j
          JOIN swartz.textbooks b ON b.id=j.book_id WHERE b.project_id=$1 AND j.id=$2 FOR UPDATE OF j")
         .bind(project).bind(id).fetch_optional(db).await?.ok_or(Error::NotFound)
 }

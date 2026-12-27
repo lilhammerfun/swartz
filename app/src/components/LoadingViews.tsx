@@ -1,5 +1,10 @@
 "use client";
 /** Content placeholders share the real workspace geometry and the shadcn Skeleton primitive. */
+import {
+  IconBrandAnthropic,
+  IconBrandWikipedia,
+  IconSearch,
+} from "@tabler/icons-react";
 import { useParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -233,9 +238,15 @@ export function WorkspaceSkeleton() {
           height={32}
           className="mb-1 shrink-0 rounded-sm bg-white"
         />
-        <Skeleton className="h-(--rail-item-height) w-full" />
-        <Skeleton className="h-(--rail-item-height) w-full" />
-        <Skeleton className="h-(--rail-item-height) w-full" />
+        {/* Reserve the label space below each icon without drawing a placeholder. */}
+        {[IconBrandAnthropic, IconBrandWikipedia, IconSearch].map((Icon) => (
+          <div
+            key={Icon.displayName}
+            className="rail-item pointer-events-none flex shrink-0 items-center opacity-50"
+          >
+            <Icon />
+          </div>
+        ))}
         <Skeleton className="mt-auto mb-1 size-(--avatar-size) rounded-full" />
       </div>
       <div className="boot-navigation" aria-hidden="true">

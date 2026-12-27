@@ -1984,11 +1984,17 @@ async fn first_edition_from_project(pool: PgPool) {
 }
 
 /// Drive ordinary exchanges through the real chat, editor and decision endpoints.
-/// A reviewer sees one cumulative draft even before the first edition exists.
+/// A replacement sees original answers across threads, including a declined chain.
+/// First-edition metadata and prose belong exclusively to the current pass.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
-async fn rolling_review(pool: PgPool) {
-    let model = SequencedHttpClient::new((0..8).map(|_| answer("A new lesson.")));
+async fn unpublished_discussions(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("Original stack answer."),
+        answer("Original queue answer."),
+        answer("Original deque answer."),
+        answer("After publication."),
+    ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
         .create(
@@ -2002,104 +2008,75 @@ async fn rolling_review(pool: PgPool) {
             json!({"title":"Containers","reviewTextbook":true}),
         )
         .await;
-    let thread = user.create("/threads", json!({"projectId":project})).await;
     let path = format!("/projects/{project}/textbook");
-    assert_eq!(user.get(&path).await["settings"]["reviewTextbook"], true);
-    let opening = json!({"action":"revise","title":"Containers",
-        "changes":[{"key":"n1","markdown":"Last in first out."}],"reason":"Introduce stacks"});
-    let addition = json!({"action":"revise","outline":[{"key":"n1","level":1,"title":"Stacks"},{"key":"b","level":1,"title":"Queues"}],
-        "changes":[{"key":"b","markdown":"First in first out."}],"reason":"Compare removal order"});
-    let prose = json!({"action":"revise","changes":[{"key":"b","markdown":"Remove the oldest item first."}],"reason":"Explain FIFO"});
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
-    let send = |text: &'static str| async {
-        let run = start_turn(&user, &thread, &connection, text).await;
-        user.completed(&run).await;
-        claim_after_idle(&pool).await.unwrap().unwrap()
-    };
     let mut previous = String::new();
-    for (index, edit) in [
-        opening,
-        addition.clone(),
-        json!({"action":"unchanged"}),
-        prose.clone(),
+    for (index, question) in [
+        "Explain stacks",
+        "Explain queues",
+        "Explain deques",
+        "One more",
     ]
     .into_iter()
     .enumerate()
     {
-        let job = send("Explain containers").await;
-        let endpoint = format!("{path}/jobs/{}", job.id);
-        if index > 0 {
-            let base = jobs::base(&pool, &job).await.unwrap();
-            assert_eq!(base.initial_goal.as_deref(), Some("Compare containers."));
-            assert_eq!(
-                base.head.unwrap().1.sections[0].markdown,
-                "Last in first out."
+        let thread = user.create("/threads", json!({"projectId":project})).await;
+        let run = start_turn(&user, &thread, &connection, question).await;
+        user.completed(&run).await;
+        let job = claim_after_idle(&pool).await.unwrap().unwrap();
+        let base = jobs::base(&pool, &job).await.unwrap();
+        if index == 3 {
+            assert!(base.earlier.is_empty());
+            assert_eq!(base.head.unwrap().1.title, "Candidate 2");
+            let reader = SequencedHttpClient::new([
+                brief_response("Existing material."),
+                answer(r#"{"action":"unchanged","rationale":"Covered","assignments":""}"#),
+            ]);
+            state.model_transport = ConnectOptions::new().http(reader.clone());
+            authoring::write(&state, &job).await.unwrap();
+            assert_eq!(reader.requests().len(), 2);
+            assert!(
+                !String::from_utf8_lossy(&reader.requests()[0].body)
+                    .contains("Original stack answer.")
             );
-            user.request(
-                Method::POST,
-                &previous,
-                json!("approve"),
-                StatusCode::CONFLICT,
-            )
-            .await;
+            break;
         }
-        let writer = SequencedHttpClient::new([
-            if index == 0 {
-                answer(
-                    &json!({"brief":{"subject":"Containers","material":"LIFO"},
-                    "initialGoal":"Compare containers.",
-                    "plan":{"overview":"Compare removal order.","nodes":[
-                        {"depth":0,"title":"Stacks","markdown":"Explain LIFO."}
-                    ]}})
-                    .to_string(),
-                )
-            } else {
-                brief_response("Containers")
-            },
-            if index == 2 {
-                answer(r#"{"action":"unchanged","rationale":"Already covered.","assignments":""}"#)
-            } else {
-                commission(&edit)
-            },
-            learning_call("draft", "final_result", {
-                let mut prose = edit;
-                prose.as_object_mut().unwrap().remove("outline");
-                prose
-            }),
+        assert!(base.head.is_none() && base.initial_goal.is_none() && base.initial_plan.is_none());
+        assert_eq!(base.earlier.len(), index);
+        let marker = format!("Candidate {index}");
+        let writer=SequencedHttpClient::new([
+            answer(&json!({"brief":{"subject":"Containers","material":"Removal order"},
+               "initialGoal":format!("{marker} goal"),"plan":{"overview":format!("{marker} overview"),
+               "nodes":[{"depth":0,"title":"Containers","markdown":"Compare operations."}]}}).to_string()),
+            commission(&Value::Null),
+            learning_call("write","final_result",json!({"action":"revise","title":marker,
+             "reason":format!("{marker} reason"),"guide":format!("{marker} guide"),
+             "changes":[{"key":"n1","markdown":format!("{marker} prose")}]}))
         ]);
         state.model_transport = ConnectOptions::new().http(writer.clone());
         authoring::write(&state, &job).await.unwrap();
-        assert_eq!(writer.requests().len(), if index == 2 { 2 } else { 3 });
-        let input: Value = serde_json::from_slice(&writer.requests()[1].body).unwrap();
-        assert!(!input["messages"].to_string().contains("Introduce stacks"));
-        let view = user.get(&path).await;
-        assert!(view["version"].is_null() && view["description"].is_null());
-        assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
-        assert_eq!(view["jobs"][0]["baseVersion"], 0);
-        assert!(user.context(&pool, &project).await["plan"].is_null());
-        let plan = &view["jobs"][0]["proposal"]["initialPlan"];
-        assert_eq!(plan["overview"], "Compare removal order.");
-        assert_eq!(plan["nodes"][0]["markdown"], "Explain LIFO.");
+        let calls = writer.requests();
+        let extraction = String::from_utf8_lossy(&calls[0].body);
         if index > 0 {
-            assert_eq!(plan["nodes"][1]["title"], "Queues");
+            assert!(extraction.contains("Original stack answer."));
         }
         if index == 2 {
-            assert_eq!(
-                previous,
-                format!("{path}/jobs/{}", view["jobs"][0]["id"].as_str().unwrap())
-            );
-            continue;
+            assert!(extraction.contains("Original queue answer."));
         }
-        assert_eq!(view["jobs"][0]["id"], json!(job.id));
-        if index > 0 {
-            assert_eq!(
-                view["jobs"][0]["proposal"]["reason"],
-                if index == 3 {
-                    "Introduce stacks\n\nCompare removal order\n\nExplain FIFO"
-                } else {
-                    "Introduce stacks\n\nCompare removal order"
-                }
-            );
+        for call in &calls {
+            let text = String::from_utf8_lossy(&call.body);
+            for old in 0..index {
+                assert!(!text.contains(&format!("Candidate {old}")));
+            }
+        }
+        let view = user.get(&path).await;
+        assert!(view["version"].is_null());
+        assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            view["jobs"][0]["proposal"]["reason"],
+            format!("{marker} reason")
+        );
+        if index == 1 {
             user.request(
                 Method::POST,
                 &previous,
@@ -2107,100 +2084,21 @@ async fn rolling_review(pool: PgPool) {
                 StatusCode::CONFLICT,
             )
             .await;
-            let sections = &view["jobs"][0]["proposal"]["manuscript"]["sections"];
-            assert_eq!(sections[0]["markdown"], "Last in first out.");
-            assert_eq!(sections[1]["title"], "Queues");
-        } else {
-            user.request(
-                Method::POST,
-                &endpoint,
-                json!("defer"),
-                StatusCode::NO_CONTENT,
-            )
-            .await;
         }
-        previous = endpoint;
-    }
-    user.request(
-        Method::POST,
-        &previous,
-        json!("approve"),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    let first = user.get(&path).await;
-    let context = user.context(&pool, &project).await;
-    assert_eq!(context["plan"]["nodes"][0]["markdown"], "Explain LIFO.");
-    assert_eq!(
-        context["plan"]["nodes"][1]["id"],
-        first["manuscript"]["sections"][1]["id"]
-    );
-    assert_eq!(first["history"].as_array().unwrap().len(), 1);
-    assert_eq!(first["description"]["markdown"], "Compare containers.");
-    assert_eq!(
-        first["manuscript"]["sections"][1]["markdown"],
-        "Remove the oldest item first."
-    );
-    let rename = json!({"action":"revise","outline":[{"key":"n1","level":1,"title":"Using stacks"},{"key":"b","level":1,"title":"Queues"}],"reason":"Rename"});
-    let update =
-        json!({"action":"revise","changes":[{"key":"b","markdown":"Edited."}],"reason":"Edit"});
-    for (index, edit) in [rename, update.clone()].into_iter().enumerate() {
-        if index == 1 {
-            // Changing the policy cannot publish a draft awaiting an explicit decision.
-            user.request(
-                Method::PUT,
-                &format!("{path}/settings"),
-                json!({"reviewTextbook":false,"outlineDepth":3}),
-                StatusCode::NO_CONTENT,
-            )
-            .await;
-        }
-        let job = send("Improve the book").await;
-        state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
-            brief_response("Details"),
-            commission(&edit),
-            learning_call("update", "final_result", edit),
-        ]));
-        authoring::write(&state, &job).await.unwrap();
         previous = format!("{path}/jobs/{}", job.id);
+        let decision = ["defer", "decline", "approve"][index];
+        user.request(
+            Method::POST,
+            &previous,
+            json!(decision),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert!(jobs::claim(&pool).await.unwrap().is_none());
     }
-    let pending = user.get(&path).await;
-    assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
-    assert_eq!(pending["jobs"][0]["proposal"]["release"]["to"], "0.2.0");
-    assert_eq!(pending["manuscript"], first["manuscript"]);
-    user.request(
-        Method::POST,
-        &previous,
-        json!("decline"),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    let direct = send("Update directly").await;
     assert_eq!(
-        jobs::base(&pool, &direct)
-            .await
-            .unwrap()
-            .head
-            .unwrap()
-            .1
-            .sections[0]
-            .title,
-        "Stacks"
-    );
-    state.model_transport = ConnectOptions::new().http(SequencedHttpClient::new([
-        brief_response("Details"),
-        commission(&update),
-        learning_call("update", "final_result", update),
-    ]));
-    authoring::write(&state, &direct).await.unwrap();
-    let latest = user.get(&path).await;
-    assert_eq!(latest["jobs"], json!([]));
-    assert_eq!(latest["history"][0]["edition"], "0.1.1");
-    assert_eq!(latest["manuscript"]["sections"][1]["markdown"], "Edited.");
-    let another = user.create("/projects", json!({"title":"Automatic"})).await;
-    assert_eq!(
-        user.get(&format!("/projects/{another}/textbook")).await["settings"]["reviewTextbook"],
-        false
+        user.get(&path).await["description"]["markdown"],
+        "Candidate 2 goal"
     );
     server.abort();
 }
@@ -2345,7 +2243,24 @@ async fn stale_first_draft(pool: PgPool) {
         user.context(&pool, &project).await["plan"],
         preview["draft"]["plan"]
     );
-    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    let followup = claim_after_idle(&pool).await.unwrap().unwrap();
+    let fresh = jobs::base(&pool, &followup).await.unwrap();
+    assert!(fresh.head.is_none());
+    assert_eq!(fresh.earlier, vec![job.run_id]);
+    assert_eq!(
+        fresh.learning.goal.as_ref().unwrap().markdown,
+        "Build a compiler."
+    );
+    jobs::finish(
+        &pool,
+        &followup,
+        &fresh,
+        crate::models::textbook::Change::Unchanged,
+        vec![],
+        &[],
+    )
+    .await
+    .unwrap();
     assert_eq!(user.get(&path).await["jobs"][0]["proposal"]["stale"], true);
     user.request(
         Method::POST,

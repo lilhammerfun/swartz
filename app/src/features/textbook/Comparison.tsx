@@ -459,7 +459,7 @@ export default function Comparison({
                     {draft.impact && <MessageText>{draft.impact}</MessageText>}
                     <p className="mt-3 text-xs text-muted-foreground">
                       {tr(
-                        "Changes accumulate in one draft until you approve or decline it.",
+                        "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
                       )}
                     </p>
                   </PopoverContent>
@@ -578,7 +578,7 @@ export default function Comparison({
           <p role="alert" className="comparison-error">
             {error ||
               tr(
-                "The goal or outline changed. Decline this draft before editing from the latest version.",
+                "This draft is out of date. The next update will use the latest edition and the original discussions.",
               )}
           </p>
         )}

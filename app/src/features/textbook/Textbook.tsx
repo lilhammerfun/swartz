@@ -360,7 +360,7 @@ export default function Textbook({
   };
   const staleMessage = review?.proposal.stale
     ? tr(
-        "The goal or outline changed. Decline this draft before editing from the latest version.",
+        "This draft is out of date. The next update will use the latest edition and the original discussions.",
       )
     : "";
   const updatingMessage =

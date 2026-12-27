@@ -107,7 +107,6 @@ export default function ProjectForm({
       )}
       {!project && (
         <TextbookReviewChoice
-          creating
           review={reviewTextbook}
           disabled={busy}
           onChange={setReviewTextbook}

@@ -3,17 +3,14 @@
 import { useTranslation } from "react-i18next";
 import { SettingChoices, SettingRow } from "../settings/SettingsLayout";
 
-/** Both modes evaluate new exchanges. Only reviewed edits accumulate before publication. */
+/** Both modes evaluate new exchanges. Only reviewed projects require approval. */
 export function TextbookReviewChoice({
   review,
-  creating = false,
   disabled,
   onChange,
 }: {
-  /** Only explicitly reviewed projects accumulate a draft. */
+  /** Require approval for each new candidate. */
   review: boolean;
-  /** New projects cannot already have outstanding approvals. */
-  creating?: boolean;
   disabled: boolean;
   onChange: (review: boolean) => void;
 }) {
@@ -30,13 +27,9 @@ export function TextbookReviewChoice({
           <span className="block mt-1">
             {review
               ? tr(
-                  "Changes accumulate in one draft until you approve or decline it.",
+                  "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
                 )
-              : creating
-                ? tr("Edits publish immediately, including the first edition.")
-                : tr(
-                    "Edits publish immediately unless a draft is awaiting review. New edits join that draft until you decide.",
-                  )}
+              : tr("Edits publish immediately, including the first edition.")}
           </span>
         </>
       }

@@ -74,7 +74,7 @@ export default function FirstEdition({
             <EmptyDescription>
               {review
                 ? tr(
-                    "Changes accumulate in one draft until you approve or decline it.",
+                    "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
                   )
                 : working
                   ? tr(
