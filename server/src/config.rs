@@ -19,6 +19,40 @@ pub struct Resend {
     pub from: String,
 }
 
+/// One opt-in, time-limited demo identity in a non-deliverable namespace.
+pub(crate) struct ReviewLogin {
+    /// Random, deployment-specific username. A real mailbox cannot be configured.
+    pub(crate) address: String,
+    /// Six decimal digits accepted only for this identity through a browser challenge.
+    pub(crate) code: String,
+    /// Absolute UTC deadline for authentication and all sessions issued from it.
+    pub(crate) until: chrono::DateTime<chrono::Utc>,
+}
+
+impl ReviewLogin {
+    /// Parse the operator's UUID, PIN and RFC 3339 expiry without logging credentials.
+    pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
+        let mut fields = value.splitn(3, ',');
+        let id = uuid::Uuid::parse_str(fields.next().unwrap_or_default())?;
+        let code = fields.next().unwrap_or_default();
+        anyhow::ensure!(
+            id.get_version() == Some(uuid::Version::Random)
+                && code.len() == 6
+                && code.bytes().all(|b| b.is_ascii_digit()),
+            "invalid review login"
+        );
+        let until = fields
+            .next()
+            .unwrap_or_default()
+            .parse::<chrono::DateTime<chrono::Utc>>()?;
+        Ok(Self {
+            address: format!("{}@review.invalid", id.simple()),
+            code: code.to_owned(),
+            until,
+        })
+    }
+}
+
 /// Process configuration shared by authentication and credential storage.
 pub struct Config {
     /// Swartz PostgreSQL connection URL containing credentials; never log it.
@@ -37,6 +71,8 @@ pub struct Config {
     pub google: Option<Google>,
     /// Email sign-in requires both the sender and the sending credential.
     pub resend: Option<Resend>,
+    /// Absent in ordinary deployments. Only a reserved review identity can use it.
+    pub(crate) review_login: Option<ReviewLogin>,
     /// Persistent 32-byte API-key encryption key; never regenerated or rotated implicitly.
     pub encryption_key: [u8; 32],
     /// Trusted local Docker image with Bash and GNU timeout. Absence disables terminal access.
@@ -74,6 +110,9 @@ impl Config {
                     client_secret,
                     redirect_uri: format!("{public_origin}/api/v1/auth/google/callback"),
                 }),
+            review_login: optional("SWARTZ_REVIEW_LOGIN")
+                .map(|value| ReviewLogin::parse(&value))
+                .transpose()?,
             resend: optional("RESEND_API_KEY")
                 .zip(optional("RESEND_FROM"))
                 .map(|(api_key, from)| Resend { api_key, from }),
@@ -140,6 +179,7 @@ impl Config {
             encryption_key: [7; 32],
             google: None,
             resend: None,
+            review_login: None,
             terminal_image: None,
             local_model_base_url: None,
             web_dir: String::new(),

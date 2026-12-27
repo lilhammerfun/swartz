@@ -1,5 +1,5 @@
-//! Single-instance passwordless sign-in. Only a browser-bound code MAC and a bounded
-//! delivery history are retained in memory. A restart invalidates outstanding codes.
+//! Browser-bound email proofs and delivery limits. The optional review identity
+//! has a reserved, non-deliverable address and uses the same single-use challenges.
 use crate::{
     AppState,
     clients::resend,
@@ -147,7 +147,25 @@ impl Codes {
     }
 }
 
-/// Deliver one code. No user is looked up, created or linked before verification succeeds.
+/// Only the exact configured demo address can skip delivery. Never allow this
+/// proof to attach to an existing user or to authenticate a deliverable mailbox.
+pub(crate) fn review<'a>(
+    config: &'a crate::config::Config,
+    email: &str,
+    linking: bool,
+) -> Result<Option<&'a crate::config::ReviewLogin>> {
+    if !email.ends_with("@review.invalid") {
+        return Ok(None);
+    }
+    config
+        .review_login
+        .as_ref()
+        .filter(|demo| !linking && demo.address == email && chrono::Utc::now() < demo.until)
+        .map(Some)
+        .ok_or(INVALID)
+}
+
+/// Reserve the same retry budget for all sign-ins before issuing any proof.
 pub(crate) async fn request(
     state: &AppState,
     value: &str,
@@ -155,18 +173,25 @@ pub(crate) async fn request(
 ) -> Result<String> {
     let config = state.config.resend.as_ref().ok_or(Error::NotFound)?;
     let email = canonical(value)?;
+    let demo = review(&state.config, &email, link.is_some())?;
     let address = auth::digest(&email);
     state.codes.lock().await.reserve(&address, Instant::now())?;
     let browser = auth::token();
-    let code = format!("{:06}", OsRng.gen_range(0..1_000_000));
-    resend::deliver(&state.http, config, &email, &code, link.is_some())
-        .await
-        .map_err(|_| Error::Invalid("email_delivery_failed"))?;
+    let generated;
+    let code = if let Some(demo) = demo {
+        demo.code.as_str()
+    } else {
+        generated = format!("{:06}", OsRng.gen_range(0..1_000_000));
+        resend::deliver(&state.http, config, &email, &generated, link.is_some())
+            .await
+            .map_err(|_| Error::Invalid("email_delivery_failed"))?;
+        &generated
+    };
     state
         .codes
         .lock()
         .await
-        .issue(address, &browser, &code, link, Instant::now());
+        .issue(address, &browser, code, link, Instant::now());
     Ok(browser)
 }
 
@@ -272,6 +297,83 @@ mod tests {
             assert!(codes.reserve(&[i], later).is_ok());
         }
         assert!(codes.reserve(b"b", later).is_err());
+    }
+
+    /// A delivery exception can only name one random, unrouteable identity.
+    #[test]
+    fn review_identity_is_opt_in_and_expires() {
+        let mut config = Config::test("http://localhost");
+        let name = uuid::Uuid::new_v4();
+        let address = format!("{}@review.invalid", name.simple());
+        assert!(review(&config, &address, false).is_err());
+        assert!(
+            crate::config::ReviewLogin::parse("person@example.org,123456,2030-01-01T00:00:00Z")
+                .is_err()
+        );
+        let deadline = chrono::Utc::now() + chrono::Duration::hours(1);
+        config.review_login = Some(
+            crate::config::ReviewLogin::parse(&format!("{name},012345,{}", deadline.to_rfc3339()))
+                .unwrap(),
+        );
+        assert!(review(&config, &address, false).unwrap().is_some());
+        assert!(review(&config, "other@review.invalid", false).is_err());
+        assert!(
+            review(&config, "person@example.org", false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(review(&config, &address, true).is_err());
+        config.review_login.as_mut().unwrap().until = chrono::Utc::now();
+        assert!(review(&config, &address, false).is_err());
+    }
+
+    /// Exercise the real challenge, workspace isolation, pairing and linking boundaries.
+    #[sqlx::test]
+    #[ignore = "requires PostgreSQL with permission to create test databases"]
+    async fn review_login_isolated_and_bounded(pool: PgPool) {
+        use crate::storage::auth as sessions;
+        let mut config = Config::test("http://localhost");
+        config.resend = Some(Resend {
+            api_key: "unused".into(),
+            from: "test@example.org".into(),
+        });
+        let until = chrono::Utc::now() + chrono::Duration::hours(1);
+        let address = format!("{}@review.invalid", uuid::Uuid::new_v4().simple());
+        config.review_login = Some(crate::config::ReviewLogin {
+            address: address.clone(),
+            code: "012345".into(),
+            until,
+        });
+        let state = crate::state(config, pool.clone()).unwrap();
+        let personal = sessions::upsert(&pool, &Identity::Email("owner@example.org".into()))
+            .await
+            .unwrap();
+        let cookie = request(&state, &address, None).await.unwrap();
+        let redeem = |code| confirm(&state, &address, &cookie, code, false, None);
+        assert!(redeem("111111").await.is_err());
+        let auth::Completion::SignedIn(token) = redeem("012345").await.unwrap() else {
+            panic!("expected a review session");
+        };
+        assert!(redeem("012345").await.is_err());
+        let browser = auth::digest(&token);
+        let owner = sessions::resolve(&pool, &browser).await.unwrap();
+        assert_ne!(owner, personal);
+        assert!(sessions::authorize_link(&pool, &browser).await.is_err());
+        let desktop = auth::digest(&auth::token());
+        sessions::create_desktop_session(&pool, &browser, &desktop)
+            .await
+            .unwrap();
+        assert_eq!(sessions::resolve(&pool, &desktop).await.unwrap(), owner);
+        assert!(sessions::authorize_link(&pool, &desktop).await.is_err());
+        let bounded: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM swartz.auth_sessions WHERE user_id=$1 AND expires_at=$2",
+        )
+        .bind(owner)
+        .bind(until)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(bounded, 2);
     }
 
     /// Check the public request and callback contracts, replacing only the external issuer and mail delivery.

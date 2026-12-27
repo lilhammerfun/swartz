@@ -58,6 +58,14 @@ pub(crate) async fn complete(
     initiating_session: Option<Vec<u8>>,
     current: Option<Vec<u8>>,
 ) -> Result<Completion> {
+    // Recheck at redemption so a challenge cannot outlive the review window.
+    let until = match &identity {
+        Identity::Email(address) => {
+            super::email::review(&state.config, address, initiating_session.is_some())?
+                .map(|demo| demo.until)
+        }
+        _ => None,
+    };
     if let Some(hash) = initiating_session {
         if current.as_ref() != Some(&hash) {
             return Err(Error::Unauthorized);
@@ -66,7 +74,7 @@ pub(crate) async fn complete(
     }
     let user = storage::auth::upsert(&state.pool, &identity).await?;
     let token = token();
-    storage::auth::create_session(&state.pool, user, &digest(&token)).await?;
+    storage::auth::create_session_until(&state.pool, user, &digest(&token), until).await?;
     Ok(Completion::SignedIn(token))
 }
 

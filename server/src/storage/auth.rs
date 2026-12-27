@@ -82,11 +82,14 @@ pub(crate) async fn save_identity(
     Ok(user)
 }
 
-/// Only the initiating recent session may add another verified identity.
+/// Only recent, personal sessions can link identities. A shared demo must
+/// never import another user's data or gain an alternate sign-in method.
 pub(crate) async fn link_owner(db: &mut PgConnection, hash: &[u8]) -> Result<Uuid> {
     let (user, recent): (Uuid, bool) = sqlx::query_as(
         "SELECT user_id,created_at > now() - interval '15 minutes'
-         FROM swartz.auth_sessions WHERE token_hash=$1 AND expires_at>now() FOR UPDATE",
+         FROM swartz.auth_sessions s WHERE token_hash=$1 AND expires_at>now()
+         AND NOT EXISTS (SELECT 1 FROM swartz.sign_in_identities i WHERE i.user_id=s.user_id
+             AND i.provider='email' AND i.subject LIKE '%@review.invalid') FOR UPDATE",
     )
     .bind(hash)
     .fetch_optional(db)
@@ -107,8 +110,26 @@ pub(crate) async fn authorize_link(pool: &PgPool, hash: &[u8]) -> Result<()> {
 
 /// Store only the token digest; a session expires after thirty days.
 pub async fn create_session(pool: &PgPool, user: Uuid, hash: &[u8]) -> Result<()> {
-    sqlx::query("INSERT INTO swartz.auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 days')")
-        .bind(hash).bind(user).execute(pool).await?;
+    create_session_until(pool, user, hash, None).await
+}
+
+/// PostgreSQL LEAST ignores NULL, preserving the ordinary thirty-day lifetime.
+/// Desktop pairing already copies this deadline from the browser session.
+pub(crate) async fn create_session_until(
+    pool: &PgPool,
+    user: Uuid,
+    hash: &[u8],
+    until: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO swartz.auth_sessions(token_hash,user_id,expires_at)
+        VALUES($1,$2,LEAST(now()+interval '30 days',$3::timestamptz))",
+    )
+    .bind(hash)
+    .bind(user)
+    .bind(until)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
