@@ -14,7 +14,7 @@ import {
   IconFolder,
   IconSchool,
 } from "@tabler/icons-react";
-import { SettingsLayout, SettingRow } from "./SettingsLayout";
+import { SettingsLayout, SettingRow, SettingChoices } from "./SettingsLayout";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
@@ -159,10 +159,22 @@ export function SettingsPage({
           <section className="settings-block">
             <h2>{tr("Appearance")}</h2>
             <p className="muted">{tr("Applies to this browser only.")}</p>
+            <SettingRow label={tr("Theme")}>
+              <SettingChoices
+                name="design"
+                label={tr("Theme")}
+                options={[
+                  ["original", tr("Original")],
+                  ["paper-and-ink", "Paper & Ink"],
+                ]}
+                value={theme.design}
+                onChange={theme.applyDesign}
+              />
+            </SettingRow>
             <div
               className="theme-previews"
               role="radiogroup"
-              aria-label={tr("Theme")}
+              aria-label={tr("Color mode")}
             >
               {(["system", "light", "dark"] as const).map((mode) => (
                 <label key={mode} data-mode={mode}>

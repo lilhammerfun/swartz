@@ -244,13 +244,17 @@ export function useConfirmation() {
 }
 
 type ThemePreference = "system" | "light" | "dark";
+type Design = "original" | "paper-and-ink";
 
 /** Keep the saved choice separate from the palette used by the quick toggle. */
 export function useTheme() {
+  const [design, setDesign] = useState<Design>("original");
   const [preference, setPreference] = useState<ThemePreference>("light");
   const [dark, setDark] = useState(false);
   useEffect(() => {
     const saved = document.documentElement.dataset.preference;
+    if (document.documentElement.dataset.design === "paper-and-ink")
+      setDesign("paper-and-ink");
     setPreference(saved === "system" || saved === "dark" ? saved : "light");
     setDark(document.documentElement.dataset.theme === "dark");
   }, []);
@@ -281,7 +285,18 @@ export function useTheme() {
       /* Appearance remains usable when storage is unavailable. */
     }
   }
-  return { dark, preference, applyTheme };
+  /** Switch the visual design independently of the light/dark preference. */
+  function applyDesign(value: string) {
+    const next = value === "paper-and-ink" ? value : "original";
+    document.documentElement.dataset.design = next;
+    setDesign(next);
+    try {
+      localStorage.setItem("swartz-design", next);
+    } catch {
+      /* Keep the active design for this page when persistence is blocked. */
+    }
+  }
+  return { dark, preference, applyTheme, design, applyDesign };
 }
 
 /** Let visitors switch themes before signing in. */

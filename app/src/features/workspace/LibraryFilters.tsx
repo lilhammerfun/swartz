@@ -47,7 +47,7 @@ export default function LibraryFilters({
       </label>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" className="font-normal">
+          <Button type="button" className="border-input font-normal">
             <span className="sr-only">{sortLabel} </span>
             {/* Reserve space for both labels so sorting never resizes the search field. */}
             <span className="grid text-start">

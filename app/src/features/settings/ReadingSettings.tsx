@@ -46,7 +46,7 @@ export default function ReadingSettings({
           label={tr("Diagram color")}
           options={[
             ["gray", tr("Fixed gray")],
-            ["theme", tr("Theme color (burgundy)")],
+            ["theme", tr("Theme color")],
           ]}
           value={reading.themedDiagrams ? "theme" : "gray"}
           disabled={save.isPending}

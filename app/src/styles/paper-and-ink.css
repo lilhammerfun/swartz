@@ -1,0 +1,77 @@
+/* Paper & Ink overrides shared roles only when selected. Keep navigation and
+   form typography independent from the measure and typeface of the page. */
+:root[data-design="paper-and-ink"] {
+  --surface: #faf9f6;
+  --panel: #f4f3ef;
+  --control: #edeae2;
+  --line: #e5e3dd;
+  --frame-line: var(--line);
+  --divider: #d7d3c9;
+  --field-line: #c9c4b8;
+  --ink: #242320;
+  --muted: #69665e;
+  --disabled-ink: #89867e;
+  --disabled-surface: var(--control);
+  /* Reverse paper and ink for primary actions in either color mode. */
+  --action: var(--ink);
+  --action-foreground: var(--surface);
+  --action-hover: color-mix(in srgb, var(--ink) 88%, var(--surface));
+  --action-pressed: color-mix(in srgb, var(--ink) 76%, var(--surface));
+  --accent-ink: var(--action);
+  --accent-ink-hover: var(--action-hover);
+  --focus: var(--action);
+  --selected: color-mix(in srgb, var(--ink) 12%, var(--surface));
+  --markdown-text: var(--ink);
+  --markdown-code: var(--control);
+  --markdown-heading-1: var(--ink);
+  --markdown-heading-2: var(--ink);
+  --markdown-heading-3: var(--ink);
+  --markdown-heading-4: var(--ink);
+  --markdown-heading-5: var(--ink);
+  --markdown-heading-6: var(--ink);
+  --font-reading:
+    Charter, "Bitstream Charter", Georgia, "Noto Serif", "Songti SC",
+    "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
+  --font-reading-system: var(--font-reading);
+  --text-reading: 18px;
+  --text-chat: var(--text-reading);
+  --leading-reading: 1.8;
+  --document-title: clamp(24px, 4cqi, 32px);
+  --sidebar: var(--panel);
+}
+
+:root[data-design="paper-and-ink"][data-theme="dark"] {
+  --surface: #191918;
+  --panel: #20201e;
+  --control: #2b2a27;
+  --line: #363633;
+  --divider: #484741;
+  --field-line: #757269;
+  --ink: #e5e3dc;
+  --muted: #b0aca1;
+  --disabled-ink: #8d897e;
+}
+
+/* Match each mode preview to its own light or dark paper. */
+:root[data-design="paper-and-ink"] .theme-window i:first-child::before {
+  background: var(--heading);
+}
+
+/* The portrait has opaque white pixels. Blend the ink with the actual paper
+   under each instance, including the rail, loading view and greeting. */
+:root[data-design="paper-and-ink"] img[src="/logo.png"] {
+  mix-blend-mode: multiply;
+}
+:root[data-design="paper-and-ink"][data-theme="dark"] img[src="/logo.png"] {
+  filter: invert(1);
+  mix-blend-mode: screen;
+}
+:root[data-design="paper-and-ink"] .book-contents-block .book-outline button {
+  font-family: var(--font-reading);
+  font-size: var(--text-reading);
+}
+@media (max-width: 640px) {
+  :root[data-design="paper-and-ink"] {
+    --text-reading: 17px;
+  }
+}

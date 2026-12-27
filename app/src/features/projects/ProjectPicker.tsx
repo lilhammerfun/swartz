@@ -30,7 +30,7 @@ export function ProjectAvatar({ project }: { project: Project }) {
     [title],
   );
   return (
-    <Avatar aria-hidden="true" className="size-(--icon-nav) rounded-[8px]">
+    <Avatar aria-hidden="true" className="size-(--icon-nav) rounded-sm">
       <AvatarImage src={src} alt="" />
     </Avatar>
   );
