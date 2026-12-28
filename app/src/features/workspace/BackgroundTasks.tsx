@@ -18,7 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import type { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
-import { textbookComparisonHref } from "./navigation";
+import { textbookComparisonHref, textbookHref } from "./navigation";
 
 /** Scope progress and action errors to the selected task, even for identical failures. */
 function FailedEdit({
@@ -98,9 +98,19 @@ export default function BackgroundTasks({
   const label = tr("Background tasks");
   const jobs = status.data?.jobs ?? [];
   // Only animate a running author, even when the previous draft is open for review.
-  const writing = !status.error && jobs.some((job) => job.status === "writing");
+  const writing =
+    !status.error &&
+    jobs.some(
+      (job) =>
+        job.status === "writing" &&
+        job.started !== false &&
+        !job.unavailable &&
+        !job.progress?.error &&
+        !job.progress?.paused,
+    );
   const titles = {
     project: tr("Draft textbook"),
+    draft: tr("Write textbook"),
     revision: tr("Textbook revision from chat"),
     selection: tr("Organize selection"),
     automatic: tr("Automatic systematization"),
@@ -124,7 +134,7 @@ export default function BackgroundTasks({
       <PopoverTrigger asChild>
         {failedCount ? (
           <Button variant="link" size="sm">
-            {tr("Failed edits ({{count}}) · View tasks", {
+            {tr("View failed edits ({{count}})", {
               count: failedCount,
             })}
           </Button>
@@ -185,11 +195,13 @@ export default function BackgroundTasks({
             className="min-h-0 divide-y overflow-y-auto overscroll-contain border-t"
           >
             {jobs.map((job) => {
-              // Only a reviewable manuscript needs to open the reader.
+              // A working book has its own read and control surface before review.
               const href =
                 job.status === "proposed" || job.status === "deferred"
                   ? textbookComparisonHref(projectId, job.id)
-                  : undefined;
+                  : job.source === "draft"
+                    ? textbookHref(projectId)
+                    : undefined;
               const content = (
                 <>
                   <IconTextbook
@@ -222,16 +234,35 @@ export default function BackgroundTasks({
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
                     data-status={job.status}
                   >
-                    {job.readyAt
-                      ? tr("Waiting for follow-ups")
-                      : states[job.status]}
+                    {job.started === false
+                      ? tr("Waiting for the author")
+                      : job.unavailable
+                        ? tr("Author unavailable")
+                        : job.progress?.cancelling
+                          ? tr("Stopping after this step")
+                          : job.progress?.error
+                            ? tr("Needs attention")
+                            : job.progress?.paused
+                              ? tr("Paused")
+                              : job.progress?.total
+                                ? tr("{{done}} of {{total}} sections", {
+                                    done: job.progress.completed,
+                                    total: job.progress.total,
+                                  })
+                                : job.readyAt
+                                  ? tr("Waiting for follow-ups")
+                                  : states[job.status]}
                     {href && (
                       <IconArrowRight aria-hidden="true" className="size-3.5" />
                     )}
                   </span>
                   {job.status === "writing" && (
                     <Progress
-                      value={null}
+                      value={
+                        job.progress?.total
+                          ? (job.progress.completed * 100) / job.progress.total
+                          : null
+                      }
                       aria-label={titles[job.source]}
                       className="col-span-3 bg-primary/15"
                     />

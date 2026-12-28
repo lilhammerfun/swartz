@@ -158,7 +158,7 @@ async fn release(tx: &mut sqlx::PgConnection, thread: Uuid) -> Result<()> {
 /// A process interruption could already have incurred a model charge. Offer
 /// explicit retry instead of replaying it automatically on every restart.
 pub async fn interrupt(pool: &PgPool) -> Result<()> {
-    sqlx::query("UPDATE swartz.textbook_jobs SET status='failed',error='execution_interrupted' WHERE status='writing'")
+    sqlx::query("UPDATE swartz.textbook_jobs SET status='failed',error='execution_interrupted' WHERE status='writing' AND run_id IS NOT NULL")
         .execute(pool).await?;
     Ok(())
 }
@@ -168,11 +168,12 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
     Ok(sqlx::query_as("WITH next AS (
         SELECT j.id,b.project_id,p.owner_id FROM swartz.textbook_jobs j
         JOIN swartz.textbooks b ON b.id=j.book_id JOIN swartz.projects p ON p.id=b.project_id
-        WHERE j.status='queued' AND p.deleted_at IS NULL AND (j.ready_at IS NULL OR
+        WHERE j.run_id IS NOT NULL AND j.status='queued' AND p.deleted_at IS NULL AND (j.ready_at IS NULL OR
             (j.ready_at<=statement_timestamp() AND NOT EXISTS (
                SELECT FROM swartz.runs r WHERE r.thread_id=j.batch_thread AND r.status IN ('running','cancelling') AND r.questions='{}')))
         AND NOT EXISTS (
-            SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND a.status='writing')
+            SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND (a.status='writing'
+               OR (a.run_id IS NULL AND a.status IN ('proposed','deferred'))))
         ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing',batch_thread=NULL,ready_at=NULL
         FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.batch_runs,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
@@ -271,7 +272,7 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     let prior = sqlx::query_as::<_, Submission>(
         "WITH RECURSIVE inputs(root,id) AS (
            SELECT id,id FROM swartz.textbook_jobs
-           WHERE book_id=$1 AND superseded_by IS NULL AND
+           WHERE book_id=$1 AND run_id IS NOT NULL AND superseded_by IS NULL AND
              (status IN ('proposed','deferred') OR (status='declined' AND base_version IS NOT NULL)
               OR (status='failed' AND batch_runs IS NOT NULL))
            UNION ALL
@@ -418,7 +419,7 @@ pub(crate) async fn finish(
     }
     let mut changed_base = None;
     let mut chapters = 0;
-    let mut proposal = None;
+    let mut revision = None;
     if let Change::Revised(mut p) = change {
         if version == 0 {
             p.goal_version = base.learning.goal.as_ref().map(|g| g.version);
@@ -469,38 +470,72 @@ pub(crate) async fn finish(
             .count();
         super::images::save(&mut tx, job.book_id, originals).await?;
         changed_base = Some(version);
-        if job.review_required.unwrap_or(version > 0) {
-            // Only an actual reviewable preview starts a review clock.
-            p.proposed_at = Some(chrono::Utc::now());
-            proposal = Some(Json(*p));
-        } else {
-            publish(&mut tx, job.project_id, job.book_id, version, &p).await?;
-        }
+        revision = Some(*p);
     }
-    let status = if proposal.is_some() {
-        "proposed"
-    } else {
-        "done"
-    };
-    let changed = sqlx::query(
-        "UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4
-         WHERE id=$1 AND status='writing'",
+    complete(
+        &mut tx,
+        job.id,
+        job.project_id,
+        job.book_id,
+        changed_base,
+        job.review_required.unwrap_or(version > 0),
+        revision,
     )
-    .bind(job.id)
-    .bind(status)
-    .bind(changed_base)
-    .bind(proposal)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    if changed != 1 {
-        return Err(Error::Conflict("editor_not_active"));
-    }
+    .await?;
     if succeeded && !topics.is_empty() {
         learning::record(&mut tx, job.project_id, job.run_id, topics).await?;
     }
     tx.commit().await?;
     metrics::counter!("swartz_textbook_chapters_created_total").increment(chapters as u64);
+    Ok(())
+}
+
+/// Hand over one finished manuscript while holding the project lock. Direct
+/// publication and pending review are mutually exclusive. Drop the private
+/// working copy in this transaction so no second version of the preview survives.
+pub(super) async fn complete(
+    db: &mut sqlx::PgConnection,
+    id: Uuid,
+    project: Uuid,
+    book: Uuid,
+    base: Option<i64>,
+    review: bool,
+    mut revision: Option<Proposal>,
+) -> Result<()> {
+    if let Some(p) = &mut revision {
+        if review {
+            p.proposed_at = Some(chrono::Utc::now());
+        } else {
+            publish(
+                db,
+                project,
+                book,
+                base.ok_or(Error::Conflict("book_changed"))?,
+                p,
+            )
+            .await?;
+            revision = None;
+        }
+    }
+    let status = if revision.is_some() {
+        "proposed"
+    } else {
+        "done"
+    };
+    let changed = sqlx::query(
+        "UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4,draft=NULL,workflow_request=NULL
+         WHERE id=$1 AND status='writing'",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(base)
+    .bind(revision.map(Json))
+    .execute(db)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(Error::Conflict("editor_not_active"));
+    }
     Ok(())
 }
 
@@ -519,8 +554,8 @@ pub(crate) async fn fail(pool: &PgPool, id: Uuid, code: &str) -> Result<()> {
 /// Version and content are read from one locked job, never from the browser.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Pending {
-    /// The source conversation for the job and common decision record.
-    pub run_id: Uuid,
+    /// Only discussion edits can refer to a source exchange.
+    pub run_id: Option<Uuid>,
     /// Book authorized through the caller's locked project.
     pub book_id: Uuid,
     /// Only proposed or deferred previews can receive a decision.

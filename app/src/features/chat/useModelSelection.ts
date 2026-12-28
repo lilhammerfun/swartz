@@ -80,7 +80,7 @@ export function useModelSelection(onError: (message: string) => void) {
       staleTime: 15_000,
       refetchOnWindowFocus: true,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api<Pick<ModelGroup, "models">>(
+        api<Pick<ModelGroup, "models" | "webConnection">>(
           "/model-connections/" + id + "/capabilities",
           { signal },
         ),
@@ -91,6 +91,7 @@ export function useModelSelection(onError: (message: string) => void) {
     return {
       connection,
       models: catalog.data?.models ?? [],
+      webConnection: catalog.data?.webConnection,
       loading: catalog.isLoading,
       error: catalog.error ? errorText(catalog.error) : undefined,
     };

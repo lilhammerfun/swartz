@@ -11,12 +11,12 @@ import {
   type Components,
 } from "streamdown";
 import type { Source, SourceRange } from "@/lib/types";
-import { markdownClass } from "@/lib/markdown-typography";
+import { markdownClass, textbookInlineMath } from "@/lib/markdown-typography";
 import { noteComponents, notePlugins } from "@/features/notes/note-markdown";
 import { InlineCitation } from "./ChatElements";
 import { code } from "@streamdown/code";
 import { mermaid, remarkDiagrams } from "@/lib/diagrams";
-import { math } from "@streamdown/math";
+import { createMathPlugin, math } from "@streamdown/math";
 import "katex/dist/katex.min.css";
 import { AnswerBody } from "./AnswerBody";
 import { wrapAnswer } from "./answer-markdown";
@@ -140,6 +140,10 @@ const noteRenderers = { ...components, ...noteComponents };
 
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkDiagrams];
 const plugins = { code, mermaid, math };
+const textbookPlugins = {
+  ...plugins,
+  math: createMathPlugin({ singleDollarTextMath: true }),
+};
 
 /** Mark only source-aligned text after sanitization. Leave code, formulas and
  * escaped entities intact when their rendered offsets differ from Markdown. */
@@ -253,7 +257,9 @@ export default function MessageText({
             reading ? markdownClass("markdown-reading", children) : "prose"
           }
           components={note ? noteRenderers : components}
-          plugins={plugins}
+          plugins={
+            images && textbookInlineMath(children) ? textbookPlugins : plugins
+          }
           remarkPlugins={remarkPlugins}
           lineNumbers={false}
           codeBlockMaxHeight={0}

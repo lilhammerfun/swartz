@@ -1,15 +1,23 @@
-//! Start the single-instance Swartz web service and serve Next.js static output on the same origin.
+//! Start the single-instance Swartz web service or the independent Temporal
+//! authoring worker. Only the web service migrates and recovers chat jobs.
 use futures::FutureExt;
 use sqlx::postgres::PgPoolOptions;
 use swartz_server::{config::Config, storage};
 
-/// Read local configuration, apply migrations and recover durable runs before accepting work.
+/// Share provider initialization while keeping the web executor lock and
+/// migration lifecycle independent of authoring worker restarts.
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::from_filename(".env.github.local").ok();
     dotenvy::from_filename(".env.server.local").ok();
     let telemetry = swartz_server::initializers::observability::logging();
-    let config = Config::from_env()?;
+    let authoring = std::env::args().nth(1).as_deref() == Some("--authoring-worker");
+    let config = if authoring {
+        Config::for_authoring()?
+    } else {
+        Config::from_env()?
+    };
+    // Both textbook workers use the same optional store for sourced illustrations.
     swartz_server::clients::files::configure()?;
     let pool = PgPoolOptions::new()
         .max_connections(12)
@@ -18,6 +26,12 @@ async fn main() -> anyhow::Result<()> {
         .acquire_timeout(std::time::Duration::from_secs(5))
         .connect(&config.database_url)
         .await?;
+    if authoring {
+        // The web process owns migrations and recovery for conversation jobs.
+        let state = swartz_server::state(config, pool)?;
+        swartz_server::workers::catalog::start(&state);
+        return swartz_server::workers::drafts::run(state, shutdown()).await;
+    }
     storage::migrate(&pool).await?;
     if std::env::args().nth(1).as_deref() == Some("--migrate-files") {
         return swartz_server::services::files::migrate(&pool).await;

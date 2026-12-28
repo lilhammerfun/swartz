@@ -1,6 +1,15 @@
 "use client";
 /** Present live and answered questions in the same card and keep replies in their own bubbles. */
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { textbookHref } from "@/features/workspace/navigation";
+import { DraftOffer } from "@/features/textbook/DraftOffer";
+import type { DraftAuthor } from "@/features/textbook/draft";
+import { bookError } from "@/features/textbook/book";
+import {
+  textbookStatusOptions,
+  useTextbook,
+} from "@/features/textbook/useTextbookStatus";
 import { useTranslation } from "react-i18next";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { useId, useState, type ReactNode, type Ref } from "react";
@@ -34,7 +43,9 @@ export function UserReply({ reply }: { reply: LearningReply }) {
   const notice = approvalNotice(reply);
   const text = {
     answer: reply.feedback,
-    approve: tr("Approve and save"),
+    approve: reply.draftJobId
+      ? tr("Approve and write textbook")
+      : tr("Approve and save"),
     decline: tr("Decline"),
     defer: tr("Not now"),
   }[reply.decision];
@@ -279,6 +290,15 @@ export function AskUser({
   const item = pending?.item;
   const draft = item ? item.draft : prompt.draft;
   const release = item?.draft?.release;
+  const router = useRouter();
+  const project = item?.draft?.plan ? item.projectId : undefined;
+  const status = useQuery(textbookStatusOptions(project));
+  const book = useTextbook(status.data?.draftsEnabled ? project : undefined);
+  const offer =
+    project &&
+    status.data?.draftsEnabled &&
+    book.data &&
+    !book.data.jobs.some((j) => j.status === "writing" || j.proposal);
   const warning = release
     ? tr("Textbook {{from}} → {{to}}", release) +
       " " +
@@ -289,7 +309,7 @@ export function AskUser({
       }[release.impact]
     : tr("This will replace the current learning goal.");
   /** A second, explicit decision is required for a change to an existing objective. */
-  function approve() {
+  function approve(author?: DraftAuthor) {
     if (
       item?.draft?.goal != null &&
       (item.draft.goalVersion != null || release?.impact === "major")
@@ -298,15 +318,16 @@ export function AskUser({
         title: tr("Change the learning goal?"),
         description: warning,
         label: tr("Confirm goal change"),
-        action: () => respond("approve", "", true),
+        action: () => respond("approve", "", true, author),
       });
-    } else void respond("approve");
+    } else void respond("approve", feedback, false, author);
   }
   /** The server commits the reply and any approved changes before acknowledging it. */
   async function respond(
     decision: "answer" | "approve" | "decline" | "defer",
     text = feedback,
     confirmGoal = false,
+    writeDraft?: DraftAuthor,
   ) {
     if (!pending) return;
     setBusy(true);
@@ -316,17 +337,23 @@ export function AskUser({
         `/threads/${run.threadId}/runs/${run.id}/questions/${pending.id}`,
         {
           method: "POST",
-          body: JSON.stringify({ decision, feedback: text, confirmGoal }),
+          body: JSON.stringify({
+            decision,
+            feedback: text,
+            confirmGoal,
+            writeDraft,
+          }),
         },
       );
       if (decision === "approve") {
-        if (draft?.bookTitle) {
+        if (draft?.plan || draft?.goal || draft?.bookTitle) {
           for (const key of ["textbook", "favorites", "learning"])
             void client.invalidateQueries({ queryKey: [key] });
         }
+        if (writeDraft && project) router.push(textbookHref(project));
       }
     } catch (e) {
-      setError(errorText(e));
+      setError(writeDraft ? bookError(e) : errorText(e));
       setBusy(false);
     }
   }
@@ -391,9 +418,13 @@ export function AskUser({
                 : !item.draft.goal && !item.draft.plan
                   ? tr("Your goal and plan will stay the same.")
                   : item.draft.plan && !item.draft.planVersion
-                    ? tr(
-                        "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
-                      )
+                    ? offer
+                      ? tr(
+                          "The plan becomes your table of contents. Start writing now or later from Textbooks.",
+                        )
+                      : tr(
+                          "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
+                        )
                     : item.draft.plan
                       ? tr(
                           "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
@@ -407,6 +438,31 @@ export function AskUser({
                           )}
             </p>
             {release && <p className="font-medium">{warning}</p>}
+            {offer && project && book.data && draft?.plan && !editing && (
+              <div className="border-y py-3">
+                <DraftOffer
+                  projectId={project}
+                  book={book.data}
+                  plan={draft.plan}
+                  run={run}
+                  proposesGoal={draft.goal != null}
+                  busy={busy}
+                  onWrite={approve}
+                >
+                  <Button
+                    variant="outline"
+                    aria-describedby={hint}
+                    className="h-auto min-h-9 whitespace-normal"
+                    disabled={busy}
+                    onClick={() => approve()}
+                  >
+                    {draft.goal != null
+                      ? tr("Save goal and plan only")
+                      : tr("Save plan only")}
+                  </Button>
+                </DraftOffer>
+              </div>
+            )}
             {!draft && options.length > 0 && (
               <div className="grid min-w-0 grid-cols-1 gap-2">
                 {options.map((text, index) => (
@@ -478,17 +534,19 @@ export function AskUser({
                       >
                         {tr("Suggest changes")}
                       </Button>
-                      <Button
-                        variant="default"
-                        aria-describedby={hint}
-                        className="h-auto min-h-8 whitespace-normal"
-                        disabled={busy}
-                        onClick={approve}
-                      >
-                        {draft.goal != null && draft.plan && !draft.bookTitle
-                          ? tr("Approve goal and plan")
-                          : tr("Approve and save")}
-                      </Button>
+                      {!offer && (
+                        <Button
+                          variant="default"
+                          aria-describedby={hint}
+                          className="h-auto min-h-8 whitespace-normal"
+                          disabled={busy}
+                          onClick={() => approve()}
+                        >
+                          {draft.goal != null && draft.plan && !draft.bookTitle
+                            ? tr("Approve goal and plan")
+                            : tr("Approve and save")}
+                        </Button>
+                      )}
                     </ItemActions>
                   </>
                 ) : (

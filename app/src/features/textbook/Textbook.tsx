@@ -50,6 +50,11 @@ import {
 import { ProposedPlan } from "@/features/learning/AskUser";
 import MessageText from "@/features/chat/MessageText";
 import FirstEdition from "./FirstEdition";
+import DraftWorkspace, {
+  DraftReader,
+  DraftUsage,
+  type DraftPage,
+} from "./DraftWorkspace";
 import { EditionPicker } from "./BookDialogs";
 import Comparison, {
   ReviewActions,
@@ -118,6 +123,7 @@ export default function Textbook({
   const returnFocus = useRef<HTMLElement | null>(null);
   const [rename, setRename] = useState<{ title: string; edition: string }>();
   const [pinned, setPinned] = useState<BookView>();
+  const [draftPage, setDraftPage] = useState<DraftPage>();
   const latest = useTextbook(project.id);
   const current = latest.data;
   // A shortcut refers to the edition shown in its outline, even if the tab had pinned an older one.
@@ -170,7 +176,14 @@ export default function Textbook({
   const reportVisitError = useEffectEvent(onVisitError);
   // Only resolved, visible bodies count. Loading a table of contents never counts as reading it.
   useEffect(() => {
-    if (!active || comparing || !section?.id || !book?.version) return;
+    if (
+      !active ||
+      comparing ||
+      !section?.id ||
+      !section.markdown.trim() ||
+      !book?.version
+    )
+      return;
     void api<void>(
       path + "/revisions/" + book.version + "/sections/" + section.id + "/open",
       { method: "POST" },
@@ -181,7 +194,16 @@ export default function Textbook({
         }),
       )
       .catch((error) => reportVisitError(error));
-  }, [active, comparing, section?.id, book?.version, client, path, project.id]);
+  }, [
+    active,
+    comparing,
+    section?.id,
+    section?.markdown,
+    book?.version,
+    client,
+    path,
+    project.id,
+  ]);
   const failedCount =
     current?.jobs.filter((j) => j.status === "failed").length ?? 0;
   const jobs = taskStatus.data?.jobs ?? current?.jobs;
@@ -192,6 +214,10 @@ export default function Textbook({
       (j.status === "queued" && !("readyAt" in j && j.readyAt)),
   );
   const updating = current?.jobs.some((j) => j.status === "writing");
+  const planningModel = learningActions.model;
+  const canPlan = planningModel.groups
+    .find((g) => g.connection.id === planningModel.connectionId)
+    ?.models.some((m) => m.id === planningModel.value && m.tools);
   const editingError = latest.error ?? (needsHistory ? historical.error : null);
   const old =
     !!book?.version && !!current?.version && book.version !== current.version;
@@ -437,6 +463,9 @@ export default function Textbook({
   return (
     <div className="primary-pane book-reader">
       {!embedded && <title>{pageTitle}</title>}
+      {draftPage?.projectId === project.id && (
+        <DraftReader page={draftPage} close={() => setDraftPage(undefined)} />
+      )}
       <div className="reader-surface" hidden={comparing}>
         {current && (
           <div className="book-alerts">
@@ -600,8 +629,20 @@ export default function Textbook({
                     )
                   )}
                 </header>
+                {!old && !route.version && (
+                  <DraftWorkspace
+                    onRead={setDraftPage}
+                    projectId={project.id}
+                    book={book}
+                    status={taskStatus.data}
+                  />
+                )}
                 <LibrarySection
-                  title={tr("Contents")}
+                  title={
+                    book.draft && !old && !route.version
+                      ? tr("Published contents")
+                      : tr("Contents")
+                  }
                   heading={sectionHeading}
                   actions={
                     old ? (
@@ -634,17 +675,65 @@ export default function Textbook({
                   </div>
                 </LibrarySection>
               </>
+            ) : book.draft ||
+              (book.plan &&
+                taskStatus.data?.draftsEnabled &&
+                !pending &&
+                !updating) ? (
+              <>
+                <LibraryHeading
+                  title={book.draft?.manuscript.title || project.title}
+                  embedded={embedded}
+                />
+                {book.description && (
+                  <MessageText reading>{book.description.markdown}</MessageText>
+                )}
+                {!book.draft && book.plan?.overview && (
+                  <MessageText reading>{book.plan.overview}</MessageText>
+                )}
+                <DraftWorkspace
+                  onRead={setDraftPage}
+                  projectId={project.id}
+                  book={book}
+                  status={taskStatus.data}
+                />
+                {pending && (
+                  <Button
+                    variant="default"
+                    className="justify-self-start"
+                    onClick={openDraft}
+                  >
+                    {tr("Review draft")}
+                  </Button>
+                )}
+              </>
             ) : (
-              <FirstEdition
-                key={project.id}
-                projectId={project.id}
-                embedded={embedded}
-                working={!!working}
-                waiting={!!waiting}
-                failed={failedCount > 0}
-                review={pending ? openDraft : undefined}
-                onNewChat={onNewChat}
-              />
+              <>
+                <FirstEdition
+                  key={project.id}
+                  canPlan={!!canPlan && !learningActions.creating}
+                  onPlan={
+                    book.description && !book.plan
+                      ? () =>
+                          learningActions.onStart(
+                            tr(
+                              "Design a learning plan and textbook contents for my approved goal.",
+                            ),
+                            "plan",
+                          )
+                      : undefined
+                  }
+                  fullDraft={pending?.fullDraft}
+                  projectId={project.id}
+                  embedded={embedded}
+                  working={!!working}
+                  waiting={!!waiting}
+                  failed={failedCount > 0}
+                  review={pending ? openDraft : undefined}
+                  onNewChat={onNewChat}
+                />
+                <DraftUsage usage={book.draftUsage} />
+              </>
             )}
           </div>
         ) : !section ? (
@@ -733,7 +822,7 @@ export default function Textbook({
                       {section.number} {section.title}
                     </h3>
                     {section.markdown ? (
-                      <MessageText reading images={current.images}>
+                      <MessageText reading images={current.images ?? {}}>
                         {section.markdown}
                       </MessageText>
                     ) : (

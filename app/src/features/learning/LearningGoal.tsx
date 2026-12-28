@@ -22,7 +22,7 @@ export type LearningActions = {
   /** Prevent a second learning request while the first chat is being created. */
   creating: boolean;
   /** Submit an explicit learning request as a normal new chat. */
-  onStart: (text: string) => void;
+  onStart: (text: string, request?: "goal" | "plan") => void;
 };
 type Props = LearningActions & {
   /** Current workspace project. */

@@ -1502,11 +1502,11 @@ function WorkspaceContent({
   const learningActions: LearningActions = {
     model: newChatModel,
     creating: creatingThread,
-    onStart: (text) =>
+    onStart: (text, request = "goal") =>
       void createThread(
         {
           text,
-          options: { learningRequest: "goal" },
+          options: { learningRequest: request },
           connectionId: newChatModel.connectionId,
           modelId: newChatModel.value,
         },

@@ -23,6 +23,9 @@ export default function FirstEdition({
   failed,
   review,
   onNewChat,
+  onPlan,
+  canPlan,
+  fullDraft,
 }: {
   projectId: string;
   /** The support tab shares the main page with a conversation. */
@@ -34,11 +37,20 @@ export default function FirstEdition({
   /** Open the pending draft for review. */
   review?: () => void;
   onNewChat: () => void;
+  /** A saved goal can initiate a separate plan review through the existing chat. */
+  onPlan?: () => void;
+  canPlan: boolean;
+  /** Full manuscripts have no originating discussion to reconsider on rejection. */
+  fullDraft?: boolean;
 }) {
   const { t: tr } = useTranslation();
   const action = review ? (
     <Button onClick={review}>{tr("Review draft")}</Button>
-  ) : working || failed ? null : (
+  ) : working || failed ? null : onPlan ? (
+    <Button variant="default" disabled={!canPlan} onClick={onPlan}>
+      {tr("Create learning plan")}
+    </Button>
+  ) : (
     <Button variant="default" asChild>
       <Link href={newChatHref(projectId)} scroll={false} onNavigate={onNewChat}>
         <IconPlus data-icon="inline-start" />
@@ -72,19 +84,31 @@ export default function FirstEdition({
           </EmptyTitle>
           {(review || working || !failed) && (
             <EmptyDescription>
-              {review
+              {review && fullDraft
                 ? tr(
-                    "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
+                    "Read the complete draft and decide whether to publish it.",
                   )
-                : working
+                : review
                   ? tr(
-                      "You can keep learning in chat. The outline and opening will appear here when ready.",
+                      "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
                     )
-                  : waiting
+                  : working
                     ? tr(
-                        "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.",
+                        "You can keep learning in chat. The outline and opening will appear here when ready.",
                       )
-                    : tr("Your textbook grows automatically as you chat.")}
+                    : onPlan
+                      ? canPlan
+                        ? tr(
+                            "Your goal is ready. Design a learning plan to choose the chapters.",
+                          )
+                        : tr(
+                            "In New chat, choose a model that supports tools to start a learning chat.",
+                          )
+                      : waiting
+                        ? tr(
+                            "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.",
+                          )
+                        : tr("Your textbook grows automatically as you chat.")}
             </EmptyDescription>
           )}
         </EmptyHeader>

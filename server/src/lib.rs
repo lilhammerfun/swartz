@@ -41,6 +41,8 @@ pub struct AppState {
     pub runs: Arc<workers::conversations::Runs>,
     /// Wake the editor after a committed job. PostgreSQL owns the queue, not the signal.
     pub editor: Arc<tokio::sync::Notify>,
+    /// Open on the first workflow query or command. No Temporal dependency for ordinary chat.
+    pub(crate) temporal: Arc<tokio::sync::OnceCell<temporalio_client::Client>>,
 }
 /// Build shared resources after migrations; initialization does not invoke any models.
 pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
@@ -72,6 +74,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         codes: Arc::default(),
         runs: Arc::default(),
         editor: Arc::default(),
+        temporal: Arc::default(),
     })
 }
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
@@ -83,6 +86,7 @@ pub fn router(state: AppState) -> Router {
         .merge(controllers::home::router())
         .merge(controllers::reading::router())
         .merge(controllers::files::router())
+        .merge(controllers::textbook_drafts::router())
         .merge(controllers::textbook_images::router())
         .merge(controllers::auth::router());
     let api = Router::new()

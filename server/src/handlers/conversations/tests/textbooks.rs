@@ -44,12 +44,12 @@ async fn approve_edit(user: &Account, book: &str, expected: &str) {
 }
 
 /// Supply the structured subject material at the model transport boundary.
-fn brief_response(material: &str) -> MockHttpResponse {
+pub(super) fn brief_response(material: &str) -> MockHttpResponse {
     answer(&json!({"subject":"Data structures", "material":material}).to_string())
 }
 
 /// Supply a structural decision independently of the final writing call.
-fn commission(edit: &Value) -> MockHttpResponse {
+pub(super) fn commission(edit: &Value) -> MockHttpResponse {
     answer(
         &json!({"action":"revise","rationale":"Keep the lesson discoverable.",
         "assignments":"Teach the central distinction before the example.",
@@ -346,14 +346,21 @@ async fn textbook_lifecycle(pool: PgPool) {
     other
         .request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
         .await;
+    // The second heading is still empty. Only a readable body can receive a visit.
+    user.request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
+        .await;
+    let visit = format!(
+        "{book}/revisions/1/sections/{}/open",
+        headings[0]["id"].as_str().unwrap()
+    );
     for _ in 0..2 {
         user.request(Method::POST, &visit, json!({}), StatusCode::NO_CONTENT)
             .await;
     }
     let opened = user.get(&sections).await;
     assert_eq!(opened.as_array().unwrap().len(), 3);
-    assert!(opened[1]["lastOpenedAt"].is_string());
-    assert!(opened[0]["lastOpenedAt"].is_null());
+    assert!(opened[0]["lastOpenedAt"].is_string());
+    assert!(opened[1]["lastOpenedAt"].is_null());
     let learning = user.context(&pool, &project).await;
     assert_eq!(learning["goal"]["markdown"], "Build a Rust CLI");
     assert_eq!(v1["description"], learning["goal"]);

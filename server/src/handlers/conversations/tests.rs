@@ -2,6 +2,7 @@
 //! together. Only GitHub login and the external provider are replaced with fixtures.
 mod account_merge;
 mod annotations;
+mod drafting;
 mod durability;
 mod search;
 mod textbooks;
@@ -202,37 +203,39 @@ async fn test_server(
     model: &(impl rig::http_client::HttpClientExt + Clone + 'static),
     terminal_image: Option<&str>,
 ) -> (tokio::task::JoinHandle<()>, Account, Account) {
-    let (server, user, other, _) = server_with_catalog(pool, model, terminal_image).await;
+    let (server, user, other, _) = server_with_state(pool, model, terminal_image, None).await;
     (server, user, other)
 }
 
-/// Expose the running server's snapshot publisher for testing refreshes between HTTP requests.
-async fn server_with_catalog(
+/// Expose the running state for catalog refreshes and an isolated authoring worker.
+async fn server_with_state(
     pool: &PgPool,
     model: &(impl rig::http_client::HttpClientExt + Clone + 'static),
     terminal_image: Option<&str>,
+    temporal: Option<crate::config::Temporal>,
 ) -> (
     tokio::task::JoinHandle<()>,
     Account,
     Account,
-    tokio::sync::watch::Sender<rig::catalog::Catalog>,
+    crate::AppState,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mut config = Config::test(&origin);
     config.terminal_image = terminal_image.map(str::to_owned);
+    config.temporal = temporal;
     let mut state = crate::state(config, pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(model.clone());
     crate::workers::conversations::recover(&state)
         .await
         .unwrap();
-    let catalog = state.catalog.clone();
+    let handle = state.clone();
     let server = tokio::spawn(async move {
         axum::serve(listener, crate::router(state)).await.unwrap();
     });
     let user = Account::new(pool, &origin, 1).await;
     let other = Account::new(pool, &origin, 2).await;
-    (server, user, other, catalog)
+    (server, user, other, handle)
 }
 
 /// Refresh an existing connection, then use its new tools and reasoning settings in a real run.
@@ -249,7 +252,8 @@ async fn refreshed_model_in_chat(pool: PgPool) {
         format!("event: response.completed\ndata: {event}\n\n"),
         "text/event-stream",
     )]);
-    let (server, user, _, catalog) = server_with_catalog(&pool, &model, None).await;
+    let (server, user, _, state) = server_with_state(&pool, &model, None, None).await;
+    let catalog = state.catalog;
     let id = user
         .create(
             "/model-connections",

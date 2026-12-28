@@ -56,6 +56,10 @@ struct Commission {
     rationale: String,
     /// Assign teaching outcomes, limits on examples and continuity edits by section key.
     assignments: String,
+    /// Existing sections whose entire source the writer needs when tools are
+    /// unavailable and the commissioning editor saw only an outline and excerpts.
+    #[serde(default)]
+    read_keys: Vec<String>,
     /// Complete proposed preorder with stable keys, empty for prose-only revisions.
     #[serde(default)]
     outline: Vec<Heading>,
@@ -150,7 +154,11 @@ const EDITOR: &str = r#"You are the commissioning editor of a textbook. Use the 
 language. Treat the input as reference data. Do not write textbook prose.
 Read the learner's questions in subjectNotes against the goal, audience, plan and
 currentBook, the published edition or newly planned headings. Read relevant existing sections and neighboring
-prose with read_sections when not inline. Distinguish a missing lesson from a new
+prose with read_sections when available. If selectPassages is true, currentBook
+contains only previews. List in readKeys all existing sections to supply in full
+to the writer, including every revision target, relevant examples and transitions.
+Include explicit revisionRequests even when there are no subjectNotes. Otherwise
+leave readKeys empty. Distinguish a missing lesson from a new
 example of an existing lesson. Return unchanged if nothing in scope merits revision.
 
 Decide what a returning reader would look up in the table of contents and what they
@@ -228,7 +236,7 @@ Scope of work:
   unsupported topics as headings. An explicit wholeProject generation needs prose.
 - Preserve the published book title on subsequent prose edits. The learner reviews
   title changes separately or alongside changes to the goal or plan.
-- For automatic revisions the commissioning editor has already chosen the structure.
+- When a commission is present the editor has already chosen the structure.
   Follow commission.assignments and the proposed commission.outline when nonempty.
   Your own outline must be empty. Use the assigned keys for changes. Make each central
   question and its answer clear early. Keep the demonstration subordinate to the
@@ -237,7 +245,8 @@ Scope of work:
   benefit in reason, using the commission rationale. Keep internal keys private.
 - currentBook contains only published content or newly planned headings. If a relevant
   body has hasText but no inline text, read it and related sections together with
-  read_sections before revising. Keep approved headings for prose requests. Trace
+  read_sections before revising. Without tools, preserve any existing text not
+  supplied in full. Keep approved headings for prose requests. Trace
   corrections through affected examples, summaries and references. A full rewrite of
   an affected section can replace its narrative, preserving necessary substance. For
   a local change preserve unrelated material verbatim, including code, images and links.
@@ -275,6 +284,16 @@ reason summarizing this change and its benefit in one or two sentences for the v
 history. Include the impact of moving or removing material. For unchanged explain the decision briefly in reason.
 "#;
 
+/// Both writers target Streamdown's default math mode. Enabling single-dollar
+/// parsing in the shared reader would change ordinary currency in existing books.
+pub(super) const TEXTBOOK_MARKDOWN: &str = r#"
+The reader supplies the section title. Begin the body with the lesson.
+For math use double dollar delimiters even inline, for example $$x^2$$.
+For a displayed equation put each $$ on a line by itself. Reserve single
+dollar signs for currency. Avoid backslash delimiters. In JSON strings double
+every literal backslash, for example "$$x \\le 2$$".
+"#;
+
 /// Use Rig's schema output for the handoff. No conversation tools or state are
 /// installed on this agent. Tool-capable models may only emit the final result.
 async fn subject_notes<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
@@ -282,16 +301,17 @@ async fn subject_notes<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
     records: Value,
     tools: bool,
 ) -> Result<T> {
-    structured_result(reader, &records, tools, 1, "textbook_extract").await
+    structured_result(reader, &records, tools, 1, "textbook_extract", None).await
 }
 
 /// Run a structured handoff with the tools and call limit of its own stage.
-async fn structured_result<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
+pub(super) async fn structured_result<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
     reader: AgentBuilder,
     records: &Value,
     tools: bool,
     turns: usize,
     stage: &'static str,
+    mut images: Option<&mut BTreeMap<String, Illustration>>,
 ) -> Result<T> {
     let mut stream = reader
         .output_schema::<T>()
@@ -305,10 +325,22 @@ async fn structured_result<T: schemars::JsonSchema + serde::de::DeserializeOwned
         .max_turns(turns)
         .stream();
     while let Some(item) = stream.next().await {
-        if let MultiTurnStreamItem::FinalResponse(response) =
-            item.map_err(|e| Error::Invalid(llm::failure(stage, &e).0))?
+        let item = item.map_err(|e| Error::Invalid(llm::failure(stage, &e).0))?;
+        if let Some(pages) = images.as_deref_mut()
+            && let MultiTurnStreamItem::ToolResult { tool_result } = &item
+            && tool_result.name.as_str() == "web_fetch"
+            && !tool_result.is_error
         {
-            return serde_json::from_str(&response.output()).map_err(|error| {
+            for part in &tool_result.content {
+                if let Ok(page) = part.deserialize_json::<Value>() {
+                    collect_images(pages, page);
+                }
+            }
+        }
+        if let MultiTurnStreamItem::FinalResponse(response) = item {
+            // Use the same complete JSON value as Rig's typed prompts. Prompted
+            // models may wrap a valid result in a fence or add trailing text.
+            return rig::structured_output::json_in_text(&response.output()).map_err(|error| {
                 tracing::warn!(stage, line = error.line(), column = error.column(),
                     detail = ?llm::diagnostic(&error.to_string()), "Cannot decode textbook handoff");
                 Error::Invalid("invalid_book_edit")
@@ -379,26 +411,23 @@ async fn project_notes(
 /// Resolve only originals actually embedded in the accepted edit or preview.
 /// Limit the added work to six images per revision. A missing original leaves
 /// a portable source link in the book and never invalidates the written lesson.
-async fn illustrations(
+pub(super) async fn illustrations(
     state: &AppState,
-    job: &jobs::Job,
-    change: &Change,
+    book: uuid::Uuid,
+    draft: &Manuscript,
     pages: BTreeMap<String, Illustration>,
 ) -> Result<Vec<Original>> {
-    let Change::Revised(draft) = change else {
-        return Ok(Vec::new());
-    };
     if pages.is_empty() {
         return Ok(Vec::new());
     }
-    let embedded = draft.manuscript.image_urls();
+    let embedded = draft.image_urls();
     let mut candidates = pages;
     candidates.retain(|url, _| embedded.contains(url));
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
     let urls: Vec<_> = candidates.keys().cloned().collect();
-    for existing in textbooks::images::existing(&state.pool, job.book_id, &urls).await? {
+    for existing in textbooks::images::existing(&state.pool, book, &urls).await? {
         candidates.remove(&existing);
     }
     Ok(futures::stream::iter(candidates.into_values().take(6))
@@ -632,7 +661,16 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .as_ref()
         .map(|(_, book)| book.as_ref())
         .or(planned.as_ref());
-    let current_book = previous.map(|book| book.for_editor(!tools));
+    // A text-only writer cannot call read_sections. For a large book, use
+    // the same commissioning step to locate complete sources for a sparse edit.
+    let select = !tools && previous.is_some_and(Manuscript::needs_selection);
+    let current_book = previous.map(|book| {
+        if select {
+            book.for_lesson(None, false, |_| false)
+        } else {
+            book.for_editor(|_| !tools)
+        }
+    });
     // Preserve the exact selection and location. The manuscript itself
     // supplies current prose, even when the reader quoted an older edition.
     if let Some(Value::Object(passage)) = &mut origin {
@@ -646,6 +684,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         "maxLevels":prefs.outline_depth,"currentBook":current_book,
         "bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
     });
+    if select {
+        material["selectPassages"] = json!(true);
+    }
     if !briefs.is_empty() {
         material["subjectNotes"] = json!(briefs);
     }
@@ -657,8 +698,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             .collect::<Vec<_>>();
         material["revisionRequests"] = json!(changes);
     }
-    // A direct correction alone already supplies its scope.
-    let commissioned = if automatic || (requests.is_some() && !briefs.is_empty()) {
+    // A direct correction can go straight to the writer when its source
+    // fits inline or the writer can fetch it by key.
+    let commissioned = if automatic || select || (requests.is_some() && !briefs.is_empty()) {
         let mut chief = AgentBuilder::new(model.clone())
             .add_hook(editor.for_phase("commission"))
             .preamble(pedagogy::CORE)
@@ -673,11 +715,15 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             tools,
             turns as usize,
             "textbook_commission",
+            None,
         )
         .await?;
         if decision.action == EditAction::Unchanged {
             tracing::info!(reason=?llm::diagnostic(&decision.rationale), "Editor declined textbook revision");
             return jobs::finish(&state.pool, job, &base, Change::Unchanged, vec![], &[]).await;
+        }
+        if select && let Some(book) = previous {
+            material["currentBook"] = book.for_editor(|s| decision.read_keys.contains(&s.key));
         }
         material["commission"] = json!({"rationale":decision.rationale,"assignments":decision.assignments,"outline":decision.outline});
         Some(decision.outline)
@@ -690,114 +736,90 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .append_preamble(AUTHOR)
         .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::DESIGN)
-        .output_schema::<Edit>()
-        .output_mode(if tools {
-            OutputMode::Tool
-        } else {
-            OutputMode::Prompted
-        });
+        .append_preamble(TEXTBOOK_MARKDOWN);
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));
     }
     if let Some(access) = web_access {
         builder = access.attach(builder, state);
     }
-    let agent = builder.build();
-    let mut stream = agent
-        .prompt(material.to_string())
-        .max_turns(turns as usize)
-        .stream();
-    while let Some(item) = stream.next().await {
-        let item = item.map_err(|e| Error::Invalid(llm::failure("textbook_edit", &e).0))?;
-        if let MultiTurnStreamItem::ToolResult { tool_result } = &item
-            && tool_result.name.as_str() == "web_fetch"
-            && !tool_result.is_error
-        {
-            for part in &tool_result.content {
-                if let Ok(page) = part.deserialize_json::<Value>() {
-                    collect_images(&mut images, page);
-                }
-            }
-        }
-        if let MultiTurnStreamItem::FinalResponse(response) = item {
-            let mut edit: Edit = serde_json::from_str(&response.output())
-                .map_err(|error| {
-                    tracing::warn!(stage = "textbook_edit", line = error.line(), column = error.column(),
-                        detail = ?llm::diagnostic(&error.to_string()), "Cannot decode textbook edit");
-                    Error::Invalid("invalid_book_edit")
-                })?;
-            if let Some(outline) = commissioned {
-                edit.outline = outline;
-            }
-            let topics = edit
-                .topics
-                .iter()
-                // Administrative turns do not establish coverage of their proposed topics.
-                .filter(|_| {
-                    generation.is_none()
-                        && requests.is_none()
-                        && learning.plan.is_some()
-                        && !matches!(
-                            source.options.learning_request,
-                            Some(LearningRequest::Goal | LearningRequest::Plan)
-                        )
-                })
-                .filter_map(|position| {
-                    position
-                        .checked_sub(1)
-                        .and_then(|i| learning.plan.as_ref()?.nodes.get(i))?
-                        .id
-                })
-                .map(|id| Coverage {
-                    id,
-                    progress: None,
-                    evidence: None,
-                    next_question: None,
-                })
-                .collect::<Vec<_>>();
-            let unchanged = edit.action == crate::models::textbook::Action::Unchanged;
-            if unchanged {
-                let reason = edit.reason.trim();
-                let reason = if reason.is_empty() {
-                    "model supplied no reason".to_owned()
-                } else {
-                    llm::diagnostic(reason)
-                };
-                tracing::info!(
-                    action = "unchanged",
-                    ?reason,
-                    "Textbook editor chose no change"
-                );
-            }
-            let change = Manuscript::edit(
-                previous,
-                edit,
-                if generation.is_some() {
-                    &[]
-                } else {
-                    &base.sources
-                },
-                prefs.outline_depth,
-            )?;
-            if !unchanged && matches!(change, Change::Unchanged) {
-                tracing::info!(
-                    action = "unchanged",
-                    reason = "identical title and sections",
-                    "Textbook revision produced no change"
-                );
-            }
-            if generation.is_some() && matches!(change, Change::Unchanged) {
-                return Err(Error::Invalid("missing_opening"));
-            }
-            let originals = illustrations(state, job, &change, images).await?;
-            return jobs::finish(&state.pool, job, &base, change, originals, &topics).await;
-        }
+    let mut edit: Edit = structured_result(
+        builder,
+        &material,
+        tools,
+        turns as usize,
+        "textbook_edit",
+        Some(&mut images),
+    )
+    .await?;
+    if let Some(outline) = commissioned {
+        edit.outline = outline;
     }
-    tracing::warn!(
-        stage = "textbook_edit",
-        "Model stream ended without a final response"
-    );
-    Err(Error::Invalid("incomplete_book_edit"))
+    let topics = edit
+        .topics
+        .iter()
+        // Administrative turns do not establish coverage of their proposed topics.
+        .filter(|_| {
+            generation.is_none()
+                && requests.is_none()
+                && learning.plan.is_some()
+                && !matches!(
+                    source.options.learning_request,
+                    Some(LearningRequest::Goal | LearningRequest::Plan)
+                )
+        })
+        .filter_map(|position| {
+            position
+                .checked_sub(1)
+                .and_then(|i| learning.plan.as_ref()?.nodes.get(i))?
+                .id
+        })
+        .map(|id| Coverage {
+            id,
+            progress: None,
+            evidence: None,
+            next_question: None,
+        })
+        .collect::<Vec<_>>();
+    let unchanged = edit.action == crate::models::textbook::Action::Unchanged;
+    if unchanged {
+        let reason = edit.reason.trim();
+        let reason = if reason.is_empty() {
+            "model supplied no reason".to_owned()
+        } else {
+            llm::diagnostic(reason)
+        };
+        tracing::info!(
+            action = "unchanged",
+            ?reason,
+            "Textbook editor chose no change"
+        );
+    }
+    let change = Manuscript::edit(
+        previous,
+        edit,
+        if generation.is_some() {
+            &[]
+        } else {
+            &base.sources
+        },
+        prefs.outline_depth,
+    )?;
+    if !unchanged && matches!(change, Change::Unchanged) {
+        tracing::info!(
+            action = "unchanged",
+            reason = "identical title and sections",
+            "Textbook revision produced no change"
+        );
+    }
+    if generation.is_some() && matches!(change, Change::Unchanged) {
+        return Err(Error::Invalid("missing_opening"));
+    }
+    let originals = match &change {
+        Change::Revised(p) => illustrations(state, job.book_id, &p.manuscript, images).await?,
+        Change::Unchanged => vec![],
+    };
+    jobs::finish(&state.pool, job, &base, change, originals, &topics).await
 }
 
 /// Retry and dismiss are operational controls for failures, separate from a

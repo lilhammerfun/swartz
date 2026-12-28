@@ -252,6 +252,9 @@ pub(crate) struct Reply {
     /// The goal warning must be acknowledged separately from a normal draft approval.
     #[serde(default, skip_serializing, rename = "confirmGoal")]
     pub confirm_goal: bool,
+    /// A separate, explicit commission. It must never enter a tool reply or prompt.
+    #[serde(default, skip_serializing, rename = "writeDraft")]
+    pub write_draft: Option<super::drafting::Author>,
     /// A selected option or free-form guidance to the agent.
     #[serde(default)]
     pub feedback: String,

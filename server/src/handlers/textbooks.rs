@@ -64,8 +64,11 @@ async fn status(
     User(user): User,
     Path(project): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let view = jobs::View::Workspace {
+        drafts: s.config.temporal.is_some(),
+    };
     Ok(Json(
-        jobs::list(&s.pool, user, project, jobs::View::Workspace).await?,
+        crate::services::jobs::list(&s, user, project, view).await?,
     ))
 }
 

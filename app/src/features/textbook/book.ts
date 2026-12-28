@@ -35,6 +35,8 @@ export type Job = {
   error: string | null;
   /** Edition the submitted changes apply to. */
   baseVersion: number | null;
+  /** A commissioned draft has no chat material to reconsider after a decline. */
+  fullDraft?: boolean;
   /** Full candidate for reader review. */
   proposal?: {
     /** Proposed description for an unpublished book with no saved goal. */
@@ -82,10 +84,44 @@ export type Discussion = Pick<Thread, "questionPreview" | "answerPreview"> & {
   sourceRanges?: import("@/lib/types").SourceRange[] | null;
 };
 
+/** Work is readable before publication. Working IDs never substitute for a signed-off edition. */
+export type WorkingDraft = {
+  /** Job identity for commands and distinguishing a subsequent commission. */
+  id: string;
+  /** Cancellation retains prose until a new commission takes over. */
+  status: "writing" | "cancelled";
+  /** Monotonic document revision, independent of published history. */
+  revision: number;
+  /** Scope in force when this copy was commissioned. */
+  baseVersion: number;
+  planVersion: number;
+  goalVersion: number | null;
+  /** Only unfinished work still has a writing model and adaptation choice. */
+  modelId?: string;
+  adapt?: boolean;
+  /** Known assignments replace the initial outline estimate on continuation. */
+  remainingRequests?: number | null;
+  /** Section IDs that still have assignments, including split sections. */
+  pending: string[];
+  /** Reader-facing chapters and saved prose only. */
+  manuscript: Manuscript;
+};
+
 /** Each read is scoped to one live owner and project. */
 export type BookView = {
   /** The goal associated with the requested snapshot supplies its description. */
   description: Goal | null;
+  /** Latest approved contents, available even before the first edition. */
+  plan?: Plan;
+  planVersion?: number;
+  /** Omitted on historical edition requests and once a decision is ready. */
+  draft?: WorkingDraft;
+  /** Recorded usage on the latest draft, including any stopped predecessors. */
+  draftUsage?: {
+    requests: number;
+    total: number | null;
+    partial: boolean;
+  } | null;
   /** Absent until the first editorial submission. */
   id: string | null;
   /** Only originals referenced by this edition or a pending proposal. */
@@ -122,6 +158,13 @@ export function bookError(error: unknown) {
   return (
     (
       {
+        drafts_unavailable: translate(
+          "The authoring service is unavailable. You can still save the plan.",
+        ),
+        book_complete: translate("All sections already have text."),
+        plan_required: translate(
+          "Approve a learning plan before writing the textbook.",
+        ),
         version_conflict: translate(
           "A newer edition is available. Review it before trying again.",
         ),

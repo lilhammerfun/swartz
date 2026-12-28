@@ -56,6 +56,11 @@ export default {
   "Second opinion": "子 Agent",
   "Textbook extraction": "教材素材提取",
   "Textbook structure planning": "教材结构规划",
+  "Textbook design": "全书教学设计",
+  "Chapter preparation": "章节备课",
+  "Textbook writing": "教材正文编写",
+  "Publishing this first edition will also save a learning goal based on the plan.":
+    "发布首版教材时，还会根据学习计划保存一份学习目标。",
   "Textbook editing": "教材编辑",
   "Project naming": "项目命名",
   "Note placement": "笔记定位",
@@ -499,6 +504,8 @@ export default {
   goal: "学习目标",
   plan: "学习计划",
   "Your answer won’t change the goal or plan.": "回答不会更改学习目标或计划。",
+  "The plan becomes your table of contents. Start writing now or later from Textbooks.":
+    "学习计划将作为教材目录。你可以现在开始编写，也可以稍后从教材页发起。",
   "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.":
     "批准后，学习计划将作为教材目录。此操作不会编写正文。",
   "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.":
@@ -926,7 +933,7 @@ export default {
   "Subthreads, notes and textbook": "子对话、笔记和教材",
   "Creating…": "正在创建…",
   "Background tasks": "后台任务",
-  "Failed edits ({{count}}) · View tasks": "{{count}} 项编辑失败 · 查看任务",
+  "View failed edits ({{count}})": "查看失败的编辑任务（{{count}}）",
   "Check background tasks": "查询后台任务",
   "No background tasks": "暂无后台任务",
   "Couldn’t load background tasks": "无法加载后台任务",
@@ -936,6 +943,91 @@ export default {
   Queued: "排队中",
   "Awaiting review": "待审阅",
   "Open textbook": "打开教材",
+  "About {{requests}} model requests. Grouping, longer lessons, tools and retries can change usage and cost.":
+    "预计调用模型约 {{requests}} 次。合写短节、拆分长节、使用工具和重试都会影响实际用量与费用。",
+  "Adapt textbook to goal": "按学习目标调整教材",
+  "All sections already have text.": "所有章节都已有正文。",
+  "Allow revisions to sections that no longer fit the goal":
+    "允许修改与学习目标不再相符的章节",
+  "One chapter": "共 1 章",
+  "{{chapters}} chapters": "共 {{chapters}} 章",
+  "Published contents": "正式版目录",
+  "Start filling sections": "开始补全",
+  "Start filling and revising": "开始补全并调整",
+  "Start revising": "开始调整正文",
+  "Allow web research for this book": "允许为本书联网查阅资料",
+  "Also adapt existing sections that no longer fit the goal":
+    "同时调整与学习目标不再相符的已有正文",
+  "An in-flight request can finish. Resume to write the remaining sections.":
+    "正在进行的请求会先完成，恢复后继续编写剩余章节。",
+  "Approve a learning plan before writing the textbook.":
+    "请先确认学习计划，再编写教材。",
+  "Approve and write textbook": "确认并开始编写教材",
+  "Author unavailable": "暂时无法连接编写服务",
+  "Continue from saved draft": "接着已保存的初稿编写",
+  "Continue writing": "继续编写",
+  "Create learning plan": "制定学习计划",
+  "Design a learning plan and textbook contents for my approved goal.":
+    "请根据我已确认的学习目标制定学习计划，并把它作为教材目录供我审阅。",
+  "Designing the textbook": "正在设计全书教学内容",
+  "Fill missing sections": "补全缺失章节",
+  "Finishing draft": "正在完成初稿",
+  "Needs attention": "需要处理",
+  "Pause writing": "暂停编写",
+  "Plan ready": "计划已就绪",
+  "Preparing chapter": "正在准备本章材料",
+  Prioritized: "已设为优先",
+  "Priority respects prerequisites. Other chapters will still be written.":
+    "优先编写前会先完成必要的先修章节，其余章节仍会继续编写。",
+  Read: "阅读",
+  "Read saved part": "阅读已保存部分",
+  "Request saved. Writing starts when the author connects. You can close this page.":
+    "请求已保存。编写服务连接后会自动开始，你可以关闭页面。",
+  "Read the complete draft and decide whether to publish it.":
+    "阅读完整初稿后，决定是否发布到个人教材。",
+  "Read {{title}}": "阅读《{{title}}》",
+  "{{requests}} recorded model requests": "已记录 {{requests}} 次模型请求",
+  "Resume writing": "恢复编写",
+  "Retry this step": "重试当前步骤",
+  "Review the finished draft before publishing.":
+    "全书完成后，由你审阅并决定是否发布。",
+  "Save goal and plan only": "仅保存目标和计划",
+  "Save plan only": "仅保存学习计划",
+  "Saved draft": "已保留初稿",
+  "Declining discards this draft. Your published editions stay unchanged.":
+    "拒绝后将丢弃这份初稿，已经发布的版本保持不变。",
+  "Saved sections are still readable. Live controls will return when the author reconnects.":
+    "已保存的章节仍可阅读。编写服务恢复连接后可以继续操作。",
+  "Stop writing": "停止编写",
+  "Stop writing?": "停止编写教材？",
+  "The goal, plan or edition changed. Continue with the latest version to reuse saved sections that still belong in the book.":
+    "学习目标、目录或教材版本已变更。继续编写时会采用最新版本，保留仍在目录中的已写内容。",
+  "Stopping after this step": "当前步骤完成后停止",
+  "Textbook draft": "教材初稿",
+  "The authoring service is unavailable. You can still save the plan.":
+    "编写服务暂不可用，仍可单独保存计划。",
+  "The current request may still be billed. Saved sections will be kept for later.":
+    "当前请求仍可能产生费用。系统会保留已保存的章节，方便以后继续编写。",
+  "The finished draft will publish directly to your private textbook.":
+    "初稿完成后会直接发布到你的个人教材。",
+  "Waiting for the author": "等待编写服务",
+  "Write sooner": "优先编写",
+  "Write textbook": "编写整本教材",
+  "Writing model": "编写模型",
+  "Writing needs attention": "编写遇到问题",
+  "Writing section": "正在编写正文",
+  "Writing stopped": "已停止编写",
+  "Writing textbook": "正在编写教材",
+  "You can close this page. New sections appear here as they are saved.":
+    "关闭页面后仍会继续编写。每节保存后即可在这里阅读。",
+  "Your goal is ready. Design a learning plan to choose the chapters.":
+    "学习目标已确认。接下来可以制定学习计划，确定教材目录。",
+  "Saved sections are safe. An interrupted request may be missing from usage. Retrying can incur another charge.":
+    "已保存的正文会保留。中断的请求可能未计入用量，重试可能再次产生费用。",
+  "{{chapters}} chapters, {{sections}} sections including chapter openings":
+    "共 {{chapters}} 章，含章首在内共 {{sections}} 节",
+  "{{done}} of {{total}} sections": "已完成 {{done}} / {{total}} 节",
+  "{{missing}} sections to fill": "待补全 {{missing}} 节",
   "Choose answers in chat or open the textbook to get started.":
     "从对话中挑选回答，或打开教材开始编写。",
   "Support pane": "辅助面板",

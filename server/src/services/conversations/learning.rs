@@ -11,7 +11,7 @@ use crate::{
         },
         nonempty,
     },
-    storage::{goals, learning, study},
+    storage::{goals, learning, study, textbooks::drafts},
 };
 use chrono::{DateTime, Utc};
 use rig::tool::{ContextValue, Tool, ToolContext, ToolExecutionError};
@@ -298,7 +298,36 @@ pub(crate) async fn answer(
     } else {
         "swartz.reply"
     };
-    let result = respond(&mut tx, key, id, &mut checkpoint, question, &reply).await?;
+    let project = question.project_id;
+    if reply.write_draft.is_some()
+        && (reply.decision != Decision::Review(Approval::Approve)
+            || question
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.plan.is_none()))
+    {
+        return Err(Error::Invalid("plan_required"));
+    }
+    let mut result = respond(&mut tx, key, id, &mut checkpoint, question, &reply).await?;
+    if let Some(author) = reply.write_draft {
+        // The learning decision still holds the project lock. A failed admission
+        // rolls back the decision so the learner can choose to save only.
+        let context = checkpoint
+            .learning
+            .as_ref()
+            .ok_or(Error::Conflict("question_closed"))?;
+        let scope = drafts::Scope {
+            version: None,
+            plan: context
+                .plan_version
+                .ok_or(Error::Invalid("plan_required"))?,
+            goal: context.goal.as_ref().map(|g| g.version),
+        };
+        let job =
+            crate::services::drafting::admit(state, &mut tx, key.user, project, author, scope)
+                .await?;
+        result["draftJobId"] = json!(job);
+    }
     let aside = Aside::new(
         kind,
         Author::user(),
@@ -382,7 +411,7 @@ pub(super) async fn respond(
     }
     let review = Review {
         id,
-        run: key.id,
+        run: Some(key.id),
         user: key.user,
         subject: Subject::Learning,
     };

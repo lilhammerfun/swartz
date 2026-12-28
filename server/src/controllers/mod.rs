@@ -4,6 +4,7 @@ pub(crate) mod home;
 pub(crate) mod pages;
 pub(crate) mod reading;
 pub(crate) mod search;
+pub(crate) mod textbook_drafts;
 pub(crate) mod textbook_images;
 pub(crate) mod web;
 

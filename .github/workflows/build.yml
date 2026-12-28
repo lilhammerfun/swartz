@@ -181,6 +181,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server -> target
+      - name: Install Protocol Buffers compiler for the Temporal SDK
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: pnpm format:check && pnpm test && pnpm build
@@ -197,7 +199,8 @@ jobs:
           install -Dm755 server/target/release/swartz-server release/bin/swartz-server
           mkdir -p release/app
           cp -a app/out release/app/out
-          tar -czf swartz.tar.gz -C release bin app
+          install -Dm644 deploy/swartz-authoring.service release/deploy/swartz-authoring.service
+          tar -czf swartz.tar.gz -C release bin app deploy
       - uses: actions/upload-artifact@v4
         with:
           name: swartz-web

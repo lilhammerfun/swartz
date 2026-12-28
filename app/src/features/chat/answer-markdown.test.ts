@@ -1,7 +1,8 @@
 /** Exercise selection against the same sanitized syntax tree as completed chat answers. */
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { math } from "@streamdown/math";
+import { createMathPlugin, math } from "@streamdown/math";
+import { textbookInlineMath } from "../../lib/markdown-typography.ts";
 import type { ElementContent, Root } from "hast";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -41,6 +42,33 @@ function parse(source: string) {
   );
   return nodes;
 }
+
+test("textbook variables use the reader's native math mode and currency retains its dollar signs", () => {
+  /** Exercise the real parser so Markdown code and formula delimiters stay distinct. */
+  function page(children: string) {
+    return renderToStaticMarkup(
+      createElement(Streamdown, {
+        mode: "static",
+        plugins: {
+          math: createMathPlugin({
+            singleDollarTextMath: textbookInlineMath(children),
+          }),
+        },
+        children,
+      }),
+    );
+  }
+  const lesson = page(
+    "For $ n $ uses, $$f(n)=5+2n$$. Compare $f(5)$ and `$code$`.",
+  );
+  assert.equal(lesson.match(/class="katex"/g)?.length, 3);
+  assert.ok(lesson.includes("$code$"));
+  const prices = page("Pay $5 plus $2 per use. Compare $3 with $$f(n)$$.");
+  assert.equal(prices.match(/class="katex"/g)?.length, 1);
+  assert.ok(prices.includes("Pay $5 plus $2 per use. Compare $3"));
+  assert.equal(textbookInlineMath("This costs $ 5 or $ 7."), false);
+  assert.equal(textbookInlineMath("Only $$x$$ and $$y$$."), false);
+});
 
 test("block multi-selection preserves reading order, exact gaps and Markdown syntax", () => {
   const heading = "# Heading";

@@ -3,8 +3,9 @@
 use crate::models::{Error, Result};
 use chrono::{DateTime, Utc};
 use rig::{
-    agent::{AgentHook, HookContext, OutcomeAction, OutcomeEvent},
+    agent::{AgentHook, DispatchAction, DispatchEvent, HookContext, OutcomeAction, OutcomeEvent},
     completion::Usage,
+    effect::{EffectId, EffectKind},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,6 +62,19 @@ pub(crate) struct Meter {
     provider: String,
     /// Requested provider model identifier.
     model: String,
+    /// Independent draft workers may disappear before a completion outcome.
+    /// Other callers retain the ordinary single write after a response.
+    record_dispatch: bool,
+}
+
+/// One serial model call within this Rig run. The run-local scratchpad carries
+/// only the row identity, so a process loss leaves unknown counters in the ledger.
+#[derive(Clone)]
+struct Dispatched {
+    /// Rig's effect identity distinguishes the completion from tool dispatches.
+    effect: EffectId,
+    /// Generated primary key of the attempt, owned by the current meter.
+    row: i64,
 }
 
 impl Meter {
@@ -82,7 +96,15 @@ impl Meter {
             purpose,
             provider: provider.into(),
             model: model.into(),
+            record_dispatch: false,
         }
+    }
+
+    /// Count the start of a request even if the process never sees its outcome.
+    /// A dispatch records an attempt, not a provider acknowledgement or invoice.
+    pub(crate) fn track_dispatch(mut self) -> Self {
+        self.record_dispatch = true;
+        self
     }
 
     /// A child or reader shares the parent task but performs independent calls.
@@ -93,9 +115,13 @@ impl Meter {
         }
     }
 
-    /// Never retry a paid call or discard its output because accounting failed.
+    /// The conversation driver dispatches directly, outside the agent hooks.
     pub(crate) async fn record(&self, usage: Option<Usage>, outcome: &'static str) {
-        let u = usage.unwrap_or_default();
+        self.finish(None, usage.unwrap_or_default(), outcome).await;
+    }
+
+    /// Count observed outcomes once, independently of provisional ledger rows.
+    async fn finish(&self, row: Option<i64>, u: Usage, outcome: &'static str) {
         // Only include canonical vendors and internal task names. A gateway model
         // name is free-form and cannot be used as a metric label.
         let vendor = crate::clients::llm::vendor(&self.provider);
@@ -109,34 +135,68 @@ impl Meter {
                 .increment(tokens);
             }
         }
-        let result=sqlx::query("INSERT INTO swartz.model_usage
-            (owner_id,project_id,task_id,purpose,provider,model,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-            .bind(self.user).bind(self.project).bind(self.task).bind(self.purpose).bind(&self.provider).bind(&self.model)
+        self.save(row, u).await;
+    }
+
+    /// Fill in the original row if dispatch was recorded. Keep unknown fields
+    /// null and allow model execution to continue even if accounting fails.
+    async fn save(&self, row: Option<i64>, u: Usage) -> Option<i64> {
+        let query = match row {
+            Some(id) => sqlx::query_scalar("UPDATE swartz.model_usage SET
+                input_tokens=$2,output_tokens=$3,total_tokens=$4,cached_tokens=$5,reasoning_tokens=$6
+                WHERE id=$1 RETURNING id").bind(id),
+            None => sqlx::query_scalar("INSERT INTO swartz.model_usage
+                (owner_id,project_id,task_id,purpose,provider,model,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id")
+                .bind(self.user).bind(self.project).bind(self.task).bind(self.purpose).bind(&self.provider).bind(&self.model),
+        };
+        query
             .bind(u.input_tokens.and_then(|v| i64::try_from(v).ok()))
             .bind(u.output_tokens.and_then(|v| i64::try_from(v).ok()))
             .bind(u.total_tokens.and_then(|v| i64::try_from(v).ok()))
             .bind(u.cached_input_tokens.and_then(|v| i64::try_from(v).ok()))
             .bind(u.reasoning_tokens.and_then(|v| i64::try_from(v).ok()))
-            .execute(&self.pool).await;
-        if let Err(error) = result {
-            tracing::warn!(task=%self.task,purpose=self.purpose,%error,"Token usage was not saved");
-        }
+            .fetch_one(&self.pool).await
+            .inspect_err(|error| tracing::warn!(task=%self.task,purpose=self.purpose,%error,"Token usage was not saved"))
+            .ok()
     }
 }
 
 impl AgentHook for Meter {
-    /// Observe model outcomes before tool execution or schema validation.
-    /// A tool result itself consumes no additional model tokens.
-    async fn on_outcome(&self, _: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
-        if event.tool_name().is_none() {
+    /// Rig dispatches one completion at a time per run. A later tool invocation
+    /// must never consume or replace its parent completion's usage record.
+    async fn on_dispatch(&self, ctx: &HookContext, event: DispatchEvent<'_>) -> DispatchAction {
+        if self.record_dispatch
+            && matches!(event.kind, EffectKind::Completion { .. })
+            && let Some(row) = self.save(None, Usage::default()).await
+        {
+            ctx.scratchpad().insert(Dispatched {
+                effect: event.id,
+                row,
+            });
+        }
+        DispatchAction::Proceed
+    }
+
+    /// Record provider usage even for a rejected structured response. A tool
+    /// result itself consumes no additional model tokens.
+    async fn on_outcome(&self, ctx: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
+        if matches!(event.kind, EffectKind::Completion { .. }) {
             let outcome = match event.outcome {
                 Ok(_) => "success",
                 Err(error) if error.http_status == Some(429) => "provider_rate_limit",
                 Err(_) => "provider_error",
             };
-            self.record(event.completion().map(|response| response.usage), outcome)
-                .await;
+            let row = ctx
+                .scratchpad()
+                .remove::<Dispatched>()
+                .filter(|p| p.effect == event.id)
+                .map(|p| p.row);
+            let usage = event
+                .completion()
+                .map(|response| response.usage)
+                .unwrap_or_default();
+            self.finish(row, usage, outcome).await;
         }
         OutcomeAction::proceed()
     }

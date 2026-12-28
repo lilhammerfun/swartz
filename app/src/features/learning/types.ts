@@ -79,6 +79,8 @@ export type LearningReply = {
   decision: "approve" | "answer" | "decline" | "defer";
   /** The learner's original text, never used to infer approval. */
   feedback: string;
+  /** Present only when this reply also commissioned the full book. */
+  draftJobId?: string;
   /** Returned after the tool has processed the decision. */
   status: "not_saved" | "unchanged" | "saved";
   /** Only a committed change returns the newly written versions. */

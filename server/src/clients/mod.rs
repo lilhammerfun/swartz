@@ -5,6 +5,7 @@ pub(crate) mod google;
 pub(crate) mod images;
 pub mod llm;
 pub(crate) mod resend;
+pub(crate) mod temporal;
 pub(crate) mod terminal;
 pub(crate) mod web;
 

@@ -29,7 +29,14 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
   const term = query.trim().toLocaleLowerCase();
   const books = projects.flatMap((project, index) => {
     const status = statuses[index].data;
-    if (!status || (!status.version && !status.jobs.length)) return [];
+    if (
+      !status ||
+      (!status.version &&
+        !status.jobs.length &&
+        !status.scope &&
+        !status.savedDraft)
+    )
+      return [];
     const title = status.title || project.title;
     if (
       ![title, project.title].some((text) =>
