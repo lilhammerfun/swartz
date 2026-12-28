@@ -30,7 +30,10 @@ async fn main() -> anyhow::Result<()> {
         // The web process owns migrations and recovery for conversation jobs.
         let state = swartz_server::state(config, pool)?;
         swartz_server::workers::catalog::start(&state);
-        return swartz_server::workers::drafts::run(state, shutdown()).await;
+        return tokio::select! {
+            result = swartz_server::workers::drafts::run(state.clone(), shutdown()) => result,
+            result = swartz_server::authoring_probe(state.clone()) => result,
+        };
     }
     storage::migrate(&pool).await?;
     if std::env::args().nth(1).as_deref() == Some("--migrate-files") {
@@ -38,9 +41,29 @@ async fn main() -> anyhow::Result<()> {
     }
     // Hold a database lock for this process: startup recovery is only valid for a single executor.
     let instance = storage::acquire_executor_lock(&pool).await?;
+    // Losing ownership must stop every executor, even while HTTP is draining.
+    tokio::select! {
+        biased;
+        result = instance.monitor() => result?,
+        result = serve(config, pool, instance.clone()) => result?,
+    }
+    if let Some(provider) = telemetry {
+        // The exporter has its own thread and must not block an async runtime worker.
+        let _ = tokio::task::spawn_blocking(move || provider.shutdown()).await;
+    }
+    Ok(())
+}
+
+/// Start the HTTP executor only under the supervision of its database session.
+async fn serve(
+    config: Config,
+    pool: sqlx::PgPool,
+    instance: std::sync::Arc<storage::ExecutorLock>,
+) -> anyhow::Result<()> {
     swartz_server::initializers::observability::metrics(&pool).await;
     let addr = config.listen_addr.clone();
-    let state = swartz_server::state(config, pool)?;
+    let mut state = swartz_server::state(config, pool)?;
+    state.executor = Some(instance);
     swartz_server::services::files::start(state.pool.clone());
     swartz_server::workers::catalog::start(&state);
     swartz_server::workers::authoring::start(state.clone()).await?;
@@ -59,11 +82,6 @@ async fn main() -> anyhow::Result<()> {
         _ = async { stop.await; tokio::time::sleep(std::time::Duration::from_secs(8)).await } => {
             tracing::warn!("HTTP shutdown grace period elapsed");
         }
-    }
-    drop(instance);
-    if let Some(provider) = telemetry {
-        // The exporter has its own thread and must not block an async runtime worker.
-        let _ = tokio::task::spawn_blocking(move || provider.shutdown()).await;
     }
     Ok(())
 }

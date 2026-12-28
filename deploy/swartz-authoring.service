@@ -13,6 +13,7 @@ WorkingDirectory=/srv/swartz/current
 EnvironmentFile=/etc/swartz/production.env
 EnvironmentFile=-/etc/swartz/storage.env
 EnvironmentFile=/etc/swartz/authoring.env
+Environment=SWARTZ_AUTHORING_HEALTH_PORT=17424
 UnsetEnvironment=GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GITHUB_REDIRECT_URI GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY RESEND_FROM SWARTZ_REVIEW_LOGIN
 # The web process applies pending migrations before it binds the listener.
 ExecStartPre=/usr/bin/curl --noproxy * --fail --silent --show-error --output /dev/null --retry 20 --retry-connrefused --retry-delay 1 --max-time 2 http://${LISTEN_ADDR}/api/v1/health/ready

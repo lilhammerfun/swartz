@@ -21,14 +21,58 @@ pub(crate) async fn client(state: &AppState) -> anyhow::Result<&Client> {
                 .temporal
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Drafts disabled"))?;
-            let connection =
-                Connection::connect(ConnectionOptions::new(config.address.clone()).build()).await?;
+            let connection = Connection::connect(
+                ConnectionOptions::new(config.address.clone())
+                    .identity(format!("swartz-{}", Uuid::new_v4()))
+                    .build(),
+            )
+            .await?;
             Ok(Client::new(
                 connection,
                 ClientOptions::new(config.namespace.clone()).build(),
             )?)
         })
         .await
+}
+
+/// Confirm that this process has polled both queues in its configured namespace.
+/// A fresh connection identity prevents a previous worker's recent polls from counting.
+pub(crate) async fn polling(state: &AppState) -> anyhow::Result<bool> {
+    use temporalio_common::protos::temporal::api::{
+        enums::v1::TaskQueueType, taskqueue::v1::TaskQueue,
+        workflowservice::v1::DescribeTaskQueueRequest,
+    };
+    let client = client(state).await?;
+    let connection = client.connection();
+    let config = state
+        .config
+        .temporal
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Drafts disabled"))?;
+    for kind in [TaskQueueType::Workflow, TaskQueueType::Activity] {
+        let request = DescribeTaskQueueRequest {
+            namespace: config.namespace.clone(),
+            task_queue: Some(TaskQueue {
+                name: config.queue.clone(),
+                ..Default::default()
+            }),
+            task_queue_type: kind as i32,
+            ..Default::default()
+        };
+        let response = connection
+            .workflow_service()
+            .describe_task_queue(temporalio_client::tonic::Request::new(request))
+            .await?
+            .into_inner();
+        if !response
+            .pollers
+            .iter()
+            .any(|p| p.identity == connection.identity())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Deliver the latest committed intent. A stop can overtake an unacknowledged

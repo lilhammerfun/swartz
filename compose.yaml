@@ -1,0 +1,105 @@
+# For local use. Only the application is published, on host loopback.
+x-app-env: &app-env
+  DATABASE_URL: postgresql://swartz:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/swartz
+  MODEL_CREDENTIALS_ENCRYPTION_KEY: ${MODEL_CREDENTIALS_ENCRYPTION_KEY:?Set MODEL_CREDENTIALS_ENCRYPTION_KEY}
+  SWARTZ_TEMPORAL_ADDRESS: http://temporal:7233
+  SWARTZ_REDIS_URL: redis://redis:6379
+  SWARTZ_S3_ENDPOINT: http://storage:9000
+  SWARTZ_S3_ALLOW_HTTP: "true"
+  SWARTZ_S3_BUCKET: swartz
+  SWARTZ_S3_REGION: us-east-1
+  SWARTZ_S3_ACCESS_KEY_ID: swartz
+  SWARTZ_S3_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY}
+
+x-probe: &probe
+  interval: 5s
+  timeout: 4s
+  retries: 12
+  start_period: 10s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: swartz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      <<: *probe
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, swartz, -d, swartz]
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      <<: *probe
+      test: [CMD, redis-cli, ping]
+
+  storage:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: swartz
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY}
+      RUSTFS_BOOTSTRAP_ENDPOINT: http://127.0.0.1:9000
+    configs:
+      - source: buckets
+        target: /etc/rustfs/bootstrap/buckets.json
+    volumes:
+      - objects:/data
+    healthcheck:
+      <<: *probe
+      test: [CMD, curl, -fsS, http://127.0.0.1:9000/health/ready]
+
+  temporal:
+    image: temporalio/temporal:1.10.0
+    command: [server, start-dev, --headless, --ip, 0.0.0.0, --db-filename, /home/temporal/swartz.db]
+    volumes:
+      - temporal:/home/temporal
+    healthcheck:
+      <<: *probe
+      test: [CMD, temporal, operator, cluster, health]
+
+  web:
+    build: .
+    image: ${COMPOSE_PROJECT_NAME}-app:local
+    pull_policy: never
+    restart: on-failure
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+    environment:
+      <<: *app-env
+      LISTEN_ADDR: 0.0.0.0:17422
+      PUBLIC_ORIGIN: http://127.0.0.1:${SWARTZ_PORT:-17422}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Set GITHUB_CLIENT_ID}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Set GITHUB_CLIENT_SECRET}
+      GITHUB_REDIRECT_URI: http://127.0.0.1:${SWARTZ_PORT:-17422}/api/v1/auth/github/callback
+    ports:
+      - "127.0.0.1:${SWARTZ_PORT:-17422}:17422"
+    healthcheck:
+      <<: *probe
+      test: [CMD, curl, -fsS, http://127.0.0.1:17422/api/v1/health/ready]
+
+  authoring:
+    image: ${COMPOSE_PROJECT_NAME}-app:local
+    pull_policy: never
+    command: [--authoring-worker]
+    restart: on-failure
+    stop_grace_period: 90s
+    environment: *app-env
+    depends_on:
+      web: { condition: service_healthy }
+    healthcheck:
+      <<: *probe
+      test: [CMD, curl, -fsS, http://127.0.0.1:17424/health/ready]
+
+configs:
+  buckets:
+    content: '["swartz"]'
+
+volumes:
+  postgres:
+  objects:
+  temporal:

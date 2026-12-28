@@ -88,13 +88,28 @@ activate() {
     sudo -n /usr/bin/systemctl restart swartz.service
 }
 
-# Check both the expected binary and its real PostgreSQL dependency.
+# PartOf restarts the worker with the web service. Its loopback probe is served
+# by that worker only after Temporal has observed this process on both queues.
+authoring_healthy() {
+  local expected=$1
+  # A rollback may predate the worker or the addition of its readiness port.
+  if [[ "$expected" != "$revision" && ! -f current/deploy/swartz-authoring.service ]]; then return 0; fi
+  systemctl is-active --quiet swartz-authoring.service || return 1
+  if [[ "$expected" != "$revision" ]] && ! grep -q '^Environment=SWARTZ_AUTHORING_HEALTH_PORT=' current/deploy/swartz-authoring.service; then
+    return 0
+  fi
+  curl -fsS --max-time 4 http://127.0.0.1:17424/health/ready 2>/dev/null |
+    grep -Fq -- "\"revision\":\"$expected\""
+}
+
+# Require both processes to serve the same revision before accepting the release.
 healthy() {
   local expected=$1
   for _ in {1..30}; do
     if curl -fsS --max-time 2 http://172.17.0.1:17422/api/v1/health/live 2>/dev/null |
       grep -Fq -- "\"revision\":\"$expected\"" &&
-      curl -fsS --max-time 2 http://172.17.0.1:17422/api/v1/health/ready >/dev/null 2>&1; then
+      curl -fsS --max-time 2 http://172.17.0.1:17422/api/v1/health/ready >/dev/null 2>&1 &&
+      authoring_healthy "$expected"; then
       return 0
     fi
     sleep 2

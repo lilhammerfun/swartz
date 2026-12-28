@@ -2,6 +2,7 @@
 pub mod clients;
 pub mod config;
 mod controllers;
+pub use controllers::health::authoring_probe;
 mod handlers;
 pub mod initializers;
 mod middleware;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub config: Arc<config::Config>,
     /// Application PostgreSQL connection pool.
     pub pool: PgPool,
+    /// Only the web executor acquires this session before starting recovery.
+    pub executor: Option<Arc<storage::ExecutorLock>>,
     /// Optional, expendable cache. PostgreSQL always authorizes the current reader.
     pub(crate) cache: Option<redis::aio::ConnectionManager>,
     /// Shared HTTP connection pool; each request supplies its own user credentials.
@@ -64,6 +67,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         cache: clients::cache::connect(),
         config: Arc::new(config),
         pool,
+        executor: None,
         public_web: clients::images::client()?,
         catalog: tokio::sync::watch::Sender::new(rig::catalog::Catalog::builtin().clone()),
         model_transport: rig::providers::registry::ConnectOptions::new()
@@ -80,6 +84,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
     let v1 = handlers::router()
+        .merge(controllers::health::router())
         .merge(controllers::vitals::router())
         .merge(controllers::web::router())
         .merge(controllers::search::router())

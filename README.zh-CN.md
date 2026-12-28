@@ -44,22 +44,55 @@ Rust 服务端使用 [Rig](https://github.com/0xPlaygrounds/rig) 的 `AgentBuild
 
 ## 快速开始
 
-### 前置环境
+### 使用 Docker Compose 在本机运行
 
-- Node.js `>= 22.20` 与[项目指定的 pnpm 版本](app/package.json)
-- [Rust 工具链](rust-toolchain.toml)（`1.98.0`）
-- PostgreSQL（连接账号需具备创建 schema 和建表权限）
-
-### 1. 克隆仓库并构建前端
+准备 Docker、Compose 2.23.1 或更高版本及 OpenSSL。[注册 GitHub OAuth 应用](https://github.com/settings/applications/new)，将主页设为 `http://127.0.0.1:17422`，回调地址设为 `http://127.0.0.1:17422/api/v1/auth/github/callback`。两种启动方式均使用该应用。
 
 ```sh
 git clone https://github.com/lilhammerfun/swartz.git
 cd swartz
-pnpm --dir app install --frozen-lockfile
-pnpm --dir app build
+(
+  umask 077
+  set -C
+  {
+    echo 'GITHUB_CLIENT_ID=<client-id>'
+    echo 'GITHUB_CLIENT_SECRET=<client-secret>'
+    echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+    echo "RUSTFS_SECRET_KEY=$(openssl rand -hex 24)"
+    echo "MODEL_CREDENTIALS_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+  } > .env
+)
 ```
 
-### 2. 配置本地环境变量文件
+在 `.env` 中替换两个占位符。重启后需继续使用这份文件和原加密密钥。如需更改宿主机端口，在 `.env` 中设置 `SWARTZ_PORT`，并同步更新两处 OAuth 地址。
+
+```sh
+docker compose up --build --wait
+docker compose ps
+```
+
+打开 [OpenSwartz](http://127.0.0.1:17422/)，使用 GitHub 登录，在设置中添加自己的模型服务商密钥。[Compose](compose.yaml) 启动 Web 应用、教材编写 Worker、PostgreSQL、Redis、RustFS 和持久化的 Temporal 开发服务器。仅 Web 端口映射到本机回环地址，默认不启用终端工具。
+
+运行 `docker compose logs -f web authoring` 查看日志。`docker compose down` 停止服务并保留数据卷，之后用 `docker compose up --wait` 重新启动。
+
+### 从源码构建
+
+#### 前置环境
+
+- Node.js `>= 22.20` 与[项目指定的 pnpm 版本](app/package.json)
+- [Rust 工具链](rust-toolchain.toml)（`1.98.0`）
+- PostgreSQL（连接账号需具备创建 schema 和建表权限）
+- Protocol Buffers 编译器 `protoc` 和标准定义文件（Debian / Ubuntu 安装 `protobuf-compiler` 和 `libprotobuf-dev`）
+
+#### 1. 克隆仓库并构建前端
+
+```sh
+git clone https://github.com/lilhammerfun/swartz.git
+cd swartz
+(cd app && pnpm install --frozen-lockfile && pnpm build)
+```
+
+#### 2. 配置本地环境变量文件
 
 在仓库根目录创建以下两个文件并替换尖括号占位符。为本地开发注册 GitHub OAuth App，并将回调地址设为 `GITHUB_REDIRECT_URI` 的值。
 
@@ -85,7 +118,7 @@ MODEL_CREDENTIALS_ENCRYPTION_KEY=<base64-key>
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
-### 3. 启动服务
+#### 3. 启动服务
 
 在仓库根目录启动 Rust 服务。启动时会自动执行 PostgreSQL 数据库迁移，并在同一来源下同时提供 API 与构建好的前端静态页面。
 
@@ -93,7 +126,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 cargo run --locked --manifest-path server/Cargo.toml
 ```
 
-打开 [http://127.0.0.1:17422/](http://127.0.0.1:17422/) 并使用 GitHub 登录。修改前端代码后，重新运行 `pnpm --dir app build` 并刷新页面即可。
+打开 [http://127.0.0.1:17422/](http://127.0.0.1:17422/) 并使用 GitHub 登录。修改前端代码后，重新运行 `(cd app && pnpm build)` 并刷新页面即可。
 
 ## 配置说明
 
@@ -110,6 +143,15 @@ cargo run --locked --manifest-path server/Cargo.toml
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | 否 | — | 启用 Google OAuth 登录（回调地址为 `${PUBLIC_ORIGIN}/api/v1/auth/google/callback`） |
 | `RESEND_API_KEY`、`RESEND_FROM` | 否 | — | 通过 Resend 启用邮箱验证码登录 |
 | `SWARTZ_TERMINAL_IMAGE` | 否 | — | 包含 Bash 与 GNU `timeout` 的本地 Docker 镜像，用于启用隔离终端工具 |
+| `SWARTZ_TEMPORAL_ADDRESS` | 否 | — | 启用整书初稿的 Temporal gRPC 地址，编写 Worker 必填 |
+| `SWARTZ_TEMPORAL_NAMESPACE` / `SWARTZ_TEMPORAL_TASK_QUEUE` | 否 | `default` / `swartz-textbooks` | Web 与 Worker 使用相同的命名空间和队列，各部署实例使用独立队列 |
+| `SWARTZ_AUTHORING_HEALTH_PORT` | 否 | `17424` | 编写 Worker 在回环地址上的就绪检查端口 |
+| `SWARTZ_REDIS_URL` | 否 | — | Redis 缓存地址 |
+| `SWARTZ_S3_ENDPOINT`、`SWARTZ_S3_REGION`、`SWARTZ_S3_BUCKET`、`SWARTZ_S3_ACCESS_KEY_ID`、`SWARTZ_S3_SECRET_ACCESS_KEY` | 否 | — | 使用兼容 S3 的私有文件存储时须同时配置这五项 |
+| `SWARTZ_S3_ALLOW_HTTP` | 否 | `false` | 仅在可信的本地存储网络中允许通过非回环地址使用 HTTP |
+| `SWARTZ_LOCAL_MODEL_BASE_URL` | 否 | — | 仅供监听回环地址的本地服务使用的模型网关 |
+| `SWARTZ_METRICS_ADDR`、`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 否 | — | 私有指标监听地址与 OTLP 追踪地址，按需分别配置 |
+| `SWARTZ_REVIEW_LOGIN` | 否 | — | 限时应用审核账号，常规使用时留空 |
 
 ## 仓库结构与开发命令
 
@@ -124,11 +166,21 @@ cargo run --locked --manifest-path server/Cargo.toml
 常用开发与检查命令（详见 [`justfile`](justfile)）：
 
 ```sh
-just build   # 构建前端静态产物（pnpm --dir app build）
+just build   # 构建前端静态产物
 just serve   # 启动 Rust 服务
+just authoring-worker  # 单独启动教材编写 Worker
 just dev     # 重新构建前端并启动服务
 just test    # 运行 Rust 与前端单元测试（无需数据库）
 just check   # 运行 cargo fmt、clippy、TypeScript 类型检查与 Prettier 格式检查
+```
+
+从源码运行整书编写时，在启动 Web 前将 `SWARTZ_TEMPORAL_ADDRESS` 写入 `.env.server.local`。本地使用 Temporal CLI 时，地址填 `http://127.0.0.1:7233`，运行 `temporal server start-dev --headless`。Web 就绪后在另一终端运行 `just authoring-worker`，用 `curl -fsS http://127.0.0.1:17424/health/ready` 检查状态。
+
+[CI 集成测试](.github/workflows/build.yml)使用隔离服务。将环境变量 `DATABASE_URL` 指向**可丢弃的 PostgreSQL 测试实例**，账号需有创建数据库的权限。将 `SWARTZ_TEMPORAL_ADDRESS` 指向独立的 Temporal 测试服务，并启动 Docker。
+
+```sh
+docker pull debian:bookworm-slim
+SWARTZ_TERMINAL_IMAGE=debian:bookworm-slim cargo test --manifest-path server/Cargo.toml --locked --lib --bins -- --include-ignored --test-threads=2
 ```
 
 ## 许可证

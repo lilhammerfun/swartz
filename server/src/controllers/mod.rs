@@ -1,5 +1,6 @@
 //! HTTP endpoints for browser navigation, account settings and authentication.
 pub(crate) mod auth;
+pub(crate) mod health;
 pub(crate) mod home;
 pub(crate) mod pages;
 pub(crate) mod reading;

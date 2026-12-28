@@ -88,6 +88,7 @@ async fn commission_and_review(pool: PgPool) {
     ]);
     let (server, user, other, mut state) =
         server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    assert!(!temporal::polling(&state).await.unwrap());
     let connection = user
         .create(
             "/model-connections",
@@ -309,6 +310,7 @@ async fn commission_and_review(pool: PgPool) {
             approved["states"]
         );
         wait_for_completion(&state, id).await;
+        assert!(temporal::polling(&state).await.unwrap());
         stop.cancel();
     };
     let (worker, ()) = tokio::join!(

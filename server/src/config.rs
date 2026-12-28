@@ -1,5 +1,14 @@
-//! Load only the configuration consumed by the web server; never fall back to a platform model key.
+//! Load the configuration for each process without falling back to a platform model key.
 use base64::{Engine, engine::general_purpose::STANDARD};
+
+/// Only the authoring process needs the loopback port used by deployment probes.
+pub(crate) fn authoring_health_port() -> anyhow::Result<u16> {
+    match std::env::var("SWARTZ_AUTHORING_HEALTH_PORT") {
+        Ok(port) => Ok(port.parse()?),
+        Err(std::env::VarError::NotPresent) => Ok(17424),
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// OAuth credentials belong to one deployment and one exact callback origin.
 pub struct Google {

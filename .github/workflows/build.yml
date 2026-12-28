@@ -165,6 +165,16 @@ jobs:
 
   web:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: swartz-ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -182,13 +192,25 @@ jobs:
         with:
           workspaces: server -> target
       - name: Install Protocol Buffers compiler for the Temporal SDK
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libprotobuf-dev
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: pnpm format:check && pnpm test && pnpm build
         working-directory: app
       - run: cargo fmt --manifest-path server/Cargo.toml -- --check
-      - run: cargo test --manifest-path server/Cargo.toml --locked --lib --bins
+      - name: Test migrations, API, authoring workflows and sandbox on isolated services
+        env:
+          DATABASE_URL: postgresql://postgres:swartz-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          SWARTZ_TEMPORAL_ADDRESS: http://127.0.0.1:7233
+          SWARTZ_TERMINAL_IMAGE: debian:bookworm-slim
+        run: |
+          set -euo pipefail
+          docker pull "$SWARTZ_TERMINAL_IMAGE"
+          docker run -d --name temporal-ci -p 127.0.0.1:7233:7233 \
+            temporalio/temporal:1.10.0 server start-dev --headless --ip 0.0.0.0
+          trap 'docker rm -f temporal-ci' EXIT
+          timeout 60 bash -c 'until docker exec temporal-ci temporal operator cluster health; do sleep 2; done'
+          cargo test --manifest-path server/Cargo.toml --locked --lib --bins -- --include-ignored --test-threads=2
       - run: cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build release
         run: cargo build --manifest-path server/Cargo.toml --locked --release
