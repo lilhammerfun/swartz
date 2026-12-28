@@ -133,6 +133,10 @@ just check   # 运行 cargo fmt、clippy、TypeScript 类型检查与 Prettier �
 
 ## 许可证
 
-[PolyForm Noncommercial 1.0.0](LICENSE)。第三方组件与字体的许可证见 [third-party](third-party/)。
+Copyright (c) 2026 Dylan
+
+OpenSwartz 采用 [GNU Affero General Public License v3.0](LICENSE)（仅第 3 版），允许商用。若你修改了 OpenSwartz，须在显著位置向所有通过网络与修改版交互的用户提供免费获取该版本对应源代码的途径。
+
+第三方组件与字体的许可证见 [third-party](third-party/)。
 
 头像 Logo 改编自 Fred Benenson 的照片，原照片采用 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) 许可。详见 [Logo 署名说明](third-party/swartz-logo/NOTICE.txt)。

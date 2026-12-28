@@ -133,6 +133,10 @@ just check   # Run cargo fmt, clippy, TypeScript typecheck, and Prettier checks
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Third-party component and font licenses are listed in [third-party](third-party/).
+Copyright (c) 2026 Dylan
+
+OpenSwartz is licensed under the [GNU Affero General Public License v3.0 only](LICENSE). Commercial use is allowed. If you modify OpenSwartz, you must prominently offer all users who interact with your version over a network free access to its corresponding source code.
+
+Third-party component and font licenses are listed in [third-party](third-party/).
 
 The portrait logo is adapted from a photograph by Fred Benenson licensed under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). See the [logo attribution](third-party/swartz-logo/NOTICE.txt).
