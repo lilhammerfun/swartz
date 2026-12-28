@@ -265,15 +265,15 @@ export default {
   "Not linked": "未绑定",
   "Confirm this code in your browser. This window will sign in automatically.":
     "请在浏览器中核对下方配对码并确认，当前窗口将自动登录。",
-  "Sign in to OpenSwartz desktop?": "确认登录 OpenSwartz 桌面端？",
-  "Approve only if you started this request and the code matches the one in your desktop app.":
-    "请确认是你本人发起的请求，并核对配对码与桌面端显示的一致。",
+  "Sign in to the OpenSwartz app?": "确认登录 OpenSwartz 客户端？",
+  "Approve only if you started this request and the code matches the one in your OpenSwartz app.":
+    "请确认是你本人发起的请求，并核对配对码与客户端显示的一致。",
   "Approve sign-in": "确认登录",
-  "Desktop access approved": "已允许桌面端登录",
-  "Return to the desktop app. You can close this tab.":
-    "请返回桌面端。你可以关闭此标签页。",
-  "This request has expired or was closed. Start again in the desktop app.":
-    "请求已过期或已关闭，请在桌面端重新发起登录。",
+  "App sign-in approved": "已允许客户端登录",
+  "Return to the OpenSwartz app. You can close this tab.":
+    "请返回客户端。你可以关闭此标签页。",
+  "This request has expired or was closed. Start again in the OpenSwartz app.":
+    "请求已过期或已关闭，请在客户端重新发起登录。",
   "The signed-in account changed. Refresh this page to review it.":
     "当前登录账号已更改，请刷新页面后重新核对。",
   Retry: "重试",

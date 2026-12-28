@@ -13,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { AccountAvatar } from "@/features/workspace/AccountMenu";
 import {
   type Account,
-  isDesktop,
+  isNativeApp,
   signInMethods,
 } from "@/features/auth/session";
 import EmailAccess from "@/features/auth/EmailAccess";
@@ -41,7 +41,7 @@ export default function SignInMethods({
   const params = useSearchParams();
   const result = params.get("link");
   const pairing = params.get("desktop");
-  const desktop = isDesktop();
+  const nativeApp = isNativeApp();
   const [review, setReview] = useState(result === "merge");
   const [showEmail, setShowEmail] = useState(false);
   const [busy, setBusy] = useState("");
@@ -153,7 +153,7 @@ export default function SignInMethods({
           <h2 id="sign-in-methods" tabIndex={-1}>
             {tr("Sign-in methods")}
           </h2>
-          {desktop && (
+          {nativeApp && (
             <Button asChild size="sm" variant="outline">
               <a
                 href={settingsHref()}
@@ -166,7 +166,7 @@ export default function SignInMethods({
           )}
         </div>
         <p className="muted">
-          {desktop
+          {nativeApp
             ? tr(
                 "To link a provider, open your browser and check that you’re signed in to the same account.",
               )
@@ -241,7 +241,7 @@ export default function SignInMethods({
                       <span className="text-xs text-muted-foreground">
                         {tr("Not configured")}
                       </span>
-                    ) : desktop && id !== "email" ? (
+                    ) : nativeApp && id !== "email" ? (
                       !linked.length && (
                         <span className="text-xs text-muted-foreground">
                           {tr("Not linked")}
@@ -295,7 +295,7 @@ export default function SignInMethods({
         )}
       </section>
       {review && <AccountMergeDialog onFinish={finishReview} />}
-      {!desktop && !result && pairing && isUuid(pairing) && (
+      {!nativeApp && !result && pairing && isUuid(pairing) && (
         <DesktopApproval
           key={pairing}
           id={pairing}

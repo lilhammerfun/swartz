@@ -1,7 +1,7 @@
 "use client";
 
-/** Keep the desktop on the application origin while the system browser authenticates. */
-import { useEffect, useState } from "react";
+/** Keep the app on the application origin while the system browser authenticates. */
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { IconExternalLink } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ function approvalLink(id: string) {
 /** Start only on a user gesture. Poll one request at a time until consent or cancellation. */
 export default function DesktopSignIn() {
   const { t: tr } = useTranslation();
+  const approval = useRef<HTMLAnchorElement>(null);
   const [request, setRequest] = useState<Pairing | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,7 +41,6 @@ export default function DesktopSignIn() {
         signal: AbortSignal.timeout(10_000),
       });
       setRequest(pairing);
-      window.open(approvalLink(pairing.id), "_blank", "noopener,noreferrer");
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -50,6 +50,8 @@ export default function DesktopSignIn() {
 
   useEffect(() => {
     if (!request) return;
+    // Both platforms handle targeted links. Only desktop supports window.open.
+    approval.current?.click();
     const controller = new AbortController();
     const path = "/auth/desktop/" + request.id + "/exchange";
     let timer = window.setTimeout(exchange, 3000);
@@ -119,6 +121,7 @@ export default function DesktopSignIn() {
           </div>
           <Button asChild className="login-button" variant="outline">
             <a
+              ref={approval}
               href={approvalLink(request.id)}
               target="_blank"
               rel="noopener noreferrer"

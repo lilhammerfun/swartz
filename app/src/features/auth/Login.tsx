@@ -11,7 +11,7 @@ import { ThemeButton, useTheme } from "@/components/ui/controls";
 import { apiUrl } from "@/lib/api";
 import EmailAccess from "./EmailAccess";
 import DesktopSignIn from "./DesktopSignIn";
-import { isDesktop } from "./session";
+import { isNativeApp } from "./session";
 
 /** Render only enabled actions. No authentication request runs until the visitor acts. */
 export default function Login({
@@ -23,11 +23,11 @@ export default function Login({
 }) {
   const { t: tr } = useTranslation();
   const [failed, setFailed] = useState(false);
-  const [desktop, setDesktop] = useState(false);
+  const [nativeApp, setNativeApp] = useState(false);
   const theme = useTheme();
 
   useEffect(() => {
-    setDesktop(isDesktop());
+    setNativeApp(isNativeApp());
     setFailed(new URLSearchParams(location.search).has("error"));
   }, []);
   return (
@@ -53,7 +53,7 @@ export default function Login({
           OpenSwartz
         </a>
         <h1>{tr("Sign in or sign up")}</h1>
-        {desktop ? (
+        {nativeApp ? (
           <DesktopSignIn />
         ) : (
           <>

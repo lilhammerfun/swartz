@@ -1,6 +1,6 @@
 "use client";
 
-/** Confirm desktop access from the authenticated browser profile after sign-in. */
+/** Confirm app access from the authenticated browser profile after sign-in. */
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert } from "@/components/ui/alert";
@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import type { Account } from "@/features/auth/session";
 import { api, errorText } from "@/lib/api";
 
-/** Opening a link never authorizes a desktop. Show the current account and
+/** Opening a link never authorizes a client. Show the current account and
  * matching code first, then send one explicit decision for that account. */
 export default function DesktopApproval({
   id,
@@ -65,14 +65,14 @@ export default function DesktopApproval({
       <AlertDialogContent className="dialog-content confirm-dialog">
         <AlertDialogTitle>
           {approved
-            ? tr("Desktop access approved")
-            : tr("Sign in to OpenSwartz desktop?")}
+            ? tr("App sign-in approved")
+            : tr("Sign in to the OpenSwartz app?")}
         </AlertDialogTitle>
         <AlertDialogDescription className="dialog-description">
           {approved
-            ? tr("Return to the desktop app. You can close this tab.")
+            ? tr("Return to the OpenSwartz app. You can close this tab.")
             : tr(
-                "Approve only if you started this request and the code matches the one in your desktop app.",
+                "Approve only if you started this request and the code matches the one in your OpenSwartz app.",
               )}
         </AlertDialogDescription>
         {error ? (

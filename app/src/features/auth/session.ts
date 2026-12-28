@@ -4,7 +4,7 @@ import { workspaceReturnHref } from "../workspace/navigation.ts";
 
 /** Account labels come only from the authenticated session. Google email is display-only. */
 export type Account = {
-  /** The server-issued account identifier checked when confirming desktop access. */
+  /** The server-issued account identifier checked when confirming app access. */
   id: string;
   /** Saved for the reader across projects, devices and linked identities. */
   reading: { themedDiagrams: boolean; textbookIdleMinutes?: number };
@@ -18,7 +18,7 @@ export type Account = {
 };
 
 /** Tauri sets this marker before page scripts run. It selects UI only, never permissions. */
-export function isDesktop() {
+export function isNativeApp() {
   return (
     typeof window !== "undefined" &&
     "isTauri" in window &&

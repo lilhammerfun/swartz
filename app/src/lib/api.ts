@@ -126,7 +126,7 @@ export function errorText(error: unknown): string {
         ),
         unauthenticated: translate("Your session has expired. Sign in again."),
         desktop_login_closed: translate(
-          "This request has expired or was closed. Start again in the desktop app.",
+          "This request has expired or was closed. Start again in the OpenSwartz app.",
         ),
         desktop_account_changed: translate(
           "The signed-in account changed. Refresh this page to review it.",
