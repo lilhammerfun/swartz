@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "targets": ["app"],
+    "category": "Education",
+    "macOS": {
+      "signingIdentity": "Apple Distribution:",
+      "entitlements": "Entitlements.appstore.plist",
+      "files": {
+        "embedded.provisionprofile": "Swartz.provisionprofile"
+      }
+    }
+  }
+}

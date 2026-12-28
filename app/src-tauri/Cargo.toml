@@ -19,6 +19,11 @@ tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
 tauri = { version = "2.12.5", features = [] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+tauri-plugin-opener = "2.7.3"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 webbrowser = "1.2"
 
 # Release optimization reference: https://tauri.app/concept/size/#cargo-configuration

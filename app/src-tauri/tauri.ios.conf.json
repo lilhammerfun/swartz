@@ -1,0 +1,23 @@
+{
+  "app": {
+    "windows": [{ "label": "main", "title": "Swartz" }],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "ios-browser-links",
+          "windows": ["main"],
+          "remote": { "urls": ["https://app.openswartz.dev/*"] },
+          "permissions": [
+            {
+              "identifier": "opener:allow-open-url",
+              "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "iOS": { "minimumSystemVersion": "17.4" }
+  }
+}
