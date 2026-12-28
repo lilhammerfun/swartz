@@ -65,9 +65,10 @@ function destination(target: Target) {
 }
 
 /** Fetch once per workspace and reconcile successful changes with server-provided names. */
-function useCollection(onError: (message: string) => void) {
+function useCollection(onError: (message: string) => void, enabled: boolean) {
   const client = useQueryClient();
   const query = useQuery({
+    enabled,
     queryKey: ["favorites"],
     queryFn: async ({ signal }) =>
       (await api<{ items: Favorite[] }>("/favorites", { signal })).items,
@@ -93,13 +94,15 @@ const Collection = createContext<ReturnType<typeof useCollection> | null>(null);
 
 /** Keep the mutation alive when a menu closes or a shortcut disappears. */
 export function FavoritesProvider({
+  enabled = true,
   children,
   onError,
 }: {
   children: ReactNode;
+  enabled?: boolean;
   onError: (message: string) => void;
 }) {
-  const collection = useCollection(onError);
+  const collection = useCollection(onError, enabled);
   return (
     <Collection.Provider value={collection}>{children}</Collection.Provider>
   );

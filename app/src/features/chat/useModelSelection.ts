@@ -42,10 +42,14 @@ function sessionChoice(scope: string): ModelChoice | undefined {
 }
 
 /** Only the settings picker can write the account default. */
-export function useModelSelection(onError: (message: string) => void) {
+export function useModelSelection(
+  onError: (message: string) => void,
+  enabled = true,
+) {
   const client = useQueryClient();
   const [choices, setChoices] = useState<Record<string, ModelChoice>>({});
   const connections = useQuery({
+    enabled,
     queryKey: ["model-connections"],
     queryFn: ({ signal }) =>
       api<CatalogSettings>("/model-connections", { signal }),
@@ -76,6 +80,7 @@ export function useModelSelection(onError: (message: string) => void) {
   const ordered = groupConnections(items);
   const catalogs = useQueries({
     queries: ordered.map(({ id }) => ({
+      enabled,
       queryKey: ["catalog", id],
       staleTime: 15_000,
       refetchOnWindowFocus: true,

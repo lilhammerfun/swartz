@@ -49,7 +49,6 @@ import {
 import { IconEdit, IconFeather, IconQuote } from "@tabler/icons-react";
 import {
   type SendRequest,
-  type PromptDraft,
   type InitialMessage,
   type Timeline,
   loadTimeline,
@@ -62,17 +61,7 @@ import {
 import { api, ApiError, errorText } from "@/lib/api";
 import type { Thread, Run, Mention } from "@/lib/types";
 import { answerQuestion, type Excerpt } from "@/features/notes/excerpt";
-// Keep the submitted request with its draft across tab closure. A lost
-// acknowledgement must not turn a status check into a second model call.
-type ChatDraft = PromptDraft & {
-  /** Original payload until the server acknowledges or rejects this question. */
-  request?: SendRequest;
-};
-const drafts = new Map<string, ChatDraft>();
-/** Seed a newly created support composer before it mounts. Only an explicit send starts a run. */
-export function stageDiscussion(thread: string, text: string) {
-  if (!drafts.has(thread)) drafts.set(thread, { text });
-}
+import { drafts, useChatDraft } from "./drafts";
 const scrolls = new Map<string, number>();
 const scrollEdgeThreshold = 8;
 
@@ -206,9 +195,7 @@ function ThreadContent({
     /** Keep admission errors next to the affected question. */
     error?: string;
   } | null>(null);
-  const [draft, setDraft] = useState<ChatDraft>(
-    () => drafts.get(thread.id) ?? initialMessage ?? { text: "" },
-  );
+  const [draft, updateDraft] = useChatDraft(thread.id, initialMessage);
   const latest = timeline.runs.at(-1);
   const modelSelection = selectionFor(thread.id, latest);
   const { connectionId, value: modelId } = modelSelection;
@@ -376,13 +363,6 @@ function ThreadContent({
   useEffect(() => {
     void load();
   }, [thread.id, refreshVersion]);
-  /** Keep unsent text in memory while its tab is closed. Never persist it across sign-out. */
-  function updateDraft(next: ChatDraft) {
-    if (next.text || next.references?.length || next.options)
-      drafts.set(thread.id, next);
-    else drafts.delete(thread.id);
-    if (mounted.current) setDraft(next);
-  }
   /** Preserve an admission key after transport uncertainty, so another click can only recover the same run. */
   async function send(message?: InitialMessage) {
     const { text, options, references } = message ?? draft;

@@ -197,6 +197,11 @@ jobs:
         working-directory: app
       - run: pnpm format:check && pnpm test && pnpm build
         working-directory: app
+      - name: Test workspace navigation on the static export
+        working-directory: app
+        run: |
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm test:e2e
       - run: cargo fmt --manifest-path server/Cargo.toml -- --check
       - name: Test migrations, API, authoring workflows and sandbox on isolated services
         env:

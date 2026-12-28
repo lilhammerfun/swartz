@@ -12,8 +12,9 @@
     "build": "next build && node -e \"const {cpSync}=require('node:fs'); cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts','out/excalidraw/fonts',{recursive:true}); cpSync('node_modules/pele/LICENSE','out/licenses/pele.txt'); cpSync('../site','out/site',{recursive:true})\"",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
-    "format": "prettier --write src next.config.ts tsconfig.json package.json",
-    "format:check": "prettier --check src next.config.ts tsconfig.json package.json"
+    "format": "prettier --write src e2e playwright.config.ts next.config.ts tsconfig.json package.json",
+    "format:check": "prettier --check src e2e playwright.config.ts next.config.ts tsconfig.json package.json",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.0",
@@ -58,6 +59,7 @@
     "uuid": "14.0.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/d3-dsv": "3.0.7",
     "@types/hast": "3.0.5",

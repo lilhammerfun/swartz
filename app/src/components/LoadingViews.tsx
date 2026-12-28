@@ -5,7 +5,8 @@ import {
   IconBrandWikipedia,
   IconSearch,
 } from "@tabler/icons-react";
-import { useParams } from "next/navigation";
+import { workspaceArea } from "@/features/workspace/navigation";
+import { usePathname } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -216,7 +217,7 @@ export function ChatListSkeleton() {
 /** The static export knows the area. Keep its shell until the first project read settles. */
 export function WorkspaceSkeleton() {
   const { t: tr } = useTranslation();
-  const { area } = useParams();
+  const area = workspaceArea(usePathname());
   const library =
     area === "favorites" || area === "notes" || area === "textbook";
   // Each static area has one HTML file for both overview and detail links.

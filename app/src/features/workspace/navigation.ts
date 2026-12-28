@@ -186,14 +186,19 @@ export function settingsReturnHref(
   return chatsHref(null, project);
 }
 
+/** Resolve static workspace paths for both the pre-rendered shell and the live URL. */
+export function workspaceArea(pathname: string) {
+  const path = pathname.replace(/\/$/, "");
+  return workspaceAreas.find((name) => path === "/" + name);
+}
+
 /** Select the view from its path. Reject malformed identifiers before they can be
  * interpolated into API paths, and let the server decide access to real resources. */
 export function workspaceLocation(
   pathname: string,
   params: Pick<URLSearchParams, "get">,
 ) {
-  const path = pathname.replace(/\/$/, "");
-  const area = workspaceAreas.find((name) => path === "/" + name);
+  const area = workspaceArea(pathname);
   const view = !area || area === "chat" ? "chats" : area;
   const project = view === "favorites" ? null : params.get("project");
   const projectScope = view === "settings" && project !== null;
