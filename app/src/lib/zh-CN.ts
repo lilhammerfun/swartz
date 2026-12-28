@@ -509,8 +509,7 @@ export default {
   "Ask Swartz to resume writing.": "可以在对话中让 Swartz 继续编写。",
   "You can ask Swartz to pause writing or prioritize a chapter.":
     "可以在对话中让 Swartz 暂停，或指定优先编写的章节。",
-  "Writing ended. Check Background tasks for any pending review.":
-    "编写已结束。如需审阅，请在后台任务中打开草稿。",
+  "Writing has ended.": "编写已结束。",
   "Manage textbook writing": "管理教材编写",
   "Fill gaps and update sections that no longer fit the goal.":
     "补齐空缺，并调整与学习目标不再相符的章节。",

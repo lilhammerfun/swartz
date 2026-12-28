@@ -40,6 +40,7 @@ async fn start(
     Json(request): Json<Commission>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let scope = Scope {
+        initial_title: None,
         version: Some(request.version),
         plan: request.plan_version,
         goal: request.goal_version,

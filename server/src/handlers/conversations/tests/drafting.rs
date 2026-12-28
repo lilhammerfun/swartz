@@ -789,7 +789,7 @@ async fn chat_commission_and_controls(pool: PgPool) {
             "plan",
             "ask_user",
             json!({"question":"Plan?","draft":{
-            "writeTextbook":{}, "goal":"Use durable workflows","plan":{"overview":"Cookbook","nodes":[
+            "bookTitle":"First proposal","writeTextbook":{}, "goal":"Use durable workflows","plan":{"overview":"Cookbook","nodes":[
                 {"depth":0,"title":"Retry a delivery","markdown":"Recover after a crash."}
             ]}}}),
         ),
@@ -797,7 +797,7 @@ async fn chat_commission_and_controls(pool: PgPool) {
         learning_call(
             "fill",
             "ask_user",
-            json!({"question":"Write it?","draft":{"writeTextbook":{}}}),
+            json!({"question":"Write it?","draft":{"bookTitle":"Temporal Cookbook","writeTextbook":{}}}),
         ),
         answer("Submitted."),
     ]);
@@ -818,6 +818,7 @@ async fn chat_commission_and_controls(pool: PgPool) {
     let plan = start_turn(&user, &thread, &connection, "Plan a course and write it.").await;
     let (decision, offer) = pending_question(&user, &plan).await;
     assert_eq!(offer["writing"]["sections"], 1);
+    assert_eq!(offer["draft"]["bookTitle"], "First proposal");
     user.request(
         Method::POST,
         &decision,
@@ -826,6 +827,7 @@ async fn chat_commission_and_controls(pool: PgPool) {
     )
     .await;
     user.completed(&plan).await;
+    assert!(user.context(&pool, &project).await["bookTitle"].is_null());
     assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
     assert_eq!(
         user.get(&format!("/projects/{project}/textbook/status"))
@@ -863,7 +865,10 @@ async fn chat_commission_and_controls(pool: PgPool) {
     let reader = user.get(&format!("{book}?reader=true")).await;
     assert_eq!(reader["jobs"], json!([]));
     assert!(reader.get("draft").is_none() && reader.get("draftUsage").is_none());
-    assert_eq!(user.get(&book).await["draft"]["id"], job.to_string());
+    let working = user.get(&book).await;
+    assert_eq!(working["draft"]["id"], job.to_string());
+    assert_eq!(working["draft"]["manuscript"]["title"], "Temporal Cookbook");
+    assert!(reader.get("manuscript").is_none());
     let requests = chat.requests();
     assert!(
         tool_names(&serde_json::from_slice(&requests[2].body).unwrap())

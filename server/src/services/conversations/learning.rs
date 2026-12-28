@@ -111,7 +111,7 @@ pub(super) struct Ask {
 struct Proposal {
     /// May be the only action when a learning plan already exists.
     write_textbook: Option<WritingRequest>,
-    /// A replacement for the published title, independent of the outline.
+    /// A proposed first title when commissioning, or a rename of the published edition.
     book_title: Option<String>,
     /// Proposed goal, omitted for a plan-only change.
     goal: Option<String>,
@@ -204,7 +204,7 @@ impl AskUser {
             .filter(|s| Some(s) != context.book_title.as_ref());
         if let Some(title) = &book_title {
             nonempty(title)?;
-            if context.book_title.is_none() {
+            if context.book_title.is_none() && args.write_textbook.is_none() {
                 return Err(Error::Invalid("no_textbook"));
             }
         }
@@ -284,8 +284,12 @@ impl Tool for AskUser {
             }
         }});
         if self.writer.is_some() {
-            schema["properties"]["draft"]["properties"]["writeTextbook"] =
+            let properties = &mut schema["properties"]["draft"]["properties"];
+            properties["writeTextbook"] =
                 json!(WritingRequest::json_schema(&mut Default::default()));
+            properties["bookTitle"]["description"] = json!(
+                "For a first book, include the learner's requested title with writeTextbook. For a published book, supply only for a rename."
+            );
         }
         schema
     }
@@ -412,6 +416,13 @@ pub(crate) async fn answer(
     {
         return Err(Error::Invalid("plan_required"));
     }
+    // A first title belongs to the commissioned manuscript. It cannot
+    // rename an edition or become a saved change if only the plan is accepted.
+    let initial_title = question
+        .draft
+        .as_mut()
+        .filter(|d| writing.is_some() && d.previous_book_title.is_none())
+        .and_then(|d| d.book_title.take());
     let mut result = respond(&mut tx, key, id, &mut checkpoint, question, &reply).await?;
     if let Some(author) = reply.write_draft {
         // The learning decision still holds the project lock. A failed admission
@@ -433,6 +444,7 @@ pub(crate) async fn answer(
             }
         }
         let scope = drafts::Scope {
+            initial_title,
             version: None,
             plan: context
                 .plan_version

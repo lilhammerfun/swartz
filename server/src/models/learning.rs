@@ -184,7 +184,7 @@ pub(crate) struct Learning {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
-    /// Replacement title for this edition only, shown together with its previous title.
+    /// A first manuscript title or a replacement shown beside the previous title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book_title: Option<String>,
     /// Reader-visible title at the time of the proposal.

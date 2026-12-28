@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 /// The scope authorized by a library request or the plan decision transaction.
 pub(crate) struct Scope {
+    /// First title approved in chat. Otherwise the planner names the manuscript.
+    pub initial_title: Option<String>,
     /// Zero before edition one. A plan approval already locked and checked the edition.
     pub version: Option<i64>,
     /// Project plan revision, starting at one.
@@ -72,7 +74,10 @@ pub(crate) async fn reserve(
     .fetch_optional(&mut *db)
     .await?;
     let (previous, copy) = stopped.map(|(id, base, copy)| (id, (base, copy.0))).unzip();
-    let draft = Draft::begin(&outline, plan, goal, published, copy, author)?;
+    let mut draft = Draft::begin(&outline, plan, goal, published, copy, author)?;
+    if let Some(title) = expected.initial_title {
+        draft.book.title = title;
+    }
     if draft
         .book
         .sections

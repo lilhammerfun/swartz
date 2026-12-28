@@ -1,6 +1,7 @@
 "use client";
 /** Preview saved sections from the project task without recording reading progress. */
 import { useState } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { IconBook } from "@tabler/icons-react";
@@ -198,16 +199,26 @@ function WorkingCopy({
 export default function DraftPreview({
   projectId,
   job,
+  reviewHref,
+  onNavigate,
   close,
 }: {
+  /** The active project scopes all manuscript reads. */
   projectId: string;
+  /** Matched by job ID even as the same job moves to review. */
   job?: Status["jobs"][number];
+  /** Available only while this exact decision is pending. */
+  reviewHref?: string;
+  /** Reveal the primary workspace when the reader explicitly follows the link. */
+  onNavigate: () => void;
+  /** Return to chat without changing the task. */
   close: () => void;
 }) {
   const { t: tr } = useTranslation();
   const [page, setPage] = useState<DraftPage>();
   const book = useQuery({
     queryKey: ["textbook", projectId, "preview", job?.id, job?.revision],
+    enabled: !reviewHref,
     queryFn: ({ signal }) =>
       api<BookView>("/projects/" + projectId + "/textbook", { signal }),
     // Preserve the outline and scroll position across saves of this same task.
@@ -231,7 +242,16 @@ export default function DraftPreview({
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain pr-1 text-sm">
-          {book.error ? (
+          {reviewHref ? (
+            <Link
+              className="font-medium text-primary underline underline-offset-4"
+              href={reviewHref}
+              scroll={false}
+              onNavigate={onNavigate}
+            >
+              {tr("Review draft")}
+            </Link>
+          ) : book.error ? (
             <p role="alert">{bookError(book.error)}</p>
           ) : !book.data ? (
             <p role="status">{tr("Loading…")}</p>
@@ -244,11 +264,7 @@ export default function DraftPreview({
               onRead={setPage}
             />
           ) : (
-            <p role="status">
-              {tr(
-                "Writing ended. Check Background tasks for any pending review.",
-              )}
-            </p>
+            <p role="status">{tr("Writing has ended.")}</p>
           )}
         </div>
         {page && <DraftReader page={page} close={() => setPage(undefined)} />}

@@ -17,7 +17,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import type { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
+import type {
+  Status,
+  useTextbookStatus,
+} from "@/features/textbook/useTextbookStatus";
 import DraftPreview from "@/features/textbook/DraftPreview";
 import { textbookComparisonHref } from "./navigation";
 
@@ -78,6 +81,13 @@ function FailedEdit({
   );
 }
 
+/** Only the exact pending decision can take a task or open preview to review. */
+function reviewHref(projectId: string, job?: Status["jobs"][number]) {
+  return job && (job.status === "proposed" || job.status === "deferred")
+    ? textbookComparisonHref(projectId, job.id)
+    : undefined;
+}
+
 /** Keep project work in the chat toolbar. Only a review opens a comparison. */
 export default function BackgroundTasks({
   projectId,
@@ -96,6 +106,7 @@ export default function BackgroundTasks({
   const [preview, setPreview] = useState<string>();
   const label = tr("Background tasks");
   const jobs = status.data?.jobs ?? [];
+  const selected = jobs.find((job) => job.id === preview);
   // Only animate a running author, even when the previous draft is open for review.
   const writing =
     !status.error &&
@@ -204,10 +215,7 @@ export default function BackgroundTasks({
               )}
               {jobs.map((job) => {
                 // Only a review links out of chat. A working book opens a read-only preview.
-                const href =
-                  job.status === "proposed" || job.status === "deferred"
-                    ? textbookComparisonHref(projectId, job.id)
-                    : undefined;
+                const href = reviewHref(projectId, job);
                 const liveDraft =
                   job.source === "draft" && job.status === "writing";
                 const content = (
@@ -329,7 +337,9 @@ export default function BackgroundTasks({
       {preview && (
         <DraftPreview
           projectId={projectId}
-          job={jobs.find((j) => j.id === preview && j.status === "writing")}
+          job={selected}
+          reviewHref={reviewHref(projectId, selected)}
+          onNavigate={onNavigate}
           close={() => setPreview(undefined)}
         />
       )}
