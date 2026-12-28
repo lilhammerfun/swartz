@@ -92,15 +92,6 @@ export type WorkingDraft = {
   status: "writing" | "cancelled";
   /** Monotonic document revision, independent of published history. */
   revision: number;
-  /** Scope in force when this copy was commissioned. */
-  baseVersion: number;
-  planVersion: number;
-  goalVersion: number | null;
-  /** Only unfinished work still has a writing model and adaptation choice. */
-  modelId?: string;
-  adapt?: boolean;
-  /** Known assignments replace the initial outline estimate on continuation. */
-  remainingRequests?: number | null;
   /** Section IDs that still have assignments, including split sections. */
   pending: string[];
   /** Reader-facing chapters and saved prose only. */
@@ -111,17 +102,8 @@ export type WorkingDraft = {
 export type BookView = {
   /** The goal associated with the requested snapshot supplies its description. */
   description: Goal | null;
-  /** Latest approved contents, available even before the first edition. */
-  plan?: Plan;
-  planVersion?: number;
   /** Omitted on historical edition requests and once a decision is ready. */
   draft?: WorkingDraft;
-  /** Recorded usage on the latest draft, including any stopped predecessors. */
-  draftUsage?: {
-    requests: number;
-    total: number | null;
-    partial: boolean;
-  } | null;
   /** Absent until the first editorial submission. */
   id: string | null;
   /** Only originals referenced by this edition or a pending proposal. */
@@ -130,8 +112,6 @@ export type BookView = {
   version?: number;
   /** Reader version without private editorial notes. */
   manuscript?: Manuscript;
-  /** Current configuration, independent of the edition. */
-  settings: Preferences;
   /** Only unsettled editor work or errors requiring reader attention. */
   jobs: Job[];
   /** Newest first, without historical bodies. */

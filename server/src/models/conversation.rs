@@ -375,7 +375,7 @@ pub(crate) struct Checkpoint {
     /// Last complete learner profile proposed during this turn. Saved only with the answer.
     #[serde(default)]
     pub profile: Option<String>,
-    /// A title discussion alone supplies no material for the textbook author.
+    /// A title change, writing decision or task command alone is not a lesson for the editor.
     #[serde(default)]
     pub metadata_review: bool,
     /// One successful answer submits its revision requests together, even across a pause.

@@ -16,7 +16,7 @@ use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 /// Project-level preferences apply before the first draft and to future edits.
-async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
+pub(crate) async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
         "SELECT CASE WHEN auto_systematize THEN review_textbook END AS review_textbook,textbook_idle_minutes,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
     )
@@ -68,7 +68,7 @@ pub(super) async fn headline(
 }
 
 /// Resolve the visible edition while holding the same project lock as the learning documents.
-async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
+pub(crate) async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
     Ok(headline(db, project).await?.map(|(edition, _)| edition))
 }
 
@@ -280,16 +280,20 @@ pub(crate) async fn read(
     user: Uuid,
     project: Uuid,
     version: Option<i64>,
+    reader: bool,
 ) -> Result<Value> {
     let mut tx = pool.begin().await?;
     projects::destination(&mut tx, user, project).await?;
     let book = first(&mut tx, project).await?;
-    let mut view = json!({"id":book,"settings":settings(&mut tx,project).await?,
-        "history":[],"sources":{},"discussions":[],"jobs":[]});
+    let mut view = json!({"id":book,"history":[],"sources":{},"discussions":[],"jobs":[]});
+    if !reader {
+        view["settings"] = json!(settings(&mut tx, project).await?);
+    }
     view["description"] = json!(goals::latest(&mut tx, project).await?);
     // A plan exists independently of a textbook. Expose it to the owner before
     // the first editorial operation so older projects can be commissioned too.
-    if version.is_none()
+    if !reader
+        && version.is_none()
         && let Some((number, plan)) = learning::latest(&mut tx, project).await?
     {
         view["planVersion"] = json!(number);
@@ -387,9 +391,9 @@ pub(crate) async fn read(
     let jobs:Vec<(Value,Option<Json<Proposal>>)>=sqlx::query_as(
         "SELECT jsonb_build_object('id',id,'status',status,'error',error,'baseVersion',base_version,
            'fullDraft',run_id IS NULL),proposal
-         FROM swartz.textbook_jobs WHERE book_id=$1 AND status IN ('writing','queued','failed','proposed','deferred')
+         FROM swartz.textbook_jobs WHERE NOT $2 AND book_id=$1 AND status IN ('writing','queued','failed','proposed','deferred')
          ORDER BY created_at,id")
-        .bind(book).fetch_all(&mut *tx).await?;
+        .bind(book).bind(reader).fetch_all(&mut *tx).await?;
     let mut items = Vec::new();
     for (mut job, proposal) in jobs {
         if let Some(Json(p)) = proposal {
@@ -416,7 +420,7 @@ pub(crate) async fn read(
         items.push(job);
     }
     view["jobs"] = Value::Array(items);
-    if version.is_none() {
+    if !reader && version.is_none() {
         // Continuing a stopped book starts a new workflow. Follow only its
         // predecessor jobs, leaving unrelated commissions and chat costs out.
         view["draftUsage"] = sqlx::query_scalar::<_, Value>(
@@ -437,7 +441,8 @@ pub(crate) async fn read(
         .await?
         .unwrap_or(Value::Null);
     }
-    if version.is_none()
+    if !reader
+        && version.is_none()
         && let Some(draft) = drafts::read(&mut tx, book, &mut pictures).await?
     {
         view["draft"] = draft;

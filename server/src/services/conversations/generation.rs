@@ -1,7 +1,7 @@
 //! Resolve live resources around Rig's serializable state and drive one
 //! committed step at a time. The worker owns only the operation lifetime.
 use super::learning::{AskUser, Profile, Question, Record, RecordLearning, UpdateLearnerProfile};
-use super::revision::{self, RequestTextbookRevision};
+use super::revision::{self, ControlTextbook, RequestTextbookRevision};
 use crate::{
     AppState,
     clients::{llm, terminal::Bash},
@@ -146,7 +146,7 @@ async fn resolve(
             instructions.push_str("\nThis turn is only for planning.");
         }
         instructions.push_str(pedagogy::PLANNING);
-        instructions.push_str("\nAfter a planning decision report the outcome briefly, without repeating the preview. Do not begin a lesson, mark topics or choose a focus. Plan approval alone never requests prose changes. A draftJobId in the response means the learner also commissioned a book. Mention that writing continues in the textbook, without exposing internal IDs.");
+        instructions.push_str("\nAfter a planning decision report the outcome briefly, without repeating the preview. Do not begin a lesson, mark topics or choose a focus. Plan approval alone never requests prose changes. A draftJobId in the response means the learner also commissioned a book. Mention that writing continues in Background tasks, without exposing internal IDs.");
     } else {
         instructions.push_str(pedagogy::TUTOR);
         instructions.push_str(pedagogy::DESIGN);
@@ -177,8 +177,23 @@ async fn resolve(
     }
     instructions.push_str("\nThe goal is the textbook description. The plan is its table of contents. Stages are chapters, units are sections. Preserve existing node IDs when renaming or moving them. A deleted topic leaves the current edition along with its prose; disclose removals in the approval question. Use the goal to guide the learning plan when available. Change an existing goal only in a general conversation. Clarify an uncertain outcome before proposing a goal change. Explain the old and new goals. Any change to the goal, including rephrasing, advances the major version. Any plan change (including a local addition, move or rename) advances minor unless the goal also changes. A prose-only change advances patch. Explain the effect, even on restoration. Never infer consent from a clarification. The server presents the exact edition and final confirmation. For every goal or plan proposal including restorations, compare bookTitle with the full resulting scope. If an existing title misrepresents it, include a better draft.bookTitle in that same approval. Keep a suitable title. For a standalone textbook rename propose only draft.bookTitle (patch). Never rename the project for this. The optional audience is a learner profile for this project. Use it to adapt explanations. On a correction or clear durable evidence, call update_learner_profile without confirmation, independently of any goal or plan decision, preserving relevant prior knowledge, reading level and preferences. Avoid guesses, sensitive details, transcripts, mastery judgments and goals. Do not require a profile for planning. When starting or continuing, exclude skipped items. Use the selected focus and prior explanations. With no focus, suggest an eligible next step without selecting it. If all items are skipped, ask the learner how to proceed. A question about any topic, including a skipped item, does not by itself change the focus or plan. Explanation is not mastery.");
     instructions.push_str("\nWhen automatic textbook updates are enabled, the editor considers the discussion together after inactivity or when the learner leaves the chat and can draft the first edition. If asked how to enable updates, point to Learning > Textbook in project settings.");
-    if state.config.temporal.is_some() {
-        instructions.push_str("\nA full textbook can be commissioned explicitly when approving a plan or from the textbook with an approved plan. It uses the learner's model quota and continues in the background. Saving a plan alone does not commission a book. Do not claim that writing started unless the decision returned a draftJobId.");
+    if supported && state.config.temporal.is_some() {
+        instructions.push_str(
+            r#"
+Handle textbook work here in the conversation. For an explicit request to write a whole book
+or fill its missing sections, use ask_user with question and draft.writeTextbook set to
+{"adapt":false,"research":false}. Use this field alone for an existing approved plan.
+If the learner also needs a plan, include the complete draft.plan in the SAME approval.
+Only set adapt true when asked to realign existing prose with the goal, research true when
+asked to check public sources for the book. For a targeted rewrite use request_textbook_revision.
+Do not commission a book for planning alone, a general discussion, or ordinary teaching.
+The app resolves model and cost permissions. Acknowledge a submitted book only on draftJobId.
+If they save the plan only, respect that choice. Never redirect them to the reader to start work.
+For an existing task use list_jobs. If asked to pause, resume, stop, retry or prioritize a
+chapter use control_textbook on that running job. Retry only when requested. To continue a
+cancelled book, request a new writing decision using the approved plan. Pending drafts are
+reviewed from Background tasks. Never claim that a request has already been published."#,
+        );
     }
     if supported {
         instructions.push_str("\nUse list_jobs before reporting background job status, progress or results. Earlier messages and tool receipts are historical. If the lookup fails, say the status is unknown.");
@@ -293,11 +308,23 @@ async fn agent(
                 if can_request_revision(input, context, contents) {
                     agent = agent.tool(RequestTextbookRevision);
                 }
+                if state.config.temporal.is_some() {
+                    agent = agent.tool(ControlTextbook {
+                        state: state.clone(),
+                        user,
+                        project,
+                    });
+                }
                 let context = Arc::new(context.clone());
                 agent = agent.tool(UpdateLearnerProfile).tool(AskUser {
                     pool: state.pool.clone(),
                     user,
                     project,
+                    writer: state
+                        .config
+                        .temporal
+                        .as_ref()
+                        .map(|_| (input.connection_id, input.model_id.clone())),
                     context: context.clone(),
                 });
                 if !contents && !planning_action(input) {
@@ -724,12 +751,17 @@ pub(crate) async fn generate(
                             | ListJobs::NAME
                             | RequestTextbookRevision::NAME
                             | ReadSections::NAME
+                            | ControlTextbook::NAME
                             | crate::clients::web::WebSearch::NAME
                             | crate::clients::web::WebFetch::NAME
                             | crate::clients::terminal::Bash::NAME
                             | "subagent") => name.to_owned(),
                             _ => "other".to_string(),
                         };
+                        // Operational exchanges alone have no teaching material for the automatic editor.
+                        if matches!(tool.as_str(), ControlTextbook::NAME | ListJobs::NAME) {
+                            checkpoint.metadata_review = true;
+                        }
                         let tool_start = Instant::now();
                         let span = tracing::info_span!(target:"swartz.telemetry","agent.tool",gen_ai.tool.name=%tool);
                         let result = llm::execute(agent, &call, &mut context)

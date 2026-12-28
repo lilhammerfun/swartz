@@ -1606,19 +1606,9 @@ async fn chat_revision(pool: PgPool) {
     )
     .await;
     user.completed(&check).await;
-    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
-    assert!(automatic.automatic());
-    let base = jobs::base(&pool, &automatic).await.unwrap();
-    jobs::finish(
-        &pool,
-        &automatic,
-        &base,
-        crate::models::textbook::Change::Unchanged,
-        vec![],
-        &[],
-    )
-    .await
-    .unwrap();
+    // Asking for job status cannot submit another job. A revision requested
+    // alongside a lookup in the next exchange must still run.
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let mixed = start_turn(
         &user,
         &thread,

@@ -63,6 +63,7 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
     steps.length === 1 &&
     (tools[0]?.tool.name === "request_textbook_revision" ||
       tools[0]?.tool.name === "record_learning" ||
+      tools[0]?.tool.name === "control_textbook" ||
       tools[0]?.tool.name === "list_jobs")
   ) {
     return (
@@ -77,6 +78,8 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
   let title: string;
   if (thinking) title = tr("Thinking");
   else if (revision && !interrupted) title = tr("Textbook revision request");
+  else if (tools.some(({ tool }) => tool.name === "control_textbook"))
+    title = tr("Manage textbook writing");
   else if (usingTool) title = tr("Researching");
   else if (interrupted) title = tr("Interrupted");
   else if (tools.length === 1) title = tr("Researched in 1 step");

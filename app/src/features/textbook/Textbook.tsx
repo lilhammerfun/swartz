@@ -40,21 +40,10 @@ import {
   textbookComparisonHref,
   textbookHref,
 } from "@/features/workspace/navigation";
-import { useTextbook, type useTextbookStatus } from "./useTextbookStatus";
-import BackgroundTasks from "../workspace/BackgroundTasks";
+import { useTextbook } from "./useTextbookStatus";
 import { bookError, numbered, type BookView } from "./book";
-import {
-  MissingLearningGoal,
-  type LearningActions,
-} from "@/features/learning/LearningGoal";
 import { ProposedPlan } from "@/features/learning/AskUser";
 import MessageText from "@/features/chat/MessageText";
-import FirstEdition from "./FirstEdition";
-import DraftWorkspace, {
-  DraftReader,
-  DraftUsage,
-  type DraftPage,
-} from "./DraftWorkspace";
 import { EditionPicker } from "./BookDialogs";
 import Comparison, {
   ReviewActions,
@@ -66,8 +55,6 @@ import "./textbook.css";
 type Props = {
   /** Authenticated project already resolved by the workspace. */
   project: Project;
-  /** The workspace polls the task list once for both reader and chat. */
-  taskStatus: ReturnType<typeof useTextbookStatus>;
   /** A page uses a validated address. A support tab keeps the chat address intact. */
   route: BookRoute;
   /** The workspace remembers the standalone reader's position across navigation. */
@@ -84,10 +71,6 @@ type Props = {
   onAdd: (markdown: string) => void;
   /** Navigate to the main conversation whose saved origin identifies this edition. */
   onAsk: (thread: string) => void;
-  /** Start a main chat if a published textbook has no description yet. */
-  learningActions: LearningActions;
-  /** Show the main chat after starting a lesson. */
-  onNewChat: () => void;
   /** Start an unsent main conversation about an edition or a draft. */
   onFeedback: (selection: ComparisonFeedback) => void;
   /** Disable new discussions while a session is being created. */
@@ -97,7 +80,6 @@ type Props = {
 /** Query an older version only on explicit navigation; the latest book owns pending work. */
 export default function Textbook({
   project,
-  taskStatus,
   route,
   scrollRef,
   onTabRoute,
@@ -106,8 +88,6 @@ export default function Textbook({
   onQuote,
   onAdd,
   onAsk,
-  learningActions,
-  onNewChat,
   onFeedback,
   startingSession,
 }: Props) {
@@ -123,8 +103,7 @@ export default function Textbook({
   const returnFocus = useRef<HTMLElement | null>(null);
   const [rename, setRename] = useState<{ title: string; edition: string }>();
   const [pinned, setPinned] = useState<BookView>();
-  const [draftPage, setDraftPage] = useState<DraftPage>();
-  const latest = useTextbook(project.id);
+  const latest = useTextbook(project.id, comparing);
   const current = latest.data;
   // A shortcut refers to the edition shown in its outline, even if the tab had pinned an older one.
   const needsHistory =
@@ -132,7 +111,7 @@ export default function Textbook({
   const historical = useQuery({
     queryKey: ["textbook", project.id, route.version],
     queryFn: ({ signal }) =>
-      api<BookView>(path + "?version=" + route.version, { signal }),
+      api<BookView>(path + "?reader=true&version=" + route.version, { signal }),
     enabled: needsHistory && !!current,
   });
   useEffect(() => {
@@ -204,20 +183,7 @@ export default function Textbook({
     path,
     project.id,
   ]);
-  const failedCount =
-    current?.jobs.filter((j) => j.status === "failed").length ?? 0;
-  const jobs = taskStatus.data?.jobs ?? current?.jobs;
-  const waiting = jobs?.some((j) => "readyAt" in j && j.readyAt);
-  const working = jobs?.some(
-    (j) =>
-      j.status === "writing" ||
-      (j.status === "queued" && !("readyAt" in j && j.readyAt)),
-  );
   const updating = current?.jobs.some((j) => j.status === "writing");
-  const planningModel = learningActions.model;
-  const canPlan = planningModel.groups
-    .find((g) => g.connection.id === planningModel.connectionId)
-    ?.models.some((m) => m.id === planningModel.value && m.tools);
   const editingError = latest.error ?? (needsHistory ? historical.error : null);
   const old =
     !!book?.version && !!current?.version && book.version !== current.version;
@@ -463,20 +429,9 @@ export default function Textbook({
   return (
     <div className="primary-pane book-reader">
       {!embedded && <title>{pageTitle}</title>}
-      {draftPage?.projectId === project.id && (
-        <DraftReader page={draftPage} close={() => setDraftPage(undefined)} />
-      )}
       <div className="reader-surface" hidden={comparing}>
         {current && (
           <div className="book-alerts">
-            {pending && current.version && (
-              <div role="status">
-                <span>{pending.proposal?.manuscript.title}</span>
-                <Button size="sm" onClick={openDraft}>
-                  {tr("Review draft")}
-                </Button>
-              </div>
-            )}
             {old && route.bookSection && (
               <div role="status">
                 <span>
@@ -494,16 +449,6 @@ export default function Textbook({
                 <Button variant="link" size="sm" onClick={openCurrent}>
                   {tr("Open latest")}
                 </Button>
-              </div>
-            )}
-            {failedCount > 0 && (
-              <div>
-                <BackgroundTasks
-                  projectId={project.id}
-                  status={taskStatus}
-                  failedCount={failedCount}
-                  onNavigate={onNewChat}
-                />
               </div>
             )}
             {!contentsOpen && actions.error && (
@@ -616,33 +561,14 @@ export default function Textbook({
                       </time>
                     )}
                   </div>
-                  {book.description ? (
+                  {book.description && (
                     <MessageText reading>
                       {book.description.markdown}
                     </MessageText>
-                  ) : (
-                    !old && (
-                      <MissingLearningGoal
-                        project={project}
-                        {...learningActions}
-                      />
-                    )
                   )}
                 </header>
-                {!old && !route.version && (
-                  <DraftWorkspace
-                    onRead={setDraftPage}
-                    projectId={project.id}
-                    book={book}
-                    status={taskStatus.data}
-                  />
-                )}
                 <LibrarySection
-                  title={
-                    book.draft && !old && !route.version
-                      ? tr("Published contents")
-                      : tr("Contents")
-                  }
+                  title={tr("Contents")}
                   heading={sectionHeading}
                   actions={
                     old ? (
@@ -675,64 +601,18 @@ export default function Textbook({
                   </div>
                 </LibrarySection>
               </>
-            ) : book.draft ||
-              (book.plan &&
-                taskStatus.data?.draftsEnabled &&
-                !pending &&
-                !updating) ? (
-              <>
-                <LibraryHeading
-                  title={book.draft?.manuscript.title || project.title}
-                  embedded={embedded}
-                />
-                {book.description && (
-                  <MessageText reading>{book.description.markdown}</MessageText>
-                )}
-                {!book.draft && book.plan?.overview && (
-                  <MessageText reading>{book.plan.overview}</MessageText>
-                )}
-                <DraftWorkspace
-                  onRead={setDraftPage}
-                  projectId={project.id}
-                  book={book}
-                  status={taskStatus.data}
-                />
-                {pending && (
-                  <Button
-                    variant="default"
-                    className="justify-self-start"
-                    onClick={openDraft}
-                  >
-                    {tr("Review draft")}
-                  </Button>
-                )}
-              </>
             ) : (
               <>
-                <FirstEdition
-                  key={project.id}
-                  canPlan={!!canPlan && !learningActions.creating}
-                  onPlan={
-                    book.description && !book.plan
-                      ? () =>
-                          learningActions.onStart(
-                            tr(
-                              "Design a learning plan and textbook contents for my approved goal.",
-                            ),
-                            "plan",
-                          )
-                      : undefined
-                  }
-                  fullDraft={pending?.fullDraft}
-                  projectId={project.id}
-                  embedded={embedded}
-                  working={!!working}
-                  waiting={!!waiting}
-                  failed={failedCount > 0}
-                  review={pending ? openDraft : undefined}
-                  onNewChat={onNewChat}
-                />
-                <DraftUsage usage={book.draftUsage} />
+                <LibraryHeading title={project.title} embedded={embedded} />
+                <Empty className="page-empty">
+                  <IconTextbook size={32} aria-hidden="true" />
+                  <EmptyHeader>
+                    <EmptyTitle>{tr("No textbook yet")}</EmptyTitle>
+                    <EmptyDescription>
+                      {tr("Published chapters will appear here.")}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               </>
             )}
           </div>

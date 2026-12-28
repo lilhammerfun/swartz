@@ -40,7 +40,17 @@ export type PlanNode = {
 };
 export type Plan = { overview: string; nodes: PlanNode[] };
 export type Goal = { version: number; createdAt: string; markdown: string };
+/** The server resolves the writer. A reply can only accept the displayed scope. */
+export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
+  /** Research is opt-in for the individual book. */
+  webConnection?: import("../chat/model-options.ts").ModelGroup["webConnection"];
+  /** Existing prose is preserved unless explicitly included in the approved edit. */
+  adapt: boolean;
+};
+
 export type Question = {
+  /** A book can be commissioned alongside a new plan or on its own. */
+  writing?: { author: DraftAuthor; review: boolean; sections: number };
   /** Project to which the proposal belongs. */
   projectId: string;
   /** Agent's question or explanation of the batch. */

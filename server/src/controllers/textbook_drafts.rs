@@ -2,11 +2,10 @@
 //! chat completion and the common approval endpoint.
 use crate::{
     AppState,
-    clients::temporal,
     middleware::User,
-    models::{Error, Result, drafting::Author},
+    models::{Result, drafting::Author},
     services::drafting,
-    storage::textbooks::drafts::{self, Scope},
+    storage::textbooks::drafts::Scope,
     workers::drafts::Command,
 };
 use axum::{
@@ -17,7 +16,6 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
 use uuid::Uuid;
 
 /// Only version references and cost permissions come from the client.
@@ -57,18 +55,7 @@ async fn control(
     Path((project, id)): Path<(Uuid, Uuid)>,
     Json(command): Json<Command>,
 ) -> Result<StatusCode> {
-    drafts::authorize(&state.pool, user, project, id).await?;
-    if matches!(command, Command::Cancel) && drafts::withdraw(&state.pool, id).await? {
-        state.editor.notify_one();
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        temporal::signal(&state, id, command),
-    )
-    .await
-    .map_err(|_| Error::Conflict("drafts_unavailable"))?
-    .map_err(|_| Error::Conflict("drafts_unavailable"))?;
+    drafting::control(&state, user, project, id, command).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

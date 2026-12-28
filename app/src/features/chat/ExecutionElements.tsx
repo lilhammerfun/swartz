@@ -163,6 +163,16 @@ export function Tool({
       </Step>
     );
   }
+  if (name === "control_textbook") {
+    return (
+      <Step
+        icon={<IconTextbook />}
+        title={tr("Manage textbook writing")}
+        description={label}
+        status={tone}
+      />
+    );
+  }
   if (name === "list_jobs" || name === "read_sections") {
     return (
       <Step

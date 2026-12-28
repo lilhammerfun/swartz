@@ -32,6 +32,32 @@ pub(super) struct AskUser {
     pub project: Uuid,
     /// Original learning context plus this run's committed decisions.
     pub context: Arc<Learning>,
+    /// Current chat connection and model, only when whole-book writing is enabled.
+    pub writer: Option<(Uuid, String)>,
+}
+
+/// A request to fund a book, separate from saving learning documents.
+/// The tutor may describe scope, never select credentials or authorize work.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WritingRequest {
+    /// Only true if explicitly asked to adapt existing prose to the goal.
+    #[serde(default)]
+    adapt: bool,
+    /// Request public web research for this book only when explicitly requested.
+    #[serde(default)]
+    research: bool,
+}
+
+/// The exact cost and publication choices shown to the learner before starting.
+#[derive(Serialize, Deserialize)]
+struct Writing {
+    /// Account model and optional web grant, with no secrets.
+    author: crate::models::drafting::Author,
+    /// Whether the resulting manuscript needs review before publication.
+    review: bool,
+    /// Approved or proposed outline size including chapter introductions.
+    sections: usize,
 }
 
 /// The exact server-resolved preview. This is host metadata, not the
@@ -47,6 +73,9 @@ pub(super) struct Question {
     project_id: Uuid,
     /// Complete changes with resolved identities and version preconditions.
     draft: Option<Draft>,
+    /// Present only for a requested whole-book action, including a standalone fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writing: Option<Writing>,
     /// Historical goal shown when restoring an earlier revision.
     restore_goal: Option<i64>,
     /// Historical plan shown when restoring an earlier revision.
@@ -80,6 +109,8 @@ pub(super) struct Ask {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Proposal {
+    /// May be the only action when a learning plan already exists.
+    write_textbook: Option<WritingRequest>,
     /// A replacement for the published title, independent of the outline.
     book_title: Option<String>,
     /// Proposed goal, omitted for a plan-only change.
@@ -93,6 +124,46 @@ struct Proposal {
 }
 
 impl AskUser {
+    /// Resolve the editor from project preferences or this turn. No model-generated
+    /// account identifier can be used to select a billing or research connection.
+    async fn writing(&self, request: &WritingRequest, draft: &Draft) -> BusinessResult<Writing> {
+        use crate::storage::{connections, textbooks};
+        let (connection, model) = self
+            .writer
+            .as_ref()
+            .ok_or(Error::Invalid("drafts_unavailable"))?;
+        let plan = draft
+            .plan
+            .as_ref()
+            .or(self.context.plan.as_ref())
+            .ok_or(Error::Invalid("plan_required"))?;
+        let mut db = self.pool.acquire().await?;
+        let prefs = textbooks::settings(&mut db, self.project).await?;
+        let connection_id = prefs.author_connection.unwrap_or(*connection);
+        let web_connection = if request.research {
+            let credential = connections::credential(&mut *db, self.user, connection_id).await?;
+            Some(
+                crate::services::web::resolve(&mut *db, self.user, &credential, connection_id)
+                    .await?
+                    .ok_or(Error::Invalid("web_unavailable"))?,
+            )
+        } else {
+            None
+        };
+        Ok(Writing {
+            author: crate::models::drafting::Author {
+                connection_id,
+                model_id: prefs.author_model.unwrap_or_else(|| model.clone()),
+                web_connection,
+                adapt: request.adapt,
+            },
+            review: prefs
+                .review_textbook
+                .unwrap_or(self.context.edition.is_some()),
+            sections: plan.nodes.len(),
+        })
+    }
+
     /// Resolve immutable history on the server and bind the preview to the model's input versions.
     async fn draft(&self, args: &mut Proposal, question: &mut Question) -> BusinessResult<Draft> {
         if args.goal.is_some() && args.restore_goal.is_some()
@@ -118,7 +189,11 @@ impl AskUser {
         } else {
             args.plan.take()
         };
-        if goal.is_none() && plan.is_none() && args.book_title.is_none() {
+        if goal.is_none()
+            && plan.is_none()
+            && args.book_title.is_none()
+            && args.write_textbook.is_none()
+        {
             return Err(Error::Invalid("supply_goal_plan_or_restore_version"));
         }
         let context = &self.context;
@@ -194,7 +269,7 @@ impl Tool for AskUser {
                 }
             }}
         }});
-        json!({"type":"object","additionalProperties":false,"required":["question"],"properties":{
+        let mut schema = json!({"type":"object","additionalProperties":false,"required":["question"],"properties":{
             "question":{"type":"string","description":"Ask a question or explain the proposed changes and their impact."},
             "options":{"type":"array","items":{"type":"string"},"description":"Feedback only. Omit for approval. Never use options to confirm a save."},
             "draft":{"type":"object","additionalProperties":false,
@@ -207,7 +282,12 @@ impl Tool for AskUser {
                     "restorePlan":{"type":"integer","description":"Exact plan version to restore instead of providing plan."}
                 }
             }
-        }})
+        }});
+        if self.writer.is_some() {
+            schema["properties"]["draft"]["properties"]["writeTextbook"] =
+                json!(WritingRequest::json_schema(&mut Default::default()));
+        }
+        schema
     }
 
     /// Publish the frozen request to the driver, leaving the Rig call unanswered.
@@ -218,6 +298,7 @@ impl Tool for AskUser {
             options: args.options,
             project_id: self.project,
             draft: None,
+            writing: None,
             restore_goal: args.draft.as_ref().and_then(|d| d.restore_goal),
             restore_plan: args.draft.as_ref().and_then(|d| d.restore_plan),
             restore_goal_at: None,
@@ -242,6 +323,13 @@ impl Tool for AskUser {
                     .flat_map(|p| &p.nodes)
                     .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
                     .collect();
+            }
+            if let Some(request) = &proposal.write_textbook {
+                question.writing = Some(
+                    self.writing(request, &draft)
+                        .await
+                        .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?,
+                );
             }
             question.draft = Some(draft);
         }
@@ -273,7 +361,7 @@ pub(crate) async fn answer(
     if saved.status != "running" || saved.in_flight || preview.is_null() {
         return Err(Error::Conflict("question_closed"));
     }
-    let question: Question =
+    let mut question: Question =
         serde_json::from_value(preview.clone()).map_err(anyhow::Error::from)?;
     let mut checkpoint = saved.restore()?;
     let mut output = saved.output()?;
@@ -289,22 +377,38 @@ pub(crate) async fn answer(
     if call.name().as_str() != AskUser::NAME {
         return Err(Error::Conflict("question_closed"));
     }
-    checkpoint.metadata_review |= question
-        .draft
-        .as_ref()
-        .is_some_and(|d| d.book_title.is_some());
+    // Saving just the plan on a writing request must not commission an
+    // automatic edit. Ordinary learning discussions retain their own policy.
+    checkpoint.metadata_review |= question.writing.is_some()
+        || question
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.book_title.is_some());
     let kind = if question.draft.is_some() && matches!(reply.decision, Decision::Review(_)) {
         "swartz.decision"
     } else {
         "swartz.reply"
     };
     let project = question.project_id;
+    let writing = question.writing.take();
+    if let Some(preview) = &writing {
+        if let Some(author) = &reply.write_draft {
+            if *author != preview.author {
+                return Err(Error::Conflict("book_changed"));
+            }
+        } else if reply.decision == Decision::Review(Approval::Approve)
+            && !question.draft.as_ref().is_some_and(|d| d.plan.is_some())
+        {
+            return Err(Error::Invalid("plan_required"));
+        }
+    }
     if reply.write_draft.is_some()
         && (reply.decision != Decision::Review(Approval::Approve)
-            || question
-                .draft
-                .as_ref()
-                .is_none_or(|draft| draft.plan.is_none()))
+            || writing.is_none()
+                && question
+                    .draft
+                    .as_ref()
+                    .is_none_or(|draft| draft.plan.is_none()))
     {
         return Err(Error::Invalid("plan_required"));
     }
@@ -316,6 +420,18 @@ pub(crate) async fn answer(
             .learning
             .as_ref()
             .ok_or(Error::Conflict("question_closed"))?;
+        // The owner's learning approval has locked this project. Recheck the
+        // displayed edition and publication policy before reserving paid work.
+        if let Some(preview) = writing {
+            use crate::storage::textbooks;
+            let edition = textbooks::edition(&mut tx, project).await?;
+            let prefs = textbooks::settings(&mut tx, project).await?;
+            if edition != context.edition
+                || prefs.review_textbook.unwrap_or(edition.is_some()) != preview.review
+            {
+                return Err(Error::Conflict("book_changed"));
+            }
+        }
         let scope = drafts::Scope {
             version: None,
             plan: context
@@ -326,6 +442,7 @@ pub(crate) async fn answer(
         let job =
             crate::services::drafting::admit(state, &mut tx, key.user, project, author, scope)
                 .await?;
+        result["status"] = json!("saved");
         result["draftJobId"] = json!(job);
     }
     let aside = Aside::new(

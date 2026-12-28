@@ -266,15 +266,17 @@ export default function ChatComposer({
           disabled={busy}
           readOnly={recovering}
           placeholder={
-            active
-              ? sendLabel
-              : annotation?.kind === "contents"
-                ? tr("How would you like to change the contents?")
-                : annotation
-                  ? tr("Ask about this passage")
-                  : tr(
-                      "Ask a question. Type @ to reference notes or textbook sections.",
-                    )
+            waitingForReply
+              ? tr("Reply or suggest changes here…")
+              : active
+                ? sendLabel
+                : annotation?.kind === "contents"
+                  ? tr("How would you like to change the contents?")
+                  : annotation
+                    ? tr("Ask about this passage")
+                    : tr(
+                        "Ask a question. Type @ to reference notes or textbook sections.",
+                      )
           }
         />
         <InputGroupAddon align="block-end" className="composer-toolbar gap-1.5">

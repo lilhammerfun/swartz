@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 /// The exact model and optional public research grant displayed at confirmation.
 /// The connection reference never contains an API key.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Author {
     /// An existing connection belonging to the learner.

@@ -1,4 +1,4 @@
-/** Follow the active project's editor while the user stays in chat or reads.
+/** Follow the active project's editor in chat and during review.
  * Poll only while work can advance without a decision. The text, sources and
  * revision history are fetched once when the current reader needs an update. */
 import { useTranslation } from "react-i18next";
@@ -29,12 +29,8 @@ export type DraftProgress = {
 };
 
 export type Status = {
-  /** Only an explicitly configured server offers new writing commissions. */
-  draftsEnabled?: boolean;
   /** A stopped book stays discoverable even while its worker is disabled. */
   savedDraft?: boolean;
-  /** Discover a plan or a goal before a published textbook exists. */
-  scope?: "goal" | "plan" | null;
   /** No published private edition while the first draft is in progress. */
   version: number | null;
   /** Current reader-facing metadata, absent until the first edition is published. */
@@ -81,7 +77,7 @@ function pollInterval(jobs: Status["jobs"]) {
   return waits.length ? Math.min(60000, ...waits) : false;
 }
 
-/** The library reads the same lightweight status as the reader, never the manuscript. */
+/** The library shares the chat status cache without polling or loading prose. */
 export function textbookStatusOptions(project?: string) {
   return queryOptions({
     queryKey: ["textbook", project, "status"],
@@ -101,19 +97,6 @@ export function useTextbookStatus(project?: string) {
   const { data, isPending, error, refetch } = useQuery(
     textbookStatusOptions(project),
   );
-  const interrupted = data?.jobs.find((j) => j.progress?.error);
-  // A rejected model response can still be metered without changing the
-  // manuscript revision. Refresh once for that failed attempt, not every poll.
-  const failure = interrupted?.progress?.failure;
-  const interruptedId = interrupted?.id;
-  useEffect(() => {
-    if (project && interruptedId && failure) {
-      void client.invalidateQueries({
-        queryKey: ["textbook", project],
-        exact: true,
-      });
-    }
-  }, [client, project, interruptedId, failure]);
   const published = useRef<{ project: string; version: number | null } | null>(
     null,
   );
@@ -129,24 +112,25 @@ export function useTextbookStatus(project?: string) {
       void client.invalidateQueries({
         queryKey: ["textbook", project, "settings"],
       });
+      void client.invalidateQueries({
+        queryKey: ["textbook", project, "reader"],
+      });
     }
     published.current = { project, version: data.version };
-    const queryKey = ["textbook", project];
+    // The comparison needs fresh decisions, never in-flight manuscript revisions.
+    const queryKey = ["textbook", project, "review"];
     const cached = client.getQueryData<BookView>(queryKey);
-    if (!cached) return;
     if (
-      (cached.version ?? null) !== data.version ||
-      cached.jobs.length !== data.jobs.length ||
-      data.jobs.some(
-        (j, i) =>
-          cached.jobs[i].id !== j.id ||
-          cached.jobs[i].status !== j.status ||
-          (j.source === "draft" &&
-            j.status === "writing" &&
-            cached.draft?.revision !== j.revision),
-      )
-    )
-      void client.invalidateQueries({ queryKey, exact: true });
+      cached &&
+      ((cached.version ?? null) !== data.version ||
+        cached.jobs.length !== data.jobs.length ||
+        data.jobs.some(
+          (j, i) =>
+            cached.jobs[i].id !== j.id || cached.jobs[i].status !== j.status,
+        ))
+    ) {
+      void client.invalidateQueries({ queryKey });
+    }
   }, [client, data, project]);
 
   return {
@@ -158,7 +142,7 @@ export function useTextbookStatus(project?: string) {
   };
 }
 
-/** Summarize the editor state in the support pane’s textbook collection. */
+/** Describe the active job to users of the background task button. */
 export function editorLabel(data: Status, tr: (key: string) => string) {
   const writing = data.jobs.find(
     (j) => j.source === "draft" && j.status === "writing",
@@ -178,17 +162,18 @@ export function editorLabel(data: Status, tr: (key: string) => string) {
     return tr("Queued");
   if (data.jobs.some((j) => j.readyAt)) return tr("Waiting for follow-ups");
   if (data.savedDraft) return tr("Saved draft");
-  if (!data.version && data.scope === "plan") return tr("Plan ready");
-  if (!data.version && data.scope === "goal") return tr("Create learning plan");
 }
 
-/** Share current preferences with the reader even when it displays a past edition. */
-export function useTextbook(project?: string) {
+/** Keep reading snapshots independent from unpublished review and writing data. */
+export function useTextbook(project: string, review: boolean) {
   return useQuery({
-    queryKey: ["textbook", project],
+    queryKey: ["textbook", project, review ? "review" : "reader"],
     enabled: !!project,
     queryFn: ({ signal }) =>
-      api<BookView>("/projects/" + project + "/textbook", { signal }),
+      api<BookView>(
+        "/projects/" + project + "/textbook" + (review ? "" : "?reader=true"),
+        { signal },
+      ),
     refetchOnWindowFocus: true,
   });
 }

@@ -778,3 +778,114 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     );
     server.abort();
 }
+
+/// A chat can commission an already saved plan without resubmitting it or
+/// exposing a mutable working copy in the reading response.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn chat_commission_and_controls(pool: PgPool) {
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "plan",
+            "ask_user",
+            json!({"question":"Plan?","draft":{
+            "writeTextbook":{}, "goal":"Use durable workflows","plan":{"overview":"Cookbook","nodes":[
+                {"depth":0,"title":"Retry a delivery","markdown":"Recover after a crash."}
+            ]}}}),
+        ),
+        answer("Saved."),
+        learning_call(
+            "fill",
+            "ask_user",
+            json!({"question":"Write it?","draft":{"writeTextbook":{}}}),
+        ),
+        answer("Submitted."),
+    ]);
+    let (server, user, _, _) = server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Temporal Cookbook","reviewTextbook":true}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let plan = start_turn(&user, &thread, &connection, "Plan a course and write it.").await;
+    let (decision, offer) = pending_question(&user, &plan).await;
+    assert_eq!(offer["writing"]["sections"], 1);
+    user.request(
+        Method::POST,
+        &decision,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&plan).await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    assert_eq!(
+        user.get(&format!("/projects/{project}/textbook/status"))
+            .await["jobs"],
+        json!([])
+    );
+    let turn = start_turn(&user, &thread, &connection, "Fill all missing sections.").await;
+    let (approval, preview) = pending_question(&user, &turn).await;
+    let author = &preview["writing"]["author"];
+    assert_eq!(author["connectionId"], connection);
+    assert_eq!(author["adapt"], false);
+    assert_eq!(preview["writing"]["review"], true);
+    let mut changed = author.clone();
+    changed["adapt"] = json!(true);
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":changed}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":author}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let [(job, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected a single draft");
+    };
+    let book = format!("/projects/{project}/textbook");
+    let reader = user.get(&format!("{book}?reader=true")).await;
+    assert_eq!(reader["jobs"], json!([]));
+    assert!(reader.get("draft").is_none() && reader.get("draftUsage").is_none());
+    assert_eq!(user.get(&book).await["draft"]["id"], job.to_string());
+    let requests = chat.requests();
+    assert!(
+        tool_names(&serde_json::from_slice(&requests[2].body).unwrap())
+            .contains(&"control_textbook")
+    );
+    let commands = SequencedHttpClient::new([
+        learning_call("list", "list_jobs", json!({"type":"textbook_draft"})),
+        learning_call(
+            "stop",
+            "control_textbook",
+            json!({"job":job,"action":"cancel"}),
+        ),
+        answer("Stopped."),
+    ]);
+    // Reconnect with the same owner after a server restart. No worker has taken the start yet.
+    server.abort();
+    let (server, user, _, _) =
+        server_with_state(&pool, &commands, None, Some(temporal_config())).await;
+    let stop = start_turn(&user, &thread, &connection, "Stop writing.").await;
+    user.completed(&stop).await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    assert_eq!(user.get(&book).await["draft"]["status"], "cancelled");
+    assert_eq!(user.get(&format!("{book}/status")).await["jobs"], json!([]));
+    server.abort();
+}

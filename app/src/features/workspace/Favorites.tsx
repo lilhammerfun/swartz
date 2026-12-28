@@ -134,7 +134,8 @@ export function FavoriteAction({
       variant="ghost"
       size="icon-sm"
       className={card ? "absolute top-2 right-2" : undefined}
-      aria-label={label + " · " + title}
+      aria-label={label}
+      aria-description={title}
       title={label}
       aria-pressed={!!id}
       disabled={disabled}
@@ -206,7 +207,8 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
                   href={href}
                   scroll={false}
                   onNavigate={onNavigate}
-                  title={[item.title, item.parent].filter(Boolean).join(" · ")}
+                  title={item.title}
+                  aria-description={item.parent ?? undefined}
                 >
                   <Icon aria-hidden="true" />
                   <span>{item.title}</span>

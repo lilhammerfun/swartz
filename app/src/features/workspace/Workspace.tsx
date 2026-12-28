@@ -33,7 +33,6 @@ import SwartzGreeting, { type Suggestion } from "./SwartzGreeting";
 import StudyOverview from "./StudyOverview";
 import BackgroundTasks from "./BackgroundTasks";
 import ChatOverview from "./ChatOverview";
-import type { LearningActions } from "@/features/learning/LearningGoal";
 import Textbook from "@/features/textbook/Textbook";
 import type { ComparisonFeedback } from "@/features/textbook/Comparison";
 import { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
@@ -385,7 +384,7 @@ function WorkspaceContent({
       : fallbackProject;
   const client = useQueryClient();
   const bookStatus = useTextbookStatus(
-    textbookList ? undefined : selectedProject?.id,
+    view === "chats" || locationState.compare ? selectedProject?.id : undefined,
   );
   // Never fall back to another project while the requested project's metadata is loading.
   const projectId = requestedProject ?? selectedProject?.id ?? null;
@@ -404,7 +403,7 @@ function WorkspaceContent({
     !locationState.invalid;
   const sections = useTextbookSections(
     selectedProject?.id,
-    view === "settings" ? null : bookStatus.data?.version,
+    view === "chats" ? bookStatus.data?.version : null,
   );
   const chats = useChatPages(
     projectId,
@@ -1499,20 +1498,6 @@ function WorkspaceContent({
     if (singlePane) collapseSupport();
     return true;
   }
-  const learningActions: LearningActions = {
-    model: newChatModel,
-    creating: creatingThread,
-    onStart: (text, request = "goal") =>
-      void createThread(
-        {
-          text,
-          options: { learningRequest: request },
-          connectionId: newChatModel.connectionId,
-          modelId: newChatModel.value,
-        },
-        true,
-      ),
-  };
   /** Reuse the same reader for main pages and auxiliary tabs. */
   function renderTextbook(
     project: Project,
@@ -1522,7 +1507,6 @@ function WorkspaceContent({
       <Textbook
         key={project.id}
         project={project}
-        taskStatus={bookStatus}
         route={tab?.bookRoute ?? locationState}
         active={!tab || visibleTab?.id === tab.id}
         onTabRoute={
@@ -1540,8 +1524,6 @@ function WorkspaceContent({
         onVisitError={(error) => setError(errorText(error))}
         onQuote={tab ? quoteInChat : undefined}
         scrollRef={tab ? undefined : readerScroll}
-        learningActions={learningActions}
-        onNewChat={showPrimary}
         onAdd={(text) =>
           setExcerpt({
             text,

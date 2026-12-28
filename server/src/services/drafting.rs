@@ -4,7 +4,7 @@
 use super::{authoring, connections, pedagogy, reading::ReadSections, web};
 use crate::{
     AppState,
-    clients::llm,
+    clients::{llm, temporal},
     models::{
         Error, Result,
         conversation::RunOptions,
@@ -16,13 +16,36 @@ use crate::{
         textbooks::drafts::{self, Scope, Work},
         usage,
     },
+    workers::drafts::Command,
 };
 use rig::AgentBuilder;
 use serde_json::{Value, json};
+use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
-/// The learner confirms the exact course and model they saw in the textbook.
+/// Apply chat and direct commands to the exact live workflow owned by this project.
+/// A stop can withdraw a queued start before any worker is available.
+pub(crate) async fn control(
+    state: &AppState,
+    user: Uuid,
+    project: Uuid,
+    id: Uuid,
+    command: Command,
+) -> Result<()> {
+    drafts::authorize(&state.pool, user, project, id).await?;
+    if matches!(command, Command::Cancel) && drafts::withdraw(&state.pool, id).await? {
+        state.editor.notify_one();
+        return Ok(());
+    }
+    tokio::time::timeout(Duration::from_secs(5), temporal::signal(state, id, command))
+        .await
+        .map_err(|_| Error::Conflict("drafts_unavailable"))?
+        .map_err(|_| Error::Conflict("drafts_unavailable"))?;
+    Ok(())
+}
+
+/// Start work for a previously approved plan from an explicit request.
 pub(crate) async fn commission(
     state: &AppState,
     user: Uuid,

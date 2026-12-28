@@ -51,9 +51,12 @@ function useEdition(project: string, current: BookView, version: number) {
   const query = useQuery({
     queryKey: ["textbook", project, version],
     queryFn: ({ signal }) =>
-      api<BookView>("/projects/" + project + "/textbook?version=" + version, {
-        signal,
-      }),
+      api<BookView>(
+        "/projects/" + project + "/textbook?reader=true&version=" + version,
+        {
+          signal,
+        },
+      ),
     enabled: version !== current.version,
   });
   return version === current.version ? { data: current, error: null } : query;
