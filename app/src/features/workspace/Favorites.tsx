@@ -44,6 +44,8 @@ type Favorite = {
   sectionId: string | null;
   /** Current heading from the original document. */
   title: string;
+  /** Only whole-book cards carry the published learning goal excerpt. */
+  preview?: string;
   /** Project for a book or book for a section. */
   parent: string | null;
 };
@@ -221,6 +223,7 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
               href={href}
               title={item.title}
               icon={Icon}
+              preview={item.preview}
               metadata={item.parent}
               actions={
                 <FavoriteAction target={target} title={item.title} card />

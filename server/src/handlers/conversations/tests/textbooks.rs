@@ -326,7 +326,9 @@ async fn textbook_lifecycle(pool: PgPool) {
     let favorites = user.get("/favorites").await;
     assert_eq!(favorites["items"][0]["sectionId"], headings[0]["id"]);
     assert_eq!(favorites["items"][0]["title"], "Ownership");
+    assert!(favorites["items"][0].get("preview").is_none());
     assert_eq!(favorites["items"][1]["title"], "Using Rust");
+    assert_eq!(favorites["items"][1]["preview"], "Build a Rust CLI");
     assert_eq!(other.get("/favorites").await["items"], json!([]));
     let hits = user
         .get(&format!("{root}/search?q=MOVING&kind=textbook"))
@@ -372,7 +374,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(!v1["manuscript"].to_string().contains("Build a Rust CLI"));
     assert_eq!(
         user.get(&status).await,
-        json!({"version":1,"title":"Using Rust","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
+        json!({"version":1,"title":"Using Rust","preview":"Build a Rust CLI","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
     );
     assert_eq!(
         v1["manuscript"]["sections"][0]["sources"]

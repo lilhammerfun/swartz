@@ -35,6 +35,8 @@ export type Status = {
   version: number | null;
   /** Current reader-facing metadata, absent until the first edition is published. */
   title: string | null;
+  /** Plain text from the published goal, omitted if there is no description. */
+  preview?: string;
   /** Semantic version paired with the title of the same published snapshot. */
   edition: string | null;
   /** Publication time of the current edition, null until the first release. */

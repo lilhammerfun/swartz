@@ -7,6 +7,7 @@ pub(crate) mod jobs;
 use super::{connections, conversations, goals, learning, projects};
 use crate::models::{
     Error, Result,
+    conversation::{preview_text, visible_markdown},
     learning::{Draft, Impact, Plan},
     nonempty,
     textbook::{Manuscript, Proposal, Selection, Settings},
@@ -14,6 +15,18 @@ use crate::models::{
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
+
+/// Excerpt the published goal for whole-book cards in both Library and Favorites.
+/// Only visible text leaves storage. Keep the same preview budget as note cards.
+pub(super) fn with_goal_preview((mut item, goal): (Value, Option<String>)) -> Value {
+    if let Some(markdown) = goal {
+        let preview = preview_text(&visible_markdown(&markdown), 240);
+        if !preview.is_empty() {
+            item["preview"] = Value::String(preview);
+        }
+    }
+    item
+}
 
 /// Project-level preferences apply before the first draft and to future edits.
 pub(crate) async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {

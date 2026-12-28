@@ -42,7 +42,7 @@ pub(crate) async fn list(
             offset,
         } => (true, status, source, Some(limit), offset),
     };
-    sqlx::query_scalar(
+    sqlx::query_as(
         "WITH owned AS (
            SELECT b.id AS book_id
            FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
@@ -101,11 +101,12 @@ pub(crate) async fn list(
               ELSE '{}'::jsonb END
            || CASE WHEN NOT $3 AND EXISTS (SELECT FROM swartz.textbook_jobs
                 WHERE book_id=owned.book_id AND status='cancelled' AND draft IS NOT NULL)
-              THEN jsonb_build_object('savedDraft',true) ELSE '{}'::jsonb END
+              THEN jsonb_build_object('savedDraft',true) ELSE '{}'::jsonb END, g.markdown
          FROM owned LEFT JOIN LATERAL (
-           SELECT version,manuscript->>'title' AS title,edition,created_at FROM swartz.textbook_revisions
+           SELECT version,manuscript->>'title' AS title,edition,created_at,goal_version FROM swartz.textbook_revisions
            WHERE book_id=owned.book_id ORDER BY version DESC LIMIT 1
-         ) r ON true",
+         ) r ON true
+         LEFT JOIN swartz.goal_revisions g ON NOT $3 AND g.project_id=$1 AND g.version=r.goal_version",
     )
     .bind(project)
     .bind(user)
@@ -117,5 +118,6 @@ pub(crate) async fn list(
     .bind(drafts)
     .fetch_optional(pool)
     .await?
+    .map(super::textbooks::with_goal_preview)
     .ok_or(Error::NotFound)
 }

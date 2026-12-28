@@ -97,6 +97,7 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
                 ) : undefined
               }
               title={title}
+              preview={status.preview}
               metadata={
                 (title !== project.title || status.edition) && (
                   <>
