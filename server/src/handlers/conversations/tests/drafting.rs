@@ -277,10 +277,11 @@ async fn commission_and_review(pool: PgPool) {
         assert!(ready["usage"].is_object());
         assert_eq!(model.requests().len(), 10);
         let calls = model.requests();
-        assert_eq!(
-            tool_names(&serde_json::from_slice(&calls[0].body).unwrap()),
-            ["final_result"]
-        );
+        let opening: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(tool_names(&opening), ["final_result"]);
+        let learner = writing_input(&opening);
+        assert_eq!(learner["audience"], "Python lists");
+        assert!(learner.get("priorKnowledge").is_none());
         assert_eq!(
             tool_names(&serde_json::from_slice(&calls[1].body).unwrap()),
             ["final_result", "read_sections"]
@@ -611,6 +612,7 @@ async fn library_continuation(pool: PgPool) {
 
 /// Start with a real discussion-generated sparse edition. Filling gaps must
 /// leave its personal passage intact and let later discussions extend the same book.
+/// Only prior experience from the approved plan belongs in the opening planner.
 #[sqlx::test]
 #[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
 async fn fill_existing_then_discuss(pool: PgPool) {
@@ -643,8 +645,12 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         &thread,
         json!({"goal":"Choose a removal order.",
                         "plan":{"overview":"Compare structures.","nodes":[
-                            {"depth":0,"title":"Stacks","markdown":"Remove the last."},
-                            {"depth":0,"title":"Queues","markdown":"Remove the first."}
+                            {"depth":0,"title":"Stacks","markdown":"Remove the last.",
+                             "design":{"objective":"Predict the next item.","prerequisite":"LIFO"}},
+                            {"depth":0,"title":"Queues","markdown":"Remove the first.",
+                             "design":{"objective":"Predict the next item.",
+                                       "priorKnowledge":"Has used a print queue.",
+                                       "demonstration":"Trace two incoming messages."}}
                         ]}
         }),
     )
@@ -748,7 +754,8 @@ async fn fill_existing_then_discuss(pool: PgPool) {
                 records,
                 json!({
                     "goal":"Choose a removal order.", "title":"Data structures",
-                    "audience":"", "personalProfile":"Familiar with Rust."
+                    "audience":"", "personalProfile":"Familiar with Rust.",
+                    "priorKnowledge":["Has used a print queue."]
                 })
             );
             assert_eq!(tool_names(&request), ["final_result"]);

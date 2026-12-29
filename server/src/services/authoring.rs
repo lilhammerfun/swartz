@@ -170,8 +170,8 @@ an empty outline. Use empty assignments and outline for unchanged."#;
 /// Book prose has its own audience and time of reading. Preserve the same narrative
 /// stance for new editions, automatic additions, manual selections and corrections.
 const AUTHOR: &str = r#"You are writing a textbook for independent reading. Imagine the
-finished book open on a desk months from now. The reader knows only the stated background,
-the prerequisites and what the book itself has established. Write directly about the
+finished book open on a desk months from now. Use stated experience in the plan
+or subject notes and what the book itself has established. Write directly about the
 subject in the language of the book, including all reader-visible metadata.
 
 The unit of composition is a section within a chapter. Choose the understanding its
