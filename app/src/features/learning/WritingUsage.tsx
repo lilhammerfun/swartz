@@ -19,6 +19,7 @@ export function WritingDetails({
   const scope = workload
     ? {
         opening: t("Draft the opening only"),
+        firstChapter: t("Draft only the first chapter ({{n}} sections)", { n }),
         new: t("New book with {{n}} sections", { n }),
         fill: t("Fill {{n}} of {{total}} sections", {
           n,
@@ -30,19 +31,23 @@ export function WritingDetails({
         resumeRewrite: t("Resume full rewrite ({{n}} sections left)", { n }),
         resumeAdapt: t("Resume revision across {{n}} sections", { n }),
       }[workload.kind]
-    : writing.author.openingOnly
-      ? t("Draft the opening only")
-      : writing.author.rewrite
-        ? t("Rewrite all {{n}} sections", { n })
-        : writing.author.adapt
-          ? t("Revise as needed across {{n}} sections", { n })
-          : t("Fill gaps in {{n}} sections", { n });
+    : writing.author.firstChapterOnly
+      ? t("Draft the first chapter only")
+      : writing.author.openingOnly
+        ? t("Draft the opening only")
+        : writing.author.rewrite
+          ? t("Rewrite all {{n}} sections", { n })
+          : writing.author.adapt
+            ? t("Revise as needed across {{n}} sections", { n })
+            : t("Fill gaps in {{n}} sections", { n });
   return (
     <span className="flex flex-wrap gap-x-4 gap-y-1">
       <span>{scope}</span>
       <ModelName providerId={providerId} modelId={writing.author.modelId} />
       {writing.author.webConnection && <span>{t("Web search allowed")}</span>}
-      {(writing.author.rewrite || writing.author.openingOnly) &&
+      {(writing.author.rewrite ||
+        writing.author.openingOnly ||
+        writing.author.firstChapterOnly) &&
         writing.review && <span>{t("Review before publication")}</span>}
       {writing.review === false && (
         <span>{t("Auto-publish to private textbook")}</span>

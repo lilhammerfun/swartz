@@ -233,9 +233,11 @@ export default function BackgroundTasks({
                 const href = reviewHref(projectId, job);
                 const inProgress = job.status === "writing";
                 const liveDraft = job.source === "draft" && inProgress;
-                const taskTitle = job.openingOnly
-                  ? tr("Draft the opening only")
-                  : titles[job.source];
+                const taskTitle = job.firstChapterOnly
+                  ? tr("Draft the first chapter only")
+                  : job.openingOnly
+                    ? tr("Draft the opening only")
+                    : titles[job.source];
                 const taskStatus = (
                   <span
                     className="text-xs tabular-nums text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"

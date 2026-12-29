@@ -8,7 +8,7 @@ use crate::{
         drafting::{Author, Distribution, Workload},
         learning::{
             Coverage, Decision, Draft, Impact, InstructionalDesign, Learning, LearningEvidence,
-            Plan, Release, Reply,
+            Plan, Release, Reply, TeachingOutline,
         },
         nonempty,
         textbook::RevisionRequest,
@@ -54,6 +54,9 @@ struct WritingRequest {
     /// Only on explicit request to draft the opening of an unpublished book for review.
     #[serde(default, rename = "openingOnly")]
     opening_only: bool,
+    /// Only for an explicit request to try the complete first chapter, including subheadings.
+    #[serde(default, rename = "firstChapterOnly")]
+    first_chapter_only: bool,
     /// Request public web research for this book only when explicitly requested.
     #[serde(default)]
     research: bool,
@@ -182,6 +185,7 @@ impl AskUser {
             adapt: request.adapt,
             rewrite: request.rewrite,
             opening_only: request.opening_only,
+            first_chapter_only: request.first_chapter_only,
         };
         let workload = drafts::preview(
             &mut db,
@@ -343,15 +347,20 @@ impl Tool for AskUser {
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
     fn parameters(&self) -> Value {
+        // Embedded schemas share the tool root and cannot reference separate $defs.
+        let mut settings = schemars::generate::SchemaSettings::default();
+        settings.inline_subschemas = true;
+        let mut generator = settings.into_generator();
         let plan = json!({"type":"object","required":["overview","nodes"],"additionalProperties":false,
-            "description":"The complete learning path. Use design at the level of a meaningful outcome, usually a chapter. Keep relevant existing designs when moving topics. Let the example reveal the difficult step for this audience.",
+            "description":"The complete learning path. Use design at the level of a meaningful outcome, usually a chapter. Keep relevant existing designs when moving topics. Explain how this outcome contributes to the goal.",
             "properties":{
+            "dialogue":TeachingOutline::json_schema(&mut generator),
             "overview":{"type":"string","description":"The overall ability and why this path fits the reader's starting point."},"nodes":{"type":"array","description":"One flat preorder array. Use depth for nesting. Never use a children field.","minItems":1,"items":{
                 "type":"object","additionalProperties":false,"required":["depth","title","markdown"],"properties":{
                     "id":{"type":"string","description":"Copy existing ID for moves, edits or renames. Omit for new or replacement subjects."},
                     "depth":{"type":"integer","minimum":0,"description":"Preorder. Roots are 0, children one deeper."},
                     "title":{"type":"string","description":"An enduring textbook heading without numbering or editorial history."},
-                    "markdown":{"type":"string","description":"What is covered and how it connects. Avoid repeating design fields."},
+                    "markdown":{"type":"string","description":"What the reader will learn, why it belongs here and how it helps with the next step."},
                     "design":InstructionalDesign::json_schema(&mut Default::default())
                 }
             }}
@@ -371,13 +380,10 @@ impl Tool for AskUser {
             }
         }});
         if self.can_revise {
-            // Embed the teaching design in the tool parameters without a separate definitions root.
-            let mut settings = schemars::generate::SchemaSettings::default();
-            settings.inline_subschemas = true;
             schema["properties"]["draft"]["properties"]["revisions"] = json!({
                 "type":"array","minItems":1,
                 "description":"Standalone approval for specific prose changes. In question explain why the changes are needed.",
-                "items": RevisionRequest::json_schema(&mut settings.into_generator())
+                "items": RevisionRequest::json_schema(&mut generator)
             });
         }
         if self.writer.is_some() {

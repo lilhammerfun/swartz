@@ -79,7 +79,8 @@ pub(crate) async fn list(pool: &PgPool, user: Uuid, view: View<'_>) -> Result<Va
                     'projectId',j.project_id,'projectTitle',j.project_title,
                     'published',EXISTS (SELECT FROM swartz.textbook_revisions WHERE book_id=j.book_id))
                   ELSE '{}'::jsonb END
-               || CASE WHEN j.draft_kind='opening' THEN jsonb_build_object('openingOnly',true) ELSE '{}'::jsonb END
+               || CASE WHEN j.draft_kind='opening' THEN jsonb_build_object('openingOnly',true)
+                       WHEN j.draft_kind='first_chapter' THEN jsonb_build_object('firstChapterOnly',true) ELSE '{}'::jsonb END
                || CASE WHEN j.source='draft' AND j.status='writing'
                        THEN jsonb_build_object('revision',j.draft_revision,'started',j.workflow_request IS DISTINCT FROM 'start')
                        ELSE '{}'::jsonb END

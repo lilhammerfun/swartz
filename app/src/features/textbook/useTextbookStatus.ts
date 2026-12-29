@@ -55,6 +55,8 @@ export type Status = {
     source: "project" | "revision" | "selection" | "automatic" | "draft";
     /** A sample commissions the opening while retaining the whole outline. */
     openingOnly?: boolean;
+    /** Includes the opening and all first-chapter sections. */
+    firstChapterOnly?: boolean;
     /** Invalidate a cached working manuscript only after a new save. */
     revision?: number;
     /** A durable start can still be awaiting delivery to the worker. */

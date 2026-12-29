@@ -38,7 +38,17 @@ export type PlanNode = {
   /** Absent for outline-only topics and older plans. */
   design?: InstructionalDesign;
 };
-export type Plan = { overview: string; nodes: PlanNode[] };
+/** The learning route is optional for historical and outline-only proposals. */
+export type Plan = {
+  overview: string;
+  dialogue?: {
+    motivation: string;
+    readerQuestion: string;
+    progression?: { question: string; discovery: string }[];
+    openQuestion?: string;
+  };
+  nodes: PlanNode[];
+};
 export type Goal = { version: number; createdAt: string; markdown: string };
 /** The server resolves the writer. A reply can only accept the displayed scope. */
 export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
@@ -50,6 +60,8 @@ export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
   rewrite?: boolean;
   /** Plan the entire book but write only the opening for review. */
   openingOnly?: boolean;
+  /** The first chapter includes every heading beneath its root. */
+  firstChapterOnly?: boolean;
 };
 
 export type Question = {
@@ -64,6 +76,7 @@ export type Question = {
         kind:
           | "new"
           | "opening"
+          | "firstChapter"
           | "fill"
           | "resume"
           | "adapt"
