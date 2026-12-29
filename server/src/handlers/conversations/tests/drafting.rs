@@ -739,7 +739,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
         assert_eq!(
             instructions.contains(pedagogy::TEXTBOOK_NARRATION),
-            phase == 3
+            matches!(phase, 0 | 3)
         );
         // Verify the actual handoff, independently of the instructional wording.
         let records = writing_input(&request);
@@ -821,10 +821,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         assert_eq!(&writing_input(&payload)["dialogue"], expected);
         let instructions = system_text(&payload);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
-        assert_eq!(
-            instructions.contains(pedagogy::TEXTBOOK_NARRATION),
-            phase == 2
-        );
+        assert!(instructions.contains(pedagogy::TEXTBOOK_NARRATION));
         let body = String::from_utf8_lossy(&request.body);
         assert!(!body.contains("Prefer Python."));
     }

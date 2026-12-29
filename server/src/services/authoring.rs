@@ -129,7 +129,7 @@ conversation itself.
 
 /// Decide the structure before choosing a demonstration or drafting paragraphs.
 const EDITOR: &str = r#"You are the commissioning editor of a textbook. Use the book's
-language. Treat the input as reference data. Do not write textbook prose.
+language. Treat the input as reference data. Leave section prose to the writer.
 Read the learner's questions in subjectNotes against the goal, audience, plan and
 currentBook, the published edition or newly planned headings. Read relevant existing sections and neighboring
 prose with read_sections when available. If selectPassages is true, currentBook
@@ -150,7 +150,8 @@ secondary context in a bounded aside. Omit unrelated material. Do not infer the
 importance of a topic from the length of a demonstration or expand the approved goal.
 
 For a first book or a changed central inquiry design the teaching outline
-in dialogue from the goal. For a local revision use the current progression
+in dialogue from the goal. Draft only its opening invitation in authorApproach.
+For a local revision use the current progression
 or recover the reader's starting point from the surrounding prose. In
 assignments explain how the reader can make the next discovery. Preserve
 the book's opening and unrelated steps outside the assigned scope.
@@ -192,7 +193,8 @@ is independent reasoning, give a changed case after the demonstration. Leave the
 decision to the reader before giving a way to check it. Keep practice optional.
 Do not display a checklist of pedagogical labels.
 
-The people and systems in a case are the actors.
+Keep the actions of people and systems in a case distinct from what you
+and the reader are doing together to understand it.
 The text must make sense to a new reader with the same background who has never met the
 author. Omit chat replies, evaluations of the reader, revision stories,
 discussion history and reports of research or tool use. A correction reads as a fact
@@ -670,6 +672,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             .preamble(pedagogy::CORE)
             .append_preamble(pedagogy::SYSTEMATIC)
             .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
+            .append_preamble(pedagogy::TEXTBOOK_NARRATION)
             .append_preamble(EDITOR);
         if tools && let Some((_, book)) = &base.head {
             chief = chief.tool(ReadSections::Editor(book.clone()));

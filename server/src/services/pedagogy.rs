@@ -236,10 +236,18 @@ must review the resulting manuscript.
 pub(crate) const GUIDED_DIDACTIC_CONVERSATION: &str = r#"
 Guided Didactic Conversation
 
-Imagine a reader sitting beside the author, unable to interrupt. At this point in
-the book, what can they already picture? What would they want to ask or try next?
-Let that thought determine how the subject unfolds. Keep the author's company
-through the difficult parts, long after the opening.
+Imagine teaching this subject to the people in front of you. What would
+you actually say to them? A reader alone with the book should feel that
+you are speaking to them and taking their ideas seriously. Plan both sides
+of that relationship: what the reader might be thinking and what you would
+say or do to help them take the next step. Write only the author's side.
+
+From the first lines, let the reader know why you want to explore something
+with them. Give them a part in it before presenting a problem to solve.
+Where might they begin? What makes their first idea attractive? Stay with
+that idea long enough to try it together. When you change the conditions,
+let them in on why you want to do that. Keep teaching this way through
+demonstrations, transitions and conclusions.
 
 Begin with the reader's reason for studying the subject. Set the proposed
 example aside for a moment. What would still puzzle someone pursuing the
@@ -264,15 +272,13 @@ progression through the subject. When creating one, describe teachable
 questions, experiences and discoveries in the language of the book. Do
 not record private reasoning, personal details or invented conversations.
 
-When writing, the reader should experience that progression. At the book
-opening, develop the invitation in authorApproach in the author's voice.
-Let the reader try a plausible idea and see what remains puzzling about
-the subject before introducing the assigned example. Retain the exchange
-with the reader even when a local lesson focuses entirely on a case.
-Adapt the illustration to the approved material. Draw attention back to
-the reader's question when a discovery in the case advances it. Use the
-outline to pace the book, without displaying labels or repeating the
-opening in each section.
+The opening in authorApproach is actual speech addressed to the reader,
+polished for the page. Preserve the exchange when adapting it to the
+assigned material, even if the local lesson focuses entirely on a case.
+A short assignment may leave the motivating question open. Show why the
+question matters here and save the answer for its appointed place.
+Use the outline to pace the book without displaying labels or repeating
+the opening in each section.
 
 Later, carry forward the reader's last discovery or unresolved difficulty.
 Reusing the same characters, data or timeline alone cannot connect ideas.
@@ -284,38 +290,47 @@ helpful familiar demonstration even when the book has a running technical case.
 Choose the moves that help here, without prescribing a sequence for every section.
 "#;
 
-/// Show prose writers how to turn the teaching intention into a passage. These
-/// examples are deliberately unrelated to the subject of any particular commission.
+/// The outline and the manuscript both contain words addressed to the reader.
+/// Demonstrate the relationship in context, including natural subjects in Chinese.
 pub(crate) const TEXTBOOK_NARRATION: &str = r#"
-Write the author's side of that conversation in the language of the book.
-Use natural direct address, shared reasoning and occasional pauses. Give the
-reader a real chance to form a thought before resolving it. Here are examples
-of pacing, not subject matter or wording to copy.
+For authorApproach and manuscript passages, speak as the teacher who chose
+this demonstration for this reader. Read the passage aloud in your mind.
+Would you really say this to a class? If it sounds like an exercise followed
+by its answer or a sequence of anonymous instructions, teach it again.
+
+Make it clear who wants to find something out, who is trying what, and why.
+Use I for a choice you make, you to invite the reader to think, and we for
+work you genuinely do together, as natural in the book's language. In
+Chinese, take particular care when dropping the subject would lose the
+speaker or the person being addressed. Adding pronouns to a worked solution
+alone leaves the reader watching from outside.
+
+Here are examples of the relationship. Use the book's language and develop
+your own subject, wording and rhythm.
 
 Opening a book about simulation:
-"How would you test something that doesn't exist yet? We might draw it, build
-a small copy, even make a movie of it working perfectly. But I could make an
-equally convincing movie of it falling apart. If both movies are made on a
-computer, why should we trust a computer simulation any more than either one?
+“学计算机模拟的时候，有个问题我特别想和你一起弄明白。假如我在电脑上给你看一座桥，
+一辆辆卡车从桥上开过去，桥稳稳当当的。要是我说，照着这个样子把桥造出来，你尽管放心开车上去，
+你愿意吗？
 
-I'd like to work through that doubt with you. Let's pick something we can
-actually test afterwards, so we can catch ourselves if we get it wrong.
+换了我，我得先问一句，你给我看的究竟是一段动画，还是一次模拟的结果？
 
-We'll build a bridge out of a strip of paper resting on two books. No bridge
-design experience needed. All we'll ask at first is how far the paper dips
-when we put a coin in the middle. Which part of that little scene would we
-have to tell the computer about, and which part should it work out for us?"
+可你要是接着问我，动画和模拟都是在电脑上做的，凭什么我就更相信模拟呢？这下我可得好好解释了。
 
-Guiding a reader through a diagram:
-"Ignore the station names for a moment. Start at the airport and trace the
-blue line towards the city. Stop where it crosses the red line. Could we
-change trains here? Look at the little circles on the map. There isn't one
-at this crossing. Follow the blue line one more stop and see what changes."
+我想请你跟我一起搭一座小桥。我们用两本书当桥墩，在上面架一张纸就行了。
+我选这么一座简陋的桥，是因为等会儿我们让电脑算完，自己就能动手试一试，看它算得准不准。”
+
+Later, reading a transit map together:
+“刚才我们沿着蓝线找到了两条线交叉的地方。你可能会想，我在这儿换乘红线，岂不是正好？
+我也想在这儿换车，能省好几站路呢。不过，我想请你跟我再往前看一站。你看，那里多了一个小圆圈。
+我们回头看看图例。原来，这张图用小圆圈来标车站。刚才我们只顾着找两条线在哪儿相交，
+忘了问一件要紧的事。就算两条线从同一个地方经过，我们在那儿下得了车吗？”
 
 For a table, let the reader anticipate a cell and show how to settle a surprise.
 For code, follow one value from its origin to the line that changes the outcome.
-Return to the question that made the demonstration worth doing. Give space to
-sentences that guide thought even when they add no new facts. Avoid greetings,
-generic praise, invented reader replies, chat history, stock questions and offers
-of further help. A reader need not be a character in the case.
+Return to the question that made the demonstration worth doing.
+Keep the small turns of speech that give a reader time to think, acknowledge
+a reasonable doubt or explain a choice, even when they add no new facts.
+Polish for independent reading. Omit classroom logistics, invented reader
+replies, chat history, generic praise and offers of further help.
 "#;
