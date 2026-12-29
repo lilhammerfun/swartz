@@ -72,6 +72,9 @@ fn dialogue(question: &str) -> Value {
     json!({
         "motivation":"Choose a strategy under changing conditions.",
         "readerQuestion":question,
+        "progression":[{"question":"What changes when demand grows?",
+            "guidance":"Keep the first item in sight as more arrive.",
+            "discovery":"The next choice can leave older items waiting."}],
         "authorApproach":"Try the obvious choice, then change one condition.",
         "examplePurpose":"Expose a cost the initial choice hides.",
         "readerAttention":"Follow the same item through both choices.",
@@ -210,8 +213,9 @@ async fn commission_and_review(pool: PgPool) {
     .await;
     let notes = || result(json!({"material":"Trace A to B","lessons":[]}));
     let model = SequencedHttpClient::new([
+        result(dialogue("Which path should we take?")),
         result(
-            json!({"title":"Routes","dialogue":dialogue("Which path should we take?"),"guide":"Private design","brief":{"reason":"Teach routing",
+            json!({"title":"Routes","guide":"Private design","brief":{"reason":"Teach routing",
             "prerequisites":[{"chapter":"n3","requires":["n1"]}]}}),
         ),
         notes(),
@@ -261,7 +265,7 @@ async fn commission_and_review(pool: PgPool) {
             wait_for(&user, &book, |j| j["progress"]["failure"] == 1).await["progress"]["error"],
             failed["progress"]["error"]
         );
-        assert_eq!(model.requests().len(), 5);
+        assert_eq!(model.requests().len(), 6);
         user.request(
             Method::POST,
             &control,
@@ -271,19 +275,23 @@ async fn commission_and_review(pool: PgPool) {
         .await;
         let ready = wait_for(&user, &book, |j| j["status"] == "proposed").await;
         assert!(ready["usage"].is_object());
-        assert_eq!(model.requests().len(), 9);
+        assert_eq!(model.requests().len(), 10);
         let calls = model.requests();
         assert_eq!(
             tool_names(&serde_json::from_slice(&calls[0].body).unwrap()),
+            ["final_result"]
+        );
+        assert_eq!(
+            tool_names(&serde_json::from_slice(&calls[1].body).unwrap()),
             ["final_result", "read_sections"]
         );
-        for call in &calls[1..3] {
+        for call in &calls[2..4] {
             assert_eq!(
                 tool_names(&serde_json::from_slice(&call.body).unwrap()),
                 ["final_result", "read_sections", "web_fetch", "web_search"]
             );
         }
-        assert!(String::from_utf8_lossy(&model.requests()[6].body).contains("Connect A to B."));
+        assert!(String::from_utf8_lossy(&model.requests()[7].body).contains("Connect A to B."));
         assert!(jobs::claim(&pool).await.unwrap().is_none());
         let preview = user.get(&book).await;
         assert_eq!(preview["draftUsage"]["requests"], calls.len());
@@ -519,16 +527,20 @@ async fn library_continuation(pool: PgPool) {
     assert_eq!(stopped["draft"]["status"], "cancelled");
     assert!(stopped["draftUsage"].is_null());
 
+    let outline = || result(dialogue("Which bus should we board?"));
     let design = || {
         result(
-            json!({"title":"Transit","dialogue":dialogue("Which bus should we board?"),"guide":"Use route 42","brief":{"reason":"Explain the map"}}),
+            json!({"title":"Transit","guide":"Use route 42","brief":{"reason":"Explain the map"}}),
         )
     };
     let model = SequencedHttpClient::new([
+        outline(),
         design(),
         result(json!({"material":"Bus 42","lessons":[]})),
         result(json!({"changes":[{"key":"n1","markdown":"A stop is a vertex."}]})),
+        outline(),
         design(),
+        outline(),
         design(),
     ]);
     state.model_transport = ConnectOptions::new().http(model.clone());
@@ -569,7 +581,7 @@ async fn library_continuation(pool: PgPool) {
         wait_for(&user, &book, Value::is_null).await;
         let current = user.get(&book).await;
         assert_eq!(current["version"], 1, "{current}");
-        assert_eq!(current["draftUsage"]["requests"], 4);
+        assert_eq!(current["draftUsage"]["requests"], 6);
         assert_eq!(current["manuscript"], replaced["draft"]["manuscript"]);
         input["version"] = json!(1);
         user.request(Method::POST, &path, input.clone(), StatusCode::CONFLICT)
@@ -579,10 +591,10 @@ async fn library_continuation(pool: PgPool) {
             .request(Method::POST, &path, input, StatusCode::ACCEPTED)
             .await;
         wait_for(&user, &book, Value::is_null).await;
-        assert_eq!(model.requests().len(), 5);
+        assert_eq!(model.requests().len(), 8);
         let unchanged = user.get(&book).await;
         assert_eq!(unchanged["version"], 1);
-        assert_eq!(unchanged["draftUsage"]["requests"], 1);
+        assert_eq!(unchanged["draftUsage"]["requests"], 2);
         assert!(unchanged["draft"].is_null());
         for job in [active, published, unchanged_job] {
             wait_for_completion(&state, job["id"].as_str().unwrap()).await;
@@ -688,8 +700,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     let material = "Try a stack when requests keep arriving.";
     let focus = "Can the oldest request wait forever?";
     let model = SequencedHttpClient::new([
+        result(inquiry.clone()),
         result(
-            json!({"title":"Replacement","dialogue":inquiry,"guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
+            json!({"title":"Replacement","guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
         ),
         result(json!({"material":material,"lessons":[{"keys":["n2"],"focus":focus}]})),
         result(json!({"changes":[
@@ -709,7 +722,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         exercise
     );
     worker.unwrap();
-    assert_eq!(model.requests().len(), 3);
+    assert_eq!(model.requests().len(), 4);
     let scope: (String, i32, bool) = sqlx::query_as(
         "SELECT draft_kind,draft_sections,draft_finished_at IS NOT NULL
          FROM swartz.textbook_jobs WHERE id=$1",
@@ -719,22 +732,33 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(scope, ("fill".into(), 1, true));
-    // Planning and preparation guide the reader without producing sample prose.
+    // The reader's progression precedes any access to case material or existing prose.
     for (phase, call) in model.requests().iter().enumerate() {
         let request: Value = serde_json::from_slice(&call.body).unwrap();
         let instructions = system_text(&request);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
         assert_eq!(
             instructions.contains(pedagogy::TEXTBOOK_NARRATION),
-            phase == 2
+            phase == 3
         );
         // Verify the actual handoff, independently of the instructional wording.
         let records = writing_input(&request);
-        if phase > 0 {
-            assert_eq!(records["dialogue"], inquiry);
+        if phase == 0 {
+            assert_eq!(
+                records,
+                json!({
+                    "goal":"Choose a removal order.", "title":"Data structures",
+                    "audience":"", "personalProfile":"Familiar with Rust."
+                })
+            );
+            assert_eq!(tool_names(&request), ["final_result"]);
+            continue;
+        }
+        assert_eq!(records["dialogue"], inquiry);
+        if phase > 1 {
             assert_eq!(records["guide"], guide);
         }
-        if phase == 2 {
+        if phase == 3 {
             assert_eq!(records["material"], material);
             assert_eq!(records["lesson"]["focus"], focus);
         }
@@ -825,8 +849,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     // An explicit adaptation now selects the long chapter itself. The writer
     // needs both ends of this source, including the original support.
     let adapting = SequencedHttpClient::new([
+        answer(&updated.to_string()),
         answer(
-            &json!({"title":"Structures","dialogue":updated,"guide":"Compare orders",
+            &json!({"title":"Structures","guide":"Compare orders",
             "brief":{"reason":"Clarify removal","revise":["n1"]}})
             .to_string(),
         ),
@@ -850,11 +875,11 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     );
     worker.unwrap();
     let sent = adapting.requests();
-    assert_eq!(sent.len(), 3);
-    let planner: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(sent.len(), 4);
+    let planner: Value = serde_json::from_slice(&sent[1].body).unwrap();
     assert_eq!(writing_input(&planner)["dialogue"], updated);
-    assert_eq!(sections(&sent[0].body)[0]["excerpt"], "opening");
-    let replacement = &sections(&sent[2].body)[0];
+    assert_eq!(sections(&sent[1].body)[0]["excerpt"], "opening");
+    let replacement = &sections(&sent[3].body)[0];
     assert_eq!(replacement["markdown"], stack);
     assert_eq!(replacement["evidence"], "A plate pile.");
     assert!(replacement.get("excerpt").is_none());
@@ -878,8 +903,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     )
     .await;
     let rewriting = SequencedHttpClient::new([
+        answer(&inquiry.to_string()),
         answer(
-            &json!({"title":"Ignored","dialogue":inquiry,"guide":"Compare orders",
+            &json!({"title":"Ignored","guide":"Compare orders",
             "brief":{"reason":"Walk through both cases","revise":[]}})
             .to_string(),
         ),
@@ -912,7 +938,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     assert_eq!(replacement["sections"][0]["markdown"], "Lift B before A.");
     assert_eq!(replacement["sections"][1]["markdown"], "先取 A，再取 B。");
     assert!(replacement.get("dialogue").is_none());
-    assert_eq!(rewriting.requests().len(), 5);
+    assert_eq!(rewriting.requests().len(), 6);
     for request in rewriting.requests().iter().skip(1) {
         let payload = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(writing_input(&payload)["dialogue"], inquiry);

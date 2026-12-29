@@ -8,7 +8,7 @@ use crate::{
     models::{
         Error, Result,
         learning::{Coverage, InstructionalDesign, LearningRequest},
-        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript, TeachingDialogue},
+        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript, TeachingOutline},
         web::{Illustration, Original},
     },
     services::{connections, pedagogy, reading::ReadSections, web},
@@ -59,7 +59,7 @@ struct Commission {
     /// Supply a new teaching dialogue for a first book or a revised inquiry.
     /// A local edit normally follows the existing design.
     #[serde(default)]
-    dialogue: Option<TeachingDialogue>,
+    dialogue: Option<TeachingOutline>,
     /// Existing sections whose entire source the writer needs when tools are
     /// unavailable and the commissioning editor saw only an outline and excerpts.
     #[serde(default)]
@@ -149,10 +149,11 @@ Keep related reasoning together. A local clarification fits in a passage. Put us
 secondary context in a bounded aside. Omit unrelated material. Do not infer the
 importance of a topic from the length of a demonstration or expand the approved goal.
 
-Design dialogue for a first book or when the central inquiry changes. For a
-local revision keep the book's dialogue, interpreting older books without
-one from their goal and text. In assignments connect each change to the
-part of that inquiry the reader has reached.
+For a first book or a changed central inquiry design the teaching outline
+in dialogue from the goal. For a local revision use the current progression
+or recover the reader's starting point from the surrounding prose. In
+assignments explain how the reader can make the next discovery. Preserve
+the book's opening and unrelated steps outside the assigned scope.
 Locate missing knowledge after prerequisites and before dependent lessons. Explain
 the choice in rationale. In assignments identify each affected section by key, the
 question the reader brings from the goal or earlier prose, how any example

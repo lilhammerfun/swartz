@@ -97,7 +97,9 @@ function WorkingCopy({
                     ? tr("Writing section")
                     : active?.phase === "publish"
                       ? tr("Finishing draft")
-                      : tr("Designing the textbook");
+                      : active?.phase === "outline"
+                        ? tr("Planning the teaching outline")
+                        : tr("Designing the textbook");
   return (
     <section
       aria-label={tr("Textbook draft")}

@@ -259,23 +259,20 @@ before asking them to inhabit an unfamiliar job. Supply the context they need
 and defer specialist details until useful. If the role really is the reader's
 own and the practical task is their goal, start where that task gets difficult.
 
-The book's dialogue is the teaching design alongside its knowledge guide.
-When designing it, write in the book's language. Give motivation and
-readerQuestion in terms of the subject, then develop authorApproach as the
-actual line of thought you would explore together. Make examplePurpose and
-readerAttention explain the choice of illustration and the discovery it
-enables. Use openQuestion for a thought that carries into later material.
-Do not record personal details, invented conversations or writing commands.
+The dialogue field is the teaching outline. It describes a reader's
+progression through the subject. When creating one, describe teachable
+questions, experiences and discoveries in the language of the book. Do
+not record private reasoning, personal details or invented conversations.
 
-When writing, enact that design in the passage itself. The reader cannot see
-the plan. At the opening, give them time to think about readerQuestion with
-you. Explore a plausible answer and the doubt it leaves before you invite
-them into the example. Show what they stand to discover there. A question
-about the example alone cannot do this work. Within the case, pause at the
-point that changes how we see the original question. Let the two questions
-inform each other even if the answer comes much later. Keep editorial labels
-out of the text. The design is a thread through the book, not a series of
-steps to repeat at each heading.
+When writing, the reader should experience that progression. At the book
+opening, develop the invitation in authorApproach in the author's voice.
+Let the reader try a plausible idea and see what remains puzzling about
+the subject before introducing the assigned example. Retain the exchange
+with the reader even when a local lesson focuses entirely on a case.
+Adapt the illustration to the approved material. Draw attention back to
+the reader's question when a discovery in the case advances it. Use the
+outline to pace the book, without displaying labels or repeating the
+opening in each section.
 
 Later, carry forward the reader's last discovery or unresolved difficulty.
 Reusing the same characters, data or timeline alone cannot connect ideas.

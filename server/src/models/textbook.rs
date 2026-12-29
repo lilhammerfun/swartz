@@ -156,19 +156,36 @@ pub(crate) struct Generation {
     pub runs: Vec<Uuid>,
 }
 
-/// The author's side of the teaching dialogue across the book. This is an
-/// editorial design in subject terms, independent of the knowledge outline.
-/// It contains no transcript, personal profile or claims about a learner.
+/// A change in what the reader can explain or attempt. These are teaching
+/// intentions, never a record of the learner's activity or the model's reasoning.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct TeachingDialogue {
+pub(crate) struct TeachingMove {
+    /// A question or plausible expectation the reader can have at this point.
+    pub question: String,
+    /// An invitation, comparison or demonstration that helps the reader explore it.
+    pub guidance: String,
+    /// What the reader can now see that makes the next question possible.
+    pub discovery: String,
+}
+
+/// The author's teaching outline for the book, independent of the knowledge
+/// map. The stored dialogue field also supports editions from before the
+/// reader's progression was planned separately.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeachingOutline {
     /// Why the subject matters to someone pursuing the learning goal.
     pub motivation: String,
     /// The puzzle a reader can appreciate before meeting the running example.
     pub reader_question: String,
-    /// How the author and reader explore that puzzle, including an initial
-    /// approach, its limits and the development of the inquiry across chapters.
+    /// A concrete draft of the author's invitation into the subject.
     pub author_approach: String,
+    /// Ordered changes in understanding. Older editorial notes lack this
+    /// sequence. New planners supply it alongside the opening.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(required)]
+    pub progression: Vec<TeachingMove>,
     /// Why a particular example helps answer the reader's question, if used.
     #[serde(default)]
     pub example_purpose: String,
@@ -193,7 +210,7 @@ pub(crate) struct Manuscript {
     /// Shared with preparation, writing and later editors. Older editions
     /// and books seeded from a plan may not yet have a dialogue design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dialogue: Option<TeachingDialogue>,
+    pub dialogue: Option<TeachingOutline>,
     /// Preorder. Section numbers are derived for display only.
     pub sections: Vec<Section>,
 }
@@ -280,7 +297,7 @@ pub(crate) struct Edit {
     /// New book-wide inquiry for an initial edition or a change of teaching
     /// approach. Sparse edits without a replacement retain the current one.
     #[serde(default)]
-    pub dialogue: Option<TeachingDialogue>,
+    pub dialogue: Option<TeachingOutline>,
     /// Complete preorder, or empty if the existing outline stays identical.
     #[serde(default)]
     pub outline: Vec<Heading>,

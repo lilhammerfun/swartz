@@ -15,7 +15,7 @@ import type { BookView, Job } from "./book";
 export type DraftProgress = {
   /** A step names the chapter and current section where applicable. */
   step: {
-    phase: "design" | "prepare" | "write" | "publish";
+    phase: "outline" | "design" | "prepare" | "write" | "publish";
     chapter?: string;
     section?: string;
   } | null;

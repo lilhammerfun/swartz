@@ -5,7 +5,7 @@ use super::{
     Error, Result,
     learning::{Impact, Plan},
     nonempty,
-    textbook::{Body, Change, Edit, Manuscript, Proposal, Section, TeachingDialogue},
+    textbook::{Body, Change, Edit, Manuscript, Proposal, Section},
     web::WebConnection,
 };
 use schemars::JsonSchema;
@@ -84,8 +84,6 @@ pub(crate) struct Author {
 pub(crate) struct Design {
     /// A reader-facing title in the language of the approved course.
     pub title: String,
-    /// The author's plan for developing the reader's inquiry across the book.
-    pub dialogue: TeachingDialogue,
     /// Knowledge map of dependencies, terminology and where explanations belong.
     pub guide: String,
     /// Course-specific choices that survive a restart until publication.
@@ -166,7 +164,7 @@ pub(crate) struct Draft {
     pub plan_version: i64,
     /// Stable working identities, published content and new partial prose.
     pub book: Manuscript,
-    /// None until the full-course teaching design is available.
+    /// None until the knowledge map has been allocated to the approved chapters.
     pub brief: Option<Brief>,
     /// Prepared chapters still being written, indexed by their stable root.
     pub chapters: BTreeMap<Uuid, Chapter>,
@@ -189,9 +187,17 @@ pub(crate) enum Saved {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum Step {
+    /// Plan the reader's progression before seeing examples in the syllabus.
+    Outline,
+    /// Allocate explanations in light of both the outline and the syllabus.
     Design,
-    Prepare { chapter: Uuid },
-    Write { chapter: Uuid, section: Uuid },
+    Prepare {
+        chapter: Uuid,
+    },
+    Write {
+        chapter: Uuid,
+        section: Uuid,
+    },
     Publish,
 }
 
@@ -272,7 +278,7 @@ impl Draft {
             Some((_, Saved::Reviewed(proposal))) => Some(proposal.manuscript),
             None => None,
         };
-        let book = match (published, previous) {
+        let mut book = match (published, previous) {
             (None, None) => Manuscript::planned(plan)?,
             (None, Some(mut old)) | (Some((_, mut old)), None) => {
                 old.follow_plan(plan)?;
@@ -296,6 +302,10 @@ impl Draft {
                 head
             }
         };
+        // The exact-resume path above retains paid planning work. A fresh
+        // commission starts with its own goal and audience, even when it is
+        // based on an earlier edition. The published snapshot is untouched.
+        book.dialogue = None;
         unfinished.retain(|id| book.sections.iter().any(|s| s.id == *id));
         Ok(Self {
             author,
@@ -333,7 +343,6 @@ impl Draft {
         } else if !self.author.adapt {
             design.brief.revise.clear();
         }
-        self.book.dialogue = Some(design.dialogue);
         self.book.guide = design.guide;
         self.brief = Some(design.brief);
         Ok(())
@@ -396,8 +405,14 @@ impl Draft {
     /// Priority changes writing order only. Follow earlier prerequisites first,
     /// then return to ordinary reading order once the requested chapter is ready.
     pub fn next(&self, priority: Option<Uuid>) -> Step {
+        // Older in-flight books can already have a brief and prepared chapters.
+        // Never schedule an extra planning pass over those assignments.
         let Some(brief) = &self.brief else {
-            return Step::Design;
+            return if self.book.dialogue.is_some() {
+                Step::Design
+            } else {
+                Step::Outline
+            };
         };
         let pending: Vec<_> = self
             .book
@@ -587,20 +602,48 @@ mod tests {
         }
     }
 
-    /// Supply a nonempty course brief which tries to revise the first chapter.
+    /// Save the first paid response without mapping any chapters.
+    fn outline(draft: &mut Draft) {
+        assert_eq!(draft.next(None), Step::Outline);
+        draft.book.dialogue = Some(
+            serde_json::from_value(json!({
+                "motivation":"Find a route","readerQuestion":"Which way?",
+                "authorApproach":"Compare two paths","readerAttention":"Count hops",
+                "progression":[{"question":"Which is shorter?","guidance":"Trace both paths.",
+                    "discovery":"A route with fewer hops can still be longer."}]
+            }))
+            .unwrap(),
+        );
+    }
+
+    /// Supply a reader progression before mapping chapters to a course brief.
     fn design(draft: &mut Draft) {
+        outline(draft);
+        assert_eq!(draft.next(None), Step::Design);
         draft
             .design(
                 serde_json::from_value(json!({
                     "title":"Routes","guide":"Use a common network",
-                    "dialogue":{"motivation":"Find a route","readerQuestion":"Which way?",
-                        "authorApproach":"Compare two paths","readerAttention":"Count hops"},
                     "brief":{"reason":"Explain routes","revise":["n1"],
                      "prerequisites":[{"chapter":"n4","requires":["n1"]}]}
                 }))
                 .unwrap(),
             )
             .unwrap();
+    }
+
+    /// A saved outline survives a worker restart and a renewed grant. Reuse
+    /// that paid result without repeating the isolated planning call.
+    #[test]
+    fn resume_before_knowledge_design() {
+        let plan = course();
+        let mut draft = Draft::begin(&plan, 1, Some(1), None, None, author(false)).unwrap();
+        outline(&mut draft);
+        let saved = serde_json::from_value(serde_json::to_value(&draft).unwrap()).unwrap();
+        let resumed =
+            Draft::begin(&plan, 1, Some(1), None, Some((0, saved)), author(false)).unwrap();
+        assert_eq!(resumed.next(None), Step::Design);
+        assert_eq!(resumed.book.dialogue, draft.book.dialogue);
     }
 
     /// A shared opening and a continuation use independent response budgets.
@@ -734,7 +777,7 @@ mod tests {
             author(false),
         )
         .unwrap();
-        assert_eq!(draft.next(None), Step::Design);
+        assert_eq!(draft.next(None), Step::Outline);
         let s = &draft.book.sections[1];
         assert_eq!(s.key, "n2");
         assert_eq!(s.title, "One-way edges");
@@ -884,7 +927,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(after.book.sections[0].markdown, "Newer edition");
-            assert_eq!(after.next(None), Step::Design);
+            assert_eq!(after.next(None), Step::Outline);
         }
     }
 

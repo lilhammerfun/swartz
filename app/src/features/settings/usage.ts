@@ -4,6 +4,7 @@ export const purposes = {
   subagent: "Second opinion",
   extract: "Textbook extraction",
   commission: "Textbook structure planning",
+  draft_outline: "Teaching outline",
   draft_design: "Textbook design",
   draft_prepare: "Chapter preparation",
   draft_write: "Textbook writing",
