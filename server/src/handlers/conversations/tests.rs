@@ -2574,6 +2574,7 @@ async fn learning_collaboration(pool: PgPool) {
         .await
         .unwrap();
     let stale = crate::models::learning::Draft {
+        revisions: vec![],
         book_title: None,
         previous_book_title: None,
         release: None,

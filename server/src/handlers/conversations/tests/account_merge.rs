@@ -62,6 +62,9 @@ async fn merge_and_continue(pool: PgPool) {
     let root = source
         .create("/threads", json!({"projectId":project}))
         .await;
+    super::textbooks::approve_course(&pool, &source, &project, &root, json!({
+        "goal":"Explain shapes", "plan":{"overview":"Geometry","nodes":[{"title":"Shapes","depth":0,"markdown":""}]}
+    })).await;
     let first = source.ask(&root, &connection, "What is a circle?").await;
     let child = source
         .create(
@@ -443,6 +446,9 @@ async fn finish_work_before_merge(pool: PgPool) {
         assert_eq!(failure["error"]["code"], "merge_busy");
         assert_eq!(source.get("/session").await["id"], json!(source.id));
     };
+    super::textbooks::approve_course(&pool, &source, &project, &thread, json!({
+        "goal":"Explain shapes", "plan":{"overview":"Geometry","nodes":[{"title":"Shapes","depth":0,"markdown":""}]}
+    })).await;
     let paused = pause_execution(&pool).await;
     let run = source
         .submit(&thread, &connection, "What is a triangle?")

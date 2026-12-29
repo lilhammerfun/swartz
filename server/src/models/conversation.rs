@@ -381,9 +381,6 @@ pub(crate) struct Checkpoint {
     /// A title change, writing decision or task command alone is not a lesson for the editor.
     #[serde(default)]
     pub metadata_review: bool,
-    /// One successful answer submits its revision requests together, even across a pause.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub revisions: Vec<super::textbook::RevisionRequest>,
 }
 
 impl Checkpoint {
@@ -399,7 +396,6 @@ impl Checkpoint {
             metadata_review: false,
             profile: None,
             personal_profile: None,
-            revisions: Vec::new(),
         }
     }
 
@@ -417,8 +413,8 @@ impl Checkpoint {
 /// A display snapshot with the final step's uncommitted data, if any.
 #[derive(Default)]
 pub struct Outcome {
-    /// Successful teaching turn. Explicit requests take precedence over automatic collection.
-    pub(crate) book: Option<(Uuid, Vec<super::textbook::RevisionRequest>)>,
+    /// Project of a successful teaching turn eligible for automatic collection.
+    pub(crate) book: Option<Uuid>,
     /// Validated lesson links staged by Rig for this project's successful answer.
     pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,
     /// Original and proposed learner profile. The original guards concurrent manual edits.

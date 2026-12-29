@@ -1,6 +1,6 @@
 //! Temporal owns the lifetime and controls of one book commission. Activities
 //! exchange identifiers and public error codes only. Paid work has one attempt,
-//! then the workflow inspects the durable manuscript before offering a retry.
+//! then the workflow inspects durable progress before resuming a lost worker.
 use crate::{
     AppState,
     clients::temporal,
@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
-use temporalio_common::RetryPolicy;
+use temporalio_common::{RetryPolicy, error::TimeoutType};
 use temporalio_macros::{activities, workflow, workflow_methods};
 use temporalio_sdk::{
     ActivityOptions, Runtime, SyncWorkflowContext, Worker, WorkerOptions, WorkflowContext,
@@ -66,7 +66,7 @@ pub struct TextbookDraft {
 impl TextbookDraft {
     /// Inspect again after every attempt, including a lost completion. A changed
     /// document revision means the author already saved its result. Otherwise
-    /// wait for the learner before paying for the same work again.
+    /// automatically resume lost workers and leave provider failures to the learner.
     #[run]
     pub async fn run(ctx: &mut WorkflowContext<Self>, id: Uuid) -> WorkflowResult<()> {
         let read = ActivityOptions::start_to_close_timeout(Duration::from_secs(30));
@@ -114,6 +114,15 @@ impl TextbookDraft {
             match result {
                 Ok(None) if step == Step::Publish => return Ok(()),
                 Ok(None) => {}
+                // A lost worker may already have committed its step. Inspect again
+                // before spending, honoring pending pause/cancel signals. Preserve
+                // replay of histories that already waited for a manual retry.
+                Ok(Some(error))
+                    if error == "execution_interrupted" && ctx.patched("resume-lost-author") => {}
+                Err(error)
+                    if error.as_timeout().is_some_and(|timeout| {
+                        timeout.timeout_type() == TimeoutType::Heartbeat
+                    }) && ctx.patched("resume-lost-author") => {}
                 Ok(Some(error)) => interrupted = Some((revision, error)),
                 Err(_) => interrupted = Some((revision, "execution_interrupted".to_owned())),
             }

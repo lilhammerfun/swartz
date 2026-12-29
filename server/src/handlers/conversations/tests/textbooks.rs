@@ -15,6 +15,31 @@ async fn legacy_project(pool: &PgPool, project: &str) {
         .unwrap();
 }
 
+/// Start an editing fixture with the same approved documents as a learner.
+pub(super) async fn approve_course(
+    pool: &PgPool,
+    user: &Account,
+    project: &str,
+    thread: &str,
+    documents: Value,
+) {
+    let mut draft: crate::models::learning::Draft = serde_json::from_value(documents).unwrap();
+    if let Some(plan) = &mut draft.plan {
+        plan.prepare(None).unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::approve(
+        &mut tx,
+        user.id,
+        project.parse().unwrap(),
+        thread.parse().unwrap(),
+        &draft,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Inspect the DeepSeek system message separately from user text and history.
 /// The assertions check role routing without prescribing the model's response.
 fn system_text(request: &Value) -> &str {
@@ -625,23 +650,29 @@ async fn textbook_lifecycle(pool: PgPool) {
     let run = start_turn(&user, &thread, &connection, "More material").await;
     user.completed(&run).await;
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
-    jobs::interrupt(&pool).await.unwrap();
-    assert_eq!(
-        user.get(&book).await["jobs"][0]["error"],
-        "execution_interrupted"
-    );
+    jobs::recover(&pool).await.unwrap();
+    let restored = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(restored.id, job.id);
+    assert_eq!(restored.batch_runs, job.batch_runs);
+    jobs::fail(&pool, restored.id, "model_turn_limit")
+        .await
+        .unwrap();
     // Identical errors on separate edits must remain independently actionable.
     let next = start_turn(&user, &thread, &connection, "Another example").await;
     user.completed(&next).await;
     let second = claim_after_idle(&pool).await.unwrap().unwrap();
-    jobs::interrupt(&pool).await.unwrap();
+    jobs::fail(&pool, second.id, "model_turn_limit")
+        .await
+        .unwrap();
+    jobs::recover(&pool).await.unwrap();
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
     let tasks = user.get(&status).await;
     let failures = tasks["jobs"].as_array().unwrap();
     assert_eq!(failures.len(), 2);
     assert!(
         failures
             .iter()
-            .all(|task| task["error"] == "execution_interrupted")
+            .all(|task| task["error"] == "model_turn_limit")
     );
     user.request(
         Method::POST,
@@ -712,8 +743,8 @@ async fn quote_in_chat(pool: PgPool) {
         answer("Keep the cache example."),
         learning_call(
             "rewrite",
-            "request_textbook_revision",
-            json!({"target":"Caching","change":"Explain eviction."}),
+            "ask_user",
+            json!({"question":"Bridge the missing step?", "draft":{"revisions":[{"target":"Caching","change":"Explain eviction."}]}}),
         ),
         answer("Revision requested."),
     ]);
@@ -867,7 +898,7 @@ async fn quote_in_chat(pool: PgPool) {
     assert!(!system_text(review).contains(pedagogy::TUTOR));
     let tools = tool_names(review);
     assert!(tools.contains(&"read_sections") && tools.contains(&"ask_user"));
-    assert!(tools.contains(&"request_textbook_revision") && !tools.contains(&"record_learning"));
+    assert!(!tools.contains(&"request_textbook_revision") && !tools.contains(&"record_learning"));
     assert!(
         !requests[6]["messages"]
             .to_string()
@@ -890,10 +921,114 @@ async fn quote_in_chat(pool: PgPool) {
         "Rewrite the caching chapter to explain eviction.",
     )
     .await;
+    let (url, preview) = pending_question(&user, &edit).await;
+    assert_eq!(
+        preview["draft"]["revisions"][0]["change"],
+        "Explain eviction."
+    );
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     user.completed(&edit).await;
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
     assert_eq!(job.run_id.to_string(), edit.rsplit('/').next().unwrap());
     assert_eq!(json!(job.revision_requests)[0]["target"], "Caching");
+    server.abort();
+}
+
+/// A concrete reading obstacle warrants a reviewed brief even without an edit
+/// command. A lesson link cannot turn a declined fix into automatic work.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn reading_obstacle(pool: PgPool) {
+    let section = Uuid::new_v4();
+    let target = "怎样发现规则仍然只在界面上";
+    let revisions =
+        json!([{"target":target,"change":"先沿用上一节的架构图，再演示绕过界面后怎样验证规则。"}]);
+    let proposal = |id| {
+        learning_call(
+            id,
+            "ask_user",
+            json!({
+                "question":"从架构图跳到验证规则缺了一步，是否补上过渡？","draft":{"revisions":revisions}
+            }),
+        )
+    };
+    let model = SequencedHttpClient::new([
+        learning_call("link", "record_learning", json!({"items":[{"id":section}]})),
+        proposal("first"),
+        answer("保留原文。"),
+        proposal("second"),
+        answer("暂不修改。"),
+        proposal("third"),
+        MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "rejected".into()),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Architecture","reviewTextbook":true}),
+        )
+        .await;
+    let pid: Uuid = project.parse().unwrap();
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    // Keep the node ID used by the scripted learning observation and published section.
+    let draft = serde_json::from_value(json!({"goal":"Verify rules","plan":{
+        "overview":"Architecture","nodes":[{"id":section,"depth":0,"title":target,"markdown":""}]
+    }}))
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::approve(&mut tx, user.id, pid, thread.parse().unwrap(), &draft)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let manuscript = json!({"title":"Architecture","guide":"","sections":[{"id":section,"key":"a","level":1,"title":target,"markdown":target,
+        "evidence":"","seeAlso":[],"incompleteLinks":false,"sources":[]}]});
+    sqlx::query("WITH book AS (INSERT INTO swartz.textbooks(project_id) VALUES ($1) RETURNING id)
+        INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition) SELECT id,1,$2,'Opening','1.0.0' FROM book")
+        .bind(pid).bind(manuscript).execute(&pool).await.unwrap();
+    let runs = format!("/threads/{thread}/runs");
+    for decision in ["decline", "defer", "approve"] {
+        let body = json!({"text":"我都听不懂，为什么就突然要讲这个了，感觉一点衔接都没有","connectionId":connection,
+            "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),
+            "textbook":{"version":1,"sectionId":section,"quote":target,"occurrence":0}});
+        let accepted = user
+            .request(Method::POST, &runs, body, StatusCode::ACCEPTED)
+            .await;
+        let run = format!("{runs}/{}", accepted["id"].as_str().unwrap());
+        let (url, preview) = pending_question(&user, &run).await;
+        assert_eq!(preview["draft"]["revisions"], revisions);
+        assert!(claim_after_idle(&pool).await.unwrap().is_none());
+        user.request(
+            Method::POST,
+            &url,
+            json!({"decision":decision}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        if decision == "approve" {
+            let job = jobs::claim(&pool).await.unwrap().unwrap();
+            assert_eq!(json!(job.revision_requests), revisions);
+            assert_eq!(job.review_required, Some(true));
+            assert!(!job.automatic());
+            user.events(&run).await.text().await.unwrap();
+            assert_eq!(user.get(&run).await["status"], "failed");
+        } else {
+            user.completed(&run).await;
+        }
+        assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    }
     server.abort();
 }
 
@@ -927,6 +1062,7 @@ async fn illustrated_edition(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
+    approve_course(&pool,&user,&project,&thread,json!({"goal":"Explain storage.","plan":{"overview":"Architecture","nodes":[{"depth":0,"title":"Storage","markdown":""}]}})).await;
     let run = start_turn(&user, &thread, &connection, "Keep the original diagram.").await;
     user.completed(&run).await;
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
@@ -1097,6 +1233,14 @@ async fn automatic_edits(pool: PgPool) {
     )
     .await;
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    approve_course(&pool, &user, &project, &thread, json!({"goal":"Design and operate backend services.",
+            "plan":{"overview":"From request handling to safe delivery.","nodes":[
+                {"depth":0,"title":"Routing","markdown":"Trace a request."},
+                {"depth":0,"title":"Service identity","markdown":"Distinguish user and workload identity.",
+                 "design":{"objective":"Identify the immediate caller.","prerequisite":"Routing"}},
+                {"depth":0,"title":"Deployment","markdown":"Release without downtime."}
+            ]}
+})).await;
     let run = start_turn(&user, &thread, &connection, "Bye").await;
     user.completed(&run).await;
     assert_eq!(
@@ -1114,17 +1258,11 @@ async fn automatic_edits(pool: PgPool) {
     )
     .await;
     let writer = SequencedHttpClient::new([
-        answer(&json!({"brief":{"subject":"","material":""},"plan":null,"initialGoal":null}).to_string()),
-        answer(&json!({
-            "brief":{"subject":"Service identity","material":"First concept. Third concept."},
-            "initialGoal":"Design and operate backend services.",
-            "plan":{"overview":"From request handling to safe delivery.","nodes":[
-                {"depth":0,"title":"Routing","markdown":"Trace a request."},
-                {"depth":0,"title":"Service identity","markdown":"Distinguish user and workload identity.",
-                 "design":{"objective":"Identify the immediate caller.","prerequisite":"Routing"}},
-                {"depth":0,"title":"Deployment","markdown":"Release without downtime."}
-            ]}
-        }).to_string()),
+        answer(&json!({"subject":"","material":""}).to_string()),
+        answer(
+            &json!({"subject":"Service identity","material":"First concept. Third concept."})
+                .to_string(),
+        ),
         commission(&Value::Null),
         learning_call(
             "draft",
@@ -1141,7 +1279,7 @@ async fn automatic_edits(pool: PgPool) {
     authoring::write(&state, &automatic).await.unwrap();
     assert_corrected_exchange(&String::from_utf8_lossy(&writer.requests()[0].body));
     assert_eq!(writer.requests().len(), 1);
-    assert!(user.context(&pool, &project).await["plan"].is_null());
+    assert!(user.context(&pool, &project).await["plan"].is_object());
     assert!(user.get(&book).await["version"].is_null());
     let run = start_turn(&user, &thread, &connection, "Another question").await;
     user.completed(&run).await;
@@ -1225,7 +1363,7 @@ async fn automatic_edits(pool: PgPool) {
     let requests = writer.requests();
     let extraction = String::from_utf8_lossy(&requests[1].body);
     let opening: Value = serde_json::from_str(&extraction).unwrap();
-    assert!(system_text(&opening).contains(pedagogy::CORE));
+    assert!(!system_text(&opening).contains(pedagogy::PLANNING));
     assert!(!system_text(&opening).contains(pedagogy::CONVERSATION));
     assert!(extraction.contains("First concept.") && extraction.contains("Third concept."));
     assert!(!extraction.contains("Unrelated detail"));
@@ -1236,6 +1374,10 @@ async fn automatic_edits(pool: PgPool) {
     };
     let reader = input(&requests[1].body);
     assert_eq!(
+        reader["recentQuestions"][0],
+        "How do I deploy without downtime?"
+    );
+    assert_eq!(
         reader["earlierExchanges"][0]["question"],
         "What does the gateway do?"
     );
@@ -1245,10 +1387,9 @@ async fn automatic_edits(pool: PgPool) {
     );
     assert_eq!(reader["projectTitle"], "Backend engineering");
     assert_eq!(reader["background"], "Private audience context");
-    assert_eq!(reader["maxLevels"], 3);
     assert_eq!(
-        reader["recentQuestions"][0],
-        "How do I deploy without downtime?"
+        reader["outline"],
+        json!(["Routing", "Service identity", "Deployment"])
     );
     assert_eq!(
         reader["question"],
@@ -1361,15 +1502,20 @@ async fn automatic_edits(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn chat_revision(pool: PgPool) {
-    let tool = "request_textbook_revision";
+    let tool = "ask_user";
+    let edit = |id: &str, revisions: Value| {
+        learning_call(
+            id,
+            tool,
+            json!({"question":"Make the transition clear?","draft":{"revisions":revisions}}),
+        )
+    };
     let brief = json!({"target":"Stacks","change":"Add the example.","material":"Push A then B. Pop returns B.",
         "design":{"objective":"Predict removal order","transfer":"Trace three pushes"}});
     let correction = json!({"target":"Stacks","change":"Spell out LIFO."});
     let model = SequencedHttpClient::new([
         answer("A stack uses LIFO. Private chat detail."),
-        learning_call("example", tool, brief.clone()),
-        learning_call("repeat", tool, brief.clone()),
-        learning_call("expand", tool, correction.clone()),
+        edit("example", json!([brief, correction])),
         answer("Private acknowledgement."),
         learning_call(
             "history",
@@ -1379,9 +1525,9 @@ async fn chat_revision(pool: PgPool) {
         answer("Support reply."),
         learning_call("other-project", "list_jobs", json!({})),
         answer("Nothing in this project."),
-        learning_call("failed", tool, brief.clone()),
+        edit("failed", json!([brief])),
         MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "rejected".into()),
-        learning_call("again", tool, correction.clone()),
+        edit("again", json!([correction])),
         answer("Passing on the request."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
@@ -1437,11 +1583,20 @@ async fn chat_revision(pool: PgPool) {
         "Add that example and expand LIFO. Private instruction.",
     )
     .await;
+    let (url, preview) = pending_question(&user, &run).await;
+    assert_eq!(preview["draft"]["revisions"], json!([brief, correction]));
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let saved = user.completed(&run).await;
-    assert_eq!(
-        saved["tools"][0]["output"],
-        json!({"status":"queued"}).to_string()
-    );
+    let receipt: Value =
+        serde_json::from_str(saved["tools"][0]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(receipt["revisionQueued"], true);
     assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let source = jobs::source(&pool, &job).await.unwrap();
@@ -1517,8 +1672,10 @@ async fn chat_revision(pool: PgPool) {
     );
     assert!(!history.to_string().contains("Push A"));
     let tutor = model.requests();
-    let available =
-        |i: usize| tool_names(&serde_json::from_slice(&tutor[i].body).unwrap()).contains(&tool);
+    let available = |i: usize| {
+        String::from_utf8_lossy(&tutor[i].body)
+            .contains("Standalone approval for specific prose changes")
+    };
     assert!(!available(0) && available(1) && !available(tutor.len() - 1));
 
     // A different project belonging to this same learner has no job history.
@@ -1531,15 +1688,19 @@ async fn chat_revision(pool: PgPool) {
         serde_json::from_str(result["tools"][0]["output"].as_str().unwrap()).unwrap();
     assert_eq!(empty, json!({"jobs":[],"nextOffset":null}));
 
-    // A staged tool call alone does not authorize work after a failed answer.
+    // Deferral never authorizes a handoff, even if the acknowledgment fails.
     let failed = start_turn(&user, &thread, &connection, "Attempt an edit").await;
+    let (url, _) = pending_question(&user, &failed).await;
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"defer"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     user.events(&failed).await.text().await.unwrap();
     let failure = user.get(&failed).await;
     assert_eq!(failure["status"], "failed");
-    assert_eq!(
-        failure["tools"][0]["output"],
-        json!({"status":"not_submitted"}).to_string()
-    );
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
 
     user.request(
@@ -1550,6 +1711,15 @@ async fn chat_revision(pool: PgPool) {
     )
     .await;
     let next = start_turn(&user, &thread, &connection, "Update the wording").await;
+    let (url, preview) = pending_question(&user, &next).await;
+    assert!(preview["draft"]["revisions"].is_array());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     user.completed(&next).await;
     assert_eq!(user.get(&book).await["jobs"].as_array().unwrap().len(), 1);
     let explicit = claim_after_idle(&pool).await.unwrap().unwrap();
@@ -1576,7 +1746,7 @@ async fn chat_revision(pool: PgPool) {
             json!({"type":"textbook_revision","limit":1,"offset":1}),
         ),
         learning_call("waiting", "list_jobs", json!({"status":"queued"})),
-        learning_call("underflow", tool, update.clone()),
+        edit("underflow", json!([update])),
         answer("The heading is saved and the prose revision requested."),
     ]);
     let (server, user, _) = test_server(&pool, &followup, None).await;
@@ -1623,6 +1793,15 @@ async fn chat_revision(pool: PgPool) {
     user.request(
         Method::POST,
         &question,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (url, preview) = pending_question(&user, &mixed).await;
+    assert!(preview["draft"]["revisions"].is_array());
+    user.request(
+        Method::POST,
+        &url,
         json!({"decision":"approve"}),
         StatusCode::NO_CONTENT,
     )
@@ -1790,6 +1969,7 @@ async fn first_edition_from_project(pool: PgPool) {
     plan.nodes[1].depth = 0;
     plan.nodes.swap(0, 1);
     let draft = crate::models::learning::Draft {
+        revisions: vec![],
         book_title: None,
         previous_book_title: None,
         release: Some(crate::models::learning::Release {
@@ -1910,6 +2090,7 @@ async fn first_edition_from_project(pool: PgPool) {
         serde_json::from_value(current["plan"].clone()).unwrap();
     notes.overview = "Study traversal first".into();
     let update = crate::models::learning::Draft {
+        revisions: vec![],
         book_title: None,
         previous_book_title: None,
         goal: None,
@@ -2007,6 +2188,9 @@ async fn unpublished_discussions(pool: PgPool) {
             json!({"title":"Containers","reviewTextbook":true}),
         )
         .await;
+    let planning = user.create("/threads", json!({"projectId":project})).await;
+    approve_course(&pool, &user, &project, &planning, json!({"goal":"Compare container operations.",
+        "plan":{"overview":"Removal order","nodes":[{"depth":0,"title":"Containers","markdown":"Compare operations."}]}})).await;
     let path = format!("/projects/{project}/textbook");
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     let mut previous = String::new();
@@ -2040,17 +2224,19 @@ async fn unpublished_discussions(pool: PgPool) {
             );
             break;
         }
-        assert!(base.head.is_none() && base.initial_goal.is_none() && base.initial_plan.is_none());
+        assert!(base.head.is_none());
         assert_eq!(base.earlier.len(), index);
         let marker = format!("Candidate {index}");
-        let writer=SequencedHttpClient::new([
-            answer(&json!({"brief":{"subject":"Containers","material":"Removal order"},
-               "initialGoal":format!("{marker} goal"),"plan":{"overview":format!("{marker} overview"),
-               "nodes":[{"depth":0,"title":"Containers","markdown":"Compare operations."}]}}).to_string()),
+        let writer = SequencedHttpClient::new([
+            brief_response("Removal order"),
             commission(&Value::Null),
-            learning_call("write","final_result",json!({"action":"revise","title":marker,
+            learning_call(
+                "write",
+                "final_result",
+                json!({"action":"revise","title":marker,
              "reason":format!("{marker} reason"),"guide":format!("{marker} guide"),
-             "changes":[{"key":"n1","markdown":format!("{marker} prose")}]}))
+             "changes":[{"key":"n1","markdown":format!("{marker} prose")}]}),
+            ),
         ]);
         state.model_transport = ConnectOptions::new().http(writer.clone());
         authoring::write(&state, &job).await.unwrap();
@@ -2097,8 +2283,116 @@ async fn unpublished_discussions(pool: PgPool) {
     }
     assert_eq!(
         user.get(&path).await["description"]["markdown"],
-        "Candidate 2 goal"
+        "Compare container operations."
     );
+    server.abort();
+}
+
+/// A domain correction in ordinary chat should lead to a goal and plan
+/// conversation. No editorial work is due until a later lesson.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn guide_before_automatic_writing(pool: PgPool) {
+    let goal = "Design a software quality strategy.";
+    let plan = json!({"overview":"Start with risks.","nodes":[{"depth":0,"title":"Quality risks","markdown":"Identify risks."}]});
+    let model = SequencedHttpClient::new([
+        answer("Quality engineering prevents defects."),
+        learning_call(
+            "intent",
+            "ask_user",
+            json!({"question":"What do you want to achieve?","options":["Understand the concepts","Improve my team"]}),
+        ),
+        learning_call(
+            "goal",
+            "ask_user",
+            json!({"question":"Does this goal fit?","draft":{"goal":goal}}),
+        ),
+        learning_call(
+            "path",
+            "ask_user",
+            json!({"question":"Start with risks?","draft":{"plan":plan}}),
+        ),
+        answer("Plan saved."),
+        answer("Start with duplicate charges."),
+    ]);
+    let (server, user, _) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"fixture"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Quality Engineering"}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let status = format!("/projects/{project}/textbook/status");
+    let first = start_turn(&user, &thread, &connection, "说说什么是质量工程？").await;
+    user.completed(&first).await;
+    let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    assert!(system_text(&request).contains(pedagogy::FIRST_DIRECTION));
+    assert!(tool_names(&request).contains(&"ask_user"));
+    user.request(
+        Method::POST,
+        &format!("/threads/{thread}/leave"),
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(user.get(&status).await["jobs"], json!([]));
+    let run = start_turn(&user, &thread, &connection, "我问的是软件的吧？").await;
+    let (url, feedback) = pending_question(&user, &run).await;
+    assert!(feedback["draft"].is_null());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"answer","feedback":"Improve my team"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (url, proposal) = pending_question(&user, &run).await;
+    assert_eq!(proposal["draft"]["goal"], goal);
+    assert!(user.context(&pool, &project).await["goal"].is_null());
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (url, proposal) = pending_question(&user, &run).await;
+    assert_eq!(proposal["draft"]["plan"]["overview"], plan["overview"]);
+    assert!(user.context(&pool, &project).await["plan"].is_null());
+    assert_eq!(user.get(&status).await["jobs"], json!([]));
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    assert_eq!(user.get(&status).await["jobs"], json!([]));
+    let lesson = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "How can I identify a payment risk?",
+    )
+    .await;
+    user.completed(&lesson).await;
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
+    let base = jobs::base(&pool, &job).await.unwrap();
+    let reader =
+        SequencedHttpClient::new([answer(&json!({"subject":"","material":""}).to_string())]);
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(reader.clone());
+    authoring::write(&state, &job).await.unwrap();
+    assert!(String::from_utf8_lossy(&reader.requests()[0].body).contains("说说什么是质量工程？"));
+    assert_eq!(base.learning.goal.unwrap().markdown, goal);
+    assert_eq!(base.learning.plan.unwrap().overview, "Start with risks.");
+    let request: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
+    assert!(!system_text(&request).contains(pedagogy::FIRST_DIRECTION));
     server.abort();
 }
 
@@ -2133,44 +2427,21 @@ async fn plan_for_saved_goal(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let run = start_turn(&user, &thread, &connection, "What is FIFO?").await;
     user.completed(&run).await;
-    let job = claim_after_idle(&pool).await.unwrap().unwrap();
-    let writer = SequencedHttpClient::new([
-        answer(
-            &json!({"brief":{"subject":"Queues","material":"FIFO"},
-            "initialGoal":"Learn computer science.",
-            "plan":{"overview":"Compare two removal orders.","nodes":[
-                {"depth":0,"title":"Stacks","markdown":"Explore LIFO."},
-                {"depth":0,"title":"Queues","markdown":"Explore FIFO."}
-            ]}})
-            .to_string(),
-        ),
-        commission(&Value::Null),
-        learning_call(
-            "draft",
-            "final_result",
-            json!({"action":"revise","title":"Stacks and queues",
-            "initialGoal":"Understand queues.","reason":"Explain FIFO.",
-            "changes":[{"key":"n2","markdown":"Remove the oldest item first."}]}),
-        ),
-    ]);
-    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
-    state.model_transport = ConnectOptions::new().http(writer.clone());
-    authoring::write(&state, &job).await.unwrap();
-    for request in writer.requests() {
-        assert!(String::from_utf8_lossy(&request.body).contains(goal));
-    }
     let path = format!("/projects/{project}/textbook");
-    let pending = user.get(&path).await;
-    let proposal = &pending["jobs"][0]["proposal"];
-    assert!(proposal["initialGoal"].is_null());
-    assert_eq!(proposal["initialPlan"]["nodes"][1]["title"], "Queues");
-    user.request(
-        Method::POST,
-        &format!("{path}/jobs/{}", job.id),
-        json!("decline"),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    assert!(user.get(&path).await["jobs"].as_array().unwrap().is_empty());
+    let request: Value = serde_json::from_slice(&model.requests()[0].body).unwrap();
+    assert!(system_text(&request).contains(pedagogy::FIRST_DIRECTION));
+    // A pre-upgrade automatic batch must exit without any additional model calls.
+    legacy_project_job(&pool, &project).await;
+    sqlx::query("UPDATE swartz.textbook_jobs SET generation=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let job = claim_after_idle(&pool).await.unwrap().unwrap();
+    let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    authoring::write(&state, &job).await.unwrap();
+    assert_eq!(model.requests().len(), 1);
     let context = user.context(&pool, &project).await;
     assert_eq!(context["goal"]["markdown"], goal);
     assert!(context["plan"].is_null());
@@ -2196,6 +2467,7 @@ async fn stale_first_draft(pool: PgPool) {
             }}),
         ),
         answer("Updated the goal and plan."),
+        answer("Use the parser stack."),
     ]);
     let (server, user, _) = test_server(&pool, &model, None).await;
     let connection = user
@@ -2210,6 +2482,11 @@ async fn stale_first_draft(pool: PgPool) {
     let thread = user.create("/threads", json!({"projectId":project})).await;
     let run = start_turn(&user, &thread, &connection, "How do stacks work?").await;
     user.completed(&run).await;
+    legacy_project_job(&pool, &project).await;
+    sqlx::query("UPDATE swartz.textbook_jobs SET review_required=true")
+        .execute(&pool)
+        .await
+        .unwrap();
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let base = jobs::base(&pool, &job).await.unwrap();
     let change = crate::models::textbook::Manuscript::edit(None, serde_json::from_value(json!({
@@ -2242,6 +2519,9 @@ async fn stale_first_draft(pool: PgPool) {
         user.context(&pool, &project).await["plan"],
         preview["draft"]["plan"]
     );
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    let lesson = start_turn(&user, &thread, &connection, "Explain parsing").await;
+    user.completed(&lesson).await;
     let followup = claim_after_idle(&pool).await.unwrap().unwrap();
     let fresh = jobs::base(&pool, &followup).await.unwrap();
     assert!(fresh.head.is_none());
@@ -2327,6 +2607,11 @@ async fn project_direction(pool: PgPool) {
     )
     .await;
     user.completed(&run).await;
+    legacy_project_job(&pool, &project).await;
+    sqlx::query("UPDATE swartz.textbook_jobs SET review_required=true")
+        .execute(&pool)
+        .await
+        .unwrap();
     let job = claim_after_idle(&pool).await.unwrap().unwrap();
     let base = jobs::base(&pool, &job).await.unwrap();
     // A legacy first draft has no initialPlan. It still has a real outline.

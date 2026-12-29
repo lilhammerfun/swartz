@@ -2,7 +2,7 @@
 use super::{append, first, learning, revision, settings};
 use crate::models::{
     Error, Result,
-    learning::{Coverage, Plan},
+    learning::Coverage,
     textbook::{Change, Generation, Manuscript, Proposal, RevisionRequest, Settings},
 };
 use sqlx::{PgPool, types::Json};
@@ -41,10 +41,10 @@ impl Job {
     }
 }
 
-/// Admit at most one job with the answer. An explicit request supersedes automatic
+/// Admit a revision with its approval or a lesson with its answer. A revision supersedes automatic
 /// extraction, even when automatic processing is disabled. A declined or deferred
-/// plan must not reappear via automatic editing. An approved turn may also teach
-/// a lesson. Unpublished proposals never determine eligibility.
+/// plan must not reappear via automatic editing. Both documents must already
+/// exist when the lesson begins, so approving a first plan cannot enqueue itself.
 /// Recheck membership in case the conversation moved while the model was answering.
 pub(crate) async fn enqueue_turn(
     tx: &mut sqlx::PgConnection,
@@ -58,9 +58,11 @@ pub(crate) async fn enqueue_turn(
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
         WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR (p.auto_systematize
+        AND EXISTS(SELECT FROM swartz.goal_revisions WHERE project_id=p.id AND created_at<=r.started_at)
+        AND EXISTS(SELECT FROM swartz.plan_revisions WHERE project_id=p.id AND created_at<=r.started_at)
         AND NOT EXISTS(
-            SELECT FROM swartz.approval_decisions d WHERE d.run_id=r.id AND d.subject='learning'
-            AND d.decision<>'approve')
+            SELECT FROM swartz.approval_decisions d WHERE d.run_id=r.id
+            AND (d.subject='textbook' OR d.decision<>'approve'))
         AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))))",
         )
         .bind(project)
@@ -78,7 +80,7 @@ pub(crate) async fn enqueue_turn(
         .execute(&mut *tx)
         .await?;
     let book = first(tx, project).await?.ok_or(Error::NotFound)?;
-    // The completing run already holds the thread lock. Follow-ups extend the
+    // The chat transaction already holds the thread lock. Follow-ups extend the
     // same unclaimed job, even when the previous deadline passed during generation.
     if requests.is_none() {
         let (thread,departed,minutes):(Uuid,bool,i32)=sqlx::query_as(
@@ -155,16 +157,19 @@ async fn release(tx: &mut sqlx::PgConnection, thread: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// A process interruption could already have incurred a model charge. Offer
-/// explicit retry instead of replaying it automatically on every restart.
-pub async fn interrupt(pool: &PgPool) -> Result<()> {
-    sqlx::query("UPDATE swartz.textbook_jobs SET status='failed',error='execution_interrupted' WHERE status='writing' AND run_id IS NOT NULL")
+/// The exclusive executor lock proves that no prior chat editor is still running.
+/// Reclaim only unfinished batches. Committed editions, provider failures and
+/// Temporal commissions retain their own terminal or workflow state.
+pub async fn recover(pool: &PgPool) -> Result<()> {
+    sqlx::query("UPDATE swartz.textbook_jobs SET status='queued' WHERE status='writing' AND run_id IS NOT NULL")
         .execute(pool).await?;
     Ok(())
 }
 
 /// Claim one writer per book. The last preview remains readable until the next edit commits.
 pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
+    // One review slot per book. Keep scoped edits separate in both directions:
+    // neither replace a pending lesson nor fold an approved correction into it.
     Ok(sqlx::query_as("WITH next AS (
         SELECT j.id,b.project_id,p.owner_id FROM swartz.textbook_jobs j
         JOIN swartz.textbooks b ON b.id=j.book_id JOIN swartz.projects p ON p.id=b.project_id
@@ -173,8 +178,9 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
                SELECT FROM swartz.runs r WHERE r.thread_id=j.batch_thread AND r.status IN ('running','cancelling') AND r.questions='{}')))
         AND NOT EXISTS (
             SELECT FROM swartz.textbook_jobs a WHERE a.book_id=j.book_id AND (a.status='writing'
-               OR (a.run_id IS NULL AND a.status IN ('proposed','deferred'))))
-        ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
+               OR (a.status IN ('proposed','deferred') AND
+                   (a.run_id IS NULL OR a.revision_requests IS NOT NULL OR j.revision_requests IS NOT NULL))))
+        ORDER BY j.revision_requests IS NULL,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing',batch_thread=NULL,ready_at=NULL
         FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.batch_runs,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
@@ -253,10 +259,6 @@ pub(crate) struct Base {
     pub requests: Vec<RevisionRequest>,
     /// Live source identities rechecked before a revision commits.
     pub sources: Vec<Uuid>,
-    /// Goal proposed by this pass alone, before first publication.
-    pub initial_goal: Option<String>,
-    /// Plan proposed by this pass alone, before first publication.
-    pub initial_plan: Option<Plan>,
 }
 
 /// Follow replacement links backwards only from unpublished submissions. Publication
@@ -269,10 +271,12 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     let head = revision(&mut db, job.book_id, None)
         .await?
         .map(|(v, book)| (v, Arc::new(book)));
+    // A scoped approval must not absorb unrelated, unpublished discussions or
+    // supersede their reviews. Automatic editing still consolidates that backlog.
     let prior = sqlx::query_as::<_, Submission>(
         "WITH RECURSIVE inputs(root,id) AS (
            SELECT id,id FROM swartz.textbook_jobs
-           WHERE book_id=$1 AND run_id IS NOT NULL AND superseded_by IS NULL AND
+           WHERE $4 AND book_id=$1 AND run_id IS NOT NULL AND superseded_by IS NULL AND revision_requests IS NULL AND
              (status IN ('proposed','deferred') OR (status='declined' AND base_version IS NOT NULL)
               OR (status='failed' AND batch_runs IS NOT NULL))
            UNION ALL
@@ -291,6 +295,7 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     .bind(job.book_id)
     .bind(job.owner_id)
     .bind(job.project_id)
+    .bind(job.revision_requests.is_none())
     .fetch_all(&mut *db)
     .await?;
     db.commit().await?;
@@ -309,8 +314,6 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         excerpts: vec![],
         requests: vec![],
         sources: current.to_vec(),
-        initial_goal: None,
-        initial_plan: None,
     };
     let mut seen: std::collections::HashSet<_> = current.iter().copied().collect();
     for input in prior {
@@ -424,16 +427,9 @@ pub(crate) async fn finish(
         if version == 0 {
             p.goal_version = base.learning.goal.as_ref().map(|g| g.version);
             p.plan_version = base.learning.plan_version;
-            // Align this pass’s proposed teaching plan with its final order. No planned
-            // node exists in the learning tables until this proposal publishes.
-            if let Some(plan) = &base.initial_plan {
-                p.initial_plan = Some(p.manuscript.plan(Some(plan)));
+            if p.goal_version.is_some() {
+                p.initial_goal = None;
             }
-            p.initial_goal = if p.goal_version.is_some() {
-                None
-            } else {
-                base.initial_goal.clone().or(p.initial_goal)
-            };
             if p.goal_version.is_none()
                 && p.initial_goal
                     .as_deref()

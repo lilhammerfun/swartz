@@ -536,6 +536,9 @@ export default {
   "Write your answer…": "输入回答…",
   "Not now": "暂不决定",
   Decline: "拒绝",
+  "Approve revision": "批准修改方案",
+  "Approval sends these changes to the author now. Publication follows the project’s review settings.":
+    "批准后立即提交定向修改。成稿是否需要审阅，按项目设置执行。",
   "Approve goal and plan": "批准目标和计划",
   "Approve and save": "批准并保存",
   "Send answer": "发送回答",
@@ -794,11 +797,11 @@ export default {
   "Automatic textbook updates": "自动成书",
   "Require approval": "先审批再更新",
   "No approval": "无需审批",
-  "AI checks each discussion for useful textbook updates. This uses your API quota.":
-    "AI 会在讨论告一段落后判断哪些内容值得写入教材。这会使用你的 API 配额。",
+  "After you approve a learning goal and plan, AI uses your API quota to update the textbook from lessons.":
+    "确认学习目标和计划后，AI 会根据学习讨论更新教材，使用你的 API 额度。",
   "Wait before updating the textbook": "自动更新教材前的等待时间",
-  "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.":
-    "追问会重新计时。切换或关闭会话会结束等待。明确要求修改教材时立即处理。",
+  "Follow-ups extend the wait. Switching or closing the chat ends it. Approved revision requests skip the wait.":
+    "追问会重新计时。切换或关闭会话会结束等待。批准修改方案后，定向修改无需等待计时结束。",
   "Account default": "跟随账号设置",
   "15 min": "15 分钟",
   "30 min": "30 分钟",

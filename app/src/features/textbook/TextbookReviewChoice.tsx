@@ -22,7 +22,7 @@ export function TextbookReviewChoice({
       hint={
         <>
           {tr(
-            "AI checks each discussion for useful textbook updates. This uses your API quota.",
+            "After you approve a learning goal and plan, AI uses your API quota to update the textbook from lessons.",
           )}
           <span className="block mt-1">
             {review
@@ -67,7 +67,7 @@ export function TextbookTiming({
     <SettingRow
       label={label}
       hint={tr(
-        "Follow-ups extend the wait. Switching or closing the chat ends it. Explicit textbook edits start immediately.",
+        "Follow-ups extend the wait. Switching or closing the chat ends it. Approved revision requests skip the wait.",
       )}
     >
       <SettingChoices

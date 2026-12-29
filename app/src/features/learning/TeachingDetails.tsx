@@ -2,7 +2,7 @@
 /** Present teaching intent consistently in plan approvals and editorial handoffs. */
 import { useTranslation } from "react-i18next";
 import MessageText from "@/features/chat/MessageText";
-import type { InstructionalDesign } from "./types";
+import type { InstructionalDesign, RevisionRequest } from "./types";
 
 /** Show the proposed outcome alongside its example without making practice a required step. */
 export function TeachingDetails({ design }: { design: InstructionalDesign }) {
@@ -29,6 +29,41 @@ export function TeachingDetails({ design }: { design: InstructionalDesign }) {
             </dd>
           </div>
         ) : null,
+      )}
+    </dl>
+  );
+}
+
+/** Use the same editorial brief for pending approvals and historical handoffs. */
+export function RevisionDetails({ request }: { request: RevisionRequest }) {
+  const { t: tr } = useTranslation();
+  return (
+    <dl className="grid gap-1 whitespace-pre-wrap wrap-anywhere">
+      <dt className="text-xs text-muted-foreground">
+        {tr("Textbook passage")}
+      </dt>
+      <dd>{request.target}</dd>
+      <dt className="mt-1 text-xs text-muted-foreground">
+        {tr("Requested change")}
+      </dt>
+      <dd>{request.change}</dd>
+      {request.material && (
+        <>
+          <dt className="mt-1 text-xs text-muted-foreground">
+            {tr("Supporting material")}
+          </dt>
+          <dd>{request.material}</dd>
+        </>
+      )}
+      {request.design && (
+        <>
+          <dt className="mt-1 text-xs text-muted-foreground">
+            {tr("Teaching approach")}
+          </dt>
+          <dd>
+            <TeachingDetails design={request.design} />
+          </dd>
+        </>
       )}
     </dl>
   );

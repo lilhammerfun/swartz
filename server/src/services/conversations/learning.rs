@@ -11,6 +11,7 @@ use crate::{
             Plan, Release, Reply,
         },
         nonempty,
+        textbook::RevisionRequest,
     },
     storage::{goals, learning, study, textbooks::drafts},
 };
@@ -25,6 +26,8 @@ use uuid::Uuid;
 
 /// A run's authorized project and the exact versions disclosed to its model.
 pub(super) struct AskUser {
+    /// Whether this view addresses a published textbook in the current project.
+    pub can_revise: bool,
     /// Used only to resolve an explicit restoration from immutable revisions.
     pub pool: PgPool,
     /// Owner resolved by session authentication.
@@ -122,6 +125,8 @@ pub(super) struct Ask {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Proposal {
+    /// One review covers all targeted corrections to the same edition.
+    revisions: Option<Vec<RevisionRequest>>,
     /// May be the only action when a learning plan already exists.
     write_textbook: Option<WritingRequest>,
     /// A proposed first title when commissioning, or a rename of the published edition.
@@ -204,6 +209,23 @@ impl AskUser {
 
     /// Resolve immutable history on the server and bind the preview to the model's input versions.
     async fn draft(&self, args: &mut Proposal, question: &mut Question) -> BusinessResult<Draft> {
+        if let Some(requests) = &args.revisions {
+            if !self.can_revise
+                || requests.is_empty()
+                || args.goal.is_some()
+                || args.plan.is_some()
+                || args.restore_goal.is_some()
+                || args.restore_plan.is_some()
+                || args.book_title.is_some()
+                || args.write_textbook.is_some()
+            {
+                return Err(Error::Invalid("invalid_book_edit"));
+            }
+            for request in requests {
+                nonempty(&request.target)?;
+                nonempty(&request.change)?;
+            }
+        }
         if args.goal.is_some() && args.restore_goal.is_some()
             || args.plan.is_some() && args.restore_plan.is_some()
         {
@@ -231,6 +253,7 @@ impl AskUser {
             && plan.is_none()
             && args.book_title.is_none()
             && args.write_textbook.is_none()
+            && args.revisions.is_none()
         {
             return Err(Error::Invalid("supply_goal_plan_or_restore_version"));
         }
@@ -289,6 +312,7 @@ impl AskUser {
             None
         };
         Ok(Draft {
+            revisions: args.revisions.take().unwrap_or_default(),
             previous_book_title: book_title.as_ref().and(context.book_title.clone()),
             book_title,
             release,
@@ -340,6 +364,16 @@ impl Tool for AskUser {
                 }
             }
         }});
+        if self.can_revise {
+            // Embed the teaching design in the tool parameters without a separate definitions root.
+            let mut settings = schemars::generate::SchemaSettings::default();
+            settings.inline_subschemas = true;
+            schema["properties"]["draft"]["properties"]["revisions"] = json!({
+                "type":"array","minItems":1,
+                "description":"Standalone approval for specific prose changes. In question explain why the changes are needed.",
+                "items": RevisionRequest::json_schema(&mut settings.into_generator())
+            });
+        }
         if self.writer.is_some() {
             let properties = &mut schema["properties"]["draft"]["properties"];
             properties["writeTextbook"] =
@@ -526,6 +560,7 @@ pub(crate) async fn answer(
         Author::user(),
         json!({"runId":key.id,"questionId":id,"decision":reply.decision,"saved":result["saved"]}),
     );
+    let queued = result["revisionQueued"] == true;
     let result = ToolResult::success(ToolOutput::json(result));
     // Wire IDs are not exposed in the display projection. Recover this
     // pending tool's ID from the authenticated machine, never the client.
@@ -551,6 +586,9 @@ pub(crate) async fn answer(
     }
     let live = state.runs.get(key.id).await;
     tx.commit().await?;
+    if queued {
+        state.editor.notify_one();
+    }
     if let Some(live) = live {
         live.resume.notify_one();
     } else {
@@ -576,6 +614,13 @@ pub(super) async fn respond(
         return Err(Error::Conflict("question_closed"));
     }
     let Decision::Review(decision) = reply.decision else {
+        if question
+            .draft
+            .as_ref()
+            .is_some_and(|d| !d.revisions.is_empty())
+        {
+            return Err(Error::Invalid("invalid_decision"));
+        }
         nonempty(&reply.feedback)?;
         study::talk(db, key.thread).await?;
         result["message"] = json!(
@@ -591,6 +636,47 @@ pub(super) async fn respond(
             Err(Error::Invalid("no_draft"))
         };
     };
+    let review = Review {
+        id,
+        run: Some(key.id),
+        user: key.user,
+        subject: if draft.revisions.is_empty() {
+            Subject::Learning
+        } else {
+            Subject::Textbook
+        },
+    };
+    if !draft.revisions.is_empty() {
+        // Commit the reviewed brief with the decision. A failed chat acknowledgment
+        // cannot lose an approved edit, and retries cannot submit the same review twice.
+        let queued = crate::services::approvals::decide(db, review, decision, async |db| {
+            learning::lock(db, key.user, project).await?;
+            let edition = crate::storage::textbooks::edition(db, project).await?;
+            if edition.is_none()
+                || edition.as_ref()
+                    != checkpoint
+                        .learning
+                        .as_ref()
+                        .and_then(|c| c.edition.as_ref())
+                || !crate::storage::textbooks::jobs::enqueue_turn(
+                    db,
+                    project,
+                    key.id,
+                    &draft.revisions,
+                )
+                .await?
+            {
+                return Err(Error::Conflict("book_changed"));
+            }
+            Ok(())
+        })
+        .await?;
+        if queued.is_some() {
+            result["status"] = json!("saved");
+            result["revisionQueued"] = json!(true);
+        }
+        return Ok(result);
+    }
     if decision == Approval::Approve
         && draft.goal.is_some()
         && (draft.goal_version.is_some()
@@ -602,12 +688,6 @@ pub(super) async fn respond(
     {
         return Err(Error::Invalid("confirm_goal_change"));
     }
-    let review = Review {
-        id,
-        run: Some(key.id),
-        user: key.user,
-        subject: Subject::Learning,
-    };
     let saved = crate::services::approvals::decide(db, review, decision, async |db| {
         learning::approve(db, key.user, project, key.thread, &draft).await
     })

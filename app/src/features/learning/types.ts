@@ -88,6 +88,8 @@ export type Question = {
   previousTitles: Record<string, string>;
   /** Only the server's frozen draft is writable. */
   draft: {
+    /** Proposed changes to existing prose, reviewed together before submission. */
+    revisions?: RevisionRequest[];
     bookTitle?: string;
     previousBookTitle?: string;
     plan: Plan | null;
@@ -103,6 +105,14 @@ export type Question = {
   } | null;
 };
 
+/** The exact instructions shown to the reader and sent to the author. */
+export type RevisionRequest = {
+  target: string;
+  change: string;
+  material?: string;
+  design?: InstructionalDesign;
+};
+
 /** A user decision and the actual database result are separate facts. */
 export type LearningReply = {
   /** Suggestions and free text always arrive as answers, in any language. */
@@ -111,6 +121,8 @@ export type LearningReply = {
   feedback: string;
   /** Present only when this reply also commissioned the full book. */
   draftJobId?: string;
+  /** True once the approved corrections have been queued. */
+  revisionQueued?: boolean;
   /** Returned after the tool has processed the decision. */
   status: "not_saved" | "unchanged" | "saved";
   /** Only a committed change returns the newly written versions. */

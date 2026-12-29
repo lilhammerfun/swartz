@@ -17,7 +17,7 @@ export type Prompt = {
   draft?: Partial<
     Pick<
       NonNullable<Question["draft"]>,
-      "goal" | "plan" | "bookTitle" | "previousBookTitle"
+      "goal" | "plan" | "bookTitle" | "previousBookTitle" | "revisions"
     >
   > &
     Partial<Pick<Question, "restoreGoal" | "restorePlan">>;

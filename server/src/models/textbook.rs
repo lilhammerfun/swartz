@@ -133,7 +133,7 @@ pub(crate) struct Settings {
 
 /// A standalone editorial brief prepared by the tutor. The host binds the book
 /// and originating run, so the model cannot choose a different project or publish.
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RevisionRequest {
     /// A recognizable location, concept or scope in the reader's textbook.

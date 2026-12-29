@@ -169,7 +169,7 @@ async fn commission_and_review(pool: PgPool) {
             StatusCode::NOT_FOUND,
         )
         .await;
-    jobs::interrupt(&pool).await.unwrap();
+    jobs::recover(&pool).await.unwrap();
     assert!(jobs::claim(&pool).await.unwrap().is_none());
     // Lose the successful start acknowledgement. Delivery must find the
     // existing workflow, including the signals accepted before the worker polls.
@@ -605,23 +605,26 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         .await;
     let book = format!("/projects/{project}/textbook");
     let thread = user.create("/threads", json!({"projectId":project})).await;
+    super::textbooks::approve_course(
+        &pool,
+        &user,
+        &project,
+        &thread,
+        json!({"goal":"Choose a removal order.",
+                        "plan":{"overview":"Compare structures.","nodes":[
+                            {"depth":0,"title":"Stacks","markdown":"Remove the last."},
+                            {"depth":0,"title":"Queues","markdown":"Remove the first."}
+                        ]}
+        }),
+    )
+    .await;
     let first = start_turn(&user, &thread, &connection, "How does a stack work?").await;
     user.completed(&first).await;
     let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
     // The complete edition eventually exceeds the tool-free inline window.
     let stack = "Remove the last item. ".repeat(420) + "Last stack example.";
     let partial = SequencedHttpClient::new([
-        answer(
-            &json!({
-                "brief":{"subject":"Stacks","material":"The last entry comes off first."},
-                "initialGoal":"Choose a removal order.",
-                "plan":{"overview":"Compare structures.","nodes":[
-                    {"depth":0,"title":"Stacks","markdown":"Remove the last."},
-                    {"depth":0,"title":"Queues","markdown":"Remove the first."}
-                ]}
-            })
-            .to_string(),
-        ),
+        brief_response("The last entry comes off first."),
         commission(&Value::Null),
         result(
             json!({"action":"revise","title":"Data structures","reason":"Model a stack",

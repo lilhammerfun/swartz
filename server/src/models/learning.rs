@@ -187,6 +187,9 @@ pub(crate) struct Learning {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
+    /// Standalone editorial brief approved as a unit, independent of final publication.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<super::textbook::RevisionRequest>,
     /// A first manuscript title or a replacement shown beside the previous title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book_title: Option<String>,

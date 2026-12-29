@@ -222,12 +222,11 @@ pub async fn complete(
         let result = store::append_turn(&mut tx, &row, run, messages, None)
             .await?
             .ok_or(Error::Conflict("missing_final_answer"))?;
-        if let Some((project, requests)) = &outcome.book {
+        if let Some(project) = outcome.book {
             queued =
-                crate::storage::textbooks::jobs::enqueue_turn(&mut tx, *project, run, requests)
-                    .await?;
+                crate::storage::textbooks::jobs::enqueue_turn(&mut tx, project, run, &[]).await?;
         }
-        ("succeeded", Some(true), Some((result, queued)), None)
+        ("succeeded", Some(true), Some(result), None)
     };
     let elapsed = store::finish(&mut tx, run, status, generated, result, outcome, error).await?;
     tx.commit().await?;

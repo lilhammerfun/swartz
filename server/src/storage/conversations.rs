@@ -859,19 +859,16 @@ pub(crate) async fn admit(db: &mut PgConnection, admission: &Admission<'_>) -> R
     sqlx::query("INSERT INTO swartz.runs(id,thread_id,user_message_id,request_key,request_fingerprint,retry_of,status,request_snapshot,checkpoint) VALUES($1,$2,$3,$4,$5,$6,'running',$7,$8)").bind(id).bind(thread).bind(question).bind(key).bind(fingerprint).bind(retry).bind(input).bind(checkpoint.encode()?).execute(db).await?;
     Ok(())
 }
-/// Publish the final activity with the saved answer ID and whether its textbook job
-/// was actually queued. Both operations commit with the terminal run status.
+/// Commit the final activity and saved answer ID with the terminal run status.
 pub async fn finish(
     db: &mut PgConnection,
     id: Uuid,
     status: &str,
     generated: Option<bool>,
-    result: Option<(Uuid, bool)>,
+    result: Option<Uuid>,
     outcome: &Outcome,
     error: Option<&str>,
 ) -> Result<f64> {
-    let queued = result.is_some_and(|(_, queued)| queued);
-    let result = result.map(|(id, _)| id);
     let mut activity = outcome.live_activity();
     let mut profile_saved = false;
     let mut personal_saved = false;
@@ -939,13 +936,6 @@ pub async fn finish(
                         "linked"
                     } else {
                         "not_saved"
-                    }
-                }
-                Some("request_textbook_revision") => {
-                    if queued {
-                        "queued"
-                    } else {
-                        "not_submitted"
                     }
                 }
                 _ => continue,

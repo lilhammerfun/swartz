@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 /// Drain pending work at startup and on committed signals. Bounded concurrency
 /// keeps separate projects responsive without parallel writes to the same book.
 pub async fn start(state: AppState) -> Result<()> {
-    jobs::interrupt(&state.pool).await?;
+    jobs::recover(&state.pool).await?;
     tokio::spawn(async move {
         let mut active = JoinSet::new();
         loop {
@@ -40,7 +40,7 @@ pub async fn start(state: AppState) -> Result<()> {
     Ok(())
 }
 
-/// Never rerun a billable operation silently. Persist only safe error codes
+/// Keep actual editor failures actionable. Persist only safe error codes
 /// and retain the previous manuscript and the learner's source exchange.
 #[tracing::instrument(target="swartz.telemetry",name="textbook.edit",skip_all,fields(job_id=%job.id, run_id=%job.run_id))]
 async fn run(state: AppState, job: jobs::Job) {

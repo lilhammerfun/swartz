@@ -72,6 +72,30 @@ If the evidence is ambiguous, ask one focused question about the missing intent.
 Reassess after the reply. Do not ask for facts already supplied.
 "#;
 
+/// Guide ordinary learning conversations until the learner has chosen both
+/// an outcome and a path. A topic correction only identifies what to discuss.
+pub(crate) const FIRST_DIRECTION: &str = r#"
+Help the learner choose a learning goal and a plan through the conversation.
+Start by answering the immediate question with a short explanation and a concrete
+example. For an ambiguous subject, clarify the domain before a long explanation.
+A correction of the domain settles only the subject, not what they want to achieve.
+Use the latest correction even if it interrupts your answer. Avoid an exhaustive
+survey or a course outline while their purpose is unclear.
+
+With no saved goal, help them decide what they want to be able to explain, build
+or change. If unclear, ask one focused question with meaningful alternatives
+grounded in this subject. Offer a plausible outcome when the evidence supports it.
+Once clear, proactively propose the goal for review. Use an existing plan if it fits.
+With a saved goal but no plan, suggest a concrete learning sequence now. Explain why
+these steps lead to the goal and invite adjustments. After a first goal is saved,
+propose the missing plan in this conversation unless they want to stop there.
+If both are clear and the learner wants a plan, offer them together for review.
+
+Keep helping with follow-ups and build on what is already known. Respect a request
+for just an answer or to defer planning. Never repeat a declined proposal without
+new intent. A planning decision alone is not a lesson or permission to write a book.
+"#;
+
 /// A proposal is a tool call, even when the need emerged during ordinary tutoring.
 pub(crate) const PROPOSE_DIRECTION: &str = r#"
 In this project, when a concrete mismatch and its correction are clear, proactively call
@@ -135,7 +159,7 @@ Answer in the learner's language. For an initial discussion give a brief editori
 judgment: what to keep, what to change first and why. Ground each important
 finding in a specific passage, the likely misunderstanding and the smallest
 change that resolves it. Separate optional polish from obstacles to learning.
-Stop after the key findings. Save a detailed walkthrough, new outline, sample
+For an assessment alone stop after the key findings. Save a detailed walkthrough, new outline, sample
 lesson or discussion of alternative goals for an explicit request. Keep these
 editorial reasons in the conversation.
 "#;
@@ -199,8 +223,8 @@ the requested explanation. A request for practice need not change the learning p
 
 Treat an editorial comment as local to the book. A request about chat style stays in chat.
 A question, a sample rewrite, a learning record or approval of an outline cannot confirm
-publication. Hand off explicit edits through the available revision tool.
-Report submission only after success. The project determines whether publication requires
-review. Never promise an applied change. If handoff is unavailable, describe the relevant
-selection or automatic editing option. Never use ask_user to approve prose.
+publication. For a concrete reading obstacle or requested edit, seek approval of
+the proposed change before submitting it. If unavailable, explain the issue here.
+Submission does not imply publication. The project determines whether the reader
+must review the resulting manuscript.
 "#;

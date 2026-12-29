@@ -20,7 +20,7 @@ import type { Run } from "@/lib/types";
 import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
-import { TeachingDetails } from "./TeachingDetails";
+import { RevisionDetails, TeachingDetails } from "./TeachingDetails";
 import { WritingDetails, WritingUsage } from "./WritingUsage";
 import {
   approvalNotice,
@@ -37,9 +37,11 @@ export function UserReply({ reply }: { reply: LearningReply }) {
   const notice = approvalNotice(reply);
   const text = {
     answer: reply.feedback,
-    approve: reply.draftJobId
-      ? tr("Approve and write textbook")
-      : tr("Approve and save"),
+    approve: reply.revisionQueued
+      ? tr("Approve revision")
+      : reply.draftJobId
+        ? tr("Approve and write textbook")
+        : tr("Approve and save"),
     decline: tr("Decline"),
     defer: tr("Not now"),
   }[reply.decision];
@@ -355,6 +357,7 @@ export function AskUser({
     !draft.goal &&
     !draft.bookTitle &&
     !draft.plan &&
+    !draft.revisions?.length &&
     !prompt.draft?.restoreGoal &&
     !prompt.draft?.restorePlan
   ) {
@@ -371,6 +374,11 @@ export function AskUser({
         variant="outline"
         className="@container grid min-w-0 grid-cols-1 gap-0 p-0"
       >
+        {draft?.revisions?.map((request, index) => (
+          <div key={index} className="border-b p-3">
+            <RevisionDetails request={request} />
+          </div>
+        ))}
         {draft?.bookTitle && (
           <div className="grid gap-1 border-b p-3 whitespace-pre-wrap">
             <strong>{tr("Textbook title")}</strong>
@@ -425,6 +433,10 @@ export function AskUser({
                 />
               ) : !item?.draft ? (
                 tr("Your answer won’t change the goal or plan.")
+              ) : item.draft.revisions?.length ? (
+                tr(
+                  "Approval sends these changes to the author now. Publication follows the project’s review settings.",
+                )
               ) : !item.draft.goal && !item.draft.plan ? (
                 tr("Your goal and plan will stay the same.")
               ) : item.draft.plan && !item.draft.planVersion ? (
@@ -522,9 +534,11 @@ export function AskUser({
                     >
                       {writing
                         ? tr("Approve and write textbook")
-                        : draft.goal != null && draft.plan && !draft.bookTitle
-                          ? tr("Approve goal and plan")
-                          : tr("Approve and save")}
+                        : draft.revisions?.length
+                          ? tr("Approve revision")
+                          : draft.goal != null && draft.plan && !draft.bookTitle
+                            ? tr("Approve goal and plan")
+                            : tr("Approve and save")}
                     </Button>
                   </>
                 ) : (

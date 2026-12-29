@@ -2,7 +2,7 @@
 /** AI Elements disclosures for public activity, tool results and code diagnostics. */
 import { useTranslation } from "react-i18next";
 import type { ComponentProps, ReactNode } from "react";
-import { TeachingDetails } from "@/features/learning/TeachingDetails";
+import { RevisionDetails } from "@/features/learning/TeachingDetails";
 import type { LearningEvidence } from "@/features/learning/types";
 import type { ToolActivity } from "@/lib/types";
 import { IconTextbook } from "@/components/IconTextbook";
@@ -129,34 +129,7 @@ export function Tool({
         status={tone}
       >
         {request ? (
-          <dl className="grid gap-1 whitespace-pre-wrap wrap-anywhere">
-            <dt className="text-xs text-muted-foreground">
-              {tr("Textbook passage")}
-            </dt>
-            <dd>{request.target}</dd>
-            <dt className="mt-1 text-xs text-muted-foreground">
-              {tr("Requested change")}
-            </dt>
-            <dd>{request.change}</dd>
-            {request.material && (
-              <>
-                <dt className="mt-1 text-xs text-muted-foreground">
-                  {tr("Supporting material")}
-                </dt>
-                <dd>{request.material}</dd>
-              </>
-            )}
-            {request.design && (
-              <>
-                <dt className="mt-1 text-xs text-muted-foreground">
-                  {tr("Teaching approach")}
-                </dt>
-                <dd>
-                  <TeachingDetails design={request.design} />
-                </dd>
-              </>
-            )}
-          </dl>
+          <RevisionDetails request={request} />
         ) : failed && output ? (
           <span className="whitespace-pre-wrap wrap-anywhere">{output}</span>
         ) : null}
