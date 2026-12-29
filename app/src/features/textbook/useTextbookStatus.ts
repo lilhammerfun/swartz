@@ -53,6 +53,8 @@ export type Status = {
     error?: string | null;
     /** Entry point that submitted the work. */
     source: "project" | "revision" | "selection" | "automatic" | "draft";
+    /** A sample commissions the opening while retaining the whole outline. */
+    openingOnly?: boolean;
     /** Invalidate a cached working manuscript only after a new save. */
     revision?: number;
     /** A durable start can still be awaiting delivery to the worker. */

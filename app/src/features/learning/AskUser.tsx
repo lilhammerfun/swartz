@@ -533,7 +533,9 @@ export function AskUser({
                       onClick={() => approve(writing?.author)}
                     >
                       {writing
-                        ? tr("Approve and write textbook")
+                        ? writing.author.openingOnly
+                          ? tr("Approve opening draft")
+                          : tr("Approve and write textbook")
                         : draft.revisions?.length
                           ? tr("Approve revision")
                           : draft.goal != null && draft.plan && !draft.bookTitle

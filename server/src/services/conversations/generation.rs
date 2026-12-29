@@ -207,7 +207,9 @@ profile details in the book or pass them to external tools."#,
         instructions.push_str(
             r#"
 Handle textbook work here in the conversation. Keep guidance and planning focused on learning.
-For whole-book writing use ask_user with question and draft.writeTextbook. Use this
+For book writing use ask_user with question and draft.writeTextbook. For an explicit
+request to try just the opening of an unpublished book, set openingOnly true and
+keep the complete plan intact. Use this
 field alone for an existing approved plan. To write a new book or fill gaps use
 {"adapt":false,"rewrite":false,"research":false}. Only for an explicit request to
 rewrite the entire published textbook, set rewrite true and adapt false. This replaces

@@ -88,6 +88,109 @@ fn writing_input(request: &Value) -> Value {
     serde_json::from_str(message["content"].as_str().unwrap()).unwrap()
 }
 
+/// Exercise a sample via chat approval. Even when the project auto-publishes,
+/// the complete plan must survive and only the opening may reach review.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn opening_only(pool: PgPool) {
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "open",
+            "ask_user",
+            json!({"question":"Try the opening?","draft":{
+                "goal":"Choose a route.", "bookTitle":"Routes","writeTextbook":{"openingOnly":true},
+                "plan":{"overview":"Travel","nodes":[
+                    {"depth":0,"title":"Maps","markdown":"Start with a map."},
+                    {"depth":1,"title":"Roads","markdown":"Trace roads."},
+                    {"depth":0,"title":"Travel time","markdown":"Compare times."}
+                ]}
+            }}),
+        ),
+        answer("Submitted."),
+    ]);
+    let (server, user, _, mut state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Routes","reviewTextbook":false}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let turn = start_turn(&user, &thread, &connection, "Try the opening.").await;
+    let (approval, offer) = pending_question(&user, &turn).await;
+    let writing = &offer["writing"];
+    assert_eq!(writing["review"], true);
+    assert_eq!(writing["sections"], 3);
+    assert_eq!(writing["comparison"]["workload"]["sections"], 1);
+    assert_eq!(writing["comparison"]["workload"]["kind"], "opening");
+    let mut author = writing["author"].clone();
+    assert_eq!(author["openingOnly"], true);
+    author["openingOnly"] = json!(false);
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":author}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":writing["author"]}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let model = SequencedHttpClient::new([
+        result(dialogue("Where can we go?")),
+        result(
+            json!({"title":"Routes","guide":"Use the same map.","brief":{"reason":"Start here."}}),
+        ),
+        result(json!({"material":"Two paths","lessons":[
+            {"keys":["n1","n2"],"focus":"Read the map."},
+            {"keys":["n1"],"focus":"More.","continuation":true}
+        ]})),
+        result(
+            json!({"changes":[{"key":"n1","markdown":"A map."},{"key":"n2","markdown":"Extra."}]}),
+        ),
+    ]);
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let book = format!("/projects/{project}/textbook");
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        let job = wait_for(&user, &book, |j| j["status"] == "proposed").await;
+        assert_eq!(job["openingOnly"], true);
+        wait_for_completion(&state, job["id"].as_str().unwrap()).await;
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    let calls = model.requests();
+    assert_eq!(calls.len(), 4);
+    let input = |i: usize| writing_input(&serde_json::from_slice(&calls[i].body).unwrap());
+    assert_eq!(input(1)["topics"].as_array().unwrap().len(), 3);
+    assert_eq!(input(2)["targetKeys"], json!(["n1"]));
+    assert_eq!(input(3)["lesson"]["keys"], json!(["n1"]));
+    let view = user.get(&book).await;
+    assert!(view["history"].as_array().unwrap().is_empty());
+    let sections = &view["jobs"][0]["proposal"]["manuscript"]["sections"];
+    assert_eq!(sections.as_array().unwrap().len(), 3);
+    assert_eq!(sections[0]["markdown"], "A map.");
+    assert_eq!(sections[1]["markdown"], "");
+    assert_eq!(sections[2]["markdown"], "");
+    server.abort();
+}
+
 /// Demonstrate ambiguous delivery, priority subject to a prerequisite, a failed
 /// lesson, explicit retry, and the handover to ordinary editorial review.
 #[sqlx::test]

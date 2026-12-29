@@ -55,7 +55,7 @@ pub(crate) async fn list(pool: &PgPool, user: Uuid, view: View<'_>) -> Result<Va
              SELECT FROM swartz.textbook_jobs WHERE book_id=o.book_id AND status='cancelled' AND draft IS NOT NULL
            )
          ), work AS (
-           SELECT owned.project_id,owned.project_title,j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,j.draft_revision,j.workflow_request,
+           SELECT owned.project_id,owned.project_title,j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,j.draft_revision,j.workflow_request,j.draft_kind,
                   CASE WHEN j.run_id IS NULL THEN 'draft'
                        WHEN j.generation IS NOT NULL THEN 'project'
                        WHEN j.revision_requests IS NOT NULL THEN 'revision'
@@ -79,6 +79,7 @@ pub(crate) async fn list(pool: &PgPool, user: Uuid, view: View<'_>) -> Result<Va
                     'projectId',j.project_id,'projectTitle',j.project_title,
                     'published',EXISTS (SELECT FROM swartz.textbook_revisions WHERE book_id=j.book_id))
                   ELSE '{}'::jsonb END
+               || CASE WHEN j.draft_kind='opening' THEN jsonb_build_object('openingOnly',true) ELSE '{}'::jsonb END
                || CASE WHEN j.source='draft' AND j.status='writing'
                        THEN jsonb_build_object('revision',j.draft_revision,'started',j.workflow_request IS DISTINCT FROM 'start')
                        ELSE '{}'::jsonb END

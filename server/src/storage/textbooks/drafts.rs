@@ -150,7 +150,7 @@ pub(crate) async fn reserve(
     )
     .bind(book)
     .bind(version)
-    .bind(prefs.review_textbook.unwrap_or(version > 0))
+    .bind(draft.author.requires_review(prefs.review_textbook, version > 0))
     .bind(Json(draft))
     .bind(work.kind)
     .bind(work.sections)

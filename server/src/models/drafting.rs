@@ -40,6 +40,8 @@ pub(crate) struct Workload {
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub(crate) enum WritingKind {
     New,
+    /// A sample uses the full course plan but only one writing assignment.
+    Opening,
     Fill,
     Resume,
     Adapt,
@@ -76,6 +78,16 @@ pub(crate) struct Author {
     /// Explicit consent to replace every section of a published book.
     #[serde(default)]
     pub rewrite: bool,
+    /// For a new book, commission only its opening and require review.
+    #[serde(default)]
+    pub opening_only: bool,
+}
+
+impl Author {
+    /// A sample always goes to review, including a project's first commission.
+    pub fn requires_review(&self, setting: Option<bool>, published: bool) -> bool {
+        self.opening_only || setting.unwrap_or(published)
+    }
 }
 
 /// The planner chooses a title for an untitled book and a shared editorial map.
@@ -214,6 +226,7 @@ impl Draft {
     /// Use the same assignment rules in the confirmation and the funded job.
     pub fn workload(&self, published: bool, resumed: bool) -> Workload {
         let kind = match (self.author.adapt, resumed, published) {
+            _ if self.author.opening_only => WritingKind::Opening,
             (_, true, _) if self.author.rewrite && self.brief.is_some() => {
                 WritingKind::ResumeRewrite
             }
@@ -247,6 +260,9 @@ impl Draft {
         stopped: Option<(i64, Saved)>,
         author: Author,
     ) -> Result<Self> {
+        if author.opening_only && (author.adapt || author.rewrite || published.is_some()) {
+            return Err(Error::Invalid("invalid_book_edit"));
+        }
         if author.rewrite && (author.adapt || published.is_none()) {
             return Err(Error::Invalid("invalid_book_edit"));
         }
@@ -259,11 +275,16 @@ impl Draft {
                     && prior.goal_version == goal_version
                     && prior.author.adapt == author.adapt
                     && prior.author.rewrite == author.rewrite
+                    && prior.author.opening_only == author.opening_only
                 {
                     // Reuse the exact working copy, including any paid replacements
                     // of published text. Only the new grant can authorize more calls.
                     prior.author = author;
                     return Ok(prior);
+                }
+                // Never supersede a stopped full manuscript with a sample.
+                if author.opening_only {
+                    return Err(Error::Conflict("draft_updating"));
                 }
                 for section in &prior.book.sections {
                     if prior.needs_text(section)
@@ -274,6 +295,9 @@ impl Draft {
                     }
                 }
                 (!prior.book.title.is_empty()).then_some(prior.book)
+            }
+            Some((_, Saved::Reviewed(_))) if author.opening_only => {
+                return Err(Error::Conflict("draft_updating"));
             }
             Some((_, Saved::Reviewed(proposal))) => Some(proposal.manuscript),
             None => None,
@@ -368,8 +392,22 @@ impl Draft {
             .map_or(self.author.rewrite, |b| b.revise.contains(&section.key))
     }
 
+    /// Keep all headings available for planning, but count and schedule only
+    /// the first heading for an explicitly commissioned opening.
+    pub fn writing_scope(&self) -> &[Section] {
+        let sections = &self.book.sections;
+        if self.author.opening_only {
+            &sections[..sections.len().min(1)]
+        } else {
+            sections
+        }
+    }
+
     /// A pending continuation keeps its section open even when earlier parts are readable.
     pub fn needs_text(&self, s: &Section) -> bool {
+        if self.author.opening_only && self.writing_scope().first().map(|h| h.id) != Some(s.id) {
+            return false;
+        }
         s.markdown.trim().is_empty()
             || self.revising(s)
             || self.unfinished.contains(&s.id)
@@ -471,9 +509,9 @@ impl Draft {
             // The planner may revisit an example while describing the chapter.
             // Keep the teaching point, but only an explicit split buys another
             // writing call for the same heading.
-            lesson
-                .keys
-                .retain(|k| assigned.insert(k.clone()) || lesson.continuation);
+            lesson.keys.retain(|k| {
+                assigned.insert(k.clone()) || (lesson.continuation && !self.author.opening_only)
+            });
             if lesson.keys.is_empty() {
                 notes.material.push('\n');
                 notes.material.push_str(&lesson.focus);
@@ -599,6 +637,7 @@ mod tests {
             web_connection: None,
             adapt,
             rewrite: false,
+            opening_only: false,
         }
     }
 

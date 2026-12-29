@@ -185,14 +185,9 @@ impl Author {
                 .map_err(storage_error)?;
             return Ok(None);
         };
-        let total = work.draft.book.sections.len();
-        let completed = work
-            .draft
-            .book
-            .sections
-            .iter()
-            .filter(|s| !work.draft.needs_text(s))
-            .count();
+        let scope = work.draft.writing_scope();
+        let total = scope.len();
+        let completed = scope.iter().filter(|s| !work.draft.needs_text(s)).count();
         Ok(Some((
             work.revision,
             work.draft.next(priority),

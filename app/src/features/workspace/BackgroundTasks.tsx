@@ -233,6 +233,9 @@ export default function BackgroundTasks({
                 const href = reviewHref(projectId, job);
                 const inProgress = job.status === "writing";
                 const liveDraft = job.source === "draft" && inProgress;
+                const taskTitle = job.openingOnly
+                  ? tr("Draft the opening only")
+                  : titles[job.source];
                 const taskStatus = (
                   <span
                     className="text-xs tabular-nums text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
@@ -268,9 +271,7 @@ export default function BackgroundTasks({
                         className="size-4 shrink-0 text-muted-foreground"
                       />
                       <span className="flex flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                        <span className="font-medium">
-                          {titles[job.source]}
-                        </span>
+                        <span className="font-medium">{taskTitle}</span>
                         {!inProgress && taskStatus}
                       </span>
                       {(href || liveDraft) && (
@@ -295,7 +296,7 @@ export default function BackgroundTasks({
                                 job.progress.total
                               : null
                           }
-                          aria-label={titles[job.source]}
+                          aria-label={taskTitle}
                           className="min-w-16 flex-1 bg-primary/15"
                         />
                         {taskStatus}

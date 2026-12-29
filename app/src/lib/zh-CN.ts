@@ -513,6 +513,8 @@ export default {
   "Writing has ended.": "编写已结束。",
   "Manage textbook writing": "管理教材编写",
   "Token estimate unavailable": "暂无用量估算",
+  "Draft the opening only": "仅试写开篇",
+  "Approve opening draft": "确认试写开篇",
   "New book with {{n}} sections": "新编 {{n}} 节",
   "Fill {{n}} of {{total}} sections": "补写 {{n}} 节（共 {{total}} 节）",
   "Fill gaps in {{n}} sections": "仅补缺（共 {{n}} 节）",

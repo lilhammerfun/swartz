@@ -48,6 +48,8 @@ export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
   adapt: boolean;
   /** Replace every section of the published edition. */
   rewrite?: boolean;
+  /** Plan the entire book but write only the opening for review. */
+  openingOnly?: boolean;
 };
 
 export type Question = {
@@ -61,6 +63,7 @@ export type Question = {
       workload: {
         kind:
           | "new"
+          | "opening"
           | "fill"
           | "resume"
           | "adapt"

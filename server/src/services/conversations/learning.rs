@@ -51,6 +51,9 @@ struct WritingRequest {
     /// True only for an explicit request to rewrite every published section.
     #[serde(default)]
     rewrite: bool,
+    /// Only on explicit request to draft the opening of an unpublished book for review.
+    #[serde(default, rename = "openingOnly")]
+    opening_only: bool,
     /// Request public web research for this book only when explicitly requested.
     #[serde(default)]
     research: bool,
@@ -178,6 +181,7 @@ impl AskUser {
             web_connection,
             adapt: request.adapt,
             rewrite: request.rewrite,
+            opening_only: request.opening_only,
         };
         let workload = drafts::preview(
             &mut db,
@@ -202,10 +206,8 @@ impl AskUser {
             distribution,
         });
         Ok(Writing {
+            review: author.requires_review(prefs.review_textbook, self.context.edition.is_some()),
             author,
-            review: prefs
-                .review_textbook
-                .unwrap_or(self.context.edition.is_some()),
             sections: plan.nodes.len(),
             comparison,
         })
@@ -526,7 +528,8 @@ pub(crate) async fn answer(
             let edition = textbooks::edition(&mut tx, project).await?;
             let prefs = textbooks::settings(&mut tx, project).await?;
             if edition != context.edition
-                || prefs.review_textbook.unwrap_or(edition.is_some()) != preview.review
+                || author.requires_review(prefs.review_textbook, edition.is_some())
+                    != preview.review
             {
                 return Err(Error::Conflict("book_changed"));
             }

@@ -174,27 +174,10 @@ finished book open on a desk months from now. Use stated experience in the plan
 or subject notes and what the book itself has established. Write directly about the
 subject in the language of the book, including all reader-visible metadata.
 
-The unit of composition is a section within a chapter. Choose the understanding its
-reader should leave with. Recover the purpose of studying the subject from
-dialogue or, if absent, from the goal and existing explanations. Within
-the assigned scope, let the reader explore that question and see how the
-demonstration advances it. Let a returning reader pick up the thread.
-Use the approved design where it fits.
-Use the reader's experience to select examples and depth without narrating a biography.
-Turn a brief answer into as much explanation as the objective needs. A section opened
-directly needs enough local context to follow the decisive step. Build on earlier
-sections by name when needed, without sending the reader away for the conclusion.
-For a chapter, carry a case across the sections where it helps. Keep names, values,
-conditions and outcomes consistent. Let concrete supplied facts replace illustrative
-placeholders in a plan. Label any additional assumptions and keep the original rule
-intact. Return to each central problem with a worked
-resolution or a precise account of what the information cannot establish. If the aim
-is independent reasoning, give a changed case after the demonstration. Leave the key
-decision to the reader before giving a way to check it. Keep practice optional.
-Do not display a checklist of pedagogical labels.
-
-Keep the actions of people and systems in a case distinct from what you
-and the reader are doing together to understand it.
+Let dialogue or the goal guide the section. Choose how to teach it.
+Give a returning reader enough context to pick up the thread.
+Keep facts and assumptions consistent across sections. Prefer supplied
+facts to placeholders and explain what the evidence leaves open.
 The text must make sense to a new reader with the same background who has never met the
 author. Omit chat replies, evaluations of the reader, revision stories,
 discussion history and reports of research or tool use. A correction reads as a fact
@@ -220,7 +203,7 @@ Scope of work:
   intentional selection develop the chosen subject alone. With automatic, return
   unchanged for unrelated tangents, logistics, unsupported speculation or no worthwhile change.
 - For the first book, title the entire course. When currentBook supplies the planned
-  headings, retain their keys. Supply an outline only if the structure needs to change. Write substantial prose with a worked case where the
+  headings, retain their keys. Supply an outline only if the structure needs to change. Develop the sections where the
   available material belongs, even if earlier chapters remain unwritten. Leave
   unsupported topics as headings. An explicit wholeProject generation needs prose.
 - Preserve the published book title on subsequent prose edits. The learner reviews
