@@ -511,13 +511,19 @@ export default {
     "可以在对话中让 Swartz 暂停，或指定优先编写的章节。",
   "Writing has ended.": "编写已结束。",
   "Manage textbook writing": "管理教材编写",
-  "Fill gaps and update sections that no longer fit the goal.":
-    "补齐空缺，并调整与学习目标不再相符的章节。",
-  "Write missing sections and keep existing text.":
-    "只补写空缺，保留已有正文。",
-  "This outline has {{count}} sections. Writing uses your {{model}} quota.":
-    "目录共 {{count}} 节，编写将使用 {{model}} 的额度。",
-  "Includes web research for this book.": "本次编写将联网查阅资料。",
+  "Token estimate unavailable": "暂无用量估算",
+  "New book with {{n}} sections": "新编 {{n}} 节",
+  "Fill {{n}} of {{total}} sections": "补写 {{n}} 节（共 {{total}} 节）",
+  "Fill gaps in {{n}} sections": "仅补缺（共 {{n}} 节）",
+  "Resume {{n}} remaining sections": "续写 {{n}} 节",
+  "Revise as needed across {{n}} sections": "按需修订（共 {{n}} 节）",
+  "Resume revision across {{n}} sections": "继续修订（共 {{n}} 节）",
+  "Web search allowed": "允许联网搜索",
+  "Not enough matching tasks in the last 30 days": "近 30 天同规模样本不足",
+  "Estimated {{amount}} tokens": "预计 {{amount}} tokens",
+  "{{n}} matching tasks across Swartz in the last 30 days":
+    "近 30 天全站同规模编写 {{n}} 次",
+  "Total tokens per task": "每次总用量（tokens）",
   "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.":
     "批准后，学习计划将作为教材目录。此操作不会编写正文。",
   "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.":
@@ -648,13 +654,21 @@ export default {
   "Not saved": "未保存",
   Pending: "等待保存",
   "Learner profile": "学习者画像",
+  "Learning memory": "学习记忆",
+  "Personal learning profile": "个人学习画像",
+  "Project learning profile": "项目学习画像",
+  "Clear profile": "清空画像",
+  "Swartz remembers your experience and lasting learning preferences across projects. Edit or clear them here. Project preferences take precedence.":
+    "Swartz 会在不同项目中记住你的知识背景和长期学习偏好。你可以在这里修改或清空。项目偏好优先。",
+  "For example, I know Rust and learn best through worked examples.":
+    "例如，我熟悉 Rust，喜欢通过完整案例学习。",
   "Textbook title": "教材书名",
   "Rename textbook": "修改书名",
   "Only the textbook title changes.": "仅修改教材书名。",
   "Your goal and plan will stay the same.": "学习目标和计划保持不变。",
   "(optional)": "（可选）",
-  "Swartz automatically updates this profile from your chats about prior knowledge, reading level and learning preferences. You can edit it here.":
-    "Swartz 会根据对话自动更新你的知识基础、阅读水平和学习偏好。你也可以在这里修改。",
+  "Swartz remembers learning context specific to this project here. It takes precedence over your personal learning profile.":
+    "Swartz 会在这里记住本项目特有的知识背景和偏好，优先于个人学习画像。",
   "Save project": "保存项目",
   Chats: "对话",
   "Retry chats": "重新加载对话",
@@ -950,8 +964,6 @@ export default {
   Read: "阅读",
   "Read saved part": "阅读已保存部分",
   "Read {{title}}": "阅读《{{title}}》",
-  "Review the finished draft before publishing.":
-    "全书完成后，由你审阅并决定是否发布。",
   "Save goal and plan only": "仅保存目标和计划",
   "Save plan only": "仅保存计划",
   "Saved draft": "已保留初稿",
@@ -963,8 +975,7 @@ export default {
   "Textbook draft": "教材初稿",
   "The authoring service is unavailable. You can still save the plan.":
     "编写服务暂不可用，仍可单独保存计划。",
-  "The finished draft will publish directly to your private textbook.":
-    "初稿完成后会直接发布到你的个人教材。",
+  "Auto-publish to private textbook": "自动发布到个人教材",
   "Waiting for the author": "等待编写服务",
   "Write textbook": "编写整本教材",
   "Writing needs attention": "编写遇到问题",

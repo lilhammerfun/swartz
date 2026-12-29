@@ -4,7 +4,7 @@
 use super::{first, goals, images, jobs, learning, revision, settings};
 use crate::models::{
     Error, Result,
-    drafting::{Author, Delivery, Draft, Saved, Step},
+    drafting::{Audience, Author, Delivery, Draft, Saved, Step, Workload},
     learning::Plan,
     web::Original,
 };
@@ -16,12 +16,51 @@ use uuid::Uuid;
 pub(crate) struct Scope {
     /// First title approved in chat. Otherwise the planner names the manuscript.
     pub initial_title: Option<String>,
+    /// Chat can carry a newer staged profile. Standalone requests read it under the project lock.
+    pub audience: Option<Audience>,
     /// Zero before edition one. A plan approval already locked and checked the edition.
     pub version: Option<i64>,
     /// Project plan revision, starting at one.
     pub plan: i64,
     /// Optional objective revision, absent before the first goal.
     pub goal: Option<i64>,
+}
+
+/// Only the latest unsuperseded working copy can supply paid work to a new
+/// commission. Admission holds the lock until the replacement is committed.
+async fn stopped(db: &mut PgConnection, book: Uuid) -> Result<Option<(Uuid, i64, Json<Saved>)>> {
+    Ok(sqlx::query_as(
+        "SELECT id,base_version,draft FROM swartz.textbook_jobs WHERE book_id=$1 AND status='cancelled'
+         AND draft IS NOT NULL ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(book)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Project the approved or proposed outline onto existing prose without
+/// creating a book, reserving a worker or dispatching a model request.
+pub(crate) async fn preview(
+    db: &mut PgConnection,
+    project: Uuid,
+    outline: &Plan,
+    plan: i64,
+    goal: Option<i64>,
+    author: Author,
+) -> Result<Workload> {
+    let (published, copy) = match first(db, project).await? {
+        None => (None, None),
+        Some(book) => (
+            revision(db, book, None).await?,
+            stopped(db, book)
+                .await?
+                .map(|(_, base, saved)| (base, saved.0)),
+        ),
+    };
+    let existing = published.is_some();
+    let resumed = copy.is_some();
+    let draft = Draft::begin(outline, plan, goal, published, copy, author)?;
+    Ok(draft.workload(existing, resumed))
 }
 
 /// Called within the locked learning decision or a standalone, owner-checked
@@ -66,15 +105,27 @@ pub(crate) async fn reserve(
     {
         return Err(Error::Conflict("draft_updating"));
     }
-    let stopped: Option<(Uuid, i64, Json<Saved>)> = sqlx::query_as(
-        "SELECT id,base_version,draft FROM swartz.textbook_jobs WHERE book_id=$1 AND status='cancelled'
-         AND draft IS NOT NULL ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
-    )
-    .bind(book)
-    .fetch_optional(&mut *db)
-    .await?;
-    let (previous, copy) = stopped.map(|(id, base, copy)| (id, (base, copy.0))).unzip();
+    let (previous, copy) = stopped(db, book)
+        .await?
+        .map(|(id, base, copy)| (id, (base, copy.0)))
+        .unzip();
     let mut draft = Draft::begin(&outline, plan, goal, published, copy, author)?;
+    let work = draft.workload(version > 0, previous.is_some());
+    // A resumed manuscript keeps the reader it was already designed for.
+    if draft.audience.is_none() {
+        draft.audience = Some(match expected.audience {
+            Some(profile) => profile,
+            None => {
+                sqlx::query_as(
+                    "SELECT u.learner_profile AS personal, p.background AS project
+                 FROM swartz.projects p JOIN swartz.users u ON u.id=p.owner_id WHERE p.id=$1",
+                )
+                .bind(project)
+                .fetch_one(&mut *db)
+                .await?
+            }
+        });
+    }
     if let Some(title) = expected.initial_title {
         draft.book.title = title;
     }
@@ -86,23 +137,24 @@ pub(crate) async fn reserve(
     {
         return Err(Error::Invalid("invalid_outline_depth"));
     }
-    if previous.is_none()
-        && !draft.author.adapt
-        && !draft.book.sections.iter().any(|s| draft.needs_text(s))
-    {
+    if previous.is_none() && !draft.author.adapt && work.sections == 0 {
         return Err(Error::Conflict("book_complete"));
     }
     // A claim by the discussion editor can race the reservation. PostgreSQL
     // chooses the single writer even when both started from an idle snapshot.
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO swartz.textbook_jobs(book_id,status,base_version,review_required,draft,workflow_request)
-         VALUES($1,'writing',$2,$3,$4,'start')
+        "INSERT INTO swartz.textbook_jobs(book_id,status,base_version,review_required,draft,workflow_request,
+           draft_kind,draft_sections,draft_research)
+         VALUES($1,'writing',$2,$3,$4,'start',$5,$6,$7)
          ON CONFLICT (book_id) WHERE status='writing' DO NOTHING RETURNING id",
     )
     .bind(book)
     .bind(version)
     .bind(prefs.review_textbook.unwrap_or(version > 0))
     .bind(Json(draft))
+    .bind(work.kind)
+    .bind(work.sections)
+    .bind(work.research)
     .fetch_optional(&mut *db)
     .await?
     .ok_or(Error::Conflict("draft_updating"))?;

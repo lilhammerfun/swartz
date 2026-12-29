@@ -50,7 +50,27 @@ export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
 
 export type Question = {
   /** A book can be commissioned alongside a new plan or on its own. */
-  writing?: { author: DraftAuthor; review: boolean; sections: number };
+  writing?: {
+    author: DraftAuthor;
+    review: boolean;
+    sections: number;
+    /** Comparable work at confirmation time. Older approvals have no estimate. */
+    comparison?: {
+      workload: {
+        kind: "new" | "fill" | "resume" | "adapt" | "resumeAdapt";
+        /** Headings to write, or headings to review for a goal change. */
+        sections: number;
+        research: boolean;
+      };
+      /** Anonymous totals only. A sparse group has no published distribution. */
+      distribution: {
+        /** Completed writing tasks matching the workload and model over 30 days. */
+        count: number;
+        /** Total tokens for P5, P10, …, P95 in ascending order. */
+        percentiles: number[];
+      } | null;
+    };
+  };
   /** Project to which the proposal belongs. */
   projectId: string;
   /** Agent's question or explanation of the batch. */

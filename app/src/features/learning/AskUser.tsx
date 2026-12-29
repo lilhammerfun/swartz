@@ -21,6 +21,7 @@ import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
 import { TeachingDetails } from "./TeachingDetails";
+import { WritingDetails, WritingUsage } from "./WritingUsage";
 import {
   approvalNotice,
   planSections,
@@ -265,10 +266,13 @@ export function AskUser({
   previewRef,
   run,
   prompt,
+  authorProviderId,
 }: {
   previewRef: Ref<HTMLDivElement>;
   run: Run;
   prompt: Prompt;
+  /** A dedicated textbook author can use a different connection from the chat. */
+  authorProviderId?: string;
 }) {
   const { t: tr } = useTranslation();
 
@@ -276,6 +280,7 @@ export function AskUser({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hint = useId();
+  const writingHint = useId();
   const confirmation = useConfirmation();
   const client = useQueryClient();
   const { pending, question, options } = prompt;
@@ -406,30 +411,18 @@ export function AskUser({
         )}
         {(pending || !draft) && (
           <div className="grid min-w-0 grid-cols-1 gap-3 p-4">
+            {writing && (
+              <WritingUsage writing={writing} summaryId={writingHint} />
+            )}
             <p
               id={hint}
               className="text-sm leading-relaxed text-muted-foreground"
             >
               {writing ? (
-                <>
-                  {writing.author.adapt
-                    ? tr(
-                        "Fill gaps and update sections that no longer fit the goal.",
-                      )
-                    : tr("Write missing sections and keep existing text.")}{" "}
-                  {tr(
-                    "This outline has {{count}} sections. Writing uses your {{model}} quota.",
-                    { count: writing.sections, model: writing.author.modelId },
-                  )}
-                  {writing.author.webConnection && (
-                    <> {tr("Includes web research for this book.")}</>
-                  )}{" "}
-                  {writing.review
-                    ? tr("Review the finished draft before publishing.")
-                    : tr(
-                        "The finished draft will publish directly to your private textbook.",
-                      )}
-                </>
+                <WritingDetails
+                  writing={writing}
+                  providerId={authorProviderId}
+                />
               ) : !item?.draft ? (
                 tr("Your answer won’t change the goal or plan.")
               ) : !item.draft.goal && !item.draft.plan ? (
@@ -520,7 +513,9 @@ export function AskUser({
                     )}
                     <Button
                       variant="default"
-                      aria-describedby={hint}
+                      aria-describedby={
+                        writing ? `${writingHint} ${hint}` : hint
+                      }
                       className="h-auto min-h-8 whitespace-normal"
                       disabled={busy}
                       onClick={() => approve(writing?.author)}

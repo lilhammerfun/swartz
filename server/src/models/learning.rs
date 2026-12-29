@@ -163,6 +163,9 @@ pub(crate) struct Learning {
     pub edition: Option<String>,
     /// Title of the current edition, used to review the scope of a proposed revision.
     pub book_title: Option<String>,
+    /// Durable experience and teaching preferences shared across this account's projects.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub personal_profile: String,
     /// Project-specific learner experience and preferences, kept separate from outcomes.
     #[serde(default)]
     pub audience: String,

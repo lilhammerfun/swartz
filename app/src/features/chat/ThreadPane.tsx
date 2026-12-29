@@ -199,6 +199,11 @@ function ThreadContent({
   const latest = timeline.runs.at(-1);
   const modelSelection = selectionFor(thread.id, latest);
   const { connectionId, value: modelId } = modelSelection;
+  /** Use the saved route for each answer or author, independent of the current selection. */
+  function providerFor(id?: string) {
+    return modelSelection.groups.find(({ connection }) => connection.id === id)
+      ?.connection.providerId;
+  }
   const initialMessageStarted = useRef(false);
   const [busy, setBusy] = useState(false);
   const [branching, setBranching] = useState<string | null>(null);
@@ -278,8 +283,10 @@ function ThreadContent({
           lastTerminal.current = value.id;
           if (
             value.tools?.some((tool) => tool.name === "update_learner_profile")
-          )
+          ) {
             void client.invalidateQueries({ queryKey: ["projects"] });
+            void client.invalidateQueries({ queryKey: ["learner-profile"] });
+          }
           void client.invalidateQueries({ queryKey: ["learning"] });
           void client.invalidateQueries({
             queryKey: ["textbook", thread.projectId],
@@ -887,6 +894,10 @@ function ThreadContent({
                               key={assistant.prompt.pending?.id ?? assistant.id}
                               prompt={assistant.prompt}
                               run={assistant.run}
+                              authorProviderId={providerFor(
+                                assistant.prompt.pending?.item.writing?.author
+                                  .connectionId,
+                              )}
                               previewRef={previewRef}
                             />
                           )}
@@ -905,6 +916,9 @@ function ThreadContent({
                               assistant.message.text)) && (
                             <AnswerActions
                               threadId={thread.id}
+                              providerId={providerFor(
+                                assistant.run?.connectionId,
+                              )}
                               run={
                                 assistant.kind === "answer" ||
                                 assistant.kind === "stopped"

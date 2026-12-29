@@ -1,7 +1,7 @@
 "use client";
 
 /** Inspect per-task consumption without downloading any conversation content. */
-import { useId, useState } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { DatePicker } from "@/components/ui/date-picker";
+import { ModelName } from "@/features/chat/ModelLogo";
 import { api, errorText } from "@/lib/api";
 import { localDay, period, purposes, summarize, type UsageRow } from "./usage";
 
@@ -100,6 +101,20 @@ function Breakdown({ rows }: { rows: UsageRow[] }) {
   }
   /** Use both identifiers because different providers can offer the same model. */
   const name = (r: UsageRow) => r.provider + " / " + r.model;
+  const models = new Map<string, ReactNode>();
+  for (const row of rows) {
+    const label = name(row);
+    if (!models.has(label)) {
+      models.set(
+        label,
+        <ModelName
+          providerId={row.provider}
+          modelId={row.model}
+          label={label}
+        />,
+      );
+    }
+  }
   const selected = rows.filter(
     (r) =>
       (!model || name(r) === model) &&
@@ -130,7 +145,7 @@ function Breakdown({ rows }: { rows: UsageRow[] }) {
           label={t("Model")}
           value={model}
           onChange={(id) => filterBy("model", id)}
-          options={new Map(rows.map((r) => [name(r), name(r)]))}
+          options={models}
         />
         <UsageFilter
           label={t("Purpose")}
@@ -186,7 +201,12 @@ function Breakdown({ rows }: { rows: UsageRow[] }) {
                           {new Date(first.time).toLocaleString(i18n.language)}
                         </time>
                         <span className="truncate text-xs text-muted-foreground">
-                          {[...new Set(group.map(name))].join(", ")}
+                          {[...new Set(group.map(name))].map((label, index) => (
+                            <Fragment key={label}>
+                              {index > 0 && ", "}
+                              {models.get(label)}
+                            </Fragment>
+                          ))}
                         </span>
                       </span>
                       <span className="text-right font-medium tabular-nums @lg:min-w-24">
@@ -238,7 +258,7 @@ function Breakdown({ rows }: { rows: UsageRow[] }) {
                         {t(purposes[row.purpose])}
                       </h3>
                       <p className="text-xs text-muted-foreground">
-                        {name(row)}
+                        {models.get(name(row))}
                       </p>
                     </header>
                     <UsageMetrics totals={row} />
@@ -276,7 +296,7 @@ function UsageFilter({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: Map<string, string>;
+  options: ReadonlyMap<string, ReactNode>;
 }) {
   const { t } = useTranslation();
   const id = useId();

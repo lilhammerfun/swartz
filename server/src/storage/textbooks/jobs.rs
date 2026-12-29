@@ -523,7 +523,8 @@ pub(super) async fn complete(
         "done"
     };
     let changed = sqlx::query(
-        "UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4,draft=NULL,workflow_request=NULL
+        "UPDATE swartz.textbook_jobs SET status=$2,base_version=$3,proposal=$4,draft=NULL,workflow_request=NULL,
+         draft_finished_at=CASE WHEN run_id IS NULL THEN clock_timestamp() END
          WHERE id=$1 AND status='writing'",
     )
     .bind(id)

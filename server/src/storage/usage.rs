@@ -1,6 +1,9 @@
 //! Store provider-reported counters separately from chat and manuscript transactions.
 //! A missing footer remains unknown, including when a later turn fails.
-use crate::models::{Error, Result};
+use crate::models::{
+    Error, Result,
+    drafting::{Distribution, Workload},
+};
 use chrono::{DateTime, Utc};
 use rig::{
     agent::{AgentHook, DispatchAction, DispatchEvent, HookContext, OutcomeAction, OutcomeEvent},
@@ -11,6 +14,51 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
+
+/// Compare complete commissions, not individual model calls. The window is
+/// anchored at manuscript completion so a slow start or later review cannot
+/// split a task's costs. Include retries and reject the entire sample when a
+/// provider counter is missing. Only disclose groups spanning five accounts.
+pub(crate) async fn draft_distribution(
+    db: &mut PgConnection,
+    workload: &Workload,
+    provider: &str,
+    model: &str,
+) -> Result<Option<Distribution>> {
+    // Compute the curve and its median in one ordered aggregate. Only return
+    // rounded interior percentiles, without account identifiers or raw extrema.
+    Ok(sqlx::query_as(
+        "WITH samples AS (
+            SELECT u.owner_id, j.id, sum(u.total_tokens) AS tokens
+            FROM swartz.textbook_jobs j
+            JOIN swartz.textbooks b ON b.id=j.book_id
+            JOIN swartz.projects p ON p.id=b.project_id
+            JOIN swartz.model_usage u ON u.owner_id=p.owner_id AND u.task_id=j.id
+            WHERE j.draft_kind=$1 AND j.draft_sections=$2 AND j.draft_research=$3
+              AND j.draft_finished_at >= now() - interval '30 days' AND p.deleted_at IS NULL
+            GROUP BY u.owner_id,j.id
+            HAVING bool_and(u.provider=$4 AND u.model=$5 AND u.input_tokens IS NOT NULL
+                AND u.output_tokens IS NOT NULL AND u.total_tokens IS NOT NULL)
+              AND sum(u.total_tokens)>0
+         ), summary AS (
+            SELECT count(*) AS count,
+                   percentile_cont(ARRAY(SELECT p::float8 / 100 FROM generate_series(5,95,5) p ORDER BY p))
+                       WITHIN GROUP (ORDER BY tokens) AS levels
+            FROM samples HAVING count(DISTINCT owner_id)>=5
+         )
+         SELECT count, ARRAY(
+            SELECT round(value::numeric,1-floor(log(value::numeric))::int)::bigint
+            FROM unnest(levels) WITH ORDINALITY AS q(value, position) ORDER BY position
+         ) AS percentiles FROM summary",
+    )
+    .bind(&workload.kind)
+    .bind(workload.sections)
+    .bind(workload.research)
+    .bind(provider)
+    .bind(model)
+    .fetch_optional(db)
+    .await?)
+}
 
 /// Account budgets count model requests including the initial response.
 #[derive(sqlx::FromRow, Deserialize, Serialize)]

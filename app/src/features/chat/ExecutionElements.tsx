@@ -189,10 +189,15 @@ export function Tool({
   }
   if (name === "update_learner_profile" && status === "completed" && output) {
     const result = (JSON.parse(output) as { status: string }).status;
+    const update = JSON.parse(input) as { scope?: string; profile: string };
     return (
       <Step
         icon={<IconTool />}
-        title={tr("Learner profile")}
+        title={
+          update.scope === "personal"
+            ? tr("Personal learning profile")
+            : tr("Project learning profile")
+        }
         description={
           result === "saved"
             ? tr("Saved")
@@ -202,7 +207,9 @@ export function Tool({
         }
         status={tone}
       >
-        <span className="whitespace-pre-wrap">{JSON.parse(input).profile}</span>
+        <span className="whitespace-pre-wrap">
+          {update.profile || tr("Clear profile")}
+        </span>
       </Step>
     );
   }

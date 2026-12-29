@@ -2000,6 +2000,77 @@ fn learning_call(id: &str, name: &str, args: Value) -> MockHttpResponse {
     )
 }
 
+/// A single answer can teach both profiles. Only account facts may follow the
+/// learner across projects, and clearing them must affect the very next turn.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn personal_learner_profile(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        learning_call(
+            "personal",
+            "update_learner_profile",
+            json!({"scope":"personal","profile":"Familiar with Rust."}),
+        ),
+        learning_call(
+            "project",
+            "update_learner_profile",
+            json!({"scope":"project","profile":"Practicing worker replay."}),
+        ),
+        answer("Saved."),
+        answer("New course."),
+        answer("No shared background."),
+    ]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let first = user.create("/projects", json!({"title":"Workflows"})).await;
+    let second = user.create("/projects", json!({"title":"Queues"})).await;
+    let thread = user.create("/threads", json!({"projectId":first})).await;
+    let turn = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "I know Rust and am practicing replay here.",
+    )
+    .await;
+    user.completed(&turn).await;
+    assert_eq!(
+        user.get("/learner-profile").await["profile"],
+        "Familiar with Rust."
+    );
+    assert_eq!(other.get("/learner-profile").await["profile"], "");
+    assert_eq!(
+        user.context(&pool, &first).await["audience"],
+        "Practicing worker replay."
+    );
+    let new_thread = user.create("/threads", json!({"projectId":second})).await;
+    let turn = start_turn(&user, &new_thread, &connection, "Teach queues.").await;
+    user.completed(&turn).await;
+    let requests = model.requests();
+    let prompt = String::from_utf8_lossy(&requests[3].body);
+    assert!(prompt.contains("Familiar with Rust."));
+    assert!(!prompt.contains("Practicing worker replay."));
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":""}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let turn = start_turn(&user, &new_thread, &connection, "Another example.").await;
+    user.completed(&turn).await;
+    assert!(!String::from_utf8_lossy(&model.requests()[4].body).contains("Familiar with Rust."));
+    assert_eq!(
+        user.context(&pool, &first).await["audience"],
+        "Practicing worker replay."
+    );
+    server.abort();
+}
+
 /// A new goal chat should use prior project discussions and wait for approval before saving.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]

@@ -5,6 +5,7 @@ use crate::{
         Error, Result as BusinessResult,
         approval::{Decision as Approval, Review, Subject},
         conversation::{Checkpoint, RunKey},
+        drafting::{Author, Distribution, Workload},
         learning::{
             Coverage, Decision, Draft, Impact, InstructionalDesign, Learning, LearningEvidence,
             Plan, Release, Reply,
@@ -53,11 +54,23 @@ struct WritingRequest {
 #[derive(Serialize, Deserialize)]
 struct Writing {
     /// Account model and optional web grant, with no secrets.
-    author: crate::models::drafting::Author,
+    author: Author,
     /// Whether the resulting manuscript needs review before publication.
     review: bool,
     /// Approved or proposed outline size including chapter introductions.
     sections: usize,
+    /// Omitted for older approvals and when usage statistics are unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    comparison: Option<Comparison>,
+}
+
+/// Historical token use shown alongside the exact work being commissioned.
+#[derive(Serialize, Deserialize)]
+struct Comparison {
+    /// Work determined by the approved plan and reusable prose, not the model.
+    workload: Workload,
+    /// Absent when there are too few comparable tasks to disclose a group.
+    distribution: Option<Distribution>,
 }
 
 /// The exact server-resolved preview. This is host metadata, not the
@@ -126,22 +139,23 @@ struct Proposal {
 impl AskUser {
     /// Resolve the editor from project preferences or this turn. No model-generated
     /// account identifier can be used to select a billing or research connection.
-    async fn writing(&self, request: &WritingRequest, draft: &Draft) -> BusinessResult<Writing> {
+    async fn writing(
+        &self,
+        request: &WritingRequest,
+        plan: &Plan,
+        plan_version: i64,
+        goal_version: Option<i64>,
+    ) -> BusinessResult<Writing> {
         use crate::storage::{connections, textbooks};
         let (connection, model) = self
             .writer
             .as_ref()
             .ok_or(Error::Invalid("drafts_unavailable"))?;
-        let plan = draft
-            .plan
-            .as_ref()
-            .or(self.context.plan.as_ref())
-            .ok_or(Error::Invalid("plan_required"))?;
         let mut db = self.pool.acquire().await?;
         let prefs = textbooks::settings(&mut db, self.project).await?;
         let connection_id = prefs.author_connection.unwrap_or(*connection);
+        let credential = connections::credential(&mut *db, self.user, connection_id).await?;
         let web_connection = if request.research {
-            let credential = connections::credential(&mut *db, self.user, connection_id).await?;
             Some(
                 crate::services::web::resolve(&mut *db, self.user, &credential, connection_id)
                     .await?
@@ -150,17 +164,41 @@ impl AskUser {
         } else {
             None
         };
+        let author = Author {
+            connection_id,
+            model_id: prefs.author_model.unwrap_or_else(|| model.clone()),
+            web_connection,
+            adapt: request.adapt,
+        };
+        let workload = drafts::preview(
+            &mut db,
+            self.project,
+            plan,
+            plan_version,
+            goal_version,
+            author.clone(),
+        )
+        .await?;
+        let comparison = crate::storage::usage::draft_distribution(
+            &mut db,
+            &workload,
+            &credential.provider_id,
+            &author.model_id,
+        )
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "Draft usage comparison unavailable"))
+        .ok()
+        .map(|distribution| Comparison {
+            workload,
+            distribution,
+        });
         Ok(Writing {
-            author: crate::models::drafting::Author {
-                connection_id,
-                model_id: prefs.author_model.unwrap_or_else(|| model.clone()),
-                web_connection,
-                adapt: request.adapt,
-            },
+            author,
             review: prefs
                 .review_textbook
                 .unwrap_or(self.context.edition.is_some()),
             sections: plan.nodes.len(),
+            comparison,
         })
     }
 
@@ -219,6 +257,25 @@ impl AskUser {
         let plan_changed = plan
             .as_ref()
             .is_some_and(|p| context.plan.as_ref() != Some(p));
+        let goal_version = context.goal.as_ref().map(|g| g.version);
+        if let Some(request) = &args.write_textbook {
+            let outline = plan
+                .as_ref()
+                .or(context.plan.as_ref())
+                .ok_or(Error::Invalid("plan_required"))?;
+            // Use the proposed revisions so a changed course realigns any
+            // stopped manuscript before the preview counts missing headings.
+            let target_plan = context.plan_version.unwrap_or_default() + i64::from(plan_changed);
+            let target_goal = if goal_changed {
+                Some(goal_version.unwrap_or_default() + 1)
+            } else {
+                goal_version
+            };
+            question.writing = Some(
+                self.writing(request, outline, target_plan, target_goal)
+                    .await?,
+            );
+        }
         let release = if let Some(from) = &context.edition
             && (goal_changed || plan_changed || book_title.is_some())
         {
@@ -235,7 +292,7 @@ impl AskUser {
             previous_book_title: book_title.as_ref().and(context.book_title.clone()),
             book_title,
             release,
-            goal_version: context.goal.as_ref().map(|g| g.version),
+            goal_version,
             plan_version: context.plan_version,
             goal,
             plan,
@@ -327,13 +384,6 @@ impl Tool for AskUser {
                     .flat_map(|p| &p.nodes)
                     .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
                     .collect();
-            }
-            if let Some(request) = &proposal.write_textbook {
-                question.writing = Some(
-                    self.writing(request, &draft)
-                        .await
-                        .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?,
-                );
             }
             question.draft = Some(draft);
         }
@@ -433,7 +483,7 @@ pub(crate) async fn answer(
             .ok_or(Error::Conflict("question_closed"))?;
         // The owner's learning approval has locked this project. Recheck the
         // displayed edition and publication policy before reserving paid work.
-        if let Some(preview) = writing {
+        if let Some(preview) = &writing {
             use crate::storage::textbooks;
             let edition = textbooks::edition(&mut tx, project).await?;
             let prefs = textbooks::settings(&mut tx, project).await?;
@@ -445,6 +495,20 @@ pub(crate) async fn answer(
         }
         let scope = drafts::Scope {
             initial_title,
+            // A confirmed task can start before this turn finishes. Resolve both
+            // pending profile changes here, without committing either one early.
+            audience: Some(crate::models::drafting::Audience {
+                personal: checkpoint
+                    .personal_profile
+                    .as_ref()
+                    .unwrap_or(&context.personal_profile)
+                    .clone(),
+                project: checkpoint
+                    .profile
+                    .as_ref()
+                    .unwrap_or(&context.audience)
+                    .clone(),
+            }),
             version: None,
             plan: context
                 .plan_version
@@ -649,10 +713,23 @@ impl Tool for RecordLearning {
 /// Stage learner facts independently of approval for curriculum edits.
 pub(super) struct UpdateLearnerProfile;
 
-/// The model replaces the project profile with one consolidated short description.
+/// A tool can select a scope, never an owner or project ID. Unscoped updates
+/// from existing turns retain their original project-only meaning.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ProfileScope {
+    Personal,
+    #[default]
+    Project,
+}
+
+/// One complete replacement for the selected learner profile.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
+    /// Personal facts apply to other projects. Project facts never leave this project.
+    #[serde(default)]
+    pub scope: ProfileScope,
     /// Preserve relevant prior details. Empty clears the profile on an explicit request.
     pub profile: String,
 }
@@ -669,12 +746,15 @@ impl Tool for UpdateLearnerProfile {
 
     /// Describe the automatic write separately from an approval request.
     fn description(&self) -> String {
-        "Update this project's learner profile without asking for confirmation. Use only clear, durable learner statements about prior knowledge, reading level or learning preferences. Preserve relevant details. Never infer mastery or copy private material. The update commits with the successful answer unless settings changed concurrently.".into()
+        "Remember a clear, durable learner statement or correction. Use personal for transferable experience, reading level or lasting preferences and project for subject-specific background. Replace only the selected profile, preserving its other relevant facts. Do not copy project facts into personal memory. Exclude sensitive data, goals, inferred mastery and one-off or book-only instructions. A successful answer saves the update unless the profile changed concurrently.".into()
     }
 
     /// Keep project identity and the starting profile under server control.
     fn parameters(&self) -> Value {
-        json!({"type":"object","additionalProperties":false,"required":["profile"],"properties":{"profile":{"type":"string","description":"Complete updated profile in the learner's language. Empty only if the learner asks to clear it."}}})
+        json!({"type":"object","additionalProperties":false,"required":["scope","profile"],"properties":{
+            "scope":{"type":"string","enum":["personal","project"],"description":"personal replaces personalProfile across projects. project replaces only the current audience."},
+            "profile":{"type":"string","description":"Complete updated short profile for this scope in the learner's language. Empty only if the learner asks to clear it."}
+        }})
     }
 
     /// Stage the replacement in the same checkpoint as other learning observations.

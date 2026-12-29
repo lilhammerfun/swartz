@@ -874,12 +874,15 @@ pub async fn finish(
     let result = result.map(|(id, _)| id);
     let mut activity = outcome.live_activity();
     let mut profile_saved = false;
+    let mut personal_saved = false;
     let saved = if let Some((project, items)) = &outcome.learning {
         // The exchange can outlive its original project membership. Lock the root
         // before attributing it. A move or cancellation preserves the answer's
         // actual outcome without recording a lesson against the wrong project.
         let saved = result.is_some()
-            && (!items.is_empty() || outcome.profile.is_some())
+            && (!items.is_empty()
+                || outcome.profile.is_some()
+                || outcome.personal_profile.is_some())
             && sqlx::query_scalar::<_, Uuid>(
                 "SELECT root.id FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
              JOIN swartz.threads root ON root.id=t.root_thread_id
@@ -891,6 +894,18 @@ pub async fn finish(
             .await?
             .is_some();
         // A concurrent settings edit wins without discarding the learner's answer.
+        if saved && let Some((user, previous, profile)) = &outcome.personal_profile {
+            personal_saved = sqlx::query(
+                "UPDATE swartz.users SET learner_profile=$2 WHERE id=$1 AND learner_profile=$3",
+            )
+            .bind(user)
+            .bind(profile)
+            .bind(previous)
+            .execute(&mut *db)
+            .await?
+            .rows_affected()
+                == 1;
+        }
         if saved && let Some((previous, profile)) = &outcome.profile {
             profile_saved=sqlx::query("UPDATE swartz.projects SET background=$2 WHERE id=$1 AND background=$3 AND deleted_at IS NULL")
             .bind(project).bind(profile).bind(previous).execute(&mut *db).await?.rows_affected()==1;
@@ -908,7 +923,12 @@ pub async fn finish(
         for tool in tools.iter_mut().filter(|t| t["status"] == "completed") {
             let status = match tool["name"].as_str() {
                 Some("update_learner_profile") => {
-                    if profile_saved {
+                    // The two scopes commit independently. Older calls have no scope.
+                    let personal = tool["input"]
+                        .as_str()
+                        .and_then(|input| serde_json::from_str::<Value>(input).ok())
+                        .is_some_and(|args| args["scope"] == "personal");
+                    if (personal && personal_saved) || (!personal && profile_saved) {
                         "saved"
                     } else {
                         "not_saved"

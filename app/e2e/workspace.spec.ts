@@ -222,6 +222,170 @@ test("Appearance loads only the session until project search opens", async ({
     .toContain("model-connections/" + id + "/capabilities");
 });
 
+/** Replay the server's writing permissions and cohort summary after a refresh. */
+async function writingApproval(
+  page: Page,
+  enoughData: boolean,
+  { research = false, review = true, modelId = "deepseek-flash" } = {},
+) {
+  await account(page);
+  const author = {
+    connectionId: id,
+    modelId,
+    adapt: false,
+    webConnection: research ? { provider: "deepseek", connectionId: id } : null,
+  };
+  const question = {
+    question: "Write the Temporal Cookbook",
+    projectId: project.id,
+    previousTitles: {},
+    options: [],
+    draft: { goal: null, plan: null },
+    writing: {
+      author,
+      sections: 24,
+      review,
+      comparison: {
+        workload: { kind: "new", sections: 24, research },
+        distribution: enoughData
+          ? {
+              count: 30,
+              percentiles: [
+                110000, 120000, 130000, 140000, 150000, 160000, 160000, 170000,
+                170000, 180000, 190000, 190000, 200000, 210000, 220000, 230000,
+                240000, 260000, 280000,
+              ],
+            }
+          : null,
+      },
+    },
+  };
+  const run = {
+    id: "run",
+    threadId: id,
+    userMessageId: "q",
+    revision: 1,
+    status: "running",
+    partialOutput: [],
+    tools: [],
+    questions: { approval: question },
+  };
+  await page.route("**/threads/" + id + "/messages", (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: "q", kind: "user", seq: 1, text: "Write the book." }],
+        runs: [run],
+        branches: [],
+      },
+    }),
+  );
+  await page.route("**/runs/run/events", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.goto(chat);
+  return author;
+}
+
+test("Show 30-day usage before approving a writing task", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const author = await writingApproval(page, true);
+  let submitted: unknown;
+  await page.route("**/runs/run/questions/approval", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 204 });
+  });
+  const chart = page.getByRole("figure");
+  await expect(chart).toContainText("Estimated 180K tokens");
+  await expect(chart).toContainText("30 matching tasks");
+  await expect(chart).toContainText("last 30 days");
+  const curve = chart.getByRole("img", {
+    name: "Total tokens per task, 10% 120K, 50% 180K, 90% 260K",
+  });
+  const approval = page.getByRole("button", {
+    name: "Approve and write textbook",
+  });
+  await expect(approval).toHaveAccessibleDescription(
+    /New book with 24 sections\s+deepseek-flash$/,
+  );
+  const card = page.getByRole("region", { name: "Your input requested" });
+  await expect(
+    card
+      .getByText(author.modelId, { exact: true })
+      .locator('use[href="/model-logos.svg#deepseek"]'),
+  ).toBeVisible();
+  await expect(curve.locator("polyline")).toBeVisible();
+  for (const value of ["10%", "50%", "90%", "120K", "180K", "260K"])
+    await expect(curve.getByText(value, { exact: true })).toBeVisible();
+  expect(await chart.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await expect(card.getByRole("textbox")).toHaveCount(0);
+  expect(submitted).toBeUndefined();
+  await approval.click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({
+      decision: "approve",
+      feedback: "",
+      confirmGoal: false,
+      writeDraft: author,
+    });
+});
+
+test("A sparse comparison never shows zero or a fabricated estimate", async ({
+  page,
+}) => {
+  const author = await writingApproval(page, false, {
+    research: true,
+    review: false,
+    modelId: "private-author",
+  });
+  await expect(
+    page
+      .getByText(author.modelId, { exact: true })
+      .locator('use[href="/model-logos.svg#deepseek"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Not enough matching tasks in the last 30 days"),
+  ).toBeVisible();
+  await expect(page.getByRole("figure")).toHaveCount(0);
+  const approval = page.getByRole("button", {
+    name: "Approve and write textbook",
+  });
+  await expect(approval).toHaveAccessibleDescription(
+    /Web search allowed.*Auto-publish to private textbook/,
+  );
+  await expect(approval).toBeEnabled();
+});
+
+/** The account profile has its own read, explicit save and editable clear action. */
+test("Edit and clear cross-project learning memory", async ({ page }) => {
+  const paths = await account(page);
+  let profile = "I know Rust.";
+  await page.route("**/api/v1/learner-profile", async (route) => {
+    if (route.request().method() === "PUT") {
+      profile = route.request().postDataJSON().profile;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { profile } });
+  });
+  await page.goto("/settings/?section=appearance");
+  await page.getByRole("link", { name: "Learning memory" }).click();
+  const field = page.getByLabel("Personal learning profile");
+  await expect(field).toHaveValue("I know Rust.");
+  await field.fill("I prefer Rust examples.");
+  const save = page.getByRole("button", { name: "Save settings" });
+  await save.click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(field).toHaveValue("I prefer Rust examples.");
+  await page.getByRole("button", { name: "Clear profile" }).click();
+  expect(profile).toBe("I prefer Rust examples.");
+  await save.click();
+  await expect.poll(() => profile).toBe("");
+  expect(paths.every((path) => path === "session")).toBe(true);
+});
+
 test("Notes open by account and do not load models or chat history", async ({
   page,
 }) => {

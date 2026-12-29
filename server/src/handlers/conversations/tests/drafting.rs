@@ -638,11 +638,26 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     let before = user.context(&pool, &project).await;
     // The account may allow web access, but this commission gave no grant.
     enable_model_search(&user).await;
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Familiar with Rust."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let author =
         json!({"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH});
     let job = user.request(Method::POST,&format!("{book}/draft"),json!({
-        "version":1,"planVersion":sparse["planVersion"],"goalVersion":sparse["description"]["version"],"author":author,
+        "version":1,"planVersion":sparse["planVersion"],"goalVersion":sparse["description"]["version"],"author":author
     }),StatusCode::ACCEPTED).await;
+    // Later profile changes must not affect any phase of this job.
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Prefer Python."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let later = start_turn(&user, &thread, &connection, "How does a queue differ?").await;
     user.completed(&later).await;
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
@@ -669,13 +684,26 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     );
     worker.unwrap();
     assert_eq!(model.requests().len(), 3);
+    let scope: (String, i32, bool) = sqlx::query_as(
+        "SELECT draft_kind,draft_sections,draft_finished_at IS NOT NULL
+         FROM swartz.textbook_jobs WHERE id=$1",
+    )
+    .bind(job["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scope, ("fill".into(), 1, true));
     for call in model.requests() {
+        let body = String::from_utf8_lossy(&call.body);
+        assert!(body.contains("Familiar with Rust."));
+        assert!(!body.contains("Prefer Python."));
         assert_eq!(
             tool_names(&serde_json::from_slice(&call.body).unwrap()),
             ["final_result", "read_sections"]
         );
     }
     let full = user.get(&book).await;
+    assert!(!full.to_string().contains("Familiar with Rust."));
     assert_eq!(full["id"], sparse["id"]);
     assert_eq!(full["history"][0]["edition"], "0.1.1");
     assert_eq!(full["manuscript"]["sections"][0], *personal);
@@ -716,6 +744,11 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     authoring::write(&state, &next).await.unwrap();
     let sent = editor.requests();
     assert_eq!(sent.len(), 3);
+    assert!(String::from_utf8_lossy(&sent[0].body).contains("Prefer Python."));
+    for request in &sent[1..] {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(!body.contains("Prefer Python."));
+    }
     let sections = |body: &[u8]| {
         let request: Value = serde_json::from_slice(body).unwrap();
         let prompt = request["messages"].as_array().unwrap().last().unwrap();
@@ -781,6 +814,54 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     server.abort();
 }
 
+/// Seed finished one-section books with two measured calls each. A cancelled
+/// draft, stale task, mismatched scope, model or incomplete call must not count.
+/// Only four of these owners also have a resumed task, below the disclosure limit.
+async fn comparison_samples(pool: &PgPool, model: &str) {
+    for (student, tokens) in [
+        (10, 3000_i64),
+        (11, 6000),
+        (12, 10000),
+        (13, 14000),
+        (14, 21000),
+    ] {
+        let account = Account::new(pool, "http://localhost", student).await;
+        let project = storage::projects::create(pool, account.id, "Course", "")
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH book AS (
+                INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id
+             ), samples AS (
+                SELECT gen_random_uuid() AS task,id AS book,n FROM book,generate_series(0,8) n
+                WHERE n<>8 OR $5
+             ), jobs AS (
+                INSERT INTO swartz.textbook_jobs(id,book_id,status,base_version,draft_kind,
+                    draft_sections,draft_research,draft_finished_at)
+                SELECT task,book,CASE WHEN n=1 THEN 'cancelled' ELSE 'done' END,0,
+                    CASE WHEN n=2 THEN 'fill' WHEN n=8 THEN 'resume' ELSE 'new' END,
+                    CASE WHEN n=3 THEN 2 ELSE 1 END,n=4,
+                    CASE WHEN n=1 THEN NULL WHEN n=5 THEN now()-interval '31 days' ELSE now() END
+                FROM samples
+                RETURNING id
+             )
+             INSERT INTO swartz.model_usage(owner_id,project_id,task_id,purpose,provider,model,
+                input_tokens,output_tokens,total_tokens)
+             SELECT $2,$1,id,phase,'deepseek',CASE WHEN n=6 AND phase='draft_write' THEN 'other' ELSE $3 END,
+                1000,$4::bigint-1000,CASE WHEN n=7 AND phase='draft_write' THEN NULL ELSE $4 END
+             FROM jobs JOIN samples ON task=id,unnest(ARRAY['draft_design','draft_write']) phase",
+        )
+        .bind(project.id)
+        .bind(account.id)
+        .bind(model)
+        .bind(tokens)
+        .bind(student < 14)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
 /// A chat can commission an already saved plan without resubmitting it or
 /// exposing a mutable working copy in the reading response.
 #[sqlx::test]
@@ -796,6 +877,11 @@ async fn chat_commission_and_controls(pool: PgPool) {
             ]}}}),
         ),
         answer("Saved."),
+        learning_call(
+            "remember",
+            "update_learner_profile",
+            json!({"scope":"personal","profile":"I know Rust."}),
+        ),
         learning_call(
             "fill",
             "ask_user",
@@ -820,6 +906,8 @@ async fn chat_commission_and_controls(pool: PgPool) {
     let plan = start_turn(&user, &thread, &connection, "Plan a course and write it.").await;
     let (decision, offer) = pending_question(&user, &plan).await;
     assert_eq!(offer["writing"]["sections"], 1);
+    assert_eq!(offer["writing"]["comparison"]["workload"]["kind"], "new");
+    assert!(offer["writing"]["comparison"]["distribution"].is_null());
     assert_eq!(offer["draft"]["bookTitle"], "First proposal");
     user.request(
         Method::POST,
@@ -829,6 +917,11 @@ async fn chat_commission_and_controls(pool: PgPool) {
     )
     .await;
     user.completed(&plan).await;
+    comparison_samples(
+        &pool,
+        offer["writing"]["author"]["modelId"].as_str().unwrap(),
+    )
+    .await;
     assert!(user.context(&pool, &project).await["bookTitle"].is_null());
     assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
     assert_eq!(
@@ -836,8 +929,33 @@ async fn chat_commission_and_controls(pool: PgPool) {
             .await["jobs"],
         json!([])
     );
-    let turn = start_turn(&user, &thread, &connection, "Fill all missing sections.").await;
+    let turn = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "I know Rust. Fill all missing sections.",
+    )
+    .await;
     let (approval, preview) = pending_question(&user, &turn).await;
+    // Each book has two calls. The P10, P50 and P90 labels use the same
+    // interpolated distribution of book totals as the rest of the curve.
+    let distribution = &preview["writing"]["comparison"]["distribution"];
+    assert_eq!(distribution["count"], 5);
+    let curve = distribution["percentiles"].as_array().unwrap();
+    assert_eq!(curve.len(), 19);
+    assert_eq!(curve[1], 8400);
+    assert_eq!(curve[9], 20000);
+    assert_eq!(curve[17], 36000);
+    assert_eq!(user.get("/learner-profile").await["profile"], "");
+    // A settings change wins the account write, while the book keeps the
+    // context of this approval, including the pending same-turn update.
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Use Go by default."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
     let author = &preview["writing"]["author"];
     assert_eq!(author["connectionId"], connection);
     assert_eq!(author["adapt"], false);
@@ -863,6 +981,15 @@ async fn chat_commission_and_controls(pool: PgPool) {
     let [(job, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
         panic!("Expected a single draft");
     };
+    let task = drafts::current(&pool, job).await.unwrap().unwrap();
+    assert_eq!(
+        task.draft.audience.as_ref().unwrap().personal,
+        "I know Rust."
+    );
+    assert_eq!(
+        user.get("/learner-profile").await["profile"],
+        "Use Go by default."
+    );
     let book = format!("/projects/{project}/textbook");
     let reader = user.get(&format!("{book}?reader=true")).await;
     assert_eq!(reader["jobs"], json!([]));
@@ -884,6 +1011,12 @@ async fn chat_commission_and_controls(pool: PgPool) {
             json!({"job":job,"action":"cancel"}),
         ),
         answer("Stopped."),
+        learning_call(
+            "resume",
+            "ask_user",
+            json!({"question":"Continue?","draft":{"writeTextbook":{}}}),
+        ),
+        answer("Resumed."),
     ]);
     // Reconnect with the same owner after a server restart. No worker has taken the start yet.
     server.abort();
@@ -894,5 +1027,26 @@ async fn chat_commission_and_controls(pool: PgPool) {
     assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
     assert_eq!(user.get(&book).await["draft"]["status"], "cancelled");
     assert_eq!(user.get(&format!("{book}/status")).await["jobs"], json!([]));
+    let turn = start_turn(&user, &thread, &connection, "Continue this book.").await;
+    let (approval, offer) = pending_question(&user, &turn).await;
+    let writing = &offer["writing"];
+    assert_eq!(writing["comparison"]["workload"]["kind"], "resume");
+    assert!(writing["comparison"]["distribution"].is_null());
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":writing["author"]}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let [(resumed, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected a resumed draft");
+    };
+    let task = drafts::current(&pool, resumed).await.unwrap().unwrap();
+    assert_eq!(
+        task.draft.audience.as_ref().unwrap().personal,
+        "I know Rust."
+    );
     server.abort();
 }

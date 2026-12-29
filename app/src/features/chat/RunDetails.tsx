@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/popover";
 import { type AssistantRow, thinkingDuration } from "./chat-rows";
 import { Step, Tool } from "./ExecutionElements";
+import { ModelName } from "./ModelLogo";
 import { sourceIndex } from "./sources";
 
 /** A measured sub-second interval is different from an untimed older reply. */
@@ -179,7 +180,13 @@ export function AnswerSources({ run }: { run: Run }) {
 }
 
 /** Report cumulative run usage once in the footer. Context capacity belongs to the composer. */
-export function RunDetails({ run }: { run: Run }) {
+export function RunDetails({
+  run,
+  providerId,
+}: {
+  run: Run;
+  providerId?: string;
+}) {
   const { t: tr, i18n } = useTranslation();
   const { usage, modelId } = run;
   const values = [
@@ -203,7 +210,11 @@ export function RunDetails({ run }: { run: Run }) {
         <span className="font-medium">{tr("Response details")}</span>
         {modelId && (
           <span className="break-all text-muted-foreground">
-            {tr("Model: {{title}}", { title: modelId })}
+            <ModelName
+              providerId={providerId}
+              modelId={modelId}
+              label={tr("Model: {{title}}", { title: modelId })}
+            />
           </span>
         )}
         <dl className="grid gap-1 tabular-nums">

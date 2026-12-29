@@ -13,6 +13,50 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
+/// Private teaching context fixed for a commission and kept out of the published manuscript.
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
+pub(crate) struct Audience {
+    /// Transferable experience and preferences from the owner's personal profile.
+    pub personal: String,
+    /// More specific learning context from the project, if supplied.
+    pub project: String,
+}
+
+/// Comparable commissions share a writing mode, scope and research permission.
+/// A goal adaptation must review the outline before the writer can select changes.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Workload {
+    /// Keep a resumed assignment separate from a fresh design.
+    pub kind: WritingKind,
+    /// Open headings including chapter introductions, or all headings for review.
+    pub sections: i32,
+    /// Whether public research can add requests during writing.
+    pub research: bool,
+}
+
+/// Distinguish the work authorized before the first paid model call.
+#[derive(Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "camelCase")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub(crate) enum WritingKind {
+    New,
+    Fill,
+    Resume,
+    Adapt,
+    ResumeAdapt,
+}
+
+/// Aggregate model usage for a matching workload. Older pending approvals
+/// without percentiles remain answerable but cannot supply a curve.
+#[derive(Default, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(default)]
+pub(crate) struct Distribution {
+    /// Completed commissions in the preceding 30 days, counting retries within each job.
+    pub count: i64,
+    /// Total tokens from P5 to P95 in five-percentile steps, rounded to two significant digits.
+    pub percentiles: Vec<i64>,
+}
+
 /// The exact model and optional public research grant displayed at confirmation.
 /// The connection reference never contains an API key.
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -105,6 +149,9 @@ pub(crate) struct Prose {
 pub(crate) struct Draft {
     /// Cost and research permissions bound to this particular commission.
     pub author: Author,
+    /// Fixed when the job is admitted. Missing on pre-profile work in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
     /// Scope frozen at admission, absent for a plan without a goal.
     pub goal_version: Option<i64>,
     /// Approved revision, checked again before each new paid operation.
@@ -150,6 +197,28 @@ pub(crate) enum Delivery {
 }
 
 impl Draft {
+    /// Use the same assignment rules in the confirmation and the funded job.
+    pub fn workload(&self, published: bool, resumed: bool) -> Workload {
+        let kind = match (self.author.adapt, resumed, published) {
+            (true, true, _) => WritingKind::ResumeAdapt,
+            (true, false, _) => WritingKind::Adapt,
+            (false, true, _) => WritingKind::Resume,
+            (false, false, true) => WritingKind::Fill,
+            (false, false, false) => WritingKind::New,
+        };
+        let sections = self
+            .book
+            .sections
+            .iter()
+            .filter(|s| self.author.adapt || self.needs_text(s))
+            .count();
+        Workload {
+            kind,
+            sections: sections as i32,
+            research: self.author.web_connection.is_some(),
+        }
+    }
+
     /// Seed the book from its published head and fill remaining gaps from the
     /// stopped copy. Published text always wins when an intervening edit exists.
     pub fn begin(
@@ -214,6 +283,7 @@ impl Draft {
         unfinished.retain(|id| book.sections.iter().any(|s| s.id == *id));
         Ok(Self {
             author,
+            audience: None,
             goal_version,
             plan_version,
             book,

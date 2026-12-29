@@ -112,8 +112,10 @@ judge relevance. A passing question about another field, a request to start a se
 course, a greeting, a status update or a planning decision alone adds no subject.
 Return an empty subject and material for these. An analogy from another field may
 still teach an in-scope concept. Keep the concept as the subject. In the brief
-use background only to identify relevant experience,
-language, level and durable preferences. Exclude private and identifying details.
+use background (project) and personalProfile (account) only to identify relevant
+experience, language, level and durable preferences. Follow the learning goal
+first, then project choices, then personal defaults. Use familiar
+examples and SDKs where appropriate. Exclude private and identifying details.
 
 When present, resolve references using the quotation and initial question. Apply
 learnerUpdates in order. A reply belongs to its clarification. Later corrections replace
@@ -362,6 +364,14 @@ fn collect_images(pages: &mut BTreeMap<String, Illustration>, mut result: Value)
         }
     }
 }
+/// Supply the same learning context to the discussion reader across batches.
+/// The editor receives teaching notes without the private profiles.
+fn reader_input(mut records: Value, learning: &crate::models::learning::Learning) -> Value {
+    records["background"] = json!(learning.audience);
+    records["personalProfile"] = json!(learning.personal_profile);
+    records
+}
+
 /// Read all exchanges in source order. Bound individual extraction requests without
 /// dropping older conversations or cutting an answer in the middle.
 async fn project_notes(
@@ -369,24 +379,24 @@ async fn project_notes(
     exchanges: Vec<Value>,
     reader: &crate::storage::usage::Meter,
     tools: bool,
-    background: Option<&str>,
+    context: &crate::models::learning::Learning,
 ) -> Result<Vec<TeachingBrief>> {
+    let read = |batch: &[Value]| {
+        subject_notes(
+            AgentBuilder::new(model.clone())
+                .add_hook(reader.clone())
+                .preamble(EXTRACT),
+            reader_input(json!({"exchanges":batch}), context),
+            tools,
+        )
+    };
     let mut notes = Vec::new();
     let mut batch = Vec::new();
     let mut size = 0;
     for pair in exchanges {
         let len = pair.to_string().len();
         if size + len > 48000 && !batch.is_empty() {
-            notes.push(
-                subject_notes(
-                    AgentBuilder::new(model.clone())
-                        .add_hook(reader.clone())
-                        .preamble(EXTRACT),
-                    json!({"exchanges":batch,"background":background}),
-                    tools,
-                )
-                .await?,
-            );
+            notes.push(read(&batch).await?);
             batch.clear();
             size = 0;
         }
@@ -394,16 +404,7 @@ async fn project_notes(
         batch.push(pair);
     }
     if !batch.is_empty() {
-        notes.push(
-            subject_notes(
-                AgentBuilder::new(model.clone())
-                    .add_hook(reader.clone())
-                    .preamble(EXTRACT),
-                json!({"exchanges":batch,"background":background}),
-                tools,
-            )
-            .await?,
-        );
+        notes.push(read(&batch).await?);
     }
     Ok(notes)
 }
@@ -456,8 +457,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         return Err(Error::Conflict("book_changed"));
     }
     let automatic = job.automatic();
-    let (actual, title, background) =
-        projects::chat_context(&state.pool, user, source.thread).await?;
+    let (actual, title) = projects::chat_context(&state.pool, user, source.thread).await?;
     if actual != project {
         return Err(Error::NotFound);
     }
@@ -541,7 +541,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             textbooks::generation::exchanges(&state.pool, user, project, &g.runs).await?;
         prior.extend(exchanges);
     } else if requests.is_none() {
-        let mut records = if let Some(text) = &job.excerpt {
+        let records = if let Some(text) = &job.excerpt {
             json!({"automatic":false,"answer":text})
         } else {
             let mut exchanges = textbooks::generation::exchanges(
@@ -559,7 +559,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             exchange["bookPassage"] = origin.clone().unwrap_or(Value::Null);
             exchange
         };
-        records["background"] = json!(background);
+        let mut records = reader_input(records, learning);
         if automatic {
             // Keep the latest discussion intact. Extract long backlogs in the
             // same bounded batches used for whole-project reading.
@@ -570,14 +570,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
                     .sum::<usize>()
                     > 48000
                 {
-                    let backlog = project_notes(
-                        &model,
-                        std::mem::take(&mut prior),
-                        &reader,
-                        tools,
-                        background.as_deref(),
-                    )
-                    .await?;
+                    let backlog =
+                        project_notes(&model, std::mem::take(&mut prior), &reader, tools, learning)
+                            .await?;
                     records["priorSubjectNotes"] = json!(backlog);
                 } else {
                     records["priorDiscussions"] = Value::Array(std::mem::take(&mut prior));
@@ -647,7 +642,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         briefs.push(notes);
     }
     if !prior.is_empty() {
-        briefs.extend(project_notes(&model, prior, &reader, tools, background.as_deref()).await?);
+        briefs.extend(project_notes(&model, prior, &reader, tools, learning).await?);
     }
     // Before publication only the saved plan or this pass's opening supplies keys.
     let plan = learning.plan.as_ref().or(base.initial_plan.as_ref());
