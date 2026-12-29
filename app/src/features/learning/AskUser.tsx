@@ -152,6 +152,28 @@ function PlanPreview({ plan, item }: { plan: Plan; item?: Question }) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
       {plan.overview && <MessageText>{plan.overview}</MessageText>}
+      {plan.dialogue && (
+        <div className="grid gap-2 rounded-lg bg-muted/50 p-3 text-sm wrap-anywhere">
+          <h4 className="font-medium">
+            {tr("How your understanding develops")}
+          </h4>
+          <MessageText>{plan.dialogue.motivation}</MessageText>
+          <MessageText>{plan.dialogue.readerQuestion}</MessageText>
+          <ol className="grid gap-2 pl-5 list-decimal">
+            {plan.dialogue.progression?.map((step, i) => (
+              <li key={i}>
+                <MessageText>{step.question}</MessageText>
+                <div className="text-muted-foreground">
+                  <MessageText>{step.discovery}</MessageText>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {plan.dialogue.openQuestion && (
+            <MessageText>{plan.dialogue.openQuestion}</MessageText>
+          )}
+        </div>
+      )}
       <div className="min-w-0 divide-y">
         {planSections(plan.nodes).map((section) => {
           const root = section[0];
@@ -533,9 +555,11 @@ export function AskUser({
                       onClick={() => approve(writing?.author)}
                     >
                       {writing
-                        ? writing.author.openingOnly
-                          ? tr("Approve opening draft")
-                          : tr("Approve and write textbook")
+                        ? writing.author.firstChapterOnly
+                          ? tr("Approve first chapter draft")
+                          : writing.author.openingOnly
+                            ? tr("Approve opening draft")
+                            : tr("Approve and write textbook")
                         : draft.revisions?.length
                           ? tr("Approve revision")
                           : draft.goal != null && draft.plan && !draft.bookTitle

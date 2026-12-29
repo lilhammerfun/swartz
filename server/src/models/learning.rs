@@ -43,12 +43,45 @@ pub(crate) struct InstructionalDesign {
     pub transfer: String,
 }
 
+/// A change in what the reader can explain or attempt. These are teaching
+/// intentions, never a record of the learner's activity or the model's reasoning.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeachingMove {
+    /// A question the next lesson can take up with what the reader knows so far.
+    pub question: String,
+    /// What the reader can explain after that work and why another question arises.
+    pub discovery: String,
+}
+
+/// The sequence of questions proposed with the learning plan. The book
+/// inherits the approved sequence, independently of its technical guide.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeachingOutline {
+    /// Why the subject matters to someone pursuing the learning goal.
+    pub motivation: String,
+    /// The book's central curiosity in everyday language, without assumed experience.
+    pub reader_question: String,
+    /// Discoveries in reading order. The first question leads into the first
+    /// lesson. Several discoveries may belong to one chapter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(required)]
+    pub progression: Vec<TeachingMove>,
+    /// A genuine question left open beyond the course, if any.
+    #[serde(default)]
+    pub open_question: String,
+}
+
 /// One whole proposed or saved plan. Array order fixes the order of siblings.
 #[derive(Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Plan {
     /// Markdown describing the overall learning path.
     pub overview: String,
+    /// Reviewed alongside the syllabus. Older plans rely on the manuscript planner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<TeachingOutline>,
     /// A child follows its parent or another child subtree at the same level.
     pub nodes: Vec<Node>,
 }
@@ -284,6 +317,7 @@ mod tests {
     fn plan_identity() {
         let mut plan = Plan {
             overview: String::new(),
+            dialogue: None,
             nodes: (0..150)
                 .map(|depth| Node {
                     id: None,

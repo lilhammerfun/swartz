@@ -513,6 +513,11 @@ export default {
   "Writing has ended.": "编写已结束。",
   "Manage textbook writing": "管理教材编写",
   "Token estimate unavailable": "暂无用量估算",
+  "How your understanding develops": "从哪些问题开始，逐步学会什么",
+  "Draft only the first chapter ({{n}} sections)":
+    "仅试写第一章（共 {{n}} 节）",
+  "Draft the first chapter only": "仅试写第一章",
+  "Approve first chapter draft": "确认试写第一章",
   "Draft the opening only": "仅试写开篇",
   "Approve opening draft": "确认试写开篇",
   "New book with {{n}} sections": "新编 {{n}} 节",

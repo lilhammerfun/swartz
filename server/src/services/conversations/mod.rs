@@ -53,20 +53,14 @@ pub(crate) async fn resolve_mentions(
     }
     if !section_ids.is_empty() {
         let book = textbooks::current_manuscript(db, project).await?;
-        // Derive visible numbers from the published preorder, never the editor's keys.
-        let mut path = Vec::<usize>::new();
-        for section in book.sections {
-            path.resize(section.level as usize, 0);
-            path[section.level as usize - 1] += 1;
+        for (number, section) in book.numbered_sections() {
             if section_ids.contains(&section.id) {
-                let number = path
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(".");
                 documents.insert(
                     Mention::Section(section.id),
-                    (format!("{number} {}", section.title), section.markdown),
+                    (
+                        format!("{number} {}", section.title),
+                        section.markdown.clone(),
+                    ),
                 );
             }
         }

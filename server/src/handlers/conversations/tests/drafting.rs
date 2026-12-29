@@ -73,11 +73,7 @@ fn dialogue(question: &str) -> Value {
         "motivation":"Choose a strategy under changing conditions.",
         "readerQuestion":question,
         "progression":[{"question":"What changes when demand grows?",
-            "guidance":"Keep the first item in sight as more arrive.",
             "discovery":"The next choice can leave older items waiting."}],
-        "authorApproach":"Try the obvious choice, then change one condition.",
-        "examplePurpose":"Expose a cost the initial choice hides.",
-        "readerAttention":"Follow the same item through both choices.",
         "openQuestion":"When would the other choice be better?"
     })
 }
@@ -93,14 +89,40 @@ fn writing_input(request: &Value) -> Value {
 #[sqlx::test]
 #[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
 async fn opening_only(pool: PgPool) {
+    sample(pool, false).await;
+}
+
+/// A chapter includes its nested sections but cannot spend on the next root.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn first_chapter_only(pool: PgPool) {
+    sample(pool, true).await;
+}
+
+/// Exercise both scopes with the same plan. Only the newer plan carries
+/// an approved inquiry and skips the independent outline call.
+async fn sample(pool: PgPool, chapter: bool) {
+    let flag = if chapter {
+        "firstChapterOnly"
+    } else {
+        "openingOnly"
+    };
+    let kind = if chapter { "firstChapter" } else { "opening" };
+    let mut inquiry = dialogue("Where can we go?");
+    inquiry["progression"] = json!([
+        {"question":"Can we get there?", "discovery":"The road connects the towns."},
+        {"question":"Can we return?", "discovery":"The road runs only one way."},
+        {"question":"How long will it take?", "discovery":"Traffic affects time."}
+    ]);
     let chat = SequencedHttpClient::new([
         learning_call(
             "open",
             "ask_user",
             json!({"question":"Try the opening?","draft":{
-                "goal":"Choose a route.", "bookTitle":"Routes","writeTextbook":{"openingOnly":true},
-                "plan":{"overview":"Travel","nodes":[
-                    {"depth":0,"title":"Maps","markdown":"Start with a map."},
+                "goal":"Choose a route.", "bookTitle":"Routes","writeTextbook":{(flag):true},
+                "plan":{"overview":"Travel","dialogue":chapter.then_some(&inquiry),"nodes":[
+                    {"depth":0,"title":"Maps","markdown":"Start with a map.",
+                     "design":chapter.then(||json!({"objective":"Find a way back.","demonstration":"A road atlas."}))},
                     {"depth":1,"title":"Roads","markdown":"Trace roads."},
                     {"depth":0,"title":"Travel time","markdown":"Compare times."}
                 ]}
@@ -128,11 +150,14 @@ async fn opening_only(pool: PgPool) {
     let writing = &offer["writing"];
     assert_eq!(writing["review"], true);
     assert_eq!(writing["sections"], 3);
-    assert_eq!(writing["comparison"]["workload"]["sections"], 1);
-    assert_eq!(writing["comparison"]["workload"]["kind"], "opening");
+    assert_eq!(
+        writing["comparison"]["workload"]["sections"],
+        if chapter { 2 } else { 1 }
+    );
+    assert_eq!(writing["comparison"]["workload"]["kind"], kind);
     let mut author = writing["author"].clone();
-    assert_eq!(author["openingOnly"], true);
-    author["openingOnly"] = json!(false);
+    assert_eq!(author[flag], true);
+    author[flag] = json!(false);
     user.request(
         Method::POST,
         &approval,
@@ -148,25 +173,30 @@ async fn opening_only(pool: PgPool) {
     )
     .await;
     user.completed(&turn).await;
-    let model = SequencedHttpClient::new([
-        result(dialogue("Where can we go?")),
-        result(
-            json!({"title":"Routes","guide":"Use the same map.","brief":{"reason":"Start here."}}),
-        ),
-        result(json!({"material":"Two paths","lessons":[
-            {"keys":["n1","n2"],"focus":"Read the map."},
-            {"keys":["n1"],"focus":"More.","continuation":true}
-        ]})),
-        result(
-            json!({"changes":[{"key":"n1","markdown":"A map."},{"key":"n2","markdown":"Extra."}]}),
-        ),
-    ]);
+    // An unknown key in a later chapter must not give the first writer
+    // that chapter's answer, or alter the approved plan.
+    let design = result(json!({"title":"Routes","guide":"Use the same map.",
+               "brief":{"reason":"Start here.","discoveryChapters":["n1","n1","unknown"]}}));
+    let opening = result(
+        json!({"changes":[{"key":"n1","markdown":"A map."},{"key":"n3","markdown":"Extra."}]}),
+    );
+    let model = if chapter {
+        SequencedHttpClient::new([
+            design,
+            opening,
+            result(
+                json!({"changes":[{"key":"n2","markdown":"A road."},{"key":"n3","markdown":"Extra."}]}),
+            ),
+        ])
+    } else {
+        SequencedHttpClient::new([result(inquiry.clone()), design, opening])
+    };
     state.model_transport = ConnectOptions::new().http(model.clone());
     let book = format!("/projects/{project}/textbook");
     let stop = tokio_util::sync::CancellationToken::new();
     let exercise = async {
         let job = wait_for(&user, &book, |j| j["status"] == "proposed").await;
-        assert_eq!(job["openingOnly"], true);
+        assert_eq!(job[flag], true);
         wait_for_completion(&state, job["id"].as_str().unwrap()).await;
         stop.cancel();
     };
@@ -176,17 +206,96 @@ async fn opening_only(pool: PgPool) {
     );
     worker.unwrap();
     let calls = model.requests();
-    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.len(), 3);
     let input = |i: usize| writing_input(&serde_json::from_slice(&calls[i].body).unwrap());
-    assert_eq!(input(1)["topics"].as_array().unwrap().len(), 3);
-    assert_eq!(input(2)["targetKeys"], json!(["n1"]));
-    assert_eq!(input(3)["lesson"]["keys"], json!(["n1"]));
+    let design = usize::from(!chapter);
+    // The author can teach through prose without inheriting the live tutor's
+    // tools or waiting for a reply. A worked lesson belongs after the invitation.
+    for (index, request) in calls.iter().enumerate() {
+        use super::textbooks::system_text;
+        use crate::services::pedagogy;
+        let payload = serde_json::from_slice(&request.body).unwrap();
+        let instructions = system_text(&payload);
+        assert_eq!(
+            instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
+            index > design
+        );
+        assert_eq!(
+            instructions.contains(pedagogy::TEACHING_EXAMPLE),
+            index > design + 1
+        );
+        assert!(!instructions.contains(pedagogy::TUTOR));
+    }
+    assert_eq!(input(design)["topics"].as_array().unwrap().len(), 3);
+    assert_eq!(input(design)["dialogue"], inquiry);
+    // The introduction has both destinations, including a prose fallback
+    // for plans without a structured chapter objective.
+    let first = input(design + 1);
+    assert_eq!(first["key"], "n1");
+    assert!(first.get("readerQuestion").is_none());
+    assert!(first.get("motivation").is_none());
+    assert!(first.get("firstLesson").is_none());
+    assert_eq!(input(design)["goal"], "Choose a route.");
+    assert_eq!(input(design)["overview"], "Travel");
+    assert!(first.get("goal").is_none());
+    assert_eq!(
+        first["course"],
+        json!({
+            "title":"Routes","goal":"Choose a route.","laterChapters":["Travel time"]
+        })
+    );
+    let current = &first["currentChapter"];
+    assert_eq!(current["title"], "Maps");
+    assert_eq!(current["lessons"], json!(["Roads"]));
+    assert_eq!(
+        current["purpose"],
+        if chapter {
+            "Find a way back."
+        } else {
+            "Start with a map."
+        }
+    );
+    if chapter {
+        assert_eq!(current["demonstration"], "A road atlas.");
+    } else {
+        assert!(current.get("demonstration").is_none());
+    }
+    assert!(first.get("guide").is_none() && first.get("currentBook").is_none());
+    assert!(first.get("topics").is_none() && first.get("dialogue").is_none());
+    assert_eq!(
+        tool_names(&serde_json::from_slice(&calls[design + 1].body).unwrap()),
+        ["final_result"]
+    );
+    if chapter {
+        let rest = input(2);
+        assert_eq!(rest["course"]["goal"], first["course"]["goal"]);
+        assert!(rest.get("goal").is_none());
+        assert_eq!(rest["targetKeys"], json!(["n2"]));
+        assert_eq!(rest["topics"][0]["key"], "n1");
+        assert!(rest["topics"][0].get("scope").is_none());
+        assert_eq!(input(design)["topics"][0]["markdown"], "Start with a map.");
+        assert_eq!(rest["topics"][0]["design"]["objective"], "Find a way back.");
+        assert_eq!(rest["topics"][1]["scope"], "Trace roads.");
+        assert_eq!(
+            rest["dialogue"]["progression"],
+            json!([inquiry["progression"][0], inquiry["progression"][1]])
+        );
+        assert_eq!(rest["dialogue"]["openQuestion"], "");
+        let headings = &rest["currentBook"]["sections"];
+        assert_eq!(headings[0]["markdown"], "A map.");
+        assert_eq!(headings[0]["number"], "1");
+        assert_eq!(headings[1]["number"], "1.1");
+        assert_eq!(headings[2]["number"], "2");
+    }
     let view = user.get(&book).await;
     assert!(view["history"].as_array().unwrap().is_empty());
     let sections = &view["jobs"][0]["proposal"]["manuscript"]["sections"];
     assert_eq!(sections.as_array().unwrap().len(), 3);
     assert_eq!(sections[0]["markdown"], "A map.");
-    assert_eq!(sections[1]["markdown"], "");
+    assert_eq!(
+        sections[1]["markdown"],
+        if chapter { "A road." } else { "" }
+    );
     assert_eq!(sections[2]["markdown"], "");
     server.abort();
 }
@@ -314,20 +423,16 @@ async fn commission_and_review(pool: PgPool) {
         StatusCode::NO_CONTENT,
     )
     .await;
-    let notes = || result(json!({"material":"Trace A to B","lessons":[]}));
     let model = SequencedHttpClient::new([
         result(dialogue("Which path should we take?")),
         result(
             json!({"title":"Routes","guide":"Private design","brief":{"reason":"Teach routing",
             "prerequisites":[{"chapter":"n3","requires":["n1"]}]}}),
         ),
-        notes(),
         result(json!({"changes":[{"key":"n1","markdown":"Connect A to B."}]})),
-        notes(),
         result(json!({"changes":[{"key":"n2","markdown":"Wrong assignment."}]})),
         learning_call("read", "read_sections", json!({"keys":["n1"]})),
         result(json!({"changes":[{"key":"n3","markdown":"Count hops.","seeAlso":["n1"]}]})),
-        notes(),
         result(json!({"changes":[{"key":"n2","markdown":"Use a list."}]})),
     ]);
     state.model_transport = ConnectOptions::new().http(model.clone());
@@ -368,7 +473,7 @@ async fn commission_and_review(pool: PgPool) {
             wait_for(&user, &book, |j| j["progress"]["failure"] == 1).await["progress"]["error"],
             failed["progress"]["error"]
         );
-        assert_eq!(model.requests().len(), 6);
+        assert_eq!(model.requests().len(), 4);
         user.request(
             Method::POST,
             &control,
@@ -378,7 +483,7 @@ async fn commission_and_review(pool: PgPool) {
         .await;
         let ready = wait_for(&user, &book, |j| j["status"] == "proposed").await;
         assert!(ready["usage"].is_object());
-        assert_eq!(model.requests().len(), 10);
+        assert_eq!(model.requests().len(), 7);
         let calls = model.requests();
         let opening: Value = serde_json::from_slice(&calls[0].body).unwrap();
         assert_eq!(tool_names(&opening), ["final_result"]);
@@ -389,13 +494,11 @@ async fn commission_and_review(pool: PgPool) {
             tool_names(&serde_json::from_slice(&calls[1].body).unwrap()),
             ["final_result", "read_sections"]
         );
-        for call in &calls[2..4] {
-            assert_eq!(
-                tool_names(&serde_json::from_slice(&call.body).unwrap()),
-                ["final_result", "read_sections", "web_fetch", "web_search"]
-            );
-        }
-        assert!(String::from_utf8_lossy(&model.requests()[7].body).contains("Connect A to B."));
+        assert_eq!(
+            tool_names(&serde_json::from_slice(&calls[2].body).unwrap()),
+            ["final_result", "read_sections", "web_fetch", "web_search"]
+        );
+        assert!(String::from_utf8_lossy(&model.requests()[5].body).contains("Connect A to B."));
         assert!(jobs::claim(&pool).await.unwrap().is_none());
         let preview = user.get(&book).await;
         assert_eq!(preview["draftUsage"]["requests"], calls.len());
@@ -640,7 +743,6 @@ async fn library_continuation(pool: PgPool) {
     let model = SequencedHttpClient::new([
         outline(),
         design(),
-        result(json!({"material":"Bus 42","lessons":[]})),
         result(json!({"changes":[{"key":"n1","markdown":"A stop is a vertex."}]})),
         outline(),
         design(),
@@ -685,7 +787,7 @@ async fn library_continuation(pool: PgPool) {
         wait_for(&user, &book, Value::is_null).await;
         let current = user.get(&book).await;
         assert_eq!(current["version"], 1, "{current}");
-        assert_eq!(current["draftUsage"]["requests"], 6);
+        assert_eq!(current["draftUsage"]["requests"], 5);
         assert_eq!(current["manuscript"], replaced["draft"]["manuscript"]);
         input["version"] = json!(1);
         user.request(Method::POST, &path, input.clone(), StatusCode::CONFLICT)
@@ -695,7 +797,7 @@ async fn library_continuation(pool: PgPool) {
             .request(Method::POST, &path, input, StatusCode::ACCEPTED)
             .await;
         wait_for(&user, &book, Value::is_null).await;
-        assert_eq!(model.requests().len(), 8);
+        assert_eq!(model.requests().len(), 7);
         let unchanged = user.get(&book).await;
         assert_eq!(unchanged["version"], 1);
         assert_eq!(unchanged["draftUsage"]["requests"], 2);
@@ -806,14 +908,11 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let inquiry = dialogue("How should a program choose what to process next?");
     let guide = "Stacks first, then queues.";
-    let material = "Try a stack when requests keep arriving.";
-    let focus = "Can the oldest request wait forever?";
     let model = SequencedHttpClient::new([
         result(inquiry.clone()),
         result(
             json!({"title":"Replacement","guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
         ),
-        result(json!({"material":material,"lessons":[{"keys":["n2"],"focus":focus}]})),
         result(json!({"changes":[
             {"key":"n1","markdown":"Unrequested replacement."},
             {"key":"n2","markdown":"Remove the first item.","seeAlso":["n1"]}
@@ -831,7 +930,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         exercise
     );
     worker.unwrap();
-    assert_eq!(model.requests().len(), 4);
+    assert_eq!(model.requests().len(), 3);
     let scope: (String, i32, bool) = sqlx::query_as(
         "SELECT draft_kind,draft_sections,draft_finished_at IS NOT NULL
          FROM swartz.textbook_jobs WHERE id=$1",
@@ -847,8 +946,8 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         let instructions = system_text(&request);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
         assert_eq!(
-            instructions.contains(pedagogy::TEXTBOOK_NARRATION),
-            matches!(phase, 0 | 3)
+            instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
+            phase == 2
         );
         // Verify the actual handoff, independently of the instructional wording.
         let records = writing_input(&request);
@@ -865,20 +964,13 @@ async fn fill_existing_then_discuss(pool: PgPool) {
             continue;
         }
         assert_eq!(records["dialogue"], inquiry);
-        if phase > 1 {
+        if phase == 2 {
             assert_eq!(records["guide"], guide);
-        }
-        if phase == 3 {
-            assert_eq!(records["material"], material);
-            assert_eq!(records["lesson"]["focus"], focus);
         }
         let body = String::from_utf8_lossy(&call.body);
         assert!(body.contains("Familiar with Rust."));
         assert!(!body.contains("Prefer Python."));
-        assert_eq!(
-            tool_names(&serde_json::from_slice(&call.body).unwrap()),
-            ["final_result", "read_sections"]
-        );
+        assert_eq!(tool_names(&request), ["final_result", "read_sections"]);
     }
     let full = user.get(&book).await;
     assert!(!full.to_string().contains("Familiar with Rust."));
@@ -931,7 +1023,10 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         assert_eq!(&writing_input(&payload)["dialogue"], expected);
         let instructions = system_text(&payload);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
-        assert!(instructions.contains(pedagogy::TEXTBOOK_NARRATION));
+        assert_eq!(
+            instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
+            phase == 2
+        );
         let body = String::from_utf8_lossy(&request.body);
         assert!(!body.contains("Prefer Python."));
     }
@@ -962,7 +1057,6 @@ async fn fill_existing_then_discuss(pool: PgPool) {
             "brief":{"reason":"Clarify removal","revise":["n1"]}})
             .to_string(),
         ),
-        answer(r#"{"material":"Remove the last plate."}"#),
         answer(r#"{"changes":[{"key":"n1","markdown":"Lift the top plate first."}]}"#),
     ]);
     state.model_transport = ConnectOptions::new().http(adapting.clone());
@@ -982,11 +1076,11 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     );
     worker.unwrap();
     let sent = adapting.requests();
-    assert_eq!(sent.len(), 4);
+    assert_eq!(sent.len(), 3);
     let planner: Value = serde_json::from_slice(&sent[1].body).unwrap();
     assert_eq!(writing_input(&planner)["dialogue"], updated);
     assert_eq!(sections(&sent[1].body)[0]["excerpt"], "opening");
-    let replacement = &sections(&sent[3].body)[0];
+    let replacement = &sections(&sent[2].body)[0];
     assert_eq!(replacement["markdown"], stack);
     assert_eq!(replacement["evidence"], "A plate pile.");
     assert!(replacement.get("excerpt").is_none());
@@ -1016,9 +1110,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
             "brief":{"reason":"Walk through both cases","revise":[]}})
             .to_string(),
         ),
-        answer(r#"{"material":"Last plate first."}"#),
         answer(r#"{"changes":[{"key":"n1","markdown":"Lift B before A."}]}"#),
-        answer(r#"{"material":"First in line."}"#),
         answer(r#"{"changes":[{"key":"n2","markdown":"先取 A，再取 B。"}]}"#),
     ]);
     state.model_transport = ConnectOptions::new().http(rewriting.clone());
@@ -1045,11 +1137,19 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     assert_eq!(replacement["sections"][0]["markdown"], "Lift B before A.");
     assert_eq!(replacement["sections"][1]["markdown"], "先取 A，再取 B。");
     assert!(replacement.get("dialogue").is_none());
-    assert_eq!(rewriting.requests().len(), 6);
-    for request in rewriting.requests().iter().skip(1) {
-        let payload = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(writing_input(&payload)["dialogue"], inquiry);
-    }
+    assert_eq!(rewriting.requests().len(), 4);
+    // Without an explicit allocation both writers retain the progression.
+    // The question beyond this course belongs only to the closing chapter.
+    let mut first_chapter = inquiry.clone();
+    first_chapter["openQuestion"] = json!("");
+    let requests = rewriting.requests();
+    let dialogue_at = |i: usize| {
+        let payload = serde_json::from_slice(&requests[i].body).unwrap();
+        writing_input(&payload)["dialogue"].clone()
+    };
+    assert_eq!(dialogue_at(1), inquiry);
+    assert_eq!(dialogue_at(2), first_chapter);
+    assert_eq!(dialogue_at(3), inquiry);
     let status = user.get(&format!("{book}/status")).await;
     let count = "Lift the top plate first.Remove the first item. A leaves before B."
         .chars()

@@ -3,14 +3,14 @@
 //! operator commands and waiting. Only a finished proposal can become an edition.
 use super::{
     Error, Result,
-    learning::{Impact, Plan},
+    learning::{Impact, Plan, TeachingOutline},
     nonempty,
     textbook::{Body, Change, Edit, Manuscript, Proposal, Section},
     web::WebConnection,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// Private teaching context fixed for a commission and kept out of the published manuscript.
@@ -42,6 +42,8 @@ pub(crate) enum WritingKind {
     New,
     /// A sample uses the full course plan but only one writing assignment.
     Opening,
+    /// A sample comprising the first root and its entire subtree.
+    FirstChapter,
     Fill,
     Resume,
     Adapt,
@@ -81,12 +83,20 @@ pub(crate) struct Author {
     /// For a new book, commission only its opening and require review.
     #[serde(default)]
     pub opening_only: bool,
+    /// Mutually exclusive with an opening passage and full-book modes.
+    #[serde(default)]
+    pub first_chapter_only: bool,
 }
 
 impl Author {
+    /// Both preview scopes preserve the entire plan and only fund part of it.
+    fn sample(&self) -> bool {
+        self.opening_only || self.first_chapter_only
+    }
+
     /// A sample always goes to review, including a project's first commission.
     pub fn requires_review(&self, setting: Option<bool>, published: bool) -> bool {
-        self.opening_only || setting.unwrap_or(published)
+        self.sample() || setting.unwrap_or(published)
     }
 }
 
@@ -111,6 +121,11 @@ pub(crate) struct Brief {
     pub objective: String,
     /// Reader-facing summary for the review and revision history.
     pub reason: String,
+    /// One root section key per discovery, in the order of the approved
+    /// progression. Only the assignment is saved, never a second outline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(required)]
+    pub discovery_chapters: Vec<String>,
     /// Earlier chapters required before a priority chapter can be taught.
     #[serde(default)]
     pub prerequisites: Vec<Dependency>,
@@ -128,30 +143,19 @@ pub(crate) struct Dependency {
     pub requires: Vec<String>,
 }
 
-/// Teaching material and any unfinished assignments for one chapter.
-#[derive(Deserialize, Serialize, JsonSchema)]
-pub(crate) struct Chapter {
-    /// How this chapter advances the reader's inquiry, including the reasoning,
-    /// worked examples, sources and connections to other chapters.
-    pub material: String,
-    /// Adjacent short sections may share a lesson. A long section may span several.
-    #[serde(default)]
-    pub lessons: Vec<Lesson>,
+/// Read only outstanding keys from pre-upgrade checkpoints. The old
+/// preparer's prose is deliberately discarded and never reaches an author.
+#[derive(Deserialize, Serialize)]
+struct PendingChapter {
+    /// Unwritten sections or append operations still owed by the old worker.
+    lessons: Vec<PendingPart>,
 }
 
-/// A single independent writing budget within the approved chapter.
-#[derive(Deserialize, Serialize, JsonSchema)]
-pub(crate) struct Lesson {
-    /// Only these book-local keys can receive prose in the next edit.
-    pub keys: Vec<String>,
-    /// The reader's question at this point and what to leave for later parts.
-    pub focus: String,
-    /// True only for a distinct additional passage that requires another call
-    /// after the same key's first assignment. A repeated mention defaults to false.
-    /// Consume this scheduling instruction at preparation. A later writer
-    /// learns what to append from the saved manuscript and outstanding keys.
-    #[serde(default, skip_serializing)]
-    pub continuation: bool,
+/// One outstanding group in an older manuscript.
+#[derive(Deserialize, Serialize)]
+struct PendingPart {
+    /// Stable working-copy keys, independent of printed section numbers.
+    keys: Vec<String>,
 }
 
 /// Sparse prose response using the same body and link format as editorial changes.
@@ -159,6 +163,10 @@ pub(crate) struct Lesson {
 pub(crate) struct Prose {
     /// Explanations for this assignment, or the next passage of a split topic.
     pub changes: Vec<Body>,
+    /// A partially written heading requiring more space in the next response.
+    /// Omit for complete headings, even if subsequent headings are still empty.
+    #[serde(default, rename = "continueKey")]
+    pub continue_key: Option<String>,
 }
 
 /// Private work in progress. Authoring never modifies learning facts.
@@ -178,10 +186,11 @@ pub(crate) struct Draft {
     pub book: Manuscript,
     /// None until the knowledge map has been allocated to the approved chapters.
     pub brief: Option<Brief>,
-    /// Prepared chapters still being written, indexed by their stable root.
-    pub chapters: BTreeMap<Uuid, Chapter>,
-    /// Parts carried from a previous outline that need a fresh assignment.
-    /// Once a chapter is prepared its lessons own these continuations instead.
+    /// Pending keys only for pre-upgrade drafts. New commissions need no
+    /// per-chapter planning state.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    chapters: BTreeMap<Uuid, PendingChapter>,
+    /// Partially written sections that must be appended to after a checkpoint.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unfinished: BTreeSet<Uuid>,
 }
@@ -203,6 +212,7 @@ pub enum Step {
     Outline,
     /// Allocate explanations in light of both the outline and the syllabus.
     Design,
+    /// Decode outstanding activities in old Temporal histories only.
     Prepare {
         chapter: Uuid,
     },
@@ -227,6 +237,7 @@ impl Draft {
     pub fn workload(&self, published: bool, resumed: bool) -> Workload {
         let kind = match (self.author.adapt, resumed, published) {
             _ if self.author.opening_only => WritingKind::Opening,
+            _ if self.author.first_chapter_only => WritingKind::FirstChapter,
             (_, true, _) if self.author.rewrite && self.brief.is_some() => {
                 WritingKind::ResumeRewrite
             }
@@ -260,7 +271,9 @@ impl Draft {
         stopped: Option<(i64, Saved)>,
         author: Author,
     ) -> Result<Self> {
-        if author.opening_only && (author.adapt || author.rewrite || published.is_some()) {
+        if (author.opening_only && author.first_chapter_only)
+            || (author.sample() && (author.adapt || author.rewrite || published.is_some()))
+        {
             return Err(Error::Invalid("invalid_book_edit"));
         }
         if author.rewrite && (author.adapt || published.is_none()) {
@@ -276,6 +289,7 @@ impl Draft {
                     && prior.author.adapt == author.adapt
                     && prior.author.rewrite == author.rewrite
                     && prior.author.opening_only == author.opening_only
+                    && prior.author.first_chapter_only == author.first_chapter_only
                 {
                     // Reuse the exact working copy, including any paid replacements
                     // of published text. Only the new grant can authorize more calls.
@@ -283,7 +297,7 @@ impl Draft {
                     return Ok(prior);
                 }
                 // Never supersede a stopped full manuscript with a sample.
-                if author.opening_only {
+                if author.sample() {
                     return Err(Error::Conflict("draft_updating"));
                 }
                 for section in &prior.book.sections {
@@ -296,7 +310,7 @@ impl Draft {
                 }
                 (!prior.book.title.is_empty()).then_some(prior.book)
             }
-            Some((_, Saved::Reviewed(_))) if author.opening_only => {
+            Some((_, Saved::Reviewed(_))) if author.sample() => {
                 return Err(Error::Conflict("draft_updating"));
             }
             Some((_, Saved::Reviewed(proposal))) => Some(proposal.manuscript),
@@ -326,10 +340,11 @@ impl Draft {
                 head
             }
         };
-        // The exact-resume path above retains paid planning work. A fresh
-        // commission starts with its own goal and audience, even when it is
-        // based on an earlier edition. The published snapshot is untouched.
-        book.dialogue = None;
+        // Reuse the approved progression. A legacy plan or a new goal that
+        // supersedes the original inquiry needs its own outline before design.
+        if author.adapt || plan.dialogue.is_none() {
+            book.dialogue = None;
+        }
         unfinished.retain(|id| book.sections.iter().any(|s| s.id == *id));
         Ok(Self {
             author,
@@ -372,6 +387,34 @@ impl Draft {
         Ok(())
     }
 
+    /// Project the approved inquiry onto this chapter. An unresolved key
+    /// elsewhere must not expose later discoveries here. Keep the full
+    /// outline in the book and preserve legacy drafts without an allocation.
+    pub fn chapter_dialogue(&self, chapter: Uuid) -> Option<TeachingOutline> {
+        let mut dialogue = self.book.dialogue.clone()?;
+        let root = self.sections(chapter).first()?;
+        if let Some(brief) = &self.brief
+            && brief.discovery_chapters.len() == dialogue.progression.len()
+        {
+            dialogue.progression = dialogue
+                .progression
+                .into_iter()
+                .zip(&brief.discovery_chapters)
+                .filter_map(|(step, key)| (*key == root.key).then_some(step))
+                .collect();
+        }
+        if self
+            .book
+            .sections
+            .iter()
+            .rfind(|s| s.level == 1)
+            .is_some_and(|last| last.id != chapter)
+        {
+            dialogue.open_question.clear();
+        }
+        Some(dialogue)
+    }
+
     /// Return one complete chapter in preorder, including its introductory heading.
     pub fn sections(&self, root: Uuid) -> &[Section] {
         let sections = &self.book.sections;
@@ -392,12 +435,14 @@ impl Draft {
             .map_or(self.author.rewrite, |b| b.revise.contains(&section.key))
     }
 
-    /// Keep all headings available for planning, but count and schedule only
-    /// the first heading for an explicitly commissioned opening.
+    /// Planning sees the full course. Scheduling, billing and progress use
+    /// the same prefix, including nested headings of a chapter sample.
     pub fn writing_scope(&self) -> &[Section] {
         let sections = &self.book.sections;
         if self.author.opening_only {
             &sections[..sections.len().min(1)]
+        } else if self.author.first_chapter_only && !sections.is_empty() {
+            self.sections(sections[0].id)
         } else {
             sections
         }
@@ -405,7 +450,7 @@ impl Draft {
 
     /// A pending continuation keeps its section open even when earlier parts are readable.
     pub fn needs_text(&self, s: &Section) -> bool {
-        if self.author.opening_only && self.writing_scope().first().map(|h| h.id) != Some(s.id) {
+        if self.author.sample() && !self.writing_scope().iter().any(|h| h.id == s.id) {
             return false;
         }
         s.markdown.trim().is_empty()
@@ -417,34 +462,47 @@ impl Draft {
                 .any(|c| c.lessons.iter().any(|l| l.keys.contains(&s.key)))
     }
 
-    /// After design, use actual prepared lessons to estimate a continuation.
-    /// Unprepared chapters still need one preparation plus roughly one lesson
-    /// per open heading. A publication step does not invoke a model.
+    /// Only a book with a distinct opening passage can invite the reader
+    /// before teaching the rest. A standalone chapter must teach its own topic.
+    pub fn opens_book(&self, chapter: Uuid) -> bool {
+        self.book.sections.first().is_some_and(|root| {
+            root.id == chapter
+                && self.needs_text(root)
+                && (self.author.opening_only || self.sections(chapter).len() > 1)
+                && (root.markdown.is_empty() || self.revising(root))
+        })
+    }
+
+    /// Resolve the same scope for the prompt and for applying paid text.
+    /// Once the opening is on the page, all remaining siblings share a pass.
+    pub fn assignment(&self, chapter: Uuid) -> impl Iterator<Item = &Section> {
+        let opening = self.opens_book(chapter);
+        self.sections(chapter)
+            .iter()
+            .filter(move |s| (!opening || s.id == chapter) && self.needs_text(s))
+    }
+
+    /// Forecast one response per pending chapter plus any separate book opening.
+    /// Partial responses are accounted for on the next checkpoint.
     pub fn remaining_requests(&self) -> Option<usize> {
         self.brief.as_ref()?;
-        let mut count = 0;
-        for root in self.book.sections.iter().filter(|s| s.level == 1) {
-            if let Some(notes) = self.chapters.get(&root.id) {
-                count += notes.lessons.len();
-            } else {
-                let gaps = self
-                    .sections(root.id)
-                    .iter()
-                    .filter(|s| self.needs_text(s))
-                    .count();
-                if gaps != 0 {
-                    count += 1 + gaps;
-                }
-            }
-        }
-        Some(count)
+        Some(
+            self.book
+                .sections
+                .iter()
+                .filter(|s| s.level == 1)
+                .map(|root| {
+                    let mut pending = self.sections(root.id).iter().filter(|s| self.needs_text(s));
+                    usize::from(pending.next().is_some())
+                        + usize::from(self.opens_book(root.id) && pending.next().is_some())
+                })
+                .sum(),
+        )
     }
 
     /// Priority changes writing order only. Follow earlier prerequisites first,
     /// then return to ordinary reading order once the requested chapter is ready.
     pub fn next(&self, priority: Option<Uuid>) -> Step {
-        // Older in-flight books can already have a brief and prepared chapters.
-        // Never schedule an extra planning pass over those assignments.
         let Some(brief) = &self.brief else {
             return if self.book.dialogue.is_some() {
                 Step::Design
@@ -456,94 +514,39 @@ impl Draft {
             .book
             .sections
             .iter()
-            .filter(|s| s.level == 1 && self.sections(s.id).iter().any(|s| self.needs_text(s)))
+            .filter(|root| root.level == 1)
+            .filter_map(|root| {
+                self.assignment(root.id)
+                    .next()
+                    .map(|section| (root, section))
+            })
             .collect();
         if pending.is_empty() {
             return Step::Publish;
         }
         let mut index = pending
             .iter()
-            .position(|s| Some(s.id) == priority)
+            .position(|(s, _)| Some(s.id) == priority)
             .unwrap_or(0);
-        while let Some(earlier) = pending[..index].iter().position(|s| {
+        while let Some(earlier) = pending[..index].iter().position(|(s, _)| {
             brief
                 .prerequisites
                 .iter()
-                .any(|p| p.chapter == pending[index].key && p.requires.contains(&s.key))
+                .any(|p| p.chapter == pending[index].0.key && p.requires.contains(&s.key))
         }) {
             index = earlier;
         }
-        let chapter = pending[index].id;
-        if let Some(key) = self
-            .chapters
-            .get(&chapter)
-            .and_then(|c| c.lessons.first())
-            .and_then(|l| l.keys.first())
-            && let Some(section) = self.sections(chapter).iter().find(|s| s.key == *key)
-        {
-            return Step::Write {
-                chapter,
-                section: section.id,
-            };
+        let (chapter, section) = pending[index];
+        Step::Write {
+            chapter: chapter.id,
+            section: section.id,
         }
-        Step::Prepare { chapter }
-    }
-
-    /// Apply optional grouping only within the assigned chapter. A missing
-    /// grouping suggestion leaves a topic with its own writing budget.
-    pub fn prepare(&mut self, chapter: Uuid, mut notes: Chapter) {
-        let targets: Vec<_> = self
-            .sections(chapter)
-            .iter()
-            .filter(|s| self.needs_text(s))
-            .map(|s| (s.id, s.key.clone()))
-            .collect();
-        let mut assigned = HashSet::new();
-        notes.lessons.retain_mut(|lesson| {
-            lesson
-                .keys
-                .retain(|k| targets.iter().any(|(_, key)| key == k));
-            if lesson.keys.is_empty() {
-                return false;
-            }
-            // The planner may revisit an example while describing the chapter.
-            // Keep the teaching point, but only an explicit split buys another
-            // writing call for the same heading.
-            lesson.keys.retain(|k| {
-                assigned.insert(k.clone()) || (lesson.continuation && !self.author.opening_only)
-            });
-            if lesson.keys.is_empty() {
-                notes.material.push('\n');
-                notes.material.push_str(&lesson.focus);
-                return false;
-            }
-            true
-        });
-        for (id, key) in targets {
-            self.unfinished.remove(&id);
-            if !assigned.contains(&key) {
-                notes.lessons.push(Lesson {
-                    keys: vec![key],
-                    focus: String::new(),
-                    continuation: false,
-                });
-            }
-        }
-        self.chapters.insert(chapter, notes);
     }
 
     /// Confine an edit to its assignment, preserving evidence and cross-links
     /// when a long topic receives an additional passage. No discussion is invented.
     pub fn write(&mut self, chapter: Uuid, mut prose: Prose, depth: i32) -> Result<()> {
-        let brief = self.brief.as_mut().ok_or(Error::Conflict("book_changed"))?;
-        let notes = self
-            .chapters
-            .get_mut(&chapter)
-            .ok_or(Error::Conflict("book_changed"))?;
-        let pending = notes
-            .lessons
-            .first_mut()
-            .ok_or(Error::Conflict("book_changed"))?;
+        let opening = self.opens_book(chapter);
         if prose.changes.is_empty() {
             return Err(Error::Invalid("incomplete_book_edit"));
         }
@@ -552,9 +555,23 @@ impl Draft {
         // or mark their lessons complete. An entirely misdirected edit fails.
         prose
             .changes
-            .retain(|body| pending.keys.contains(&body.key));
+            .retain(|body| self.assignment(chapter).any(|s| s.key == body.key));
         if prose.changes.is_empty() {
             return Err(Error::Invalid("unknown_section"));
+        }
+        let brief = self.brief.as_mut().ok_or(Error::Conflict("book_changed"))?;
+        // Transfer any legacy continuations to the same set used by new authors.
+        if let Some(saved) = self.chapters.remove(&chapter) {
+            for key in saved.lessons.into_iter().flat_map(|part| part.keys) {
+                if let Some(s) = self
+                    .book
+                    .sections
+                    .iter()
+                    .find(|s| s.key == key && !s.markdown.is_empty())
+                {
+                    self.unfinished.insert(s.id);
+                }
+            }
         }
         for body in &mut prose.changes {
             nonempty(&body.markdown)?;
@@ -578,17 +595,15 @@ impl Draft {
                 );
             }
             brief.revise.retain(|k| k != &body.key);
-            pending.keys.retain(|k| k != &body.key);
+            if !opening && prose.continue_key.as_ref() == Some(&body.key) {
+                self.unfinished.insert(s.id);
+            } else {
+                self.unfinished.remove(&s.id);
+            }
         }
         let edit = Edit::lesson(prose.changes, brief.reason.clone());
         if let Change::Revised(p) = Manuscript::edit(Some(&self.book), edit, &[], depth)? {
             self.book = p.manuscript;
-        }
-        if pending.keys.is_empty() {
-            notes.lessons.remove(0);
-        }
-        if notes.lessons.is_empty() {
-            self.chapters.remove(&chapter);
         }
         Ok(())
     }
@@ -618,7 +633,7 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    /// Three chapters, with one subsection that can share its opening lesson.
+    /// Three chapters, the first with a distinct introduction and a subsection.
     fn course() -> Plan {
         serde_json::from_value(json!({"overview":"Delivery routes","nodes":[
             {"id":Uuid::new_v4(),"depth":0,"title":"A map","markdown":"Model the network"},
@@ -638,6 +653,7 @@ mod tests {
             adapt,
             rewrite: false,
             opening_only: false,
+            first_chapter_only: false,
         }
     }
 
@@ -671,6 +687,29 @@ mod tests {
             .unwrap();
     }
 
+    /// The same approved outline can serve several chapters. A checkpoint
+    /// carries the allocation, while a missing mapping must not lose content.
+    #[test]
+    fn chapter_inquiry_survives_resume_without_editing_the_outline() {
+        let mut draft = Draft::begin(&course(), 1, Some(1), None, None, author(false)).unwrap();
+        design(&mut draft);
+        draft.book.dialogue.as_mut().unwrap().open_question = "What about tolls?".into();
+        let original = draft.book.dialogue.clone().unwrap();
+        let first = draft.book.sections[0].id;
+        let last = draft.book.sections[3].id;
+        assert_eq!(draft.chapter_dialogue(last).unwrap(), original);
+        draft.brief.as_mut().unwrap().discovery_chapters = vec!["n1".into()];
+        let saved = serde_json::to_value(&draft).unwrap();
+        let resumed: Draft = serde_json::from_value(saved).unwrap();
+        let start = resumed.chapter_dialogue(first).unwrap();
+        assert_eq!(start.progression, original.progression);
+        assert!(start.open_question.is_empty());
+        let end = resumed.chapter_dialogue(last).unwrap();
+        assert!(end.progression.is_empty());
+        assert_eq!(end.open_question, original.open_question);
+        assert_eq!(resumed.book.dialogue, Some(original));
+    }
+
     /// A saved outline survives a worker restart and a renewed grant. Reuse
     /// that paid result without repeating the isolated planning call.
     #[test]
@@ -690,24 +729,23 @@ mod tests {
         let mut draft = Draft::begin(plan, 1, Some(1), None, None, author(false)).unwrap();
         design(&mut draft);
         let root = plan.nodes[0].id.unwrap();
-        draft.prepare(
-            root,
-            serde_json::from_value(json!({"material":"An isolated station",
-            "lessons":[{"keys":["n1","n2","n4"],"focus":"Model"},
-                {"keys":["n2"],"focus":"Reverse a direction","continuation":true}]}))
-            .unwrap(),
-        );
         draft
             .write(
                 root,
                 prose(json!([
                     {"key":"n1","markdown":"A station."},
-                    {"key":"n2","markdown":"One way.","evidence":"A to B","seeAlso":["n1"]},
-                    {"key":"n4","markdown":"This chapter has not been assigned."}
+                    {"key":"n2","markdown":"Premature."},
+                    {"key":"n4","markdown":"Outside the grant."}
                 ])),
                 2,
             )
             .unwrap();
+        assert!(draft.book.sections[1].markdown.is_empty());
+        let mut first = prose(json!([
+            {"key":"n2","markdown":"One way.","evidence":"A to B","seeAlso":["n1"]}
+        ]));
+        first.continue_key = Some("n2".into());
+        draft.write(root, first, 2).unwrap();
         draft
     }
 
@@ -716,30 +754,26 @@ mod tests {
         serde_json::from_value(json!({"changes":changes})).unwrap()
     }
 
-    /// Repeating a topic in the teaching plan cannot by itself buy a second
-    /// response. Keep the example available as context for the writer.
+    /// Older working copies must retain pending append operations without
+    /// reviving the preparer or carrying over its narrative instructions.
     #[test]
-    fn repeated_assignments_share_one_writing_budget() {
+    fn resume_prepared_chapter() {
         let plan = course();
-        let mut draft = Draft::begin(&plan, 1, Some(1), None, None, author(false)).unwrap();
-        design(&mut draft);
         let root = plan.nodes[0].id.unwrap();
-        draft.prepare(
-            root,
-            serde_json::from_value(json!({
-            "material":"Two routes",
-            "lessons":[
-                {"keys":["n1"],"focus":"Model the graph"},
-                {"keys":["n2"],"focus":"Compare two routes"},
-                {"keys":["n1"],"focus":"Trace a queue"},
-                {"keys":["n2"],"focus":"Change a cost"}
-            ]}))
-            .unwrap(),
-        );
-        let chapter = &draft.chapters[&root];
-        assert_eq!(chapter.lessons.len(), 2);
-        assert_eq!(chapter.material, "Two routes\nTrace a queue\nChange a cost");
-        assert_eq!(draft.remaining_requests(), Some(6));
+        let mut saved = serde_json::to_value(split(&plan)).unwrap();
+        saved.as_object_mut().unwrap().remove("unfinished");
+        saved["chapters"] = json!({(root.to_string()):{
+            "material":"Retired notes","lessons":[{"keys":["n2"],"focus":"A turn"}]
+        }});
+        let mut draft: Draft = serde_json::from_value(saved).unwrap();
+        assert_eq!(draft.remaining_requests(), Some(3));
+        assert_eq!(draft.assignment(root).next().unwrap().key, "n2");
+        draft
+            .write(root, prose(json!([{"key":"n2","markdown":"And back."}])), 2)
+            .unwrap();
+        assert_eq!(draft.book.sections[1].markdown, "One way.\n\nAnd back.");
+        assert_eq!(draft.remaining_requests(), Some(2));
+        assert!(draft.chapters.is_empty());
     }
 
     /// An unfinished premise remains ahead of the learner's preferred chapter.
@@ -762,7 +796,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(draft.author.connection_id, connection);
-        assert_eq!(draft.remaining_requests(), Some(5));
+        assert_eq!(draft.remaining_requests(), Some(3));
         assert!(draft.book.sections[3].markdown.is_empty());
         assert_eq!(
             draft.next(priority),
@@ -785,13 +819,15 @@ mod tests {
         assert!(s.sources.is_empty());
         assert_eq!(
             draft.next(priority),
-            Step::Prepare {
+            Step::Write {
+                section: priority.unwrap(),
                 chapter: priority.unwrap()
             }
         );
         assert_eq!(
             draft.next(None),
-            Step::Prepare {
+            Step::Write {
+                section: plan.nodes[2].id.unwrap(),
                 chapter: plan.nodes[2].id.unwrap()
             }
         );
@@ -824,14 +860,6 @@ mod tests {
         assert!(draft.needs_text(s));
         design(&mut draft);
         let root = plan.nodes[0].id.unwrap();
-        draft.prepare(
-            root,
-            Chapter {
-                material: "New case".into(),
-                lessons: vec![],
-            },
-        );
-        assert!(draft.unfinished.is_empty());
         assert!(draft.needs_text(&draft.book.sections[1]));
         draft
             .write(
@@ -872,13 +900,6 @@ mod tests {
         assert_eq!(scope.sections, 4);
         design(&mut draft);
         let root = plan.nodes[0].id.unwrap();
-        draft.prepare(
-            root,
-            Chapter {
-                material: "Map".into(),
-                lessons: vec![],
-            },
-        );
         draft
             .write(root, prose(json!([{"key":"n1","markdown":"New"}])), 2)
             .unwrap();
@@ -918,17 +939,6 @@ mod tests {
             )
             .unwrap();
             design(&mut draft);
-            draft.prepare(
-                root,
-                Chapter {
-                    material: "".into(),
-                    lessons: vec![Lesson {
-                        keys: vec!["n1".into()],
-                        focus: "Replace".into(),
-                        continuation: false,
-                    }],
-                },
-            );
             let result = draft.write(
                 root,
                 prose(json!([{"key":"n1","markdown":"Revised personal example"}])),

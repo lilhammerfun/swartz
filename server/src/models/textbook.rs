@@ -4,7 +4,7 @@
 use super::{
     Error, Result,
     conversation::visible_blocks,
-    learning::{Impact, InstructionalDesign, Node, Plan},
+    learning::{Impact, InstructionalDesign, Node, Plan, TeachingOutline},
     nonempty,
 };
 use pulldown_cmark::TagEnd;
@@ -154,47 +154,6 @@ pub(crate) struct RevisionRequest {
 pub(crate) struct Generation {
     /// Completed exchanges in chronological order, including follow-ups.
     pub runs: Vec<Uuid>,
-}
-
-/// A change in what the reader can explain or attempt. These are teaching
-/// intentions, never a record of the learner's activity or the model's reasoning.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TeachingMove {
-    /// A question or plausible expectation the reader can have at this point.
-    pub question: String,
-    /// An invitation, comparison or demonstration that helps the reader explore it.
-    pub guidance: String,
-    /// What the reader can now see that makes the next question possible.
-    pub discovery: String,
-}
-
-/// The author's teaching outline for the book, independent of the knowledge
-/// map. The stored dialogue field also supports editions from before the
-/// reader's progression was planned separately.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TeachingOutline {
-    /// Why the subject matters to someone pursuing the learning goal.
-    pub motivation: String,
-    /// The puzzle a reader can appreciate before meeting the running example.
-    pub reader_question: String,
-    /// A concrete draft of the author's invitation into the subject.
-    pub author_approach: String,
-    /// Ordered changes in understanding. Older editorial notes lack this
-    /// sequence. New planners supply it alongside the opening.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(required)]
-    pub progression: Vec<TeachingMove>,
-    /// Why a particular example helps answer the reader's question, if used.
-    #[serde(default)]
-    pub example_purpose: String,
-    /// What the reader can watch for or try and how it bears on the inquiry.
-    pub reader_attention: String,
-    /// What remains unresolved at a transition and where the book picks it up.
-    /// Empty if the explanation is self-contained.
-    #[serde(default)]
-    pub open_question: String,
 }
 
 /// An edition owns the title and reading order, including planned, empty sections.
@@ -373,6 +332,9 @@ pub(crate) enum Change {
 impl Manuscript {
     /// Place existing prose under its planned heading. New topics start without a body.
     pub fn follow_plan(&mut self, plan: &Plan) -> Result<()> {
+        if plan.dialogue.is_some() {
+            self.dialogue.clone_from(&plan.dialogue);
+        }
         let mut existing: HashMap<_, _> = self.sections.drain(..).map(|s| (s.id, s)).collect();
         for (index, node) in plan.nodes.iter().enumerate() {
             let id = node.id.ok_or(Error::Invalid("invalid_node_identity"))?;
@@ -414,6 +376,7 @@ impl Manuscript {
             .collect();
         Plan {
             overview: previous.map(|p| p.overview.clone()).unwrap_or_default(),
+            dialogue: previous.and_then(|p| p.dialogue.clone()),
             nodes: self
                 .sections
                 .iter()
@@ -475,12 +438,10 @@ impl Manuscript {
     /// evidence only for sections requested by the caller.
     pub fn for_editor(&self, include: impl Fn(&Section) -> bool) -> Value {
         let keys: HashMap<_, _> = self.sections.iter().map(|s| (s.id, &s.key)).collect();
-        let sections: Vec<_> = self
-            .sections
-            .iter()
-            .map(|s| {
+        let sections: Vec<_> = self.numbered_sections()
+            .map(|(number,s)| {
                 let mut heading = json!({
-                    "key":s.key,"level":s.level,"title":s.title,"hasText":!s.markdown.is_empty(),
+                    "key":s.key,"number":number,"level":s.level,"title":s.title,"hasText":!s.markdown.is_empty(),
                     "seeAlso":s.see_also.iter().filter_map(|id|keys.get(id)).collect::<Vec<_>>(),
                     "incompleteLinks":s.incomplete_links
                 });
@@ -492,6 +453,22 @@ impl Manuscript {
             })
             .collect();
         json!({"title":self.title,"sections":sections})
+    }
+
+    /// Compute visible numbers from the validated preorder. Keys stay stable
+    /// when a heading moves, while both tutor and author see its new position.
+    pub fn numbered_sections(&self) -> impl Iterator<Item = (String, &Section)> {
+        let mut path = Vec::<usize>::new();
+        self.sections.iter().map(move |section| {
+            path.resize(section.level as usize, 0);
+            path[section.level as usize - 1] += 1;
+            let number = path
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(".");
+            (number, section)
+        })
     }
 
     /// Supply continuity for one lesson without replaying the entire book.
@@ -772,6 +749,28 @@ mod tests {
             panic!("The initial draft must be readable")
         };
         p.manuscript
+    }
+
+    /// An old outline can inform a revision without supplying a second opening.
+    #[test]
+    fn previous_outline_keeps_the_inquiry_without_its_script() {
+        let old = json!({
+            "motivation":"Plan a trip", "readerQuestion":"Which route is faster?",
+            "authorApproach":"Picture a map.", "readerAttention":"Count stops.",
+            "examplePurpose":"Compare routes.", "openQuestion":"What about transfers?",
+            "progression":[{"question":"Are fewer stops faster?", "guidance":"Point to the map.",
+                "discovery":"Time between stops varies."}]
+        });
+        let outline: TeachingOutline = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            json!(outline),
+            json!({
+                "motivation":"Plan a trip", "readerQuestion":"Which route is faster?",
+                "openQuestion":"What about transfers?",
+                "progression":[{"question":"Are fewer stops faster?",
+                    "discovery":"Time between stops varies."}]
+            })
+        );
     }
 
     /// A missing prerequisite can be inserted before the first publication.

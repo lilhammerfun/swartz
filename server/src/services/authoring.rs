@@ -7,8 +7,9 @@ use crate::{
     clients::llm,
     models::{
         Error, Result,
+        learning::TeachingOutline,
         learning::{Coverage, InstructionalDesign, LearningRequest},
-        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript, TeachingOutline},
+        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript},
         web::{Illustration, Original},
     },
     services::{connections, pedagogy, reading::ReadSections, web},
@@ -119,12 +120,13 @@ Preserve exact data, code, sources and image references useful to the subject. K
 product facts distinct from hypotheses, source claims distinct from deductions, and
 observed results distinct from predictions. Retain contradictions with their conditions
 or flag missing facts. An answer alone does not prove a claim. Do not invent sources.
-If useful, capture a teaching design that makes a specific difficulty visible, such as
-two cases with the same observation and different causes. Retain the reasoning between
-the starting example and the conclusion, including what to compare and why. Distinguish
-that teaching choice from the facts. Preserve familiar analogies and the
-question or plausible first attempt that made an example useful. Omit the
-conversation itself.
+A good explanation can lose its value when reduced to its conclusion.
+Keep the purpose that made it work. What did the learner want to
+understand and how did the explanation or demonstration help?
+Preserve the exact comparison, supporting steps, useful analogy or
+counterexample in material. Use design for the teaching opportunity if
+helpful. Keep its status distinct from established facts. Leave out the
+exchange itself and never invent a reaction or evidence of mastery.
 "#;
 
 /// Decide the structure before choosing a demonstration or drafting paragraphs.
@@ -149,19 +151,14 @@ Keep related reasoning together. A local clarification fits in a passage. Put us
 secondary context in a bounded aside. Omit unrelated material. Do not infer the
 importance of a topic from the length of a demonstration or expand the approved goal.
 
-For a first book or a changed central inquiry design the teaching outline
-in dialogue from the goal. Draft only its opening invitation in authorApproach.
-For a local revision use the current progression
-or recover the reader's starting point from the surrounding prose. In
-assignments explain how the reader can make the next discovery. Preserve
-the book's opening and unrelated steps outside the assigned scope.
-Locate missing knowledge after prerequisites and before dependent lessons. Explain
-the choice in rationale. In assignments identify each affected section by key, the
-question the reader brings from the goal or earlier prose, how any example
-helps answer it and the reasoning that leads to the conclusion. Note any
-helpful analogy or detour to preserve and any needed changes to adjacent
-prose, overviews and references. Protect unrelated content. Leave unsupported
-future lessons as headings.
+Respect the approved plan’s dialogue. If missing, design it from the goal
+for a first book or a changed central inquiry. For a local revision use the current progression
+or recover the reader's starting point from the surrounding prose. Preserve
+unrelated steps. Locate missing knowledge before dependent lessons.
+For each assignment name the key, what the reader will learn there
+and how it advances their goal. Where a demonstration helped, preserve
+what made it useful. Connect changes to surrounding prose and references.
+Explain placement in rationale. Keep unsupported future lessons as headings.
 For a structural change supply the entire outline in preorder, levels 1 to maxLevels,
 retaining existing keys and giving additions unique short keys. Retain all planned
 headings on first publication. Titles are plain text without numbers. Otherwise use
@@ -169,17 +166,13 @@ an empty outline. Use empty assignments and outline for unchanged."#;
 
 /// Book prose has its own audience and time of reading. Preserve the same narrative
 /// stance for new editions, automatic additions, manual selections and corrections.
-const AUTHOR: &str = r#"You are writing a textbook for independent reading. Imagine the
-finished book open on a desk months from now. Use stated experience in the plan
-or subject notes and what the book itself has established. Write directly about the
-subject in the language of the book, including all reader-visible metadata.
-
-Let dialogue or the goal guide the section. Choose how to teach it.
-Give a returning reader enough context to pick up the thread.
+const AUTHOR: &str = r#"The lesson goes in markdown. Use the course language for the lesson
+and visible metadata. Preserve the purpose of a useful explanation
+and the evidence that made it clear. Connect this step to the goal
+within the assigned scope and the surrounding lessons.
 Keep facts and assumptions consistent across sections. Prefer supplied
 facts to placeholders and explain what the evidence leaves open.
-The text must make sense to a new reader with the same background who has never met the
-author. Omit chat replies, evaluations of the reader, revision stories,
+Omit chat replies, evaluations of the learner, revision stories,
 discussion history and reports of research or tool use. A correction reads as a fact
 with conditions, or a comparison that makes the distinction apparent. A title names
 its subject even if the material was moved or demoted. Captions identify the relationship
@@ -214,10 +207,8 @@ Scope of work:
 - When a commission is present the editor has already chosen the structure
   and supplied the applicable dialogue. Leave your dialogue field empty.
   Follow commission.assignments and the proposed commission.outline when nonempty.
-  Your own outline must be empty. Use the assigned keys for changes. Make each central
-  question clear and give the reader room to reason toward its answer.
-  Keep the demonstration subordinate to the
-  explanation. Avoid a technical detour that becomes a different lesson. Revise any
+  Your own outline must be empty. Use the assigned keys for changes.
+  Keep a demonstration focused on the assigned subject. Revise any
   affected transitions and overviews together. Explain the editorial choice and its
   benefit in reason, using the commission rationale. Keep internal keys private.
 - currentBook contains only published content or newly planned headings. If a relevant
@@ -264,7 +255,7 @@ history. Include the impact of moving or removing material. For unchanged explai
 /// Both writers target Streamdown's default math mode. Enabling single-dollar
 /// parsing in the shared reader would change ordinary currency in existing books.
 pub(super) const TEXTBOOK_MARKDOWN: &str = r#"
-The reader interface supplies the section title. Omit duplicate headings.
+The interface supplies section titles. Put the lesson itself in markdown without duplicating titles.
 For math use double dollar delimiters even inline, for example $$x^2$$.
 For a displayed equation put each $$ on a line by itself. Reserve single
 dollar signs for currency. Avoid backslash delimiters. In JSON strings double
@@ -625,11 +616,12 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         passage.remove("originalText");
         passage.remove("currentText");
     }
+    let approved_dialogue = plan.and_then(|p| p.dialogue.as_ref());
     let mut material = json!({
         "firstEdition":base.head.is_none(),"wholeProject":generation.is_some(),
         "automatic":automatic,"guide":previous.map(|book|&book.guide),
-        "dialogue":previous.and_then(|book|book.dialogue.as_ref()),
-        "goal":approved_goal,"plan":plan,
+        "dialogue":approved_dialogue.or_else(|| previous.and_then(|book|book.dialogue.as_ref())),
+        "goal":approved_goal,"plan":plan.map(|p| json!({"overview":p.overview,"nodes":p.nodes})),
         "maxLevels":prefs.outline_depth,"currentBook":current_book,
         "bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
     });
@@ -655,7 +647,6 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             .preamble(pedagogy::CORE)
             .append_preamble(pedagogy::SYSTEMATIC)
             .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
-            .append_preamble(pedagogy::TEXTBOOK_NARRATION)
             .append_preamble(EDITOR);
         if tools && let Some((_, book)) = &base.head {
             chief = chief.tool(ReadSections::Editor(book.clone()));
@@ -679,7 +670,11 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         material["commission"] = json!({"rationale":decision.rationale,"assignments":decision.assignments,"outline":decision.outline});
         // Give the writer a single effective dialogue. Carry the editor's
         // decision into the proposal without asking the writer to copy it.
-        if let Some(dialogue) = &decision.dialogue {
+        if let Some(dialogue) = decision
+            .dialogue
+            .as_ref()
+            .filter(|_| approved_dialogue.is_none())
+        {
             material["dialogue"] = json!(dialogue);
         }
         Some((decision.outline, decision.dialogue))
@@ -693,8 +688,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::DESIGN)
         .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
-        .append_preamble(pedagogy::TEXTBOOK_NARRATION)
-        .append_preamble(TEXTBOOK_MARKDOWN);
+        .append_preamble(TEXTBOOK_MARKDOWN)
+        .append_preamble(pedagogy::TEACHING_EXAMPLE)
+        .append_preamble(pedagogy::ONE_TO_ONE_TEACHING);
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));
     }
@@ -713,6 +709,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     if let Some((outline, dialogue)) = commissioned {
         edit.outline = outline;
         edit.dialogue = dialogue;
+    }
+    if let Some(dialogue) = approved_dialogue {
+        edit.dialogue = Some(dialogue.clone());
     }
     let topics = edit
         .topics
