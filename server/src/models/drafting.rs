@@ -5,7 +5,7 @@ use super::{
     Error, Result,
     learning::{Impact, Plan},
     nonempty,
-    textbook::{Body, Change, Edit, Manuscript, Proposal, Section},
+    textbook::{Body, Change, Edit, Manuscript, Proposal, Section, TeachingDialogue},
     web::WebConnection,
 };
 use schemars::JsonSchema;
@@ -84,8 +84,9 @@ pub(crate) struct Author {
 pub(crate) struct Design {
     /// A reader-facing title in the language of the approved course.
     pub title: String,
-    /// The reader's reason for studying the subject, how their questions develop
-    /// and where examples and shared terminology will help answer them.
+    /// The author's plan for developing the reader's inquiry across the book.
+    pub dialogue: TeachingDialogue,
+    /// Knowledge map of dependencies, terminology and where explanations belong.
     pub guide: String,
     /// Course-specific choices that survive a restart until publication.
     pub brief: Brief,
@@ -332,6 +333,7 @@ impl Draft {
         } else if !self.author.adapt {
             design.brief.revise.clear();
         }
+        self.book.dialogue = Some(design.dialogue);
         self.book.guide = design.guide;
         self.brief = Some(design.brief);
         Ok(())
@@ -591,6 +593,8 @@ mod tests {
             .design(
                 serde_json::from_value(json!({
                     "title":"Routes","guide":"Use a common network",
+                    "dialogue":{"motivation":"Find a route","readerQuestion":"Which way?",
+                        "authorApproach":"Compare two paths","readerAttention":"Count hops"},
                     "brief":{"reason":"Explain routes","revise":["n1"],
                      "prerequisites":[{"chapter":"n4","requires":["n1"]}]}
                 }))
@@ -796,7 +800,11 @@ mod tests {
         draft
             .write(root, prose(json!([{"key":"n1","markdown":"New"}])), 2)
             .unwrap();
-        let resumed = start(Some((1, Saved::Working(draft))), grant);
+        let checkpoint = serde_json::to_value(&draft).unwrap();
+        let saved = serde_json::from_value(checkpoint).unwrap();
+        let resumed = start(Some((1, saved)), grant);
+        assert!(resumed.book.dialogue.is_some());
+        assert_eq!(resumed.book.dialogue, draft.book.dialogue);
         let remaining = resumed.workload(true, true);
         assert!(matches!(remaining.kind, WritingKind::ResumeRewrite));
         assert_eq!(remaining.sections, 3);

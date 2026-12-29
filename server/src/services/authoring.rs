@@ -8,7 +8,7 @@ use crate::{
     models::{
         Error, Result,
         learning::{Coverage, InstructionalDesign, LearningRequest},
-        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript},
+        textbook::{Action as EditAction, Change, Edit, Heading, Manuscript, TeachingDialogue},
         web::{Illustration, Original},
     },
     services::{connections, pedagogy, reading::ReadSections, web},
@@ -56,6 +56,10 @@ struct Commission {
     rationale: String,
     /// Assign teaching outcomes, limits on examples and continuity edits by section key.
     assignments: String,
+    /// Supply a new teaching dialogue for a first book or a revised inquiry.
+    /// A local edit normally follows the existing design.
+    #[serde(default)]
+    dialogue: Option<TeachingDialogue>,
     /// Existing sections whose entire source the writer needs when tools are
     /// unavailable and the commissioning editor saw only an outline and excerpts.
     #[serde(default)]
@@ -145,6 +149,10 @@ Keep related reasoning together. A local clarification fits in a passage. Put us
 secondary context in a bounded aside. Omit unrelated material. Do not infer the
 importance of a topic from the length of a demonstration or expand the approved goal.
 
+Design dialogue for a first book or when the central inquiry changes. For a
+local revision keep the book's dialogue, interpreting older books without
+one from their goal and text. In assignments connect each change to the
+part of that inquiry the reader has reached.
 Locate missing knowledge after prerequisites and before dependent lessons. Explain
 the choice in rationale. In assignments identify each affected section by key, the
 question the reader brings from the goal or earlier prose, how any example
@@ -166,7 +174,7 @@ subject in the language of the book, including all reader-visible metadata.
 
 The unit of composition is a section within a chapter. Choose the understanding its
 reader should leave with. Recover the purpose of studying the subject from
-the goal even if the existing guide or opening only describes a case. Within
+dialogue or, if absent, from the goal and existing explanations. Within
 the assigned scope, let the reader explore that question and see how the
 demonstration advances it. Let a returning reader pick up the thread.
 Use the approved design where it fits.
@@ -214,7 +222,11 @@ Scope of work:
   unsupported topics as headings. An explicit wholeProject generation needs prose.
 - Preserve the published book title on subsequent prose edits. The learner reviews
   title changes separately or alongside changes to the goal or plan.
-- When a commission is present the editor has already chosen the structure.
+- Without a commission supply dialogue for a new book or a changed central
+  inquiry. Otherwise omit that field. Use the current dialogue to orient
+  a local explanation without rewriting the rest of the book.
+- When a commission is present the editor has already chosen the structure
+  and supplied the applicable dialogue. Leave your dialogue field empty.
   Follow commission.assignments and the proposed commission.outline when nonempty.
   Your own outline must be empty. Use the assigned keys for changes. Make each central
   question clear and give the reader room to reason toward its answer.
@@ -630,6 +642,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
     let mut material = json!({
         "firstEdition":base.head.is_none(),"wholeProject":generation.is_some(),
         "automatic":automatic,"guide":previous.map(|book|&book.guide),
+        "dialogue":previous.and_then(|book|book.dialogue.as_ref()),
         "goal":approved_goal,"plan":plan,
         "maxLevels":prefs.outline_depth,"currentBook":current_book,
         "bookPassage":origin,"images":images.values().collect::<Vec<_>>(),
@@ -677,7 +690,12 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             material["currentBook"] = book.for_editor(|s| decision.read_keys.contains(&s.key));
         }
         material["commission"] = json!({"rationale":decision.rationale,"assignments":decision.assignments,"outline":decision.outline});
-        Some(decision.outline)
+        // Give the writer a single effective dialogue. Carry the editor's
+        // decision into the proposal without asking the writer to copy it.
+        if let Some(dialogue) = &decision.dialogue {
+            material["dialogue"] = json!(dialogue);
+        }
+        Some((decision.outline, decision.dialogue))
     } else {
         None
     };
@@ -705,8 +723,9 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         Some(&mut images),
     )
     .await?;
-    if let Some(outline) = commissioned {
+    if let Some((outline, dialogue)) = commissioned {
         edit.outline = outline;
+        edit.dialogue = dialogue;
     }
     let topics = edit
         .topics

@@ -67,6 +67,24 @@ fn result(value: Value) -> MockHttpResponse {
     learning_call("result", "final_result", value)
 }
 
+/// Exercise the same dialogue contract across tool and text-only providers.
+fn dialogue(question: &str) -> Value {
+    json!({
+        "motivation":"Choose a strategy under changing conditions.",
+        "readerQuestion":question,
+        "authorApproach":"Try the obvious choice, then change one condition.",
+        "examplePurpose":"Expose a cost the initial choice hides.",
+        "readerAttention":"Follow the same item through both choices.",
+        "openQuestion":"When would the other choice be better?"
+    })
+}
+
+/// Decode the editorial input independently of system instructions and schemas.
+fn writing_input(request: &Value) -> Value {
+    let message = request["messages"].as_array().unwrap().last().unwrap();
+    serde_json::from_str(message["content"].as_str().unwrap()).unwrap()
+}
+
 /// Demonstrate ambiguous delivery, priority subject to a prerequisite, a failed
 /// lesson, explicit retry, and the handover to ordinary editorial review.
 #[sqlx::test]
@@ -193,7 +211,7 @@ async fn commission_and_review(pool: PgPool) {
     let notes = || result(json!({"material":"Trace A to B","lessons":[]}));
     let model = SequencedHttpClient::new([
         result(
-            json!({"title":"Routes","guide":"Private design","brief":{"reason":"Teach routing",
+            json!({"title":"Routes","dialogue":dialogue("Which path should we take?"),"guide":"Private design","brief":{"reason":"Teach routing",
             "prerequisites":[{"chapter":"n3","requires":["n1"]}]}}),
         ),
         notes(),
@@ -230,6 +248,7 @@ async fn commission_and_review(pool: PgPool) {
             "Connect A to B."
         );
         assert!(partial["draft"]["manuscript"].get("guide").is_none());
+        assert!(partial["draft"]["manuscript"].get("dialogue").is_none());
         assert!(!partial.to_string().contains("Wrong assignment."));
         user.request(
             Method::POST,
@@ -502,7 +521,7 @@ async fn library_continuation(pool: PgPool) {
 
     let design = || {
         result(
-            json!({"title":"Transit","guide":"Use route 42","brief":{"reason":"Explain the map"}}),
+            json!({"title":"Transit","dialogue":dialogue("Which bus should we board?"),"guide":"Use route 42","brief":{"reason":"Explain the map"}}),
         )
     };
     let model = SequencedHttpClient::new([
@@ -664,12 +683,13 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     let later = start_turn(&user, &thread, &connection, "How does a queue differ?").await;
     user.completed(&later).await;
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
-    let guide = "How should a program choose what to process next?";
+    let inquiry = dialogue("How should a program choose what to process next?");
+    let guide = "Stacks first, then queues.";
     let material = "Try a stack when requests keep arriving.";
     let focus = "Can the oldest request wait forever?";
     let model = SequencedHttpClient::new([
         result(
-            json!({"title":"Replacement","guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
+            json!({"title":"Replacement","dialogue":inquiry,"guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
         ),
         result(json!({"material":material,"lessons":[{"keys":["n2"],"focus":focus}]})),
         result(json!({"changes":[
@@ -709,9 +729,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
             phase == 2
         );
         // Verify the actual handoff, independently of the instructional wording.
-        let message = request["messages"].as_array().unwrap().last().unwrap();
-        let records: Value = serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
+        let records = writing_input(&request);
         if phase > 0 {
+            assert_eq!(records["dialogue"], inquiry);
             assert_eq!(records["guide"], guide);
         }
         if phase == 2 {
@@ -728,6 +748,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     }
     let full = user.get(&book).await;
     assert!(!full.to_string().contains("Familiar with Rust."));
+    assert!(full["manuscript"].get("dialogue").is_none());
     assert_eq!(full["id"], sparse["id"]);
     assert_eq!(full["history"][0]["edition"], "0.1.1");
     assert_eq!(full["manuscript"]["sections"][0], *personal);
@@ -757,9 +778,10 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     .await;
     let next = jobs::claim(&pool).await.unwrap().unwrap();
     assert_eq!(next.run_id.to_string(), later.rsplit('/').next().unwrap());
+    let updated = dialogue("How can we make a choice fair?");
     let editor = SequencedHttpClient::new([
         brief_response("The oldest entry leaves first."),
-        answer(&json!({"action":"revise","rationale":"Explain queues","assignments":"Add to n2",
+        answer(&json!({"action":"revise","rationale":"Explain queues","assignments":"Add to n2","dialogue":updated,
             "readKeys":["n2"]}).to_string()),
         answer(&json!({"action":"revise","reason":"Include an example.",
             "changes":[{"key":"n2","markdown":"Remove the first item. A leaves before B."}],"topics":[2]}).to_string()),
@@ -771,6 +793,8 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     assert!(String::from_utf8_lossy(&sent[0].body).contains("Prefer Python."));
     for (phase, request) in sent.iter().enumerate().skip(1) {
         let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        let expected = if phase == 1 { &inquiry } else { &updated };
+        assert_eq!(&writing_input(&payload)["dialogue"], expected);
         let instructions = system_text(&payload);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
         assert_eq!(
@@ -782,9 +806,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     }
     let sections = |body: &[u8]| {
         let request: Value = serde_json::from_slice(body).unwrap();
-        let prompt = request["messages"].as_array().unwrap().last().unwrap();
-        let records: Value = serde_json::from_str(prompt["content"].as_str().unwrap()).unwrap();
-        records["currentBook"]["sections"].clone()
+        writing_input(&request)["currentBook"]["sections"].clone()
     };
     assert_eq!(sections(&sent[1].body)[0]["excerpt"], "opening");
     assert!(sections(&sent[2].body)[0].get("markdown").is_none());
@@ -804,7 +826,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     // needs both ends of this source, including the original support.
     let adapting = SequencedHttpClient::new([
         answer(
-            r#"{"title":"Structures","guide":"Compare orders","brief":{"reason":"Clarify removal","revise":["n1"]}}"#,
+            &json!({"title":"Structures","dialogue":updated,"guide":"Compare orders",
+            "brief":{"reason":"Clarify removal","revise":["n1"]}})
+            .to_string(),
         ),
         answer(r#"{"material":"Remove the last plate."}"#),
         answer(r#"{"changes":[{"key":"n1","markdown":"Lift the top plate first."}]}"#),
@@ -827,6 +851,8 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     worker.unwrap();
     let sent = adapting.requests();
     assert_eq!(sent.len(), 3);
+    let planner: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(writing_input(&planner)["dialogue"], updated);
     assert_eq!(sections(&sent[0].body)[0]["excerpt"], "opening");
     let replacement = &sections(&sent[2].body)[0];
     assert_eq!(replacement["markdown"], stack);
@@ -853,7 +879,9 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     .await;
     let rewriting = SequencedHttpClient::new([
         answer(
-            r#"{"title":"Ignored","guide":"Compare orders","brief":{"reason":"Walk through both cases","revise":[]}}"#,
+            &json!({"title":"Ignored","dialogue":inquiry,"guide":"Compare orders",
+            "brief":{"reason":"Walk through both cases","revise":[]}})
+            .to_string(),
         ),
         answer(r#"{"material":"Last plate first."}"#),
         answer(r#"{"changes":[{"key":"n1","markdown":"Lift B before A."}]}"#),
@@ -883,7 +911,12 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     assert_eq!(replacement["title"], adapted["manuscript"]["title"]);
     assert_eq!(replacement["sections"][0]["markdown"], "Lift B before A.");
     assert_eq!(replacement["sections"][1]["markdown"], "先取 A，再取 B。");
+    assert!(replacement.get("dialogue").is_none());
     assert_eq!(rewriting.requests().len(), 5);
+    for request in rewriting.requests().iter().skip(1) {
+        let payload = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(writing_input(&payload)["dialogue"], inquiry);
+    }
     let status = user.get(&format!("{book}/status")).await;
     let count = "Lift the top plate first.Remove the first item. A leaves before B."
         .chars()

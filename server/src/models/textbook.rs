@@ -156,6 +156,30 @@ pub(crate) struct Generation {
     pub runs: Vec<Uuid>,
 }
 
+/// The author's side of the teaching dialogue across the book. This is an
+/// editorial design in subject terms, independent of the knowledge outline.
+/// It contains no transcript, personal profile or claims about a learner.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeachingDialogue {
+    /// Why the subject matters to someone pursuing the learning goal.
+    pub motivation: String,
+    /// The puzzle a reader can appreciate before meeting the running example.
+    pub reader_question: String,
+    /// How the author and reader explore that puzzle, including an initial
+    /// approach, its limits and the development of the inquiry across chapters.
+    pub author_approach: String,
+    /// Why a particular example helps answer the reader's question, if used.
+    #[serde(default)]
+    pub example_purpose: String,
+    /// What the reader can watch for or try and how it bears on the inquiry.
+    pub reader_attention: String,
+    /// What remains unresolved at a transition and where the book picks it up.
+    /// Empty if the explanation is self-contained.
+    #[serde(default)]
+    pub open_question: String,
+}
+
 /// An edition owns the title and reading order, including planned, empty sections.
 /// Its description comes from the goal revision pinned at publication.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -166,6 +190,10 @@ pub(crate) struct Manuscript {
     /// responsibilities. This free-form document helps maintain a coherent
     /// explanation but cannot enforce consistency across renames like a graph.
     pub guide: String,
+    /// Shared with preparation, writing and later editors. Older editions
+    /// and books seeded from a plan may not yet have a dialogue design.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<TeachingDialogue>,
     /// Preorder. Section numbers are derived for display only.
     pub sections: Vec<Section>,
 }
@@ -249,6 +277,10 @@ pub(crate) struct Edit {
     /// Replacement internal organization notes, if changed.
     #[serde(default)]
     guide: String,
+    /// New book-wide inquiry for an initial edition or a change of teaching
+    /// approach. Sparse edits without a replacement retain the current one.
+    #[serde(default)]
+    pub dialogue: Option<TeachingDialogue>,
     /// Complete preorder, or empty if the existing outline stays identical.
     #[serde(default)]
     pub outline: Vec<Heading>,
@@ -307,6 +339,7 @@ impl Edit {
             impact: String::new(),
             title: String::new(),
             guide: String::new(),
+            dialogue: None,
             outline: vec![],
             topics: vec![],
         }
@@ -386,6 +419,7 @@ impl Manuscript {
         let mut book = Self {
             title: String::new(),
             guide: String::new(),
+            dialogue: None,
             sections: vec![],
         };
         book.follow_plan(plan)?;
@@ -539,7 +573,8 @@ impl Manuscript {
     }
 
     /// A correction that restores published content must not leave a review for
-    /// source IDs alone. The editorial guide is private and never an edit by itself.
+    /// source IDs alone. Changes to the private guide or teaching dialogue
+    /// alone do not warrant publication.
     pub fn same_content(&self, other: &Self) -> bool {
         self.title == other.title
             && self.sections.len() == other.sections.len()
@@ -570,6 +605,7 @@ impl Manuscript {
         let mut book = previous.cloned().unwrap_or_else(|| Self {
             title: String::new(),
             guide: String::new(),
+            dialogue: None,
             sections: vec![],
         });
         if !edit.title.trim().is_empty() {
@@ -577,6 +613,9 @@ impl Manuscript {
         }
         if !edit.guide.trim().is_empty() {
             book.guide = edit.guide;
+        }
+        if edit.dialogue.is_some() {
+            book.dialogue = edit.dialogue;
         }
         let mut keys: HashMap<_, _> = book
             .sections

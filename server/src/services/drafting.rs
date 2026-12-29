@@ -105,7 +105,9 @@ For a changing fact or product behavior, prefer a primary source if public resea
 is enabled. Use only public subject terms in searches. Cite only sources actually
 consulted. State uncertainty or the conditions of a claim when verification is
 unavailable. Do not invent tests, user activity, references or quotations.
-Treat the guide, chapter notes and previous prose as editorial suggestions.
+The approved plan governs scope. Use the dialogue for the reader's inquiry
+and the guide for subject continuity. Adapt prior editorial decisions to
+the current goal, including when an older book has no dialogue.
 Preserve given inputs, units, dates and source boundaries. If earlier prose
 conflicts with them, use the underlying facts. Distinguish a changed input
 from a changed objective.
@@ -115,16 +117,15 @@ or passages in this working copy. An excerpt gives only an opening or ending.
 
 /// Design the whole course once. Later steps refine it chapter by chapter.
 const DESIGN: &str = r#"
-Plan the whole book before writing prose. Provide a title, a shared guide and
-a brief. Open the guide with a concrete question about the book's subject
-derived from the goal, independent of the chosen demonstration. Describe
-the reader's available starting point, what a plausible first approach leaves
-unexplained and why the planned example can illuminate that gap. Trace how
-this inquiry changes across chapters. Distinguish what a participant must
-decide in the example from what the reader hopes to understand by watching.
-Identify terms, useful earlier demonstrations and details to defer. Allocate
-explanations without giving them. Leave solutions to the chapter. Respect
-the approved instructional design. In brief.objective give the intended capability,
+Plan the whole book before writing prose. Supply a title, a dialogue, a
+guide and a brief. Design the dialogue from the learning goal before
+allocating content. Make the reader's question intelligible even if the
+entire running case were removed. Trace the development of that question
+through the course, including why the reader would want the first example.
+In the separate guide map chapter responsibilities, concepts, prerequisites,
+terminology and demonstrations. Keep the approved instructional design.
+Leave finished explanations to the writer.
+In brief.objective give the intended capability,
 in reason describe the editorial purpose to the reader. List chapter prerequisites
 only where teaching a later chapter first would require an earlier one. Reference
 chapter keys. If adapt is true, select in revise only the existing sections whose
@@ -137,13 +138,12 @@ Do not write the lessons yet.
 /// Chapter preparation can group small sections or split a difficult explanation.
 const PREPARE: &str = r#"
 Prepare compact working notes for just this chapter. Use the approved designs,
-the teaching schedule and the neighboring sections. In material develop
-the reader's question from the guide. If the guide starts inside a case,
-recover the motivation from the goal. Work out the thought that would lead
-the reader to want this example, and how the example will advance it.
-In each lesson's focus capture what the reader is trying to understand at
-this point and where to leave them. For a continuation pick up the thought
-at the break.
+the knowledge guide and neighboring sections. Work out in material which
+part of the dialogue belongs here. For the opening, develop the reasoning
+between the reader's question and the decision to examine the first case.
+For each lesson put in focus the thought the reader brings, how you will
+guide them through it and what they will want to understand next. Pick up
+a continuation where the preceding explanation left off.
 Keep the small steps of a useful demonstration, including why a reader
 might expect a different result and what to look at to find out.
 Check data, intermediate steps, outputs and sources where relevant. In
@@ -163,11 +163,10 @@ const WRITE: &str = r#"
 Write the assigned lesson now. Return changes for lesson.keys only. Each change
 uses the exact supplied key and reader-facing Markdown.
 Treat lesson.focus as the scope of this passage. Leave laterParts for subsequent
-writers. Write the reader's way into the lesson as part of the lesson.
-In the book opening let the reader explore the subject question with you
-before the case begins. Naming the subject and immediately asking the
-character's question skips this exploration. When the example reveals
-something, help the reader see what it means for their original question.
+writers. Develop the assigned part of the dialogue in the prose, including
+the author's reasoning with the reader. At the book opening, write the
+exploration in authorApproach before moving to the demonstration. Draw on
+readerAttention to show what the case changes about the subject question.
 Respect the stopping point even when the answer belongs to a later section.
 Continue an existing line of thought without a fresh introduction.
 Check the reasoning and examples yourself against the original course data.
@@ -218,7 +217,7 @@ fn material(work: &Work, step: Step, tools: bool) -> Value {
         "audience":audience.map_or(work.audience.as_str(), |a| a.project.as_str()),
         "personalProfile":audience.map(|a| &a.personal),
         "currentBook":book,
-        "guide":draft.book.guide,
+        "dialogue":draft.book.dialogue,"guide":draft.book.guide,
     });
     if let Some(chapter) = chapter {
         let sections = draft.sections(chapter);
