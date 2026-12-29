@@ -1586,6 +1586,55 @@ small {
   .composer {
     margin-block: 8px 12px;
   }
+  /* Only a thread shares its height with message history. Keep the editor
+     open while a toolbar menu has moved focus into its portal. */
+  .thread-pane
+    > .composer
+    [data-slot="input-group"]:not(
+      :has(
+        textarea:focus,
+        .model-picker:focus-within,
+        .composer-effort:focus,
+        .composer-context:focus,
+        .composer-toolbar [data-state="open"]
+      )
+    ) {
+    flex-flow: row wrap;
+    padding: 6px 8px;
+
+    [data-align="block-start"] {
+      padding: 0 0 6px;
+    }
+    textarea {
+      field-sizing: fixed;
+      min-width: 0;
+      min-height: 44px;
+      max-height: 44px;
+      /* A transparent border keeps the whole row tappable without exposing
+         adjacent lines of a multiline draft in the textarea's padding. */
+      border: 10px solid transparent;
+      padding: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      &::placeholder {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+    .composer-toolbar {
+      display: contents;
+    }
+    .composer-toolbar > :first-child {
+      order: -1;
+    }
+    :is(.composer-context, .model-picker, .composer-effort) {
+      /* Radix must still be able to focus the trigger as the menu closes. */
+      position: absolute;
+      clip-path: inset(50%);
+    }
+  }
   .messages-content {
     padding-block: 20px;
   }

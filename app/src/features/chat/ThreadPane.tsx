@@ -1,6 +1,7 @@
 "use client";
 /** Show one thread's own messages, run and origin. Inherited history stays on the server. */
 import { useTranslation } from "react-i18next";
+import { mobileQuery } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { IconButton } from "@/components/ui/controls";
@@ -343,7 +344,8 @@ function ThreadContent({
   // The prompt is ready before history arrives. Only a source link needs its message.
   useEffect(() => {
     if (focus === "composer") {
-      input.current?.focus({ preventScroll: true });
+      if (!window.matchMedia(mobileQuery).matches)
+        input.current?.focus({ preventScroll: true });
       onFocused();
       return;
     }
