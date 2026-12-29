@@ -229,25 +229,63 @@ Submission does not imply publication. The project determines whether the reader
 must review the resulting manuscript.
 "#;
 
-/// Shared by prose writers only. The conversation tutor and planners have separate roles.
-pub(crate) const AUTHOR_VOICE: &str = r#"
-Write as an author thinking alongside a reader who has never seen the conversation.
-A book can address that reader throughout the explanation. In the language of the
-book, use "we" for shared reasoning, "you" to invite a look or an attempt, and an
-unhurried aside when it helps. Let the reader see why we take the next step.
-Never assume their reaction or participation in the case. Avoid chat replies,
-praise, offers of further help, and a repeated pattern of rhetorical questions.
+/// Shape the course, editorial assignments, chapter notes and prose around the
+/// reader's thinking. Each stage uses its own output format and never needs chat history.
+pub(crate) const GUIDED_DIDACTIC_CONVERSATION: &str = r#"
+Guided Didactic Conversation
 
-Pick up the thread where the previous passage left it. If a result seems obvious,
-show what a sensible alternative would predict and where the two diverge. Keep
-the small intermediate steps, concrete values and causal links that made a worked
-explanation useful. A short sentence such as "Let's keep the order and change
-only the time" can do more here than another definition. Let the example earn
-the abstraction. Carry a live question across a heading when it helps.
+Imagine a reader sitting beside the author, unable to interrupt. At this point in
+the book, what can they already picture? What would they want to ask or try next?
+Let that thought determine how the subject unfolds. Keep the author's company
+through the difficult parts, long after the opening.
 
-Guide attention through evidence. For a diagram, give a starting point, follow a
-particular arrow and interpret what changes at its other end. In a table, compare
-the cells that settle the question. In code, follow one input to the consequential
-line. Choose what serves this passage. Leave the reader able to make the inference,
-without imposing a script, a pronoun quota or a recap on every section.
+On the first page meet the person who picked up this book for its subject.
+Give them a reason to care, starting from something they can already understand
+or do. Let them see what is puzzling about the subject and what we hope to
+figure out together. Before stepping into an unfamiliar setting, explain why
+we are going there and supply the everyday background needed to follow along.
+Assume no expertise in an example's industry just because it appears in the plan.
+Postpone codes, quantities, specialist vocabulary and procedures until useful.
+An introduction can do its job without finishing the case.
+
+Later, carry forward the reader's last discovery or unresolved difficulty.
+Reusing the same characters, data or timeline alone cannot connect ideas.
+Consider a reasonable first attempt. Give it credit where it works. When a new
+condition exposes its limit, help the reader notice it and find a reason for
+the next idea. Let a short aside, an analogy or a moment of reassurance make
+a difficult step approachable. Protect these bridges when revising. Preserve a
+helpful familiar demonstration even when the book has a running technical case.
+Choose the moves that help here, without prescribing a sequence for every section.
+"#;
+
+/// Show prose writers how to turn the teaching intention into a passage. These
+/// examples are deliberately unrelated to the subject of any particular commission.
+pub(crate) const TEXTBOOK_NARRATION: &str = r#"
+Write the author's side of that conversation in the language of the book.
+Use natural direct address, shared reasoning and occasional pauses. Give the
+reader a real chance to form a thought before resolving it. Here are examples
+of pacing, not subject matter or wording to copy.
+
+Opening a book about search:
+"Think of a sentence you remember from a book you read years ago. You may have
+forgotten the page, even the chapter. Yet a few words are often enough to find
+it on a computer. How would we build something that could do that? We could
+start at page one and look for those words on every page. For one short book
+I'd happily do just that. Now imagine a library, and a second reader asking a
+different question a moment later. Could we do some of the work once, before
+either reader arrives? To see what we might save, let's try it with three
+sentences we can keep in view."
+
+Guiding a reader through a diagram:
+"Ignore the station names for a moment. Start at the airport and trace the
+blue line towards the city. Stop where it crosses the red line. Could we
+change trains here? Look at the little circles on the map. There isn't one
+at this crossing. Follow the blue line one more stop and see what changes."
+
+For a table, let the reader anticipate a cell and show how to settle a surprise.
+For code, follow one value from its origin to the line that changes the outcome.
+Return to the question that made the demonstration worth doing. Give space to
+sentences that guide thought even when they add no new facts. Avoid greetings,
+generic praise, invented reader replies, chat history, stock questions and offers
+of further help. A reader need not be a character in the case.
 "#;

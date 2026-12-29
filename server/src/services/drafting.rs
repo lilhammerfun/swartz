@@ -116,10 +116,12 @@ or passages in this working copy. An excerpt gives only an opening or ending.
 /// Design the whole course once. Later steps refine it chapter by chapter.
 const DESIGN: &str = r#"
 Plan the whole book before writing prose. Provide a title, a shared guide and
-a brief. Write the guide as a short teaching schedule keyed by chapter. For
-each chapter name the new capability, the terms to introduce, what to reuse
-from an earlier example and what to leave for later. Allocate explanations
-without giving them. Leave answers, rules, code and results to the chapter. Respect
+a brief. In the chapter guide trace how the reader's questions develop.
+Start with why someone interested in the subject would want to explore it,
+what familiar experience gives them a foothold and why the chosen case helps.
+For later chapters connect a new capability to what the reader can now see
+but cannot yet explain or do. Identify terms, useful earlier demonstrations
+and details to defer. Allocate explanations without giving them. Leave answers, rules, code and results to the chapter. Respect
 the approved instructional design. In brief.objective give the intended capability,
 in reason describe the editorial purpose to the reader. List chapter prerequisites
 only where teaching a later chapter first would require an earlier one. Reference
@@ -133,13 +135,16 @@ Do not write the lessons yet.
 /// Chapter preparation can group small sections or split a difficult explanation.
 const PREPARE: &str = r#"
 Prepare compact working notes for just this chapter. Use the approved designs,
-the teaching schedule and the neighboring sections. In material work out the hard
-step using concrete data. Check the result against the starting conditions and
-a changed case. Check example signatures, intermediate states and outputs. Name
-source limitations. Note where a reader might lose the thread, the question left
-by the preceding passage and how to guide attention through an example or figure
-to resolve it. Keep the useful intermediate reasoning. Leave the exposition for the writer. For calculations in these private notes use
-plain text and Unicode operators such as ≤ or ≥. Avoid TeX and backslashes.
+the teaching schedule and the neighboring sections. In material work out
+how to bring a reader into the chapter, what might stop them and how to
+help them think it through. Give each lesson a specific teaching purpose
+in focus. For an opening, plan the invitation into the subject before any
+scenario. For a continuation, pick up the reader's thought at the break.
+Keep the small steps of a useful demonstration, including why a reader
+might expect a different result and what to look at to find out.
+Check data, intermediate steps, outputs and sources where relevant. In
+private notes use plain text and Unicode operators such as ≤ or ≥ instead
+of TeX and backslashes. Leave finished prose to the writer.
 
 Assign each target key once, in reading order. A lesson includes its worked
 example, explanation and application. Adjacent short headings may share a
@@ -154,12 +159,15 @@ const WRITE: &str = r#"
 Write the assigned lesson now. Return changes for lesson.keys only. Each change
 uses the exact supplied key and reader-facing Markdown.
 Treat lesson.focus as the scope of this passage. Leave laterParts for subsequent
-writers. Begin with the explanation itself. Work through a case before generalizing.
+writers. Write the reader's way into the lesson as part of the lesson.
+For the book opening, address the reader's interest in the subject before
+introducing the people, incidents or data of a case. Let a later passage
+continue the thought already in progress without a fresh introduction.
 Check the reasoning and examples yourself against the original course data.
 When teaching code, trace each signature, value and use. Distinguish compile
 errors from runtime behavior. Never claim a test ran without its actual result.
-Help the reader recognize when the result applies in a changed situation. Keep openings
-useful, avoid summaries of future prose, avoid a uniform template. Preserve prior
+Help the reader recognize when the result applies in a changed situation.
+Avoid a uniform template or a list of coming attractions. Preserve prior
 terminology, join to related sections and use seeAlso for useful keys. For a
 revision supply the complete replacement and retain useful worked examples.
 For rewrite, teach the assigned content afresh. Use the original for its substance,
@@ -313,14 +321,15 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
     let mut agent = AgentBuilder::new(model)
         .add_hook(meter)
         .preamble(pedagogy::CORE)
-        .append_preamble(COURSE);
+        .append_preamble(COURSE)
+        .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION);
     // A course map assigns explanations. Asking for finished demonstrations
     // at this stage can turn an early conjecture into every author's premise.
     agent = match step {
         Step::Design => agent.append_preamble(pedagogy::SYSTEMATIC),
         Step::Write { .. } => agent
             .append_preamble(pedagogy::DESIGN)
-            .append_preamble(pedagogy::AUTHOR_VOICE)
+            .append_preamble(pedagogy::TEXTBOOK_NARRATION)
             .append_preamble(authoring::TEXTBOOK_MARKDOWN),
         _ => agent,
     };

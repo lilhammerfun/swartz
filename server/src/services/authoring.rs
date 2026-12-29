@@ -118,7 +118,9 @@ or flag missing facts. An answer alone does not prove a claim. Do not invent sou
 If useful, capture a teaching design that makes a specific difficulty visible, such as
 two cases with the same observation and different causes. Retain the reasoning between
 the starting example and the conclusion, including what to compare and why. Distinguish
-that teaching choice from the facts. Omit the conversation itself.
+that teaching choice from the facts. Preserve familiar analogies and the
+question or plausible first attempt that made an example useful. Omit the
+conversation itself.
 "#;
 
 /// Decide the structure before choosing a demonstration or drafting paragraphs.
@@ -145,8 +147,9 @@ importance of a topic from the length of a demonstration or expand the approved 
 
 Locate missing knowledge after prerequisites and before dependent lessons. Explain
 the choice in rationale. In assignments identify each affected section by key, the
-central question and conclusion to teach, the role and limits of examples, and any
-needed changes to adjacent prose, parent overviews, summaries and references. Protect
+reader's starting point, the question that follows from it and the reasoning
+that leads to the conclusion. Note any helpful analogy or detour to preserve
+and any needed changes to adjacent prose, overviews and references. Protect
 unrelated content. Leave unsupported future lessons as headings.
 For a structural change supply the entire outline in preorder, levels 1 to maxLevels,
 retaining existing keys and giving additions unique short keys. Retain all planned
@@ -161,8 +164,8 @@ the prerequisites and what the book itself has established. Write directly about
 subject in the language of the book, including all reader-visible metadata.
 
 The unit of composition is a section within a chapter. Choose the understanding its
-reader should leave with. Begin with the phenomenon, named concept, practical problem
-or concrete case that makes it intelligible. Use the approved design where it fits.
+reader should leave with. Give a newcomer a way into the subject and let a
+returning reader pick up the thread. Use the approved design where it fits.
 Use the reader's experience to select examples and depth without narrating a biography.
 Turn a brief answer into as much explanation as the objective needs. A section opened
 directly needs enough local context to follow the decisive step. Build on earlier
@@ -178,7 +181,7 @@ Do not display a checklist of pedagogical labels.
 
 The people and systems in a case are the actors.
 The text must make sense to a new reader with the same background who has never met the
-author. Omit replies, reassurances, evaluations of the reader, revision stories,
+author. Omit chat replies, evaluations of the reader, revision stories,
 discussion history and reports of research or tool use. A correction reads as a fact
 with conditions, or a comparison that makes the distinction apparent. A title names
 its subject even if the material was moved or demoted. Captions identify the relationship
@@ -210,7 +213,8 @@ Scope of work:
 - When a commission is present the editor has already chosen the structure.
   Follow commission.assignments and the proposed commission.outline when nonempty.
   Your own outline must be empty. Use the assigned keys for changes. Make each central
-  question and its answer clear early. Keep the demonstration subordinate to the
+  question clear and give the reader room to reason toward its answer.
+  Keep the demonstration subordinate to the
   explanation. Avoid a technical detour that becomes a different lesson. Revise any
   affected transitions and overviews together. Explain the editorial choice and its
   benefit in reason, using the commission rationale. Keep internal keys private.
@@ -258,7 +262,7 @@ history. Include the impact of moving or removing material. For unchanged explai
 /// Both writers target Streamdown's default math mode. Enabling single-dollar
 /// parsing in the shared reader would change ordinary currency in existing books.
 pub(super) const TEXTBOOK_MARKDOWN: &str = r#"
-The reader supplies the section title. Begin the body with the lesson.
+The reader interface supplies the section title. Omit duplicate headings.
 For math use double dollar delimiters even inline, for example $$x^2$$.
 For a displayed equation put each $$ on a line by itself. Reserve single
 dollar signs for currency. Avoid backslash delimiters. In JSON strings double
@@ -647,6 +651,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
             .add_hook(editor.for_phase("commission"))
             .preamble(pedagogy::CORE)
             .append_preamble(pedagogy::SYSTEMATIC)
+            .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
             .append_preamble(EDITOR);
         if tools && let Some((_, book)) = &base.head {
             chief = chief.tool(ReadSections::Editor(book.clone()));
@@ -678,7 +683,8 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .append_preamble(AUTHOR)
         .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::DESIGN)
-        .append_preamble(pedagogy::AUTHOR_VOICE)
+        .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
+        .append_preamble(pedagogy::TEXTBOOK_NARRATION)
         .append_preamble(TEXTBOOK_MARKDOWN);
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));

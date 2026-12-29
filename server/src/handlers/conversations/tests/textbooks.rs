@@ -42,7 +42,7 @@ pub(super) async fn approve_course(
 
 /// Inspect the DeepSeek system message separately from user text and history.
 /// The assertions check role routing without prescribing the model's response.
-fn system_text(request: &Value) -> &str {
+pub(super) fn system_text(request: &Value) -> &str {
     let system = &request["messages"][0];
     assert_eq!(system["role"], "system");
     system["content"][0]["text"].as_str().unwrap()
@@ -301,6 +301,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(system_text(&lesson).contains(pedagogy::CONVERSATION));
     assert!(system_text(&lesson).contains(pedagogy::TUTOR));
     assert!(system_text(&lesson).contains(pedagogy::DESIGN));
+    assert!(!system_text(&lesson).contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
     assert!(system_text(&lesson).contains("Review disjoint fields"));
     let pending = user.get(&book).await;
     assert_eq!(pending["jobs"].as_array().unwrap().len(), 1);
@@ -1612,6 +1613,9 @@ async fn chat_revision(pool: PgPool) {
             .unwrap(),
     )
     .unwrap();
+    // Direct revisions can bypass the commissioning editor.
+    assert!(system_text(&prompt).contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
+    assert!(system_text(&prompt).contains(pedagogy::TEXTBOOK_NARRATION));
     assert_eq!(material["revisionRequests"], json!([brief, correction]));
     assert_eq!(material["automatic"], false);
     for field in [

@@ -583,8 +583,8 @@ async fn library_continuation(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
 async fn fill_existing_then_discuss(pool: PgPool) {
-    use super::textbooks::{brief_response, claim_after_idle, commission};
-    use crate::services::authoring;
+    use super::textbooks::{brief_response, claim_after_idle, commission, system_text};
+    use crate::services::{authoring, pedagogy};
     let chat = SequencedHttpClient::new([
         answer("The last entry comes off first."),
         answer("The oldest entry leaves first."),
@@ -696,7 +696,15 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(scope, ("fill".into(), 1, true));
-    for call in model.requests() {
+    // Planning and preparation guide the reader without producing sample prose.
+    for (phase, call) in model.requests().iter().enumerate() {
+        let request: Value = serde_json::from_slice(&call.body).unwrap();
+        let instructions = system_text(&request);
+        assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
+        assert_eq!(
+            instructions.contains(pedagogy::TEXTBOOK_NARRATION),
+            phase == 2
+        );
         let body = String::from_utf8_lossy(&call.body);
         assert!(body.contains("Familiar with Rust."));
         assert!(!body.contains("Prefer Python."));
@@ -748,7 +756,14 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     let sent = editor.requests();
     assert_eq!(sent.len(), 3);
     assert!(String::from_utf8_lossy(&sent[0].body).contains("Prefer Python."));
-    for request in &sent[1..] {
+    for (phase, request) in sent.iter().enumerate().skip(1) {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        let instructions = system_text(&payload);
+        assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
+        assert_eq!(
+            instructions.contains(pedagogy::TEXTBOOK_NARRATION),
+            phase == 2
+        );
         let body = String::from_utf8_lossy(&request.body);
         assert!(!body.contains("Prefer Python."));
     }
