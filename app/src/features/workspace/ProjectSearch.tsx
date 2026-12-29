@@ -1,6 +1,6 @@
 "use client";
 /** Search project conversations, textbook sections and account notes. Only selecting a result changes the workspace. */
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { IconTextbook } from "@/components/IconTextbook";
@@ -264,12 +264,15 @@ function SearchList({
 /** Let CodeMirror keep Mod-K for inserting links. Never stack search over another modal. */
 export default function ProjectSearch({
   project,
+  pending,
   open,
   onOpenChange,
   onSelect,
 }: {
   /** Scope chats and textbook sections to the active project. */
-  project: Project;
+  project?: Project;
+  /** While the dialog resolves the active project, allow a failed read to be retried. */
+  pending: ReactNode;
   /** Shared by the navigation button and the workspace shortcut. */
   open: boolean;
   /** Close on dismissal or selection, even with the navigation drawer unmounted. */
@@ -327,14 +330,18 @@ export default function ProjectSearch({
         <DialogTitle className="sr-only">
           {tr("Search project and notes")}
         </DialogTitle>
-        <SearchList
-          project={project}
-          select={(item) => {
-            navigating.current = true;
-            onOpenChange(false);
-            onSelect(item);
-          }}
-        />
+        {project ? (
+          <SearchList
+            project={project}
+            select={(item) => {
+              navigating.current = true;
+              onOpenChange(false);
+              onSelect(item);
+            }}
+          />
+        ) : (
+          pending
+        )}
       </DialogContent>
     </Dialog>
   );

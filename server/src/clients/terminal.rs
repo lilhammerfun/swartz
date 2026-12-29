@@ -198,8 +198,9 @@ mod tests {
     #[ignore = "requires Docker and a local SWARTZ_TERMINAL_IMAGE with Bash and GNU timeout"]
     async fn isolated_bash() {
         let bash = Bash::new(std::env::var("SWARTZ_TERMINAL_IMAGE").unwrap());
+        // A kernel may expose files such as bonding_masters next to the interface directories.
         let value = bash.execute(
-            "set -e\ntest \"$(id -u)\" != 0\ntest \"$(ls /sys/class/net)\" = lo\ntest ! -e /var/run/docker.sock\ntest -z \"$DATABASE_URL\"\ntouch /tmp/first\necho $((6*7))\necho done >&2"
+            "set -e\ntest \"$(id -u)\" != 0\ntest \"$(echo /sys/class/net/*/)\" = /sys/class/net/lo/\ntest ! -e /var/run/docker.sock\ntest -z \"$DATABASE_URL\"\ntouch /tmp/first\necho $((6*7))\necho done >&2"
         ).await.unwrap();
         assert_eq!(
             value,

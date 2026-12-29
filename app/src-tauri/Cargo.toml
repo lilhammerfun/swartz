@@ -4,7 +4,7 @@ authors = ["OpenSwartz contributors"]
 version = "0.1.0"
 description = "A personal learning book, written through exploration"
 edition = "2024"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "AGPL-3.0-only"
 
 # Cargo manifest reference: https://doc.rust-lang.org/cargo/reference/manifest.html
 

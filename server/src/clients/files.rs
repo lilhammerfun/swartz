@@ -15,7 +15,11 @@ pub fn configure() -> anyhow::Result<()> {
         return Ok(());
     };
     let client = AmazonS3Builder::new()
-        .with_allow_http(endpoint.starts_with("http://127.0.0.1:"))
+        // Compose runs its private S3 service on a separate container network.
+        .with_allow_http(
+            endpoint.starts_with("http://127.0.0.1:")
+                || std::env::var("SWARTZ_S3_ALLOW_HTTP").as_deref() == Ok("true"),
+        )
         .with_endpoint(endpoint)
         .with_virtual_hosted_style_request(false)
         .with_region(std::env::var("SWARTZ_S3_REGION")?)

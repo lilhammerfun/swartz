@@ -25,8 +25,8 @@ pub(crate) enum Subject {
 pub(crate) struct Review {
     /// Server-issued question or editorial job ID, distinct from a provider call ID.
     pub id: Uuid,
-    /// The original run, including when the editor finishes after that run.
-    pub run: Uuid,
+    /// Originating exchange, absent only for a textbook commissioned directly from a plan.
+    pub run: Option<Uuid>,
     /// The authenticated owner of the preview.
     pub user: Uuid,
     /// Business operation that prepared the preview.

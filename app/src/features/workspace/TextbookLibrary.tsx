@@ -1,4 +1,4 @@
-/** Browse the account's published textbooks and drafts without changing the active chat. */
+/** Browse the account's published textbooks without changing the active chat. */
 import { useState } from "react";
 import { FavoriteAction } from "./Favorites";
 import LibraryCard from "./LibraryCard";
@@ -10,10 +10,7 @@ import { Alert } from "@/components/ui/alert";
 import { LibraryCardSkeleton } from "@/components/LoadingViews";
 import { errorText } from "@/lib/api";
 import type { Project } from "@/lib/types";
-import {
-  editorLabel,
-  textbookStatusOptions,
-} from "@/features/textbook/useTextbookStatus";
+import { textbookStatusOptions } from "@/features/textbook/useTextbookStatus";
 import { LibraryHeading } from "./LibrarySection";
 import LibraryFilters from "./LibraryFilters";
 import { textbookHref } from "./navigation";
@@ -24,12 +21,15 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
   const [query, setQuery] = useState("");
   const [byTitle, setByTitle] = useState(false);
   const statuses = useQueries({
-    queries: projects.map((project) => textbookStatusOptions(project.id)),
+    queries: projects.map((project) => ({
+      ...textbookStatusOptions(project.id),
+      refetchInterval: false as const,
+    })),
   });
   const term = query.trim().toLocaleLowerCase();
   const books = projects.flatMap((project, index) => {
     const status = statuses[index].data;
-    if (!status || (!status.version && !status.jobs.length)) return [];
+    if (!status?.version) return [];
     const title = status.title || project.title;
     if (
       ![title, project.title].some((text) =>
@@ -37,8 +37,7 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
       )
     )
       return [];
-    // Unpublished books have only their queue history. Reading a book never changes its order.
-    const updatedAt = status.publishedAt ?? status.jobs.at(-1)?.createdAt;
+    const updatedAt = status.publishedAt;
     return [
       {
         project,
@@ -83,7 +82,6 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
       )}
       <ul className="library-card-grid">
         {books.map(({ project, title, status }) => {
-          const label = editorLabel(status, tr);
           return (
             <LibraryCard
               key={project.id}
@@ -99,8 +97,9 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
                 ) : undefined
               }
               title={title}
+              preview={status.preview}
               metadata={
-                (title !== project.title || status.edition || label) && (
+                (title !== project.title || status.edition) && (
                   <>
                     {title !== project.title && (
                       <span className="truncate" title={project.title}>
@@ -108,11 +107,6 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
                       </span>
                     )}
                     {status.edition && <span>{status.edition}</span>}
-                    {label && (
-                      <span className="shrink-0 text-[var(--accent-ink)]">
-                        {label}
-                      </span>
-                    )}
                   </>
                 )
               }

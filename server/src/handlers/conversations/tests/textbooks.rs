@@ -44,12 +44,12 @@ async fn approve_edit(user: &Account, book: &str, expected: &str) {
 }
 
 /// Supply the structured subject material at the model transport boundary.
-fn brief_response(material: &str) -> MockHttpResponse {
+pub(super) fn brief_response(material: &str) -> MockHttpResponse {
     answer(&json!({"subject":"Data structures", "material":material}).to_string())
 }
 
 /// Supply a structural decision independently of the final writing call.
-fn commission(edit: &Value) -> MockHttpResponse {
+pub(super) fn commission(edit: &Value) -> MockHttpResponse {
     answer(
         &json!({"action":"revise","rationale":"Keep the lesson discoverable.",
         "assignments":"Teach the central distinction before the example.",
@@ -326,7 +326,9 @@ async fn textbook_lifecycle(pool: PgPool) {
     let favorites = user.get("/favorites").await;
     assert_eq!(favorites["items"][0]["sectionId"], headings[0]["id"]);
     assert_eq!(favorites["items"][0]["title"], "Ownership");
+    assert!(favorites["items"][0].get("preview").is_none());
     assert_eq!(favorites["items"][1]["title"], "Using Rust");
+    assert_eq!(favorites["items"][1]["preview"], "Build a Rust CLI");
     assert_eq!(other.get("/favorites").await["items"], json!([]));
     let hits = user
         .get(&format!("{root}/search?q=MOVING&kind=textbook"))
@@ -346,14 +348,21 @@ async fn textbook_lifecycle(pool: PgPool) {
     other
         .request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
         .await;
+    // The second heading is still empty. Only a readable body can receive a visit.
+    user.request(Method::POST, &visit, json!({}), StatusCode::NOT_FOUND)
+        .await;
+    let visit = format!(
+        "{book}/revisions/1/sections/{}/open",
+        headings[0]["id"].as_str().unwrap()
+    );
     for _ in 0..2 {
         user.request(Method::POST, &visit, json!({}), StatusCode::NO_CONTENT)
             .await;
     }
     let opened = user.get(&sections).await;
     assert_eq!(opened.as_array().unwrap().len(), 3);
-    assert!(opened[1]["lastOpenedAt"].is_string());
-    assert!(opened[0]["lastOpenedAt"].is_null());
+    assert!(opened[0]["lastOpenedAt"].is_string());
+    assert!(opened[1]["lastOpenedAt"].is_null());
     let learning = user.context(&pool, &project).await;
     assert_eq!(learning["goal"]["markdown"], "Build a Rust CLI");
     assert_eq!(v1["description"], learning["goal"]);
@@ -365,7 +374,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(!v1["manuscript"].to_string().contains("Build a Rust CLI"));
     assert_eq!(
         user.get(&status).await,
-        json!({"version":1,"title":"Using Rust","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
+        json!({"version":1,"title":"Using Rust","preview":"Build a Rust CLI","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
     );
     assert_eq!(
         v1["manuscript"]["sections"][0]["sources"]
@@ -1599,19 +1608,9 @@ async fn chat_revision(pool: PgPool) {
     )
     .await;
     user.completed(&check).await;
-    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
-    assert!(automatic.automatic());
-    let base = jobs::base(&pool, &automatic).await.unwrap();
-    jobs::finish(
-        &pool,
-        &automatic,
-        &base,
-        crate::models::textbook::Change::Unchanged,
-        vec![],
-        &[],
-    )
-    .await
-    .unwrap();
+    // Asking for job status cannot submit another job. A revision requested
+    // alongside a lookup in the next exchange must still run.
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let mixed = start_turn(
         &user,
         &thread,

@@ -2,3 +2,4 @@
 pub mod authoring;
 pub mod catalog;
 pub mod conversations;
+pub mod drafts;

@@ -51,9 +51,12 @@ function useEdition(project: string, current: BookView, version: number) {
   const query = useQuery({
     queryKey: ["textbook", project, version],
     queryFn: ({ signal }) =>
-      api<BookView>("/projects/" + project + "/textbook?version=" + version, {
-        signal,
-      }),
+      api<BookView>(
+        "/projects/" + project + "/textbook?reader=true&version=" + version,
+        {
+          signal,
+        },
+      ),
     enabled: version !== current.version,
   });
   return version === current.version ? { data: current, error: null } : query;
@@ -458,9 +461,13 @@ export default function Comparison({
                     <MessageText>{draft.reason}</MessageText>
                     {draft.impact && <MessageText>{draft.impact}</MessageText>}
                     <p className="mt-3 text-xs text-muted-foreground">
-                      {tr(
-                        "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
-                      )}
+                      {job?.fullDraft
+                        ? tr(
+                            "Declining discards this draft. Your published editions stay unchanged.",
+                          )
+                        : tr(
+                            "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
+                          )}
                     </p>
                   </PopoverContent>
                 </Popover>

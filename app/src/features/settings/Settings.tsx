@@ -8,6 +8,7 @@ import {
   IconUser,
   IconCheck,
   IconAdjustments,
+  IconBrain,
   IconStack2,
   IconRoute,
   IconChartBar,
@@ -24,6 +25,7 @@ import {
 import { LanguagePicker } from "@/components/Language";
 import type { useTheme } from "@/components/ui/controls";
 import ModelLimits from "./ModelLimits";
+import LearnerProfile from "./LearnerProfile";
 import TokenUsage from "./TokenUsage";
 import ReadingSettings from "./ReadingSettings";
 import SignInMethods from "./SignInMethods";
@@ -40,6 +42,7 @@ import {
 const icons = {
   account: IconUser,
   preferences: IconAdjustments,
+  memory: IconBrain,
   models: IconStack2,
   agent: IconRoute,
   usage: IconChartBar,
@@ -126,6 +129,7 @@ export function SettingsPage({
         <SignInMethods account={account} logout={logout} />
       )}
       {page.id === "connections" && <Connections {...connections} />}
+      {page.id === "memory" && <LearnerProfile />}
       {(page.id === "limits" || page.id === "web") && (
         <>
           {/* Keep the requested section first when following a saved deep link. */}

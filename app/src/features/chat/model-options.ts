@@ -27,6 +27,9 @@ export type ModelGroup = {
     tools?: boolean;
     efforts?: string[];
   }[];
+  /** An explicit search grant must refer to the provider resolved for this connection. */
+  webConnection?:
+    WebConnection | { provider: "native"; connectionId: string } | null;
   /** A failed catalog does not prevent using other connections. */
   error?: string;
   /** A refresh can keep the user's previous selection visible. */

@@ -83,7 +83,7 @@ export default function DesktopApproval({
           !approved && (
             <div className="grid gap-2">
               <span className="text-sm font-medium wrap-anywhere">
-                {tr("Current account")} · <bdi>{account.login}</bdi>
+                {tr("Current account")} <bdi>{account.login}</bdi>
               </span>
               <strong
                 role="status"

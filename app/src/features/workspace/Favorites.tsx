@@ -44,6 +44,8 @@ type Favorite = {
   sectionId: string | null;
   /** Current heading from the original document. */
   title: string;
+  /** Only whole-book cards carry the published learning goal excerpt. */
+  preview?: string;
   /** Project for a book or book for a section. */
   parent: string | null;
 };
@@ -63,9 +65,10 @@ function destination(target: Target) {
 }
 
 /** Fetch once per workspace and reconcile successful changes with server-provided names. */
-function useCollection(onError: (message: string) => void) {
+function useCollection(onError: (message: string) => void, enabled: boolean) {
   const client = useQueryClient();
   const query = useQuery({
+    enabled,
     queryKey: ["favorites"],
     queryFn: async ({ signal }) =>
       (await api<{ items: Favorite[] }>("/favorites", { signal })).items,
@@ -91,13 +94,15 @@ const Collection = createContext<ReturnType<typeof useCollection> | null>(null);
 
 /** Keep the mutation alive when a menu closes or a shortcut disappears. */
 export function FavoritesProvider({
+  enabled = true,
   children,
   onError,
 }: {
   children: ReactNode;
+  enabled?: boolean;
   onError: (message: string) => void;
 }) {
-  const collection = useCollection(onError);
+  const collection = useCollection(onError, enabled);
   return (
     <Collection.Provider value={collection}>{children}</Collection.Provider>
   );
@@ -134,7 +139,8 @@ export function FavoriteAction({
       variant="ghost"
       size="icon-sm"
       className={card ? "absolute top-2 right-2" : undefined}
-      aria-label={label + " · " + title}
+      aria-label={label}
+      aria-description={title}
       title={label}
       aria-pressed={!!id}
       disabled={disabled}
@@ -206,7 +212,8 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
                   href={href}
                   scroll={false}
                   onNavigate={onNavigate}
-                  title={[item.title, item.parent].filter(Boolean).join(" · ")}
+                  title={item.title}
+                  aria-description={item.parent ?? undefined}
                 >
                   <Icon aria-hidden="true" />
                   <span>{item.title}</span>
@@ -219,6 +226,7 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
               href={href}
               title={item.title}
               icon={Icon}
+              preview={item.preview}
               metadata={item.parent}
               actions={
                 <FavoriteAction target={target} title={item.title} card />

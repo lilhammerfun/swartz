@@ -163,6 +163,9 @@ pub(crate) struct Learning {
     pub edition: Option<String>,
     /// Title of the current edition, used to review the scope of a proposed revision.
     pub book_title: Option<String>,
+    /// Durable experience and teaching preferences shared across this account's projects.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub personal_profile: String,
     /// Project-specific learner experience and preferences, kept separate from outcomes.
     #[serde(default)]
     pub audience: String,
@@ -184,7 +187,7 @@ pub(crate) struct Learning {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Draft {
-    /// Replacement title for this edition only, shown together with its previous title.
+    /// A first manuscript title or a replacement shown beside the previous title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book_title: Option<String>,
     /// Reader-visible title at the time of the proposal.
@@ -252,6 +255,9 @@ pub(crate) struct Reply {
     /// The goal warning must be acknowledged separately from a normal draft approval.
     #[serde(default, skip_serializing, rename = "confirmGoal")]
     pub confirm_goal: bool,
+    /// A separate, explicit commission. It must never enter a tool reply or prompt.
+    #[serde(default, skip_serializing, rename = "writeDraft")]
+    pub write_draft: Option<super::drafting::Author>,
     /// A selected option or free-form guidance to the agent.
     #[serde(default)]
     pub feedback: String,

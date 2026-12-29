@@ -19,12 +19,15 @@ export function AnswerActions({
   threadId,
   message,
   run,
+  providerId,
   onFeedback,
   children,
 }: {
   threadId: string;
   /** Only the final segment owns run-wide usage, even after multiple clarifications. */
   run?: Run;
+  /** The saved run's provider, when the connection still exists. */
+  providerId?: string;
   message: Pick<Message, "id" | "text"> & Partial<Pick<Message, "helpful">>;
   /** Only saved answers with a message ID support a vote. */
   onFeedback?: (helpful: boolean | null) => void;
@@ -73,7 +76,7 @@ export function AnswerActions({
             {choice ? <IconThumbUp /> : <IconThumbDown />}
           </IconButton>
         ))}
-      {run && <RunDetails run={run} />}
+      {run && <RunDetails run={run} providerId={providerId} />}
       {failed && (
         <span role="alert" className="text-xs text-destructive">
           {tr("Could not save feedback. Try again.")}

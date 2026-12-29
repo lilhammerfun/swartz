@@ -282,17 +282,35 @@ pub(crate) struct Heading {
 /// A complete replacement for one section's contents.
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Body {
+pub(crate) struct Body {
     /// Key from the proposed or current outline.
-    key: String,
+    pub key: String,
     /// Standalone explanation in Markdown.
-    markdown: String,
+    pub markdown: String,
     /// Supporting derivation, experiment, or verified citation.
     #[serde(default)]
-    evidence: String,
+    pub evidence: String,
     /// Other sections to read, by key.
     #[serde(default)]
-    see_also: Vec<String>,
+    pub see_also: Vec<String>,
+}
+
+impl Edit {
+    /// A writing assignment may only supply section bodies. The approved outline,
+    /// edition metadata and learner observations have independent owners.
+    pub(crate) fn lesson(changes: Vec<Body>, reason: String) -> Self {
+        Self {
+            action: Action::Revise,
+            changes,
+            reason,
+            initial_goal: None,
+            impact: String::new(),
+            title: String::new(),
+            guide: String::new(),
+            outline: vec![],
+            topics: vec![],
+        }
+    }
 }
 
 /// Editing produces a candidate independently of the project's publication policy.
@@ -388,9 +406,23 @@ impl Manuscript {
             .collect()
     }
 
-    /// The author receives the outline and can read sections on demand.
-    /// Inline the manuscript and evidence only when read_sections is unavailable.
-    pub fn for_editor(&self, inline_text: bool) -> Value {
+    /// Character budget for unsolicited context in a tool-free request.
+    /// Explicitly selected passages are supplied in full for faithful edits.
+    const INLINE_CHARS: usize = 8_000;
+
+    /// A larger book requires the text-only commissioning editor to choose
+    /// passages before a writer can see the complete source for a revision.
+    pub fn needs_selection(&self) -> bool {
+        self.sections
+            .iter()
+            .flat_map(|s| s.markdown.chars().chain(s.evidence.chars()))
+            .nth(Self::INLINE_CHARS)
+            .is_some()
+    }
+
+    /// All authors receive the same stable outline. Supply complete text and
+    /// evidence only for sections requested by the caller.
+    pub fn for_editor(&self, include: impl Fn(&Section) -> bool) -> Value {
         let keys: HashMap<_, _> = self.sections.iter().map(|s| (s.id, &s.key)).collect();
         let sections: Vec<_> = self
             .sections
@@ -401,7 +433,7 @@ impl Manuscript {
                     "seeAlso":s.see_also.iter().filter_map(|id|keys.get(id)).collect::<Vec<_>>(),
                     "incompleteLinks":s.incomplete_links
                 });
-                if inline_text {
+                if include(s) {
                     heading["markdown"] = json!(s.markdown);
                     heading["evidence"] = json!(s.evidence);
                 }
@@ -409,6 +441,74 @@ impl Manuscript {
             })
             .collect();
         json!({"title":self.title,"sections":sections})
+    }
+
+    /// Supply continuity for one lesson without replaying the entire book.
+    /// Tool models get the last part of a nearby explanation and can fetch the
+    /// rest. Text-only models also get neighboring text and supporting evidence.
+    /// The writer replaces a selected passage in full, so it must receive
+    /// that source and its evidence outside the neighboring character budget.
+    /// These limits are Unicode characters, independent of token billing.
+    pub fn for_lesson(
+        &self,
+        focus: Option<Uuid>,
+        tools: bool,
+        replacing: impl Fn(&Section) -> bool,
+    ) -> Value {
+        let mut view = self.for_editor(replacing);
+        if tools && focus.is_none() {
+            return view;
+        }
+        let pivot = self
+            .sections
+            .iter()
+            .position(|s| Some(s.id) == focus)
+            .unwrap_or(0);
+        let mut nearest: Vec<_> = (0..self.sections.len()).collect();
+        nearest.sort_by_key(|i| i.abs_diff(pivot));
+        let mut left = if tools { 1_200 } else { Self::INLINE_CHARS };
+        // With no active lesson, distribute openings across the course so the
+        // editor can find a late topic even when the first chapter is long.
+        let preview = focus.is_none() && self.needs_selection();
+        let share = if preview {
+            left / self
+                .sections
+                .iter()
+                .filter(|s| !s.markdown.is_empty())
+                .count()
+                .max(1)
+        } else {
+            left
+        };
+        for i in nearest {
+            if left == 0 {
+                break;
+            }
+            let s = &self.sections[i];
+            let heading = &mut view["sections"][i];
+            if heading.get("markdown").is_some() {
+                continue;
+            }
+            for (field, value) in [("markdown", &s.markdown), ("evidence", &s.evidence)] {
+                if value.is_empty() || left == 0 || ((tools || preview) && field == "evidence") {
+                    continue;
+                }
+                // A continuation must see the point where the last passage
+                // ended. For later sections an opening gives better context.
+                let skip = if !preview && i <= pivot && field == "markdown" {
+                    value.chars().count().saturating_sub(left)
+                } else {
+                    0
+                };
+                let part: String = value.chars().skip(skip).take(left.min(share)).collect();
+                left -= part.chars().count();
+                if part.len() < value.len() {
+                    heading["excerpt"] = json!(if skip > 0 { "ending" } else { "opening" });
+                }
+                heading[field] = json!(part);
+            }
+        }
+        view
     }
 
     /// A reader sees no private editorial notes. Source destinations are resolved

@@ -10,7 +10,6 @@ import {
 import { api } from "@/lib/api";
 import { translate } from "@/lib/i18n";
 import type { Project, NoteSummary } from "@/lib/types";
-import { useModelSelection } from "@/features/chat/useModelSelection";
 import { listChatPage } from "@/features/chat/api";
 import { notes } from "@/features/notes/note-store";
 
@@ -31,10 +30,10 @@ export function useChatPages(projectId: string | null, enabled: boolean) {
   });
 }
 
-/** The initial shell needs the project result, but no private request may precede authentication. */
-export function useProjects(authenticated: boolean) {
+/** Observe projects only while a signed-in page or the search dialog needs them. */
+export function useProjects(enabled: boolean) {
   return useQuery({
-    enabled: authenticated,
+    enabled,
     queryKey: ["projects"],
     queryFn: async ({ signal }) => {
       const { items } = await api<{ items: Project[] }>("/projects", {
@@ -52,16 +51,25 @@ export function useProjects(authenticated: boolean) {
   });
 }
 
-/** Load independent collections in parallel once the session is known. */
-export function useWorkspaceData() {
-  const client = useQueryClient();
-  const [error, setError] = useState("");
+/** Note summaries are shared by the Library, the chat picker and excerpt insertion. */
+export function useNotes() {
   const notesQuery = useQuery({
     queryKey: ["notes"],
     queryFn: async ({ signal }) =>
       (await api<{ items: NoteSummary[] }>("/notes", { signal })).items,
   });
-  const model = useModelSelection(setError);
+
+  return { notesQuery, noteList: notesQuery.data ?? noNotes };
+}
+
+/** Share mutations, invalidation and the unsaved-draft guard without fetching collections. */
+export function useWorkspaceData() {
+  const client = useQueryClient();
+  const [error, setError] = useState("");
+  /** The home page can stay mounted while a sidebar or support-pane action changes its counts. */
+  function refreshActivity() {
+    void client.invalidateQueries({ queryKey: ["learning"] });
+  }
 
   /** Apply the authoritative result of a project write without a second request. */
   function setProjects(change: (items: Project[]) => Project[]) {
@@ -93,11 +101,9 @@ export function useWorkspaceData() {
 
   return {
     setProjects,
-    notesQuery,
-    noteList: notesQuery.data ?? noNotes,
+    refreshActivity,
     refreshNotes,
     refreshThreads,
-    ...model,
     error,
     setError,
   };

@@ -100,7 +100,7 @@ export default function ProjectForm({
             className="text-sm text-muted-foreground"
           >
             {tr(
-              "Swartz automatically updates this profile from your chats about prior knowledge, reading level and learning preferences. You can edit it here.",
+              "Swartz remembers learning context specific to this project here. It takes precedence over your personal learning profile.",
             )}
           </p>
         </>

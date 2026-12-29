@@ -6,6 +6,7 @@ pub(crate) mod authoring;
 pub mod connections;
 pub mod conversations;
 pub(crate) mod desktop_login;
+pub(crate) mod drafting;
 pub mod email;
 pub(crate) mod home;
 pub(crate) mod jobs;

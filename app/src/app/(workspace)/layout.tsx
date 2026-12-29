@@ -1,5 +1,6 @@
 /** Keep drafts, open tabs and the session mounted while switching between private pages. */
 import { Suspense, type ReactNode } from "react";
+import { WorkspaceSkeleton } from "@/components/LoadingViews";
 import Workspace from "@/features/workspace/Workspace";
 
 // Private page names come from the signed-in workspace. A static title here
@@ -13,11 +14,11 @@ export default function Layout({ children }: { children: ReactNode }) {
       fallback={
         <>
           <title>OpenSwartz</title>
-          {children}
+          <WorkspaceSkeleton />
         </>
       }
     >
-      <Workspace />
+      <Workspace>{children}</Workspace>
     </Suspense>
   );
 }

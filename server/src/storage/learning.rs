@@ -1,4 +1,5 @@
-//! Plan snapshots and project-wide learning facts. All revisions share the project lock with deletion.
+//! Account learning preferences and project learning facts. All plan revisions
+//! share the project lock with deletion.
 use super::goals;
 use crate::models::{
     Error, Result,
@@ -9,6 +10,26 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
+
+/// Read only the authenticated learner's cross-project background.
+pub(crate) async fn personal_profile(pool: &PgPool, user: Uuid) -> Result<String> {
+    Ok(
+        sqlx::query_scalar("SELECT learner_profile FROM swartz.users WHERE id=$1")
+            .bind(user)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// An explicit account edit replaces the whole profile. Empty text forgets it.
+pub(crate) async fn save_profile(pool: &PgPool, user: Uuid, profile: &str) -> Result<()> {
+    sqlx::query("UPDATE swartz.users SET learner_profile=$2 WHERE id=$1")
+        .bind(user)
+        .bind(profile.trim())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
 
 /// Resolve the latest tree under a project lock held by the caller.
 pub(super) async fn latest(
@@ -52,8 +73,16 @@ pub(super) async fn snapshot(
     project: Uuid,
     include_discussion: bool,
 ) -> Result<Learning> {
-    let (focus,audience):(Option<Uuid>,String)=sqlx::query_as("SELECT focus_id,background FROM swartz.projects WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE")
-        .bind(user).bind(project).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
+    let (focus, audience, personal_profile): (Option<Uuid>, String, String) = sqlx::query_as(
+        "SELECT p.focus_id,p.background,u.learner_profile
+         FROM swartz.projects p JOIN swartz.users u ON u.id=p.owner_id
+         WHERE p.owner_id=$1 AND p.id=$2 AND p.deleted_at IS NULL FOR SHARE OF p",
+    )
+    .bind(user)
+    .bind(project)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(Error::NotFound)?;
     let goal = goals::latest(db, project).await?;
     let (plan_version, plan) = latest(db, project).await?.map(|(v, p)| (v, p.0)).unzip();
     let ids: Vec<_> = plan
@@ -92,6 +121,7 @@ pub(super) async fn snapshot(
     Ok(Learning {
         edition,
         book_title,
+        personal_profile,
         audience,
         goal,
         plan_version,

@@ -1,6 +1,7 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
   Account: "账户",
+  "Reply or suggest changes here…": "直接回复或提出修改意见…",
   Favorites: "我的收藏",
   "Add to favorites": "添加到收藏",
   "Remove from favorites": "取消收藏",
@@ -56,6 +57,9 @@ export default {
   "Second opinion": "子 Agent",
   "Textbook extraction": "教材素材提取",
   "Textbook structure planning": "教材结构规划",
+  "Textbook design": "全书教学设计",
+  "Chapter preparation": "章节备课",
+  "Textbook writing": "教材正文编写",
   "Textbook editing": "教材编辑",
   "Project naming": "项目命名",
   "Note placement": "笔记定位",
@@ -499,6 +503,27 @@ export default {
   goal: "学习目标",
   plan: "学习计划",
   "Your answer won’t change the goal or plan.": "回答不会更改学习目标或计划。",
+  "Published chapters will appear here.": "已发布的章节会显示在这里。",
+  "Ask Swartz to continue from the saved draft.":
+    "可以在对话中让 Swartz 接着这份草稿写。",
+  "Ask Swartz to resume writing.": "可以在对话中让 Swartz 继续编写。",
+  "You can ask Swartz to pause writing or prioritize a chapter.":
+    "可以在对话中让 Swartz 暂停，或指定优先编写的章节。",
+  "Writing has ended.": "编写已结束。",
+  "Manage textbook writing": "管理教材编写",
+  "Token estimate unavailable": "暂无用量估算",
+  "New book with {{n}} sections": "新编 {{n}} 节",
+  "Fill {{n}} of {{total}} sections": "补写 {{n}} 节（共 {{total}} 节）",
+  "Fill gaps in {{n}} sections": "仅补缺（共 {{n}} 节）",
+  "Resume {{n}} remaining sections": "续写 {{n}} 节",
+  "Revise as needed across {{n}} sections": "按需修订（共 {{n}} 节）",
+  "Resume revision across {{n}} sections": "继续修订（共 {{n}} 节）",
+  "Web search allowed": "允许联网搜索",
+  "Not enough matching tasks in the last 30 days": "近 30 天同规模样本不足",
+  "Estimated {{amount}} tokens": "预计 {{amount}} tokens",
+  "{{n}} matching tasks across Swartz in the last 30 days":
+    "近 30 天全站同规模编写 {{n}} 次",
+  "Total tokens per task": "每次总用量（tokens）",
   "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.":
     "批准后，学习计划将作为教材目录。此操作不会编写正文。",
   "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.":
@@ -508,14 +533,11 @@ export default {
   "The approved goal becomes the textbook description.":
     "批准后，学习目标将作为教材描述。",
   "Your feedback": "你的反馈",
-  "Suggest changes without approving…": "提出修改意见，暂不批准…",
   "Write your answer…": "输入回答…",
   "Not now": "暂不决定",
   Decline: "拒绝",
-  "Suggest changes": "建议修改",
   "Approve goal and plan": "批准目标和计划",
   "Approve and save": "批准并保存",
-  "Send feedback": "发送反馈",
   "Send answer": "发送回答",
   "Project settings": "项目设置",
   General: "常规",
@@ -535,10 +557,7 @@ export default {
     "超过设定天数未发消息，学习时间只计到上次对话当天。再次发消息后恢复估算。",
   "Based on our chats in “{{project}}”, suggest a learning goal for me to review.":
     "请结合我们在「{{project}}」里的对话，拟一个学习目标供我确认。",
-  "In New chat, choose a model that supports tools to start a learning chat.":
-    "请在「新建对话」中选择支持工具调用的模型，再开始学习对话。",
   Outline: "大纲",
-  "Set learning goal": "设定学习目标",
   Deferred: "已暂缓",
   "Already current": "已是当前版本",
   "No changes saved": "未保存更改",
@@ -635,13 +654,21 @@ export default {
   "Not saved": "未保存",
   Pending: "等待保存",
   "Learner profile": "学习者画像",
+  "Learning memory": "学习记忆",
+  "Personal learning profile": "个人学习画像",
+  "Project learning profile": "项目学习画像",
+  "Clear profile": "清空画像",
+  "Swartz remembers your experience and lasting learning preferences across projects. Edit or clear them here. Project preferences take precedence.":
+    "Swartz 会在不同项目中记住你的知识背景和长期学习偏好。你可以在这里修改或清空。项目偏好优先。",
+  "For example, I know Rust and learn best through worked examples.":
+    "例如，我熟悉 Rust，喜欢通过完整案例学习。",
   "Textbook title": "教材书名",
   "Rename textbook": "修改书名",
   "Only the textbook title changes.": "仅修改教材书名。",
   "Your goal and plan will stay the same.": "学习目标和计划保持不变。",
   "(optional)": "（可选）",
-  "Swartz automatically updates this profile from your chats about prior knowledge, reading level and learning preferences. You can edit it here.":
-    "Swartz 会根据对话自动更新你的知识基础、阅读水平和学习偏好。你也可以在这里修改。",
+  "Swartz remembers learning context specific to this project here. It takes precedence over your personal learning profile.":
+    "Swartz 会在这里记住本项目特有的知识背景和偏好，优先于个人学习画像。",
   "Save project": "保存项目",
   Chats: "对话",
   "Retry chats": "重新加载对话",
@@ -782,7 +809,6 @@ export default {
   "Edits publish immediately, including the first edition.":
     "从首版开始，每次改动都直接更新教材。",
   "Review draft": "审批草稿",
-  "Your first draft is ready": "首版教材待审批",
   "The draft has changed. Review the latest version before deciding.":
     "草稿已有新改动，请查看最新内容后再审批。",
   "The editor is updating this draft. Review it when editing finishes.":
@@ -848,13 +874,7 @@ export default {
   "Updated the learning goal": "调整了学习目标",
   "Updated the learning plan": "调整了目录",
   "Loading textbook…": "正在加载教材…",
-  "Preparing your first edition": "正在准备第一版教材",
-  "The first draft couldn’t be completed": "首版教材未能完成",
   "No textbook yet": "暂无教材",
-  "You can keep learning in chat. The outline and opening will appear here when ready.":
-    "你可以继续在对话中学习。大纲和开篇完成后会显示在这里。",
-  "Your textbook grows automatically as you chat.":
-    "教材会根据对话内容自动更新。",
   Refresh: "刷新",
   "Section unavailable in this edition": "此版本中没有该章节",
   "The original passage remains with its discussion.":
@@ -867,9 +887,6 @@ export default {
   "Confirm the change to your learning goal first.": "请先确认修改学习目标。",
   "The textbook has changed. Ask for an updated proposal.":
     "教材已更新，请在对话中重新拟定修改方案。",
-  "No learning goal yet": "暂无学习目标",
-  "Swartz can suggest a goal from your chats in this project. You can review it before saving.":
-    "Swartz 会结合本项目的对话建议学习目标，确认后再保存。",
   "Switch edition, reading {{edition}}": "切换版本，正在阅读 {{edition}}",
   "Textbook {{from}} → {{to}}": "教材版本 {{from}} → {{to}}。",
   "Any goal change advances the major version.":
@@ -926,7 +943,6 @@ export default {
   "Subthreads, notes and textbook": "子对话、笔记和教材",
   "Creating…": "正在创建…",
   "Background tasks": "后台任务",
-  "Failed edits ({{count}}) · View tasks": "{{count}} 项编辑失败 · 查看任务",
   "Check background tasks": "查询后台任务",
   "No background tasks": "暂无后台任务",
   "Couldn’t load background tasks": "无法加载后台任务",
@@ -936,8 +952,39 @@ export default {
   Queued: "排队中",
   "Awaiting review": "待审阅",
   "Open textbook": "打开教材",
-  "Choose answers in chat or open the textbook to get started.":
-    "从对话中挑选回答，或打开教材开始编写。",
+  "All sections already have text.": "所有章节都已有正文。",
+  "Approve a learning plan before writing the textbook.":
+    "请先确认学习计划，再编写教材。",
+  "Approve and write textbook": "确认编写教材",
+  "Author unavailable": "暂时无法连接编写服务",
+  "Designing the textbook": "正在设计全书教学内容",
+  "Finishing draft": "正在完成初稿",
+  "Needs attention": "需要处理",
+  "Preparing chapter": "正在准备本章材料",
+  Read: "阅读",
+  "Read saved part": "阅读已保存部分",
+  "Read {{title}}": "阅读《{{title}}》",
+  "Save goal and plan only": "仅保存目标和计划",
+  "Save plan only": "仅保存计划",
+  "Saved draft": "已保留初稿",
+  "Declining discards this draft. Your published editions stay unchanged.":
+    "拒绝后将丢弃这份初稿，已经发布的版本保持不变。",
+  "Saved sections are still readable. Live controls will return when the author reconnects.":
+    "已保存的章节仍可阅读。编写服务恢复连接后可以继续操作。",
+  "Stopping after this step": "当前步骤完成后停止",
+  "Textbook draft": "教材初稿",
+  "The authoring service is unavailable. You can still save the plan.":
+    "编写服务暂不可用，仍可单独保存计划。",
+  "Auto-publish to private textbook": "自动发布到个人教材",
+  "Waiting for the author": "等待编写服务",
+  "Write textbook": "编写整本教材",
+  "Writing needs attention": "编写遇到问题",
+  "Writing section": "正在编写正文",
+  "Writing stopped": "已停止编写",
+  "Writing textbook": "正在编写教材",
+  "Ask Swartz to retry from here. Saved sections are safe. An interrupted request may be missing from usage and a retry may incur another charge.":
+    "可在对话中让 Swartz 从这里重试。已保存的正文会保留。中断的请求可能未计入用量，重试可能再次产生费用。",
+  "{{done}} of {{total}} sections": "已完成 {{done}} / {{total}} 节",
   "Support pane": "辅助面板",
   "Drag to resize the support pane. Double-click to reset.":
     "拖动调整辅助面板宽度，双击恢复默认宽度。",

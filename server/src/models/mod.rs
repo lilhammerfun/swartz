@@ -2,6 +2,7 @@
 pub mod activity;
 pub(crate) mod approval;
 pub mod conversation;
+pub(crate) mod drafting;
 pub mod goals;
 pub mod identity;
 pub(crate) mod learning;

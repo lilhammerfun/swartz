@@ -148,15 +148,15 @@ pub async fn soft_delete(db: &mut PgConnection, user: Uuid, id: Uuid) -> Result<
     Ok(())
 }
 
-/// Resolve the project, title and latest background together through the root for both root chats and any depth of subthread.
-/// Missing or deleted threads or projects fail; an empty project background returns None.
+/// Resolve the project and title through the root of any live thread. Learning
+/// preferences are read with the approved project facts in the learning snapshot.
 pub async fn chat_context<'e>(
     pool: impl sqlx::PgExecutor<'e>,
     user: Uuid,
     thread: Uuid,
-) -> Result<(Uuid, String, Option<String>)> {
+) -> Result<(Uuid, String)> {
     sqlx::query_as(
-        "SELECT root.project_id, p.title, nullif(btrim(p.background),'')
+        "SELECT root.project_id, p.title
          FROM swartz.threads t
          JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
          JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=root.owner_id AND p.deleted_at IS NULL

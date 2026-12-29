@@ -2,6 +2,7 @@
 pub mod clients;
 pub mod config;
 mod controllers;
+pub use controllers::health::authoring_probe;
 mod handlers;
 pub mod initializers;
 mod middleware;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub config: Arc<config::Config>,
     /// Application PostgreSQL connection pool.
     pub pool: PgPool,
+    /// Only the web executor acquires this session before starting recovery.
+    pub executor: Option<Arc<storage::ExecutorLock>>,
     /// Optional, expendable cache. PostgreSQL always authorizes the current reader.
     pub(crate) cache: Option<redis::aio::ConnectionManager>,
     /// Shared HTTP connection pool; each request supplies its own user credentials.
@@ -41,6 +44,8 @@ pub struct AppState {
     pub runs: Arc<workers::conversations::Runs>,
     /// Wake the editor after a committed job. PostgreSQL owns the queue, not the signal.
     pub editor: Arc<tokio::sync::Notify>,
+    /// Open on the first workflow query or command. No Temporal dependency for ordinary chat.
+    pub(crate) temporal: Arc<tokio::sync::OnceCell<temporalio_client::Client>>,
 }
 /// Build shared resources after migrations; initialization does not invoke any models.
 pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
@@ -62,6 +67,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         cache: clients::cache::connect(),
         config: Arc::new(config),
         pool,
+        executor: None,
         public_web: clients::images::client()?,
         catalog: tokio::sync::watch::Sender::new(rig::catalog::Catalog::builtin().clone()),
         model_transport: rig::providers::registry::ConnectOptions::new()
@@ -72,17 +78,20 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         codes: Arc::default(),
         runs: Arc::default(),
         editor: Arc::default(),
+        temporal: Arc::default(),
     })
 }
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
     let v1 = handlers::router()
+        .merge(controllers::health::router())
         .merge(controllers::vitals::router())
         .merge(controllers::web::router())
         .merge(controllers::search::router())
         .merge(controllers::home::router())
         .merge(controllers::reading::router())
         .merge(controllers::files::router())
+        .merge(controllers::textbook_drafts::router())
         .merge(controllers::textbook_images::router())
         .merge(controllers::auth::router());
     let api = Router::new()

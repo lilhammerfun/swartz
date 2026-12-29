@@ -1,0 +1,16 @@
+**
+!server/Cargo.toml
+!server/Cargo.lock
+!server/src/**
+!server/migrations/**
+!app/package.json
+!app/pnpm-lock.yaml
+!app/pnpm-workspace.yaml
+!app/tsconfig.json
+!app/next.config.ts
+!app/postcss.config.mjs
+!app/src/**
+!app/public/**
+!site/**
+!LICENSE
+!third-party/**

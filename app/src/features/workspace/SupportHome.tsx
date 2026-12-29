@@ -1,12 +1,6 @@
 "use client";
 /** One collection browser for the workspace popover and the persistent support pane. */
-import {
-  type ComponentProps,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { IconTextbook } from "@/components/IconTextbook";
@@ -16,7 +10,7 @@ import { api, errorText } from "@/lib/api";
 import { outline } from "@/features/learning/types";
 import RelatedThreads from "@/features/chat/RelatedThreads";
 import type { useTextbookStatus } from "@/features/textbook/useTextbookStatus";
-import SupportList, { CompactSupport } from "./SupportList";
+import SupportList from "./SupportList";
 import SupportNotes from "./SupportNotes";
 
 type Heading = {
@@ -60,20 +54,17 @@ function SupportChapters({
 }) {
   const { t: tr } = useTranslation();
   const version = status.data?.version;
-  const compact = useContext(CompactSupport);
   const chapters = useTextbookSections(projectId, version);
   const error = status.error ?? chapters.error;
   return (
     <SupportList
       title={tr("Textbook")}
       action={
-        status.data
+        version
           ? {
               label: tr("Open textbook"),
               icon: IconTextbook,
               onClick: () => onOpen(null),
-              // The full pane shows first-edition progress in its empty card.
-              status: version || compact ? status.label : undefined,
             }
           : undefined
       }
@@ -84,10 +75,8 @@ function SupportChapters({
       onMore={onMore}
       empty={{
         icon: <IconTextbook aria-hidden="true" />,
-        title: status.label ?? tr("No textbook yet"),
-        description:
-          !status.label &&
-          tr("Choose answers in chat or open the textbook to get started."),
+        title: tr("No textbook yet"),
+        description: tr("Published chapters will appear here."),
       }}
     >
       {(section) => (

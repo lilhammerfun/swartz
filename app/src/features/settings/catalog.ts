@@ -17,6 +17,12 @@ export const accountGroups = [
   },
   {
     layout: "inline",
+    id: "memory",
+    title: "Learning memory",
+    pages: [{ id: "memory", title: "Learning memory" }],
+  },
+  {
+    layout: "inline",
     id: "models",
     title: "Models",
     pages: [{ id: "connections", title: "Models" }],

@@ -25,6 +25,9 @@ use uuid::Uuid;
 struct Edition {
     /// Latest when omitted.
     version: Option<i64>,
+    /// Omit working copies, planning data and billing when opening a reading view.
+    #[serde(default)]
+    reader: bool,
 }
 
 /// Read the book and all available navigation for the selected edition.
@@ -35,7 +38,15 @@ async fn read(
     Query(q): Query<Edition>,
 ) -> Result<Json<Value>> {
     Ok(Json(
-        textbooks::read(&s.pool, s.cache.as_ref(), user, project, q.version).await?,
+        textbooks::read(
+            &s.pool,
+            s.cache.as_ref(),
+            user,
+            project,
+            q.version,
+            q.reader,
+        )
+        .await?,
     ))
 }
 
@@ -58,14 +69,17 @@ async fn open_section(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A lightweight progress view for chat and the reader, without any book text.
+/// Chat tasks and published library metadata, without any book text.
 async fn status(
     State(s): State<AppState>,
     User(user): User,
     Path(project): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let view = jobs::View::Workspace {
+        drafts: s.config.temporal.is_some(),
+    };
     Ok(Json(
-        jobs::list(&s.pool, user, project, jobs::View::Workspace).await?,
+        crate::services::jobs::list(&s, user, project, view).await?,
     ))
 }
 

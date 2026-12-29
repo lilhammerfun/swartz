@@ -1,6 +1,7 @@
 "use client";
 /** Present live and answered questions in the same card and keep replies in their own bubbles. */
 import { useQueryClient } from "@tanstack/react-query";
+import { bookError } from "@/features/textbook/book";
 import { useTranslation } from "react-i18next";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { useId, useState, type ReactNode, type Ref } from "react";
@@ -12,7 +13,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { Item, ItemActions, ItemFooter } from "@/components/ui/item";
+import { Item, ItemFooter } from "@/components/ui/item";
 import { Textarea } from "@/components/ui/textarea";
 import { api, errorText } from "@/lib/api";
 import type { Run } from "@/lib/types";
@@ -20,9 +21,11 @@ import type { Prompt } from "@/features/chat/chat-rows";
 import MessageText from "@/features/chat/MessageText";
 import { savedAt } from "@/components/RevisionStamp";
 import { TeachingDetails } from "./TeachingDetails";
+import { WritingDetails, WritingUsage } from "./WritingUsage";
 import {
   approvalNotice,
   planSections,
+  type DraftAuthor,
   type LearningReply,
   type Plan,
   type Question,
@@ -34,7 +37,9 @@ export function UserReply({ reply }: { reply: LearningReply }) {
   const notice = approvalNotice(reply);
   const text = {
     answer: reply.feedback,
-    approve: tr("Approve and save"),
+    approve: reply.draftJobId
+      ? tr("Approve and write textbook")
+      : tr("Approve and save"),
     decline: tr("Decline"),
     defer: tr("Not now"),
   }[reply.decision];
@@ -261,24 +266,28 @@ export function AskUser({
   previewRef,
   run,
   prompt,
+  authorProviderId,
 }: {
   previewRef: Ref<HTMLDivElement>;
   run: Run;
   prompt: Prompt;
+  /** A dedicated textbook author can use a different connection from the chat. */
+  authorProviderId?: string;
 }) {
   const { t: tr } = useTranslation();
 
   const [feedback, setFeedback] = useState("");
-  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hint = useId();
+  const writingHint = useId();
   const confirmation = useConfirmation();
   const client = useQueryClient();
   const { pending, question, options } = prompt;
   const item = pending?.item;
   const draft = item ? item.draft : prompt.draft;
   const release = item?.draft?.release;
+  const writing = item?.writing;
   const warning = release
     ? tr("Textbook {{from}} → {{to}}", release) +
       " " +
@@ -289,7 +298,7 @@ export function AskUser({
       }[release.impact]
     : tr("This will replace the current learning goal.");
   /** A second, explicit decision is required for a change to an existing objective. */
-  function approve() {
+  function approve(author?: DraftAuthor) {
     if (
       item?.draft?.goal != null &&
       (item.draft.goalVersion != null || release?.impact === "major")
@@ -298,15 +307,16 @@ export function AskUser({
         title: tr("Change the learning goal?"),
         description: warning,
         label: tr("Confirm goal change"),
-        action: () => respond("approve", "", true),
+        action: () => respond("approve", "", true, author),
       });
-    } else void respond("approve");
+    } else void respond("approve", feedback, false, author);
   }
   /** The server commits the reply and any approved changes before acknowledging it. */
   async function respond(
     decision: "answer" | "approve" | "decline" | "defer",
     text = feedback,
     confirmGoal = false,
+    writeDraft?: DraftAuthor,
   ) {
     if (!pending) return;
     setBusy(true);
@@ -316,21 +326,40 @@ export function AskUser({
         `/threads/${run.threadId}/runs/${run.id}/questions/${pending.id}`,
         {
           method: "POST",
-          body: JSON.stringify({ decision, feedback: text, confirmGoal }),
+          body: JSON.stringify({
+            decision,
+            feedback: text,
+            confirmGoal,
+            writeDraft,
+          }),
         },
       );
       if (decision === "approve") {
-        if (draft?.bookTitle) {
-          for (const key of ["textbook", "favorites", "learning"])
-            void client.invalidateQueries({ queryKey: [key] });
-        }
+        const keys =
+          draft?.plan || draft?.goal || draft?.bookTitle
+            ? ["textbook", "favorites", "learning"]
+            : ["textbook"];
+        for (const key of keys)
+          void client.invalidateQueries({ queryKey: [key] });
       }
     } catch (e) {
-      setError(errorText(e));
+      setError(writeDraft ? bookError(e) : errorText(e));
       setBusy(false);
     }
   }
 
+  // A standalone writing request has no document to expand after the decision.
+  if (
+    !pending &&
+    draft &&
+    !draft.goal &&
+    !draft.bookTitle &&
+    !draft.plan &&
+    !prompt.draft?.restoreGoal &&
+    !prompt.draft?.restorePlan
+  ) {
+    return <MessageText sources={run.sources}>{question}</MessageText>;
+  }
   return (
     <section
       className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere"
@@ -382,29 +411,37 @@ export function AskUser({
         )}
         {(pending || !draft) && (
           <div className="grid min-w-0 grid-cols-1 gap-3 p-4">
+            {writing && (
+              <WritingUsage writing={writing} summaryId={writingHint} />
+            )}
             <p
               id={hint}
               className="text-sm leading-relaxed text-muted-foreground"
             >
-              {!item?.draft
-                ? tr("Your answer won’t change the goal or plan.")
-                : !item.draft.goal && !item.draft.plan
-                  ? tr("Your goal and plan will stay the same.")
-                  : item.draft.plan && !item.draft.planVersion
-                    ? tr(
-                        "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
-                      )
-                    : item.draft.plan
-                      ? tr(
-                          "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
-                        )
-                      : item.draft.planVersion
-                        ? tr(
-                            "The new goal becomes the textbook description. The contents stay the same.",
-                          )
-                        : tr(
-                            "The approved goal becomes the textbook description.",
-                          )}
+              {writing ? (
+                <WritingDetails
+                  writing={writing}
+                  providerId={authorProviderId}
+                />
+              ) : !item?.draft ? (
+                tr("Your answer won’t change the goal or plan.")
+              ) : !item.draft.goal && !item.draft.plan ? (
+                tr("Your goal and plan will stay the same.")
+              ) : item.draft.plan && !item.draft.planVersion ? (
+                tr(
+                  "The approved plan is the textbook’s table of contents. Approval alone won’t write the chapters.",
+                )
+              ) : item.draft.plan ? (
+                tr(
+                  "Approval updates the textbook contents. Removed sections remain in previous editions. Removing the current topic clears the selection but keeps its learning history.",
+                )
+              ) : item.draft.planVersion ? (
+                tr(
+                  "The new goal becomes the textbook description. The contents stay the same.",
+                )
+              ) : (
+                tr("The approved goal becomes the textbook description.")
+              )}
             </p>
             {release && <p className="font-medium">{warning}</p>}
             {!draft && options.length > 0 && (
@@ -427,17 +464,12 @@ export function AskUser({
                 ))}
               </div>
             )}
-            {pending && (!draft || editing) && (
+            {pending && !draft && (
               <Textarea
-                autoFocus={editing}
                 aria-label={tr("Your feedback")}
                 aria-describedby={hint}
                 rows={2}
-                placeholder={
-                  draft
-                    ? tr("Suggest changes without approving…")
-                    : tr("Write your answer…")
-                }
+                placeholder={tr("Write your answer…")}
                 value={feedback}
                 disabled={busy}
                 onChange={(e) => setFeedback(e.target.value)}
@@ -449,63 +481,10 @@ export function AskUser({
               </p>
             )}
             {pending && (
-              <ItemFooter className="flex-wrap gap-3">
-                {draft && !editing ? (
+              <ItemFooter className="flex-wrap justify-end gap-2">
+                {draft ? (
                   <>
-                    <ItemActions>
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => void respond("defer")}
-                      >
-                        {tr("Not now")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => void respond("decline")}
-                      >
-                        {tr("Decline")}
-                      </Button>
-                    </ItemActions>
-                    <ItemActions className="w-full flex-col items-stretch @[360px]:w-auto @[360px]:flex-row @[360px]:ml-auto">
-                      <Button
-                        disabled={busy}
-                        onClick={() => {
-                          setError("");
-                          setEditing(true);
-                        }}
-                      >
-                        {tr("Suggest changes")}
-                      </Button>
-                      <Button
-                        variant="default"
-                        aria-describedby={hint}
-                        className="h-auto min-h-8 whitespace-normal"
-                        disabled={busy}
-                        onClick={approve}
-                      >
-                        {draft.goal != null && draft.plan && !draft.bookTitle
-                          ? tr("Approve goal and plan")
-                          : tr("Approve and save")}
-                      </Button>
-                    </ItemActions>
-                  </>
-                ) : (
-                  <>
-                    {draft ? (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => {
-                          setFeedback("");
-                          setError("");
-                          setEditing(false);
-                        }}
-                      >
-                        {tr("Cancel")}
-                      </Button>
-                    ) : (
+                    {!writing && (
                       <Button
                         variant="ghost"
                         disabled={busy}
@@ -515,11 +494,54 @@ export function AskUser({
                       </Button>
                     )}
                     <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void respond("decline")}
+                    >
+                      {tr("Decline")}
+                    </Button>
+                    {writing && draft.plan && (
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => approve()}
+                      >
+                        {draft.goal != null
+                          ? tr("Save goal and plan only")
+                          : tr("Save plan only")}
+                      </Button>
+                    )}
+                    <Button
+                      variant="default"
+                      aria-describedby={
+                        writing ? `${writingHint} ${hint}` : hint
+                      }
+                      className="h-auto min-h-8 whitespace-normal"
+                      disabled={busy}
+                      onClick={() => approve(writing?.author)}
+                    >
+                      {writing
+                        ? tr("Approve and write textbook")
+                        : draft.goal != null && draft.plan && !draft.bookTitle
+                          ? tr("Approve goal and plan")
+                          : tr("Approve and save")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void respond("defer")}
+                    >
+                      {tr("Not now")}
+                    </Button>
+                    <Button
                       variant="default"
                       disabled={busy || !feedback.trim()}
                       onClick={() => void respond("answer")}
                     >
-                      {draft ? tr("Send feedback") : tr("Send answer")}
+                      {tr("Send answer")}
                     </Button>
                   </>
                 )}

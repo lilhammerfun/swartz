@@ -11,6 +11,11 @@ build:
 serve:
     cargo run --manifest-path server/Cargo.toml
 
+# Run after serve has migrated the database. Both processes use the same
+# Temporal namespace, task queue and model credential encryption key.
+authoring-worker:
+    cargo run --manifest-path server/Cargo.toml -- --authoring-worker
+
 # Start the complete static-export application after rebuilding the client.
 dev: build
     cargo run --manifest-path server/Cargo.toml

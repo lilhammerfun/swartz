@@ -22,7 +22,7 @@ the relevant teaching design, including the reader's stated starting point and t
 distinction a demonstration should reveal. The author cannot see personal background.
 Omit the conversation, reactions, apologies, prior attempts and promises. Clarify ambiguous
 edits. Do not submit ordinary questions, criticism or hypothetical edits. A successful request
-is staged until this answer completes. The project setting controls whether publication requires review. Direct the learner to Textbook to check the result.
+is staged until this answer completes. The project setting controls whether publication requires review. Check pending work in Background tasks.
 For an edit alone, acknowledge the handoff briefly. Leave the full prose to the author.
 Only draft text in chat as well if explicitly requested. An edit alone needs no
 record_learning call."#;
@@ -71,5 +71,67 @@ impl Tool for RequestTextbookRevision {
         Ok(
             json!({"status":"pending_answer","next":"The author will process the request after this answer. No revision has been applied."}),
         )
+    }
+}
+
+/// Authorized project context for an explicit change to an existing writing job.
+/// Initial writing permission is handled by the ordinary learning decision.
+pub(super) struct ControlTextbook {
+    /// Live workflow and storage clients.
+    pub state: crate::AppState,
+    /// Session owner, never chosen by the model.
+    pub user: uuid::Uuid,
+    /// Project resolved from the active conversation.
+    pub project: uuid::Uuid,
+}
+
+/// A command targets the job returned by list_jobs, not a mutable current job.
+#[derive(serde::Deserialize)]
+pub(super) struct Operation {
+    /// Project-local job, checked again by the shared control service.
+    job: uuid::Uuid,
+    /// Use the same signal schema as direct controls, including the retry attempt.
+    #[serde(flatten)]
+    command: crate::workers::drafts::Command,
+}
+
+impl Tool for ControlTextbook {
+    const NAME: &'static str = "control_textbook";
+    type Args = Operation;
+    type Output = Value;
+    type Error = ToolExecutionError;
+
+    /// Keep inspection distinct from controlling paid work.
+    fn description(&self) -> String {
+        "Only on the learner's explicit instruction, control a running textbook_draft identified with list_jobs. Pause or resume, cancel retaining saved sections, retry one specific failure, or prioritize an approved chapter. Never retry automatically. A signal is a request, not proof of completion.".into()
+    }
+
+    /// Chapter IDs come from the approved plan. Never accept a user or project ID.
+    fn parameters(&self) -> Value {
+        json!({"type":"object","additionalProperties":false,"required":["job","action"],"properties":{
+            "job":{"type":"string","description":"Running textbook_draft job ID from list_jobs."},
+            "action":{"type":"string","enum":["pause","resume","cancel","retry","prioritize"]},
+            "failure":{"type":"integer","description":"Only for retry, copy the current progress.failure."},
+            "chapter":{"type":"string","description":"Only for prioritize, supply the top-level plan node ID."}
+        }})
+    }
+
+    /// The existing service owns authentication, withdrawal and signal delivery.
+    async fn call(&self, _: &mut ToolContext, args: Operation) -> Result<Value, Self::Error> {
+        crate::services::drafting::control(
+            &self.state,
+            self.user,
+            self.project,
+            args.job,
+            args.command,
+        )
+        .await
+        .map_err(|e| {
+            ToolExecutionError::other(
+                "Could not deliver the command. Check list_jobs before responding.",
+            )
+            .with_source(e)
+        })?;
+        Ok(json!({"status":"requested","job":args.job,"command":args.command}))
     }
 }

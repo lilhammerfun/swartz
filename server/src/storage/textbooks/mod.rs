@@ -1,11 +1,13 @@
 //! Owner-scoped book reading, preferences, version switches and anchored discussions.
 //! A project lock serializes writes. No model call holds a transaction open.
+pub(crate) mod drafts;
 pub(crate) mod generation;
 pub(crate) mod images;
 pub(crate) mod jobs;
 use super::{connections, conversations, goals, learning, projects};
 use crate::models::{
     Error, Result,
+    conversation::{preview_text, visible_markdown},
     learning::{Draft, Impact, Plan},
     nonempty,
     textbook::{Manuscript, Proposal, Selection, Settings},
@@ -14,8 +16,20 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
+/// Excerpt the published goal for whole-book cards in both Library and Favorites.
+/// Only visible text leaves storage. Keep the same preview budget as note cards.
+pub(super) fn with_goal_preview((mut item, goal): (Value, Option<String>)) -> Value {
+    if let Some(markdown) = goal {
+        let preview = preview_text(&visible_markdown(&markdown), 240);
+        if !preview.is_empty() {
+            item["preview"] = Value::String(preview);
+        }
+    }
+    item
+}
+
 /// Project-level preferences apply before the first draft and to future edits.
-async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
+pub(crate) async fn settings(db: &mut PgConnection, project: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
         "SELECT CASE WHEN auto_systematize THEN review_textbook END AS review_textbook,textbook_idle_minutes,outline_depth,author_connection,author_model FROM swartz.projects WHERE id=$1",
     )
@@ -67,7 +81,7 @@ pub(super) async fn headline(
 }
 
 /// Resolve the visible edition while holding the same project lock as the learning documents.
-async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
+pub(crate) async fn edition(db: &mut PgConnection, project: Uuid) -> Result<Option<String>> {
     Ok(headline(db, project).await?.map(|(edition, _)| edition))
 }
 
@@ -90,6 +104,7 @@ pub(crate) async fn rename(
     }
     if title != current {
         rename_locked(&mut tx, project, &edition, title).await?;
+        drafts::retire(&mut tx, project).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -119,6 +134,7 @@ pub(super) async fn revise_learning(
     goal: bool,
     plan: bool,
 ) -> Result<()> {
+    drafts::retire(db, project).await?;
     let Some(current) = edition(db, project).await? else {
         return Ok(());
     };
@@ -260,7 +276,8 @@ pub(crate) async fn open_section(
          SELECT b.id,$3,statement_timestamp() FROM swartz.projects p JOIN swartz.textbooks b ON b.project_id=p.id
          JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=$4
          WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
-         AND r.manuscript->'sections' @> jsonb_build_array(jsonb_build_object('id',$3::uuid))
+         AND EXISTS(SELECT FROM jsonb_array_elements(r.manuscript->'sections') s
+            WHERE s->>'id'=$3::uuid::text AND btrim(s->>'markdown')<>'')
          ON CONFLICT(book_id,section_id) DO UPDATE SET last_opened_at=excluded.last_opened_at
          RETURNING section_id")
         .bind(project).bind(user).bind(section).bind(version)
@@ -276,13 +293,25 @@ pub(crate) async fn read(
     user: Uuid,
     project: Uuid,
     version: Option<i64>,
+    reader: bool,
 ) -> Result<Value> {
     let mut tx = pool.begin().await?;
     projects::destination(&mut tx, user, project).await?;
     let book = first(&mut tx, project).await?;
-    let mut view = json!({"id":book,"settings":settings(&mut tx,project).await?,
-        "history":[],"sources":{},"discussions":[],"jobs":[]});
+    let mut view = json!({"id":book,"history":[],"sources":{},"discussions":[],"jobs":[]});
+    if !reader {
+        view["settings"] = json!(settings(&mut tx, project).await?);
+    }
     view["description"] = json!(goals::latest(&mut tx, project).await?);
+    // A plan exists independently of a textbook. Expose it to the owner before
+    // the first editorial operation so older projects can be commissioned too.
+    if !reader
+        && version.is_none()
+        && let Some((number, plan)) = learning::latest(&mut tx, project).await?
+    {
+        view["planVersion"] = json!(number);
+        view["plan"] = json!(plan.0);
+    }
     let Some(book) = book else {
         if version.is_some() {
             return Err(Error::NotFound);
@@ -373,10 +402,11 @@ pub(crate) async fn read(
         return Err(Error::NotFound);
     }
     let jobs:Vec<(Value,Option<Json<Proposal>>)>=sqlx::query_as(
-        "SELECT jsonb_build_object('id',id,'status',status,'error',error,'baseVersion',base_version),proposal
-         FROM swartz.textbook_jobs WHERE book_id=$1 AND status IN ('writing','queued','failed','proposed','deferred')
+        "SELECT jsonb_build_object('id',id,'status',status,'error',error,'baseVersion',base_version,
+           'fullDraft',run_id IS NULL),proposal
+         FROM swartz.textbook_jobs WHERE NOT $2 AND book_id=$1 AND status IN ('writing','queued','failed','proposed','deferred')
          ORDER BY created_at,id")
-        .bind(book).fetch_all(&mut *tx).await?;
+        .bind(book).bind(reader).fetch_all(&mut *tx).await?;
     let mut items = Vec::new();
     for (mut job, proposal) in jobs {
         if let Some(Json(p)) = proposal {
@@ -403,6 +433,33 @@ pub(crate) async fn read(
         items.push(job);
     }
     view["jobs"] = Value::Array(items);
+    if !reader && version.is_none() {
+        // Continuing a stopped book starts a new workflow. Follow only its
+        // predecessor jobs, leaving unrelated commissions and chat costs out.
+        view["draftUsage"] = sqlx::query_scalar::<_, Value>(
+            "WITH RECURSIVE commissions AS (
+                (SELECT id FROM swartz.textbook_jobs WHERE book_id=$2 AND run_id IS NULL
+                 ORDER BY created_at DESC LIMIT 1)
+                UNION ALL
+                SELECT j.id FROM swartz.textbook_jobs j JOIN commissions c ON c.id=j.superseded_by
+                WHERE j.book_id=$2 AND j.run_id IS NULL
+             ) SELECT jsonb_build_object('requests',count(*),'total',sum(total_tokens),
+                'partial',bool_or(total_tokens IS NULL)) FROM swartz.model_usage
+             WHERE owner_id=$1 AND task_id IN (SELECT id FROM commissions)
+             HAVING count(*)>0",
+        )
+        .bind(user)
+        .bind(book)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(Value::Null);
+    }
+    if !reader
+        && version.is_none()
+        && let Some(draft) = drafts::read(&mut tx, book, &mut pictures).await?
+    {
+        view["draft"] = draft;
+    }
     if !pictures.is_empty() {
         view["images"] = images::references(&mut tx, book, pictures.into_iter().collect()).await?;
     }

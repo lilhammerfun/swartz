@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/popover";
 import { type AssistantRow, thinkingDuration } from "./chat-rows";
 import { Step, Tool } from "./ExecutionElements";
+import { ModelName } from "./ModelLogo";
 import { sourceIndex } from "./sources";
 
 /** A measured sub-second interval is different from an untimed older reply. */
@@ -63,6 +64,7 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
     steps.length === 1 &&
     (tools[0]?.tool.name === "request_textbook_revision" ||
       tools[0]?.tool.name === "record_learning" ||
+      tools[0]?.tool.name === "control_textbook" ||
       tools[0]?.tool.name === "list_jobs")
   ) {
     return (
@@ -77,6 +79,8 @@ export function ResponseTrace({ row }: { row: AssistantRow }) {
   let title: string;
   if (thinking) title = tr("Thinking");
   else if (revision && !interrupted) title = tr("Textbook revision request");
+  else if (tools.some(({ tool }) => tool.name === "control_textbook"))
+    title = tr("Manage textbook writing");
   else if (usingTool) title = tr("Researching");
   else if (interrupted) title = tr("Interrupted");
   else if (tools.length === 1) title = tr("Researched in 1 step");
@@ -176,7 +180,13 @@ export function AnswerSources({ run }: { run: Run }) {
 }
 
 /** Report cumulative run usage once in the footer. Context capacity belongs to the composer. */
-export function RunDetails({ run }: { run: Run }) {
+export function RunDetails({
+  run,
+  providerId,
+}: {
+  run: Run;
+  providerId?: string;
+}) {
   const { t: tr, i18n } = useTranslation();
   const { usage, modelId } = run;
   const values = [
@@ -200,7 +210,11 @@ export function RunDetails({ run }: { run: Run }) {
         <span className="font-medium">{tr("Response details")}</span>
         {modelId && (
           <span className="break-all text-muted-foreground">
-            {tr("Model: {{title}}", { title: modelId })}
+            <ModelName
+              providerId={providerId}
+              modelId={modelId}
+              label={tr("Model: {{title}}", { title: modelId })}
+            />
           </span>
         )}
         <dl className="grid gap-1 tabular-nums">

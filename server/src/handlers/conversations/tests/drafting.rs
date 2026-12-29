@@ -1,0 +1,1052 @@
+//! A real Temporal service, PostgreSQL and authenticated HTTP endpoints drive
+//! these tests. Only model responses and the two login identities are fixtures.
+use super::*;
+use crate::{
+    clients::temporal,
+    config::Temporal,
+    models::drafting::Delivery,
+    storage::textbooks::{drafts, jobs},
+    workers::drafts as worker,
+};
+
+/// Allocate an isolated queue so another test cannot execute this book.
+fn temporal_config() -> Temporal {
+    Temporal {
+        address: std::env::var("SWARTZ_TEMPORAL_ADDRESS")
+            .expect("Set SWARTZ_TEMPORAL_ADDRESS to the local test server")
+            .parse()
+            .unwrap(),
+        namespace: "default".into(),
+        queue: format!("test-{}", Uuid::new_v4()),
+    }
+}
+
+/// A database commit can precede the final workflow task. Keep polling the
+/// test queue until Temporal has recorded completion before stopping its worker.
+async fn wait_for_completion(state: &crate::AppState, id: impl ToString) {
+    let handle = temporal::client(state)
+        .await
+        .unwrap()
+        .get_workflow_handle::<worker::TextbookDraft>(id.to_string());
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        handle.get_result(Default::default()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+/// Read the active commission through the compact workspace endpoint, waiting
+/// for a workflow transition rather than assuming a fixed task handoff delay.
+async fn wait_for(user: &Account, book: &str, check: impl Fn(&Value) -> bool) -> Value {
+    let mut last = Value::Null;
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let status = user.get(&format!("{book}/status")).await;
+            last = status["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["source"] == "draft")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if check(&last) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(result.is_ok(), "Last commission state: {last}");
+    last
+}
+
+/// One valid structured result at the provider boundary.
+fn result(value: Value) -> MockHttpResponse {
+    learning_call("result", "final_result", value)
+}
+
+/// Demonstrate ambiguous delivery, priority subject to a prerequisite, a failed
+/// lesson, explicit retry, and the handover to ordinary editorial review.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn commission_and_review(pool: PgPool) {
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "plan",
+            "ask_user",
+            json!({"question":"Design a course?","draft":{
+            "goal":"Route deliveries",
+            "plan":{"overview":"Choose a route","nodes":[
+                {"depth":0,"title":"Model a graph","markdown":"Define edges."},
+                {"depth":0,"title":"Store it","markdown":"Compare storage."},
+                {"depth":0,"title":"Find routes","markdown":"Count hops."}
+            ]}}}),
+        ),
+        answer("Plan saved"),
+    ]);
+    let (server, user, other, mut state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    assert!(!temporal::polling(&state).await.unwrap());
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Routes","background":"Python lists","reviewTextbook":true}),
+        )
+        .await;
+    let root = format!("/projects/{project}");
+    let book = format!("{root}/textbook");
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let turn = start_turn(&user, &thread, &connection, "Design a routing course").await;
+    let (approval, _) = pending_question(&user, &turn).await;
+    let author = json!({
+        "connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH,
+        "webConnection":{"provider":"deepseek","connectionId":connection}
+    });
+    let mut bad = author.clone();
+    bad["connectionId"] = json!(Uuid::new_v4());
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":bad}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert!(user.context(&pool, &project).await["plan"].is_null());
+    // A stale research choice cannot commit the plan or trigger paid design.
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":author}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert!(user.context(&pool, &project).await["plan"].is_null());
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    enable_model_search(&user).await;
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":author}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let approved = user.context(&pool, &project).await;
+    let chapter = approved["plan"]["nodes"][2]["id"].clone();
+    let [(id, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected one commission")
+    };
+    let control = format!("{book}/draft/{id}");
+    let request = json!({"version":0,"planVersion":1,"goalVersion":1,"author":author});
+    user.request(
+        Method::POST,
+        &format!("{book}/draft"),
+        request.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    other
+        .request(
+            Method::POST,
+            &format!("{book}/draft"),
+            request,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    other
+        .request(
+            Method::POST,
+            &control,
+            json!({"action":"cancel"}),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    jobs::interrupt(&pool).await.unwrap();
+    assert!(jobs::claim(&pool).await.unwrap().is_none());
+    // Lose the successful start acknowledgement. Delivery must find the
+    // existing workflow, including the signals accepted before the worker polls.
+    temporal::deliver(&state, id, Delivery::Start)
+        .await
+        .unwrap();
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"pause"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"prioritize","chapter":chapter}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let notes = || result(json!({"material":"Trace A to B","lessons":[]}));
+    let model = SequencedHttpClient::new([
+        result(
+            json!({"title":"Routes","guide":"Private design","brief":{"reason":"Teach routing",
+            "prerequisites":[{"chapter":"n3","requires":["n1"]}]}}),
+        ),
+        notes(),
+        result(json!({"changes":[{"key":"n1","markdown":"Connect A to B."}]})),
+        notes(),
+        result(json!({"changes":[{"key":"n2","markdown":"Wrong assignment."}]})),
+        learning_call("read", "read_sections", json!({"keys":["n1"]})),
+        result(json!({"changes":[{"key":"n3","markdown":"Count hops.","seeAlso":["n1"]}]})),
+        notes(),
+        result(json!({"changes":[{"key":"n2","markdown":"Use a list."}]})),
+    ]);
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let stop = tokio_util::sync::CancellationToken::new();
+    // SDK worker futures may stay on the caller's runtime thread.
+    let exercise = async {
+        wait_for(&user, &book, |j| j["progress"]["paused"] == true).await;
+        assert!(model.requests().is_empty());
+        assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+        user.request(
+            Method::POST,
+            &control,
+            json!({"action":"resume"}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        let failed = wait_for(&user, &book, |j| j["progress"]["error"].is_string()).await;
+        assert_eq!(failed["progress"]["step"]["chapter"], chapter, "{failed}");
+        assert_eq!(failed["progress"]["completed"], 1);
+        assert_eq!(failed["progress"]["failure"], 1);
+        let partial = user.get(&book).await;
+        assert!(partial["history"].as_array().unwrap().is_empty());
+        assert_eq!(
+            partial["draft"]["manuscript"]["sections"][0]["markdown"],
+            "Connect A to B."
+        );
+        assert!(partial["draft"]["manuscript"].get("guide").is_none());
+        assert!(!partial.to_string().contains("Wrong assignment."));
+        user.request(
+            Method::POST,
+            &control,
+            json!({"action":"retry","failure":0}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert_eq!(
+            wait_for(&user, &book, |j| j["progress"]["failure"] == 1).await["progress"]["error"],
+            failed["progress"]["error"]
+        );
+        assert_eq!(model.requests().len(), 5);
+        user.request(
+            Method::POST,
+            &control,
+            json!({"action":"retry","failure":1}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        let ready = wait_for(&user, &book, |j| j["status"] == "proposed").await;
+        assert!(ready["usage"].is_object());
+        assert_eq!(model.requests().len(), 9);
+        let calls = model.requests();
+        assert_eq!(
+            tool_names(&serde_json::from_slice(&calls[0].body).unwrap()),
+            ["final_result", "read_sections"]
+        );
+        for call in &calls[1..3] {
+            assert_eq!(
+                tool_names(&serde_json::from_slice(&call.body).unwrap()),
+                ["final_result", "read_sections", "web_fetch", "web_search"]
+            );
+        }
+        assert!(String::from_utf8_lossy(&model.requests()[6].body).contains("Connect A to B."));
+        assert!(jobs::claim(&pool).await.unwrap().is_none());
+        let preview = user.get(&book).await;
+        assert_eq!(preview["draftUsage"]["requests"], calls.len());
+        assert!(preview.get("draft").is_none());
+        assert!(preview["manuscript"].is_null());
+        let decision = format!("{book}/jobs/{id}");
+        user.request(
+            Method::POST,
+            &decision,
+            json!("defer"),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert!(jobs::claim(&pool).await.unwrap().is_none());
+        user.request(
+            Method::POST,
+            &decision,
+            json!("approve"),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        user.request(
+            Method::POST,
+            &decision,
+            json!("approve"),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        let published = user.get(&book).await;
+        assert_eq!(published["history"].as_array().unwrap().len(), 1);
+        let sections = &published["manuscript"]["sections"];
+        assert_eq!(sections[1]["markdown"], "Use a list.");
+        assert_eq!(sections[2]["seeAlso"][0], sections[0]["id"]);
+        assert!(
+            sections
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["sources"] == json!([]))
+        );
+        assert_eq!(
+            user.context(&pool, &project).await["states"],
+            approved["states"]
+        );
+        wait_for_completion(&state, id).await;
+        assert!(temporal::polling(&state).await.unwrap());
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    server.abort();
+}
+
+/// Save a learning document through a planning turn, without funding a draft.
+async fn save_only(user: &Account, thread: &str, connection: &str, kind: &str) {
+    let path = format!("/threads/{thread}/runs");
+    let run = user.request(Method::POST,&path,json!({
+        "text":format!("Review this {kind}"), "connectionId":connection, "requestKey":Uuid::new_v4(),
+        "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"options":{"learningRequest":kind}
+    }),StatusCode::ACCEPTED).await;
+    let run = format!("{path}/{}", run["id"].as_str().unwrap());
+    let (question, _) = pending_question(user, &run).await;
+    user.request(
+        Method::POST,
+        &question,
+        json!({"decision":"approve","confirmGoal":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+}
+
+/// A paused book has no next activity to notice a change of scope. Deleting
+/// a second project before startup must also cancel a pending start, even
+/// if the original start acknowledgement arrives after deletion.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn invalidate_waiting_commissions(pool: PgPool) {
+    let plan = || {
+        learning_call(
+            "plan",
+            "ask_user",
+            json!({"question":"Plan?","draft":{"goal":"Map routes","plan":{
+                "overview":"Stops","nodes":[{"title":"Route","depth":0,"markdown":"Direct line"}]
+            }}}),
+        )
+    };
+    let chat = SequencedHttpClient::new([
+        plan(),
+        answer("Saved."),
+        plan(),
+        answer("Saved."),
+        learning_call(
+            "goal",
+            "ask_user",
+            json!({"question":"New goal?","draft":{"goal":"Find transfers"}}),
+        ),
+        answer("Changed."),
+    ]);
+    let (server, user, _, state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let mut books = vec![];
+    for title in ["New goal", "Deleted"] {
+        let project = user.create("/projects", json!({"title":title})).await;
+        let thread = user.create("/threads", json!({"projectId":project})).await;
+        save_only(&user, &thread, &connection, "plan").await;
+        let book = format!("/projects/{project}/textbook");
+        let job = user.request(
+            Method::POST, &format!("{book}/draft"),
+            json!({"version":0,"planVersion":1,"goalVersion":1,
+                "author":{"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH}}),
+            StatusCode::ACCEPTED,
+        ).await;
+        books.push((
+            project,
+            thread,
+            book,
+            Uuid::parse_str(job["id"].as_str().unwrap()).unwrap(),
+        ));
+    }
+    let (_, thread, book, paused) = books.remove(0);
+    let (removed, _, _, deleted) = books.remove(0);
+    temporal::deliver(&state, paused, Delivery::Start)
+        .await
+        .unwrap();
+    drafts::delivered(&pool, paused, Delivery::Start)
+        .await
+        .unwrap();
+    user.request(
+        Method::POST,
+        &format!("{book}/draft/{paused}"),
+        json!({"action":"pause"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.delete(&format!("/projects/{removed}")).await;
+    drafts::delivered(&pool, deleted, Delivery::Start)
+        .await
+        .unwrap();
+    assert!(
+        matches!(drafts::undelivered(&pool).await.unwrap().as_slice(),
+        [(id, Delivery::Cancel)] if *id == deleted)
+    );
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        wait_for(&user, &book, |j| j["progress"]["paused"] == true).await;
+        save_only(&user, &thread, &connection, "goal").await;
+        wait_for(&user, &book, Value::is_null).await;
+        for id in [deleted, paused] {
+            wait_for_completion(&state, id).await;
+        }
+        assert_eq!(user.get(&book).await["draft"]["status"], "cancelled");
+        assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+        assert_eq!(chat.requests().len(), 6);
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    server.abort();
+}
+
+/// A library commission has no source chat. Stopping before delivery is free.
+/// When a newer goal supersedes a finished preview, the next explicit commission
+/// can reuse its prose and usage. Unchanged content must not append an edition.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn library_continuation(pool: PgPool) {
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "plan",
+            "ask_user",
+            json!({"question":"Plan?","draft":{
+            "goal":"Model routes","plan":{"overview":"A map","nodes":[
+                {"depth":0,"title":"Stations","markdown":"A directed edge"}
+            ]}}}),
+        ),
+        answer("Plan saved."),
+        learning_call(
+            "goal",
+            "ask_user",
+            json!({"question":"Update scope?","draft":{"goal":"Model bus routes"}}),
+        ),
+        answer("Goal saved."),
+    ]);
+    let (server, user, _, mut state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create("/projects", json!({"title":"Buses","reviewTextbook":true}))
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let book = format!("/projects/{project}/textbook");
+    let path = format!("{book}/draft");
+    save_only(&user, &thread, &connection, "plan").await;
+    let status = user.get(&format!("{book}/status")).await;
+    assert_eq!(status["scope"], "plan");
+    assert_eq!(status["jobs"], json!([]));
+    let mut input = json!({"version":0,"planVersion":1,"goalVersion":null,
+        "author":{"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH}});
+    user.request(Method::POST, &path, input.clone(), StatusCode::CONFLICT)
+        .await;
+    input["goalVersion"] = json!(1);
+    let first = user
+        .request(Method::POST, &path, input.clone(), StatusCode::ACCEPTED)
+        .await;
+    let control = format!("{path}/{}", first["id"].as_str().unwrap());
+    user.request(
+        Method::POST,
+        &control,
+        json!({"action":"cancel"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    let stopped = user.get(&book).await;
+    assert_eq!(stopped["draft"]["status"], "cancelled");
+    assert!(stopped["draftUsage"].is_null());
+
+    let design = || {
+        result(
+            json!({"title":"Transit","guide":"Use route 42","brief":{"reason":"Explain the map"}}),
+        )
+    };
+    let model = SequencedHttpClient::new([
+        design(),
+        result(json!({"material":"Bus 42","lessons":[]})),
+        result(json!({"changes":[{"key":"n1","markdown":"A stop is a vertex."}]})),
+        design(),
+        design(),
+    ]);
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        let active = user
+            .request(Method::POST, &path, input.clone(), StatusCode::ACCEPTED)
+            .await;
+        assert_ne!(first, active);
+        wait_for(&user, &book, |j| j["status"] == "proposed").await;
+        save_only(&user, &thread, &connection, "goal").await;
+        let replaced = user.get(&book).await;
+        assert_eq!(replaced["draft"]["status"], "cancelled", "{replaced}");
+        assert_eq!(
+            replaced["draft"]["manuscript"]["sections"][0]["markdown"],
+            "A stop is a vertex."
+        );
+        assert_eq!(replaced["description"]["version"], 2);
+        assert!(replaced["history"].as_array().unwrap().is_empty());
+        user.request(
+            Method::POST,
+            &format!("{book}/jobs/{}", active["id"].as_str().unwrap()),
+            json!("approve"),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        user.request(
+            Method::PUT,
+            &format!("{book}/settings"),
+            json!({"outlineDepth":3,"reviewTextbook":false}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        input["goalVersion"] = json!(2);
+        let published = user
+            .request(Method::POST, &path, input.clone(), StatusCode::ACCEPTED)
+            .await;
+        wait_for(&user, &book, Value::is_null).await;
+        let current = user.get(&book).await;
+        assert_eq!(current["version"], 1, "{current}");
+        assert_eq!(current["draftUsage"]["requests"], 4);
+        assert_eq!(current["manuscript"], replaced["draft"]["manuscript"]);
+        input["version"] = json!(1);
+        user.request(Method::POST, &path, input.clone(), StatusCode::CONFLICT)
+            .await;
+        input["author"]["adapt"] = json!(true);
+        let unchanged_job = user
+            .request(Method::POST, &path, input, StatusCode::ACCEPTED)
+            .await;
+        wait_for(&user, &book, Value::is_null).await;
+        assert_eq!(model.requests().len(), 5);
+        let unchanged = user.get(&book).await;
+        assert_eq!(unchanged["version"], 1);
+        assert_eq!(unchanged["draftUsage"]["requests"], 1);
+        assert!(unchanged["draft"].is_null());
+        for job in [active, published, unchanged_job] {
+            wait_for_completion(&state, job["id"].as_str().unwrap()).await;
+        }
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    server.abort();
+}
+
+/// Start with a real discussion-generated sparse edition. Filling gaps must
+/// leave its personal passage intact and let later discussions extend the same book.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn fill_existing_then_discuss(pool: PgPool) {
+    use super::textbooks::{brief_response, claim_after_idle, commission};
+    use crate::services::authoring;
+    let chat = SequencedHttpClient::new([
+        answer("The last entry comes off first."),
+        answer("The oldest entry leaves first."),
+    ]);
+    let (server, user, _, mut state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Data structures","reviewTextbook":false}),
+        )
+        .await;
+    let book = format!("/projects/{project}/textbook");
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let first = start_turn(&user, &thread, &connection, "How does a stack work?").await;
+    user.completed(&first).await;
+    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
+    // The complete edition eventually exceeds the tool-free inline window.
+    let stack = "Remove the last item. ".repeat(420) + "Last stack example.";
+    let partial = SequencedHttpClient::new([
+        answer(
+            &json!({
+                "brief":{"subject":"Stacks","material":"The last entry comes off first."},
+                "initialGoal":"Choose a removal order.",
+                "plan":{"overview":"Compare structures.","nodes":[
+                    {"depth":0,"title":"Stacks","markdown":"Remove the last."},
+                    {"depth":0,"title":"Queues","markdown":"Remove the first."}
+                ]}
+            })
+            .to_string(),
+        ),
+        commission(&Value::Null),
+        result(
+            json!({"action":"revise","title":"Data structures","reason":"Model a stack",
+            "changes":[{"key":"n1","markdown":stack,"evidence":"A plate pile."}],"topics":[1]}),
+        ),
+    ]);
+    state.model_transport = ConnectOptions::new().http(partial);
+    authoring::write(&state, &automatic).await.unwrap();
+    let sparse = user.get(&book).await;
+    let personal = &sparse["manuscript"]["sections"][0];
+    assert_eq!(sparse["version"], 1);
+    assert_eq!(sparse["manuscript"]["sections"][1]["markdown"], "");
+    assert_eq!(personal["sources"][0], json!(automatic.run_id));
+    let before = user.context(&pool, &project).await;
+    // The account may allow web access, but this commission gave no grant.
+    enable_model_search(&user).await;
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Familiar with Rust."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let author =
+        json!({"connectionId":connection,"modelId":rig::providers::deepseek::DEEPSEEK_FLASH});
+    let job = user.request(Method::POST,&format!("{book}/draft"),json!({
+        "version":1,"planVersion":sparse["planVersion"],"goalVersion":sparse["description"]["version"],"author":author
+    }),StatusCode::ACCEPTED).await;
+    // Later profile changes must not affect any phase of this job.
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Prefer Python."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let later = start_turn(&user, &thread, &connection, "How does a queue differ?").await;
+    user.completed(&later).await;
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    let model = SequencedHttpClient::new([
+        result(
+            json!({"title":"Replacement","guide":"Orders","brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
+        ),
+        result(json!({"material":"First in, first out."})),
+        result(json!({"changes":[
+            {"key":"n1","markdown":"Unrequested replacement."},
+            {"key":"n2","markdown":"Remove the first item.","seeAlso":["n1"]}
+        ]})),
+    ]);
+    state.model_transport = ConnectOptions::new().http(model.clone());
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        wait_for(&user, &book, Value::is_null).await;
+        wait_for_completion(&state, job["id"].as_str().unwrap()).await;
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    assert_eq!(model.requests().len(), 3);
+    let scope: (String, i32, bool) = sqlx::query_as(
+        "SELECT draft_kind,draft_sections,draft_finished_at IS NOT NULL
+         FROM swartz.textbook_jobs WHERE id=$1",
+    )
+    .bind(job["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scope, ("fill".into(), 1, true));
+    for call in model.requests() {
+        let body = String::from_utf8_lossy(&call.body);
+        assert!(body.contains("Familiar with Rust."));
+        assert!(!body.contains("Prefer Python."));
+        assert_eq!(
+            tool_names(&serde_json::from_slice(&call.body).unwrap()),
+            ["final_result", "read_sections"]
+        );
+    }
+    let full = user.get(&book).await;
+    assert!(!full.to_string().contains("Familiar with Rust."));
+    assert_eq!(full["id"], sparse["id"]);
+    assert_eq!(full["history"][0]["edition"], "0.1.1");
+    assert_eq!(full["manuscript"]["sections"][0], *personal);
+    assert_eq!(full["manuscript"]["sections"][1]["sources"], json!([]));
+    assert_eq!(
+        full["manuscript"]["sections"][1]["seeAlso"][0],
+        personal["id"]
+    );
+    assert_eq!(
+        user.context(&pool, &project).await["states"],
+        before["states"]
+    );
+    assert_eq!(
+        user.get(&format!("{book}?version=1")).await["manuscript"],
+        sparse["manuscript"]
+    );
+    // The independent discussion editor is a text-only model. It should see
+    // previews in the commissioning call and the complete selected source in
+    // the existing writing call, without copying the unrelated long chapter.
+    user.request(
+        Method::PUT,
+        &format!("{book}/settings"),
+        json!({"reviewTextbook":false,"outlineDepth":3,"authorConnection":connection,
+            "authorModel":"text-only-editor"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let next = jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(next.run_id.to_string(), later.rsplit('/').next().unwrap());
+    let editor = SequencedHttpClient::new([
+        brief_response("The oldest entry leaves first."),
+        answer(&json!({"action":"revise","rationale":"Explain queues","assignments":"Add to n2",
+            "readKeys":["n2"]}).to_string()),
+        answer(&json!({"action":"revise","reason":"Include an example.",
+            "changes":[{"key":"n2","markdown":"Remove the first item. A leaves before B."}],"topics":[2]}).to_string()),
+    ]);
+    state.model_transport = ConnectOptions::new().http(editor.clone());
+    authoring::write(&state, &next).await.unwrap();
+    let sent = editor.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(String::from_utf8_lossy(&sent[0].body).contains("Prefer Python."));
+    for request in &sent[1..] {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(!body.contains("Prefer Python."));
+    }
+    let sections = |body: &[u8]| {
+        let request: Value = serde_json::from_slice(body).unwrap();
+        let prompt = request["messages"].as_array().unwrap().last().unwrap();
+        let records: Value = serde_json::from_str(prompt["content"].as_str().unwrap()).unwrap();
+        records["currentBook"]["sections"].clone()
+    };
+    assert_eq!(sections(&sent[1].body)[0]["excerpt"], "opening");
+    assert!(sections(&sent[2].body)[0].get("markdown").is_none());
+    assert_eq!(
+        sections(&sent[2].body)[1]["markdown"],
+        "Remove the first item."
+    );
+    let revised = user.get(&book).await;
+    assert_eq!(revised["id"], sparse["id"]);
+    assert_eq!(revised["version"], 3);
+    assert_eq!(
+        revised["manuscript"]["sections"][1]["sources"],
+        json!([next.run_id])
+    );
+    assert_eq!(revised["manuscript"]["sections"][0], *personal);
+    // An explicit adaptation now selects the long chapter itself. The writer
+    // needs both ends of this source, including the original support.
+    let adapting = SequencedHttpClient::new([
+        answer(
+            r#"{"title":"Structures","guide":"Compare orders","brief":{"reason":"Clarify removal","revise":["n1"]}}"#,
+        ),
+        answer(r#"{"material":"Remove the last plate."}"#),
+        answer(r#"{"changes":[{"key":"n1","markdown":"Lift the top plate first."}]}"#),
+    ]);
+    state.model_transport = ConnectOptions::new().http(adapting.clone());
+    let job = user.request(Method::POST,&format!("{book}/draft"),json!({
+        "version":3,"planVersion":revised["planVersion"],"goalVersion":revised["description"]["version"],
+        "author":{"connectionId":connection,"modelId":"text-only-editor","adapt":true}
+    }),StatusCode::ACCEPTED).await;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        wait_for(&user, &book, Value::is_null).await;
+        wait_for_completion(&state, job["id"].as_str().unwrap()).await;
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    let sent = adapting.requests();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sections(&sent[0].body)[0]["excerpt"], "opening");
+    let replacement = &sections(&sent[2].body)[0];
+    assert_eq!(replacement["markdown"], stack);
+    assert_eq!(replacement["evidence"], "A plate pile.");
+    assert!(replacement.get("excerpt").is_none());
+    let adapted = user.get(&book).await;
+    assert_eq!(adapted["version"], 4);
+    assert_eq!(
+        adapted["manuscript"]["sections"][0]["sources"],
+        personal["sources"]
+    );
+    assert_eq!(
+        adapted["manuscript"]["sections"][1],
+        revised["manuscript"]["sections"][1]
+    );
+    server.abort();
+}
+
+/// Seed finished one-section books with two measured calls each. A cancelled
+/// draft, stale task, mismatched scope, model or incomplete call must not count.
+/// Only four of these owners also have a resumed task, below the disclosure limit.
+async fn comparison_samples(pool: &PgPool, model: &str) {
+    for (student, tokens) in [
+        (10, 3000_i64),
+        (11, 6000),
+        (12, 10000),
+        (13, 14000),
+        (14, 21000),
+    ] {
+        let account = Account::new(pool, "http://localhost", student).await;
+        let project = storage::projects::create(pool, account.id, "Course", "")
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH book AS (
+                INSERT INTO swartz.textbooks(project_id) VALUES($1) RETURNING id
+             ), samples AS (
+                SELECT gen_random_uuid() AS task,id AS book,n FROM book,generate_series(0,8) n
+                WHERE n<>8 OR $5
+             ), jobs AS (
+                INSERT INTO swartz.textbook_jobs(id,book_id,status,base_version,draft_kind,
+                    draft_sections,draft_research,draft_finished_at)
+                SELECT task,book,CASE WHEN n=1 THEN 'cancelled' ELSE 'done' END,0,
+                    CASE WHEN n=2 THEN 'fill' WHEN n=8 THEN 'resume' ELSE 'new' END,
+                    CASE WHEN n=3 THEN 2 ELSE 1 END,n=4,
+                    CASE WHEN n=1 THEN NULL WHEN n=5 THEN now()-interval '31 days' ELSE now() END
+                FROM samples
+                RETURNING id
+             )
+             INSERT INTO swartz.model_usage(owner_id,project_id,task_id,purpose,provider,model,
+                input_tokens,output_tokens,total_tokens)
+             SELECT $2,$1,id,phase,'deepseek',CASE WHEN n=6 AND phase='draft_write' THEN 'other' ELSE $3 END,
+                1000,$4::bigint-1000,CASE WHEN n=7 AND phase='draft_write' THEN NULL ELSE $4 END
+             FROM jobs JOIN samples ON task=id,unnest(ARRAY['draft_design','draft_write']) phase",
+        )
+        .bind(project.id)
+        .bind(account.id)
+        .bind(model)
+        .bind(tokens)
+        .bind(student < 14)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// A chat can commission an already saved plan without resubmitting it or
+/// exposing a mutable working copy in the reading response.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn chat_commission_and_controls(pool: PgPool) {
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "plan",
+            "ask_user",
+            json!({"question":"Plan?","draft":{
+            "bookTitle":"First proposal","writeTextbook":{}, "goal":"Use durable workflows","plan":{"overview":"Cookbook","nodes":[
+                {"depth":0,"title":"Retry a delivery","markdown":"Recover after a crash."}
+            ]}}}),
+        ),
+        answer("Saved."),
+        learning_call(
+            "remember",
+            "update_learner_profile",
+            json!({"scope":"personal","profile":"I know Rust."}),
+        ),
+        learning_call(
+            "fill",
+            "ask_user",
+            json!({"question":"Write it?","draft":{"bookTitle":"Temporal Cookbook","writeTextbook":{}}}),
+        ),
+        answer("Submitted."),
+    ]);
+    let (server, user, _, _) = server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Temporal Cookbook","reviewTextbook":true}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let plan = start_turn(&user, &thread, &connection, "Plan a course and write it.").await;
+    let (decision, offer) = pending_question(&user, &plan).await;
+    assert_eq!(offer["writing"]["sections"], 1);
+    assert_eq!(offer["writing"]["comparison"]["workload"]["kind"], "new");
+    assert!(offer["writing"]["comparison"]["distribution"].is_null());
+    assert_eq!(offer["draft"]["bookTitle"], "First proposal");
+    user.request(
+        Method::POST,
+        &decision,
+        json!({"decision":"approve"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&plan).await;
+    comparison_samples(
+        &pool,
+        offer["writing"]["author"]["modelId"].as_str().unwrap(),
+    )
+    .await;
+    assert!(user.context(&pool, &project).await["bookTitle"].is_null());
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    assert_eq!(
+        user.get(&format!("/projects/{project}/textbook/status"))
+            .await["jobs"],
+        json!([])
+    );
+    let turn = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "I know Rust. Fill all missing sections.",
+    )
+    .await;
+    let (approval, preview) = pending_question(&user, &turn).await;
+    // Each book has two calls. The P10, P50 and P90 labels use the same
+    // interpolated distribution of book totals as the rest of the curve.
+    let distribution = &preview["writing"]["comparison"]["distribution"];
+    assert_eq!(distribution["count"], 5);
+    let curve = distribution["percentiles"].as_array().unwrap();
+    assert_eq!(curve.len(), 19);
+    assert_eq!(curve[1], 8400);
+    assert_eq!(curve[9], 20000);
+    assert_eq!(curve[17], 36000);
+    assert_eq!(user.get("/learner-profile").await["profile"], "");
+    // A settings change wins the account write, while the book keeps the
+    // context of this approval, including the pending same-turn update.
+    user.request(
+        Method::PUT,
+        "/learner-profile",
+        json!({"profile":"Use Go by default."}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let author = &preview["writing"]["author"];
+    assert_eq!(author["connectionId"], connection);
+    assert_eq!(author["adapt"], false);
+    assert_eq!(preview["writing"]["review"], true);
+    let mut changed = author.clone();
+    changed["adapt"] = json!(true);
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":changed}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":author}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let [(job, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected a single draft");
+    };
+    let task = drafts::current(&pool, job).await.unwrap().unwrap();
+    assert_eq!(
+        task.draft.audience.as_ref().unwrap().personal,
+        "I know Rust."
+    );
+    assert_eq!(
+        user.get("/learner-profile").await["profile"],
+        "Use Go by default."
+    );
+    let book = format!("/projects/{project}/textbook");
+    let reader = user.get(&format!("{book}?reader=true")).await;
+    assert_eq!(reader["jobs"], json!([]));
+    assert!(reader.get("draft").is_none() && reader.get("draftUsage").is_none());
+    let working = user.get(&book).await;
+    assert_eq!(working["draft"]["id"], job.to_string());
+    assert_eq!(working["draft"]["manuscript"]["title"], "Temporal Cookbook");
+    assert!(reader.get("manuscript").is_none());
+    let requests = chat.requests();
+    assert!(
+        tool_names(&serde_json::from_slice(&requests[2].body).unwrap())
+            .contains(&"control_textbook")
+    );
+    let commands = SequencedHttpClient::new([
+        learning_call("list", "list_jobs", json!({"type":"textbook_draft"})),
+        learning_call(
+            "stop",
+            "control_textbook",
+            json!({"job":job,"action":"cancel"}),
+        ),
+        answer("Stopped."),
+        learning_call(
+            "resume",
+            "ask_user",
+            json!({"question":"Continue?","draft":{"writeTextbook":{}}}),
+        ),
+        answer("Resumed."),
+    ]);
+    // Reconnect with the same owner after a server restart. No worker has taken the start yet.
+    server.abort();
+    let (server, user, _, _) =
+        server_with_state(&pool, &commands, None, Some(temporal_config())).await;
+    let stop = start_turn(&user, &thread, &connection, "Stop writing.").await;
+    user.completed(&stop).await;
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    assert_eq!(user.get(&book).await["draft"]["status"], "cancelled");
+    assert_eq!(user.get(&format!("{book}/status")).await["jobs"], json!([]));
+    let turn = start_turn(&user, &thread, &connection, "Continue this book.").await;
+    let (approval, offer) = pending_question(&user, &turn).await;
+    let writing = &offer["writing"];
+    assert_eq!(writing["comparison"]["workload"]["kind"], "resume");
+    assert!(writing["comparison"]["distribution"].is_null());
+    user.request(
+        Method::POST,
+        &approval,
+        json!({"decision":"approve","writeDraft":writing["author"]}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&turn).await;
+    let [(resumed, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected a resumed draft");
+    };
+    let task = drafts::current(&pool, resumed).await.unwrap().unwrap();
+    assert_eq!(
+        task.draft.audience.as_ref().unwrap().personal,
+        "I know Rust."
+    );
+    server.abort();
+}

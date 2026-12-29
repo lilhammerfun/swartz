@@ -13,7 +13,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
-import ModelLogo from "@/features/chat/ModelLogo";
+import { ModelName } from "@/features/chat/ModelLogo";
 import { isFileUrl } from "@/lib/files";
 import { errorText } from "@/lib/api";
 import type { Note, NoteSummary } from "@/lib/types";
@@ -269,12 +269,7 @@ export default function ExcerptDialog({
                     "Shares this excerpt, note outlines and previews from your Library with",
                   )}{" "}
                   <span className="inline-block max-w-full wrap-anywhere">
-                    <ModelLogo
-                      providerId={providerId}
-                      modelId={modelId}
-                      className="mr-1 inline-block align-text-bottom"
-                    />
-                    {modelId}
+                    <ModelName providerId={providerId} modelId={modelId} />
                   </span>
                   {tr(". Up to two model requests.")}
                 </p>

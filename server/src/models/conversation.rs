@@ -372,10 +372,13 @@ pub(crate) struct Checkpoint {
     pub instructions: Option<String>,
     /// Validated lesson links, applied only with a successful answer.
     pub coverage: Vec<super::learning::Coverage>,
-    /// Last complete learner profile proposed during this turn. Saved only with the answer.
+    /// Last complete project profile proposed during this turn. Saved only with the answer.
     #[serde(default)]
     pub profile: Option<String>,
-    /// A title discussion alone supplies no material for the textbook author.
+    /// Pending cross-project profile, kept separate so the same turn can update both scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal_profile: Option<String>,
+    /// A title change, writing decision or task command alone is not a lesson for the editor.
     #[serde(default)]
     pub metadata_review: bool,
     /// One successful answer submits its revision requests together, even across a pause.
@@ -395,6 +398,7 @@ impl Checkpoint {
             coverage: Vec::new(),
             metadata_review: false,
             profile: None,
+            personal_profile: None,
             revisions: Vec::new(),
         }
     }
@@ -419,6 +423,8 @@ pub struct Outcome {
     pub(crate) learning: Option<(Uuid, Vec<super::learning::Coverage>)>,
     /// Original and proposed learner profile. The original guards concurrent manual edits.
     pub(crate) profile: Option<(String, String)>,
+    /// Account owner, original value and pending replacement for a successful turn.
+    pub(crate) personal_profile: Option<(Uuid, String, String)>,
     /// Monotonic display revision shared by durable boundaries and coalesced deltas.
     pub(crate) revision: i64,
     /// Display-safe tool activity, provider accounting and source metadata for this attempt.

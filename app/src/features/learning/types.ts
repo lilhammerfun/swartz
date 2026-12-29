@@ -40,7 +40,37 @@ export type PlanNode = {
 };
 export type Plan = { overview: string; nodes: PlanNode[] };
 export type Goal = { version: number; createdAt: string; markdown: string };
+/** The server resolves the writer. A reply can only accept the displayed scope. */
+export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
+  /** Research is opt-in for the individual book. */
+  webConnection?: import("../chat/model-options.ts").ModelGroup["webConnection"];
+  /** Existing prose is preserved unless explicitly included in the approved edit. */
+  adapt: boolean;
+};
+
 export type Question = {
+  /** A book can be commissioned alongside a new plan or on its own. */
+  writing?: {
+    author: DraftAuthor;
+    review: boolean;
+    sections: number;
+    /** Comparable work at confirmation time. Older approvals have no estimate. */
+    comparison?: {
+      workload: {
+        kind: "new" | "fill" | "resume" | "adapt" | "resumeAdapt";
+        /** Headings to write, or headings to review for a goal change. */
+        sections: number;
+        research: boolean;
+      };
+      /** Anonymous totals only. A sparse group has no published distribution. */
+      distribution: {
+        /** Completed writing tasks matching the workload and model over 30 days. */
+        count: number;
+        /** Total tokens for P5, P10, …, P95 in ascending order. */
+        percentiles: number[];
+      } | null;
+    };
+  };
   /** Project to which the proposal belongs. */
   projectId: string;
   /** Agent's question or explanation of the batch. */
@@ -79,6 +109,8 @@ export type LearningReply = {
   decision: "approve" | "answer" | "decline" | "defer";
   /** The learner's original text, never used to infer approval. */
   feedback: string;
+  /** Present only when this reply also commissioned the full book. */
+  draftJobId?: string;
   /** Returned after the tool has processed the decision. */
   status: "not_saved" | "unchanged" | "saved";
   /** Only a committed change returns the newly written versions. */

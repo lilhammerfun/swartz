@@ -3,7 +3,6 @@ mod connections;
 mod conversations;
 mod favorites;
 mod goals;
-mod health;
 mod notes;
 mod projects;
 mod study;
@@ -46,7 +45,6 @@ impl IntoResponse for Error {
 /// Combine business routes without resolving process state or changing their URLs.
 pub(crate) fn router() -> axum::Router<crate::AppState> {
     axum::Router::new()
-        .merge(health::router())
         .merge(connections::router())
         .merge(projects::router())
         .merge(goals::router())

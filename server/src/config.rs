@@ -1,5 +1,14 @@
-//! Load only the configuration consumed by the web server; never fall back to a platform model key.
+//! Load the configuration for each process without falling back to a platform model key.
 use base64::{Engine, engine::general_purpose::STANDARD};
+
+/// Only the authoring process needs the loopback port used by deployment probes.
+pub(crate) fn authoring_health_port() -> anyhow::Result<u16> {
+    match std::env::var("SWARTZ_AUTHORING_HEALTH_PORT") {
+        Ok(port) => Ok(port.parse()?),
+        Err(std::env::VarError::NotPresent) => Ok(17424),
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// OAuth credentials belong to one deployment and one exact callback origin.
 pub struct Google {
@@ -53,8 +62,39 @@ impl ReviewLogin {
     }
 }
 
+/// A dedicated task queue isolates this installation's books from other workers.
+pub(crate) struct Temporal {
+    /// gRPC endpoint explicitly enabled by the operator.
+    pub address: reqwest::Url,
+    /// Namespace containing these workflows. Local development uses default.
+    pub namespace: String,
+    /// Workers and workflow starts must agree on one queue per database.
+    pub queue: String,
+}
+
+impl Temporal {
+    /// Leave the web service usable without the independent authoring service.
+    fn from_env() -> anyhow::Result<Option<Self>> {
+        let Some(address) = std::env::var("SWARTZ_TEMPORAL_ADDRESS")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            address: reqwest::Url::parse(&address)?,
+            namespace: std::env::var("SWARTZ_TEMPORAL_NAMESPACE")
+                .unwrap_or_else(|_| "default".into()),
+            queue: std::env::var("SWARTZ_TEMPORAL_TASK_QUEUE")
+                .unwrap_or_else(|_| "swartz-textbooks".into()),
+        }))
+    }
+}
+
 /// Process configuration shared by authentication and credential storage.
 pub struct Config {
+    /// Absent unless the service accepts explicit, plan-based commissions.
+    pub(crate) temporal: Option<Temporal>,
     /// Swartz PostgreSQL connection URL containing credentials; never log it.
     pub database_url: String,
     /// HTTP bind address; defaults to 127.0.0.1:17422 for local development.
@@ -85,24 +125,49 @@ pub struct Config {
 impl Config {
     /// Read deployment environment after optional local files; missing secrets fail startup explicitly.
     pub fn from_env() -> anyhow::Result<Self> {
+        Self::read(false)
+    }
+
+    /// Authoring workers have no login routes and never need OAuth secrets.
+    pub fn for_authoring() -> anyhow::Result<Self> {
+        let config = Self::read(true)?;
+        anyhow::ensure!(config.temporal.is_some(), "Missing SWARTZ_TEMPORAL_ADDRESS");
+        Ok(config)
+    }
+
+    /// Share credential and loopback validation between both processes.
+    fn read(worker: bool) -> anyhow::Result<Self> {
         let required = |key: &str| std::env::var(key).map_err(|_| anyhow::anyhow!("Missing {key}"));
         let optional = |key: &str| std::env::var(key).ok().filter(|s| !s.trim().is_empty());
         let key = STANDARD.decode(required("MODEL_CREDENTIALS_ENCRYPTION_KEY")?)?;
         let encryption_key = key
             .try_into()
             .map_err(|_| anyhow::anyhow!("Encryption key must decode to 32 bytes"))?;
-        let public_origin = required("PUBLIC_ORIGIN")?.trim_end_matches('/').to_owned();
+        let web = |key| {
+            if worker {
+                Ok(String::new())
+            } else {
+                required(key)
+            }
+        };
+        let local = optional("SWARTZ_LOCAL_MODEL_BASE_URL");
+        let public_origin = if worker && local.is_none() {
+            String::new()
+        } else {
+            required("PUBLIC_ORIGIN")?.trim_end_matches('/').to_owned()
+        };
         let listen_addr = std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:17422".into());
-        let local_model_base_url = optional("SWARTZ_LOCAL_MODEL_BASE_URL")
+        let local_model_base_url = local
             .map(|value| local_model_root(&value, &listen_addr, &public_origin))
             .transpose()?;
         Ok(Self {
+            temporal: Temporal::from_env()?,
             database_url: required("DATABASE_URL")?,
             listen_addr,
             local_model_base_url,
-            github_client_id: required("GITHUB_CLIENT_ID")?,
-            github_client_secret: required("GITHUB_CLIENT_SECRET")?,
-            github_redirect_uri: required("GITHUB_REDIRECT_URI")?,
+            github_client_id: web("GITHUB_CLIENT_ID")?,
+            github_client_secret: web("GITHUB_CLIENT_SECRET")?,
+            github_redirect_uri: web("GITHUB_REDIRECT_URI")?,
             google: optional("GOOGLE_CLIENT_ID")
                 .zip(optional("GOOGLE_CLIENT_SECRET"))
                 .map(|(client_id, client_secret)| Google {
@@ -111,6 +176,7 @@ impl Config {
                     redirect_uri: format!("{public_origin}/api/v1/auth/google/callback"),
                 }),
             review_login: optional("SWARTZ_REVIEW_LOGIN")
+                .filter(|_| !worker)
                 .map(|value| ReviewLogin::parse(&value))
                 .transpose()?,
             resend: optional("RESEND_API_KEY")
@@ -170,6 +236,7 @@ impl Config {
     /// Build an isolated HTTP test configuration with all outbound providers disabled by default.
     pub(crate) fn test(origin: &str) -> Self {
         Self {
+            temporal: None,
             database_url: String::new(),
             listen_addr: origin.trim_start_matches("http://").to_owned(),
             public_origin: origin.to_owned(),

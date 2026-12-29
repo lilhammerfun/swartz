@@ -1,7 +1,32 @@
-/** Decorative local marks for provider headings and model choices across the workspace. */
+/** Local brand marks for provider headings, model choices and read-only model names. */
 import { IconCpu } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { modelBrand } from "./model-brand";
+
+/** Pair a read-only model name with the same mark as the picker, even for custom IDs. */
+export function ModelName({
+  providerId,
+  modelId,
+  label = modelId,
+}: {
+  /** Saved provider for models whose ID does not identify a family. */
+  providerId?: string;
+  /** Use the original ID for brand lookup even when the visible label includes the provider. */
+  modelId: string;
+  /** Existing localized or provider-qualified name, falling back to the model ID. */
+  label?: string;
+}) {
+  return (
+    <span className="wrap-anywhere">
+      <ModelLogo
+        providerId={providerId}
+        modelId={modelId}
+        className="mr-1 inline-block align-text-bottom"
+      />
+      {label}
+    </span>
+  );
+}
 
 /** Adjacent text names the model or connection, including any custom alias. */
 export default function ModelLogo({

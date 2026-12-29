@@ -8,7 +8,10 @@ use uuid::Uuid;
 /// The workspace needs every open job in queue order. Chat can also inspect
 /// bounded pages of past results, without loading proposals or source material.
 pub(crate) enum View<'a> {
-    Workspace,
+    Workspace {
+        /// Offer approved learning documents only where commissioning is enabled.
+        drafts: bool,
+    },
     History {
         /// Native queue status, or all states when absent.
         status: Option<&'a str>,
@@ -29,8 +32,9 @@ pub(crate) async fn list(
     project: Uuid,
     view: View<'_>,
 ) -> Result<Value> {
+    let drafts = matches!(view, View::Workspace { drafts: true });
     let (history, status, source, limit, offset) = match view {
-        View::Workspace => (false, None, None, None, 0),
+        View::Workspace { .. } => (false, None, None, None, 0),
         View::History {
             status,
             source,
@@ -38,23 +42,24 @@ pub(crate) async fn list(
             offset,
         } => (true, status, source, Some(limit), offset),
     };
-    sqlx::query_scalar(
+    sqlx::query_as(
         "WITH owned AS (
            SELECT b.id AS book_id
            FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
            WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
          ), work AS (
-           SELECT j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,
-                  CASE WHEN j.generation IS NOT NULL THEN 'project'
+           SELECT j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,j.draft_revision,j.workflow_request,
+                  CASE WHEN j.run_id IS NULL THEN 'draft'
+                       WHEN j.generation IS NOT NULL THEN 'project'
                        WHEN j.revision_requests IS NOT NULL THEN 'revision'
                        WHEN j.excerpt IS NOT NULL THEN 'selection'
                        ELSE 'automatic' END AS source
            FROM swartz.textbook_jobs j JOIN owned USING (book_id)
-           WHERE ($3 OR j.status NOT IN ('done','declined'))
+           WHERE ($3 OR j.status NOT IN ('done','declined','cancelled'))
              AND ($4::text IS NULL OR j.status=$4)
          ), page AS (
            SELECT * FROM work WHERE $5::text IS NULL OR source=$5
-           ORDER BY status IN ('done','declined'),
+           ORDER BY status IN ('done','declined','cancelled'),
                     CASE WHEN $3 THEN created_at END DESC, created_at, id
            LIMIT $6 OFFSET $7
          )
@@ -63,6 +68,9 @@ pub(crate) async fn list(
            'jobs',coalesce((
              SELECT jsonb_agg(jsonb_build_object(
                'id',j.id,'status',j.status,'createdAt',j.created_at,'source',j.source)
+               || CASE WHEN j.source='draft' AND j.status='writing'
+                       THEN jsonb_build_object('revision',j.draft_revision,'started',j.workflow_request IS DISTINCT FROM 'start')
+                       ELSE '{}'::jsonb END
                || CASE WHEN j.status='queued' AND j.ready_at>statement_timestamp() THEN jsonb_build_object('readyAt',j.ready_at) ELSE '{}'::jsonb END
                || CASE WHEN NOT $3 AND j.status='failed' THEN jsonb_build_object('error',j.error)
                        ELSE '{}'::jsonb END
@@ -80,16 +88,25 @@ pub(crate) async fn list(
                    ) THEN (SELECT jsonb_build_object('edition',v.edition)
                            FROM swartz.textbook_revisions v
                            WHERE v.book_id=j.book_id AND v.version=j.base_version+1)
-                   WHEN j.source='revision' THEN jsonb_build_object('unchanged',true)
+                   WHEN j.source IN ('revision','draft') THEN jsonb_build_object('unchanged',true)
                    END
                  END
                )) ELSE '{}'::jsonb END)
              FROM page j
            ), '[]'))
+           || CASE WHEN $8 THEN jsonb_build_object('draftsEnabled',true) ELSE '{}'::jsonb END
+           || CASE WHEN $8 AND r.version IS NULL THEN jsonb_build_object('scope', CASE
+                WHEN EXISTS (SELECT FROM swartz.plan_revisions WHERE project_id=$1) THEN 'plan'
+                WHEN EXISTS (SELECT FROM swartz.goal_revisions WHERE project_id=$1) THEN 'goal' END)
+              ELSE '{}'::jsonb END
+           || CASE WHEN NOT $3 AND EXISTS (SELECT FROM swartz.textbook_jobs
+                WHERE book_id=owned.book_id AND status='cancelled' AND draft IS NOT NULL)
+              THEN jsonb_build_object('savedDraft',true) ELSE '{}'::jsonb END, g.markdown
          FROM owned LEFT JOIN LATERAL (
-           SELECT version,manuscript->>'title' AS title,edition,created_at FROM swartz.textbook_revisions
+           SELECT version,manuscript->>'title' AS title,edition,created_at,goal_version FROM swartz.textbook_revisions
            WHERE book_id=owned.book_id ORDER BY version DESC LIMIT 1
-         ) r ON true",
+         ) r ON true
+         LEFT JOIN swartz.goal_revisions g ON NOT $3 AND g.project_id=$1 AND g.version=r.goal_version",
     )
     .bind(project)
     .bind(user)
@@ -98,7 +115,9 @@ pub(crate) async fn list(
     .bind(source)
     .bind(limit)
     .bind(offset)
+    .bind(drafts)
     .fetch_optional(pool)
     .await?
+    .map(super::textbooks::with_goal_preview)
     .ok_or(Error::NotFound)
 }
