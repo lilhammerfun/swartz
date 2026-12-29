@@ -664,11 +664,14 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     let later = start_turn(&user, &thread, &connection, "How does a queue differ?").await;
     user.completed(&later).await;
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    let guide = "How should a program choose what to process next?";
+    let material = "Try a stack when requests keep arriving.";
+    let focus = "Can the oldest request wait forever?";
     let model = SequencedHttpClient::new([
         result(
-            json!({"title":"Replacement","guide":"Orders","brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
+            json!({"title":"Replacement","guide":guide,"brief":{"reason":"Fill empty topics.","revise":["n1"]}}),
         ),
-        result(json!({"material":"First in, first out."})),
+        result(json!({"material":material,"lessons":[{"keys":["n2"],"focus":focus}]})),
         result(json!({"changes":[
             {"key":"n1","markdown":"Unrequested replacement."},
             {"key":"n2","markdown":"Remove the first item.","seeAlso":["n1"]}
@@ -705,6 +708,16 @@ async fn fill_existing_then_discuss(pool: PgPool) {
             instructions.contains(pedagogy::TEXTBOOK_NARRATION),
             phase == 2
         );
+        // Verify the actual handoff, independently of the instructional wording.
+        let message = request["messages"].as_array().unwrap().last().unwrap();
+        let records: Value = serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
+        if phase > 0 {
+            assert_eq!(records["guide"], guide);
+        }
+        if phase == 2 {
+            assert_eq!(records["material"], material);
+            assert_eq!(records["lesson"]["focus"], focus);
+        }
         let body = String::from_utf8_lossy(&call.body);
         assert!(body.contains("Familiar with Rust."));
         assert!(!body.contains("Prefer Python."));

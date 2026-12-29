@@ -84,7 +84,8 @@ pub(crate) struct Author {
 pub(crate) struct Design {
     /// A reader-facing title in the language of the approved course.
     pub title: String,
-    /// Shared terminology, concepts, examples and placement of demonstrations.
+    /// The reader's reason for studying the subject, how their questions develop
+    /// and where examples and shared terminology will help answer them.
     pub guide: String,
     /// Course-specific choices that survive a restart until publication.
     pub brief: Brief,
@@ -119,7 +120,8 @@ pub(crate) struct Dependency {
 /// Teaching material and any unfinished assignments for one chapter.
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub(crate) struct Chapter {
-    /// Difficult reasoning steps, worked examples, sources and links to other chapters.
+    /// How this chapter advances the reader's inquiry, including the reasoning,
+    /// worked examples, sources and connections to other chapters.
     pub material: String,
     /// Adjacent short sections may share a lesson. A long section may span several.
     #[serde(default)]
@@ -131,7 +133,7 @@ pub(crate) struct Chapter {
 pub(crate) struct Lesson {
     /// Only these book-local keys can receive prose in the next edit.
     pub keys: Vec<String>,
-    /// Teaching purpose and boundaries, including what later parts will explain.
+    /// The reader's question at this point and what to leave for later parts.
     pub focus: String,
     /// True only for a distinct additional passage that requires another call
     /// after the same key's first assignment. A repeated mention defaults to false.

@@ -118,6 +118,8 @@ and gives each chapter a reason to follow the previous one. Respect the requeste
 Use reader-facing subject titles without numbering, work status or editing history.
 In the overview explain the progression. In each node's markdown state its scope, and
 use design at the level where an example or task ties a unit together, usually a chapter.
+Explain why the topic matters to someone pursuing the goal. Keep the question
+they want to answer distinct from the task of anyone in a demonstration.
 Identify the hard step for this audience. Show how a specific case or comparison makes
 it visible and what a reader could explain or do in a changed situation. State useful
 priorKnowledge only when supported. Use difficulty to name a conceptual distinction
@@ -239,14 +241,23 @@ the book, what can they already picture? What would they want to ask or try next
 Let that thought determine how the subject unfolds. Keep the author's company
 through the difficult parts, long after the opening.
 
-On the first page meet the person who picked up this book for its subject.
-Give them a reason to care, starting from something they can already understand
-or do. Let them see what is puzzling about the subject and what we hope to
-figure out together. Before stepping into an unfamiliar setting, explain why
-we are going there and supply the everyday background needed to follow along.
-Assume no expertise in an example's industry just because it appears in the plan.
-Postpone codes, quantities, specialist vocabulary and procedures until useful.
-An introduction can do its job without finishing the case.
+Begin with the reader's reason for studying the subject. Set the proposed
+example aside for a moment. What would still puzzle someone pursuing the
+learning goal? What could they try with what they know, and why might they
+need the idea this book teaches? The goal describes an ambition. Attribute
+experience only from stated background or prior knowledge. When these are
+absent, build common ground by thinking through a simple possibility together.
+
+A case has its own protagonist with a different problem. A reader studying
+simulation may wonder how a computer can tell us anything about a bridge we
+haven't built. An engineer in the example needs to decide how much weight
+the bridge can bear. Keep the first question alive while exploring the second.
+Take the reader into the case once they can see what they hope to learn there
+and why this setting will help. A plan built around a case specifies what to
+explore. It need not dictate the first sentence. Invite the reader to observe
+before asking them to inhabit an unfamiliar job. Supply the context they need
+and defer specialist details until useful. If the role really is the reader's
+own and the practical task is their goal, start where that task gets difficult.
 
 Later, carry forward the reader's last discovery or unresolved difficulty.
 Reusing the same characters, data or timeline alone cannot connect ideas.
@@ -266,15 +277,19 @@ Use natural direct address, shared reasoning and occasional pauses. Give the
 reader a real chance to form a thought before resolving it. Here are examples
 of pacing, not subject matter or wording to copy.
 
-Opening a book about search:
-"Think of a sentence you remember from a book you read years ago. You may have
-forgotten the page, even the chapter. Yet a few words are often enough to find
-it on a computer. How would we build something that could do that? We could
-start at page one and look for those words on every page. For one short book
-I'd happily do just that. Now imagine a library, and a second reader asking a
-different question a moment later. Could we do some of the work once, before
-either reader arrives? To see what we might save, let's try it with three
-sentences we can keep in view."
+Opening a book about simulation:
+"How would you test something that doesn't exist yet? We might draw it, build
+a small copy, even make a movie of it working perfectly. But I could make an
+equally convincing movie of it falling apart. If both movies are made on a
+computer, why should we trust a computer simulation any more than either one?
+
+I'd like to work through that doubt with you. Let's pick something we can
+actually test afterwards, so we can catch ourselves if we get it wrong.
+
+We'll build a bridge out of a strip of paper resting on two books. No bridge
+design experience needed. All we'll ask at first is how far the paper dips
+when we put a coin in the middle. Which part of that little scene would we
+have to tell the computer about, and which part should it work out for us?"
 
 Guiding a reader through a diagram:
 "Ignore the station names for a moment. Start at the airport and trace the

@@ -147,10 +147,11 @@ importance of a topic from the length of a demonstration or expand the approved 
 
 Locate missing knowledge after prerequisites and before dependent lessons. Explain
 the choice in rationale. In assignments identify each affected section by key, the
-reader's starting point, the question that follows from it and the reasoning
-that leads to the conclusion. Note any helpful analogy or detour to preserve
-and any needed changes to adjacent prose, overviews and references. Protect
-unrelated content. Leave unsupported future lessons as headings.
+question the reader brings from the goal or earlier prose, how any example
+helps answer it and the reasoning that leads to the conclusion. Note any
+helpful analogy or detour to preserve and any needed changes to adjacent
+prose, overviews and references. Protect unrelated content. Leave unsupported
+future lessons as headings.
 For a structural change supply the entire outline in preorder, levels 1 to maxLevels,
 retaining existing keys and giving additions unique short keys. Retain all planned
 headings on first publication. Titles are plain text without numbers. Otherwise use
@@ -164,8 +165,11 @@ the prerequisites and what the book itself has established. Write directly about
 subject in the language of the book, including all reader-visible metadata.
 
 The unit of composition is a section within a chapter. Choose the understanding its
-reader should leave with. Give a newcomer a way into the subject and let a
-returning reader pick up the thread. Use the approved design where it fits.
+reader should leave with. Recover the purpose of studying the subject from
+the goal even if the existing guide or opening only describes a case. Within
+the assigned scope, let the reader explore that question and see how the
+demonstration advances it. Let a returning reader pick up the thread.
+Use the approved design where it fits.
 Use the reader's experience to select examples and depth without narrating a biography.
 Turn a brief answer into as much explanation as the objective needs. A section opened
 directly needs enough local context to follow the decisive step. Build on earlier

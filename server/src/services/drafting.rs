@@ -116,12 +116,14 @@ or passages in this working copy. An excerpt gives only an opening or ending.
 /// Design the whole course once. Later steps refine it chapter by chapter.
 const DESIGN: &str = r#"
 Plan the whole book before writing prose. Provide a title, a shared guide and
-a brief. In the chapter guide trace how the reader's questions develop.
-Start with why someone interested in the subject would want to explore it,
-what familiar experience gives them a foothold and why the chosen case helps.
-For later chapters connect a new capability to what the reader can now see
-but cannot yet explain or do. Identify terms, useful earlier demonstrations
-and details to defer. Allocate explanations without giving them. Leave answers, rules, code and results to the chapter. Respect
+a brief. Open the guide with a concrete question about the book's subject
+derived from the goal, independent of the chosen demonstration. Describe
+the reader's available starting point, what a plausible first approach leaves
+unexplained and why the planned example can illuminate that gap. Trace how
+this inquiry changes across chapters. Distinguish what a participant must
+decide in the example from what the reader hopes to understand by watching.
+Identify terms, useful earlier demonstrations and details to defer. Allocate
+explanations without giving them. Leave solutions to the chapter. Respect
 the approved instructional design. In brief.objective give the intended capability,
 in reason describe the editorial purpose to the reader. List chapter prerequisites
 only where teaching a later chapter first would require an earlier one. Reference
@@ -135,11 +137,13 @@ Do not write the lessons yet.
 /// Chapter preparation can group small sections or split a difficult explanation.
 const PREPARE: &str = r#"
 Prepare compact working notes for just this chapter. Use the approved designs,
-the teaching schedule and the neighboring sections. In material work out
-how to bring a reader into the chapter, what might stop them and how to
-help them think it through. Give each lesson a specific teaching purpose
-in focus. For an opening, plan the invitation into the subject before any
-scenario. For a continuation, pick up the reader's thought at the break.
+the teaching schedule and the neighboring sections. In material develop
+the reader's question from the guide. If the guide starts inside a case,
+recover the motivation from the goal. Work out the thought that would lead
+the reader to want this example, and how the example will advance it.
+In each lesson's focus capture what the reader is trying to understand at
+this point and where to leave them. For a continuation pick up the thought
+at the break.
 Keep the small steps of a useful demonstration, including why a reader
 might expect a different result and what to look at to find out.
 Check data, intermediate steps, outputs and sources where relevant. In
@@ -160,9 +164,12 @@ Write the assigned lesson now. Return changes for lesson.keys only. Each change
 uses the exact supplied key and reader-facing Markdown.
 Treat lesson.focus as the scope of this passage. Leave laterParts for subsequent
 writers. Write the reader's way into the lesson as part of the lesson.
-For the book opening, address the reader's interest in the subject before
-introducing the people, incidents or data of a case. Let a later passage
-continue the thought already in progress without a fresh introduction.
+In the book opening let the reader explore the subject question with you
+before the case begins. Naming the subject and immediately asking the
+character's question skips this exploration. When the example reveals
+something, help the reader see what it means for their original question.
+Respect the stopping point even when the answer belongs to a later section.
+Continue an existing line of thought without a fresh introduction.
 Check the reasoning and examples yourself against the original course data.
 When teaching code, trace each signature, value and use. Distinguish compile
 errors from runtime behavior. Never claim a test ran without its actual result.
