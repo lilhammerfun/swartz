@@ -1,4 +1,4 @@
-//! Read project background work from its owning queues. Both the workspace
+//! Read account or project background work from its owning queues. Both the workspace
 //! and the chat tool use the same owner check, job identities and live states.
 use crate::models::{Error, Result};
 use serde_json::Value;
@@ -8,11 +8,17 @@ use uuid::Uuid;
 /// The workspace needs every open job in queue order. Chat can also inspect
 /// bounded pages of past results, without loading proposals or source material.
 pub(crate) enum View<'a> {
+    /// All outstanding work across the authenticated owner's live projects.
+    Account,
     Workspace {
+        /// Project selected for local status and publication metadata.
+        project: Uuid,
         /// Offer approved learning documents only where commissioning is enabled.
         drafts: bool,
     },
     History {
+        /// The conversation cannot expand its project scope.
+        project: Uuid,
         /// Native queue status, or all states when absent.
         status: Option<&'a str>,
         /// Submission source, or all types when absent.
@@ -26,29 +32,30 @@ pub(crate) enum View<'a> {
 
 /// Read job rows and the reader's published heading in one snapshot. A completed
 /// job can be a no-op or part of a later draft. Only publication yields an edition.
-pub(crate) async fn list(
-    pool: &PgPool,
-    user: Uuid,
-    project: Uuid,
-    view: View<'_>,
-) -> Result<Value> {
-    let drafts = matches!(view, View::Workspace { drafts: true });
-    let (history, status, source, limit, offset) = match view {
-        View::Workspace { .. } => (false, None, None, None, 0),
+pub(crate) async fn list(pool: &PgPool, user: Uuid, view: View<'_>) -> Result<Value> {
+    let drafts = matches!(view, View::Workspace { drafts: true, .. });
+    let (project, history, status, source, limit, offset) = match view {
+        View::Account => (None, false, None, None, None, 0),
+        View::Workspace { project, .. } => (Some(project), false, None, None, None, 0),
         View::History {
+            project,
             status,
             source,
             limit,
             offset,
-        } => (true, status, source, Some(limit), offset),
+        } => (Some(project), true, status, source, Some(limit), offset),
     };
     sqlx::query_as(
         "WITH owned AS (
-           SELECT b.id AS book_id
+           SELECT b.id AS book_id, p.id AS project_id, p.title AS project_title
            FROM swartz.projects p LEFT JOIN swartz.textbooks b ON b.project_id=p.id
-           WHERE p.id=$1 AND p.owner_id=$2 AND p.deleted_at IS NULL
+           WHERE ($1::uuid IS NULL OR p.id=$1) AND p.owner_id=$2 AND p.deleted_at IS NULL
+         ), saved AS (
+           SELECT * FROM owned o WHERE NOT $3 AND EXISTS (
+             SELECT FROM swartz.textbook_jobs WHERE book_id=o.book_id AND status='cancelled' AND draft IS NOT NULL
+           )
          ), work AS (
-           SELECT j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,j.draft_revision,j.workflow_request,
+           SELECT owned.project_id,owned.project_title,j.id,j.book_id,j.status,j.error,j.ready_at,j.created_at,j.base_version,j.revision_requests,j.superseded_by,j.review_required,j.draft_revision,j.workflow_request,
                   CASE WHEN j.run_id IS NULL THEN 'draft'
                        WHEN j.generation IS NOT NULL THEN 'project'
                        WHEN j.revision_requests IS NOT NULL THEN 'revision'
@@ -64,10 +71,14 @@ pub(crate) async fn list(
            LIMIT $6 OFFSET $7
          )
          SELECT jsonb_build_object(
-           'version',r.version,'title',r.title,'edition',r.edition,'publishedAt',r.created_at,
+           'version',r.version,'title',r.title,'edition',r.edition,'publishedAt',r.created_at,'characterCount',r.character_count,
            'jobs',coalesce((
              SELECT jsonb_agg(jsonb_build_object(
                'id',j.id,'status',j.status,'createdAt',j.created_at,'source',j.source)
+               || CASE WHEN $1 IS NULL THEN jsonb_build_object(
+                    'projectId',j.project_id,'projectTitle',j.project_title,
+                    'published',EXISTS (SELECT FROM swartz.textbook_revisions WHERE book_id=j.book_id))
+                  ELSE '{}'::jsonb END
                || CASE WHEN j.source='draft' AND j.status='writing'
                        THEN jsonb_build_object('revision',j.draft_revision,'started',j.workflow_request IS DISTINCT FROM 'start')
                        ELSE '{}'::jsonb END
@@ -99,12 +110,17 @@ pub(crate) async fn list(
                 WHEN EXISTS (SELECT FROM swartz.plan_revisions WHERE project_id=$1) THEN 'plan'
                 WHEN EXISTS (SELECT FROM swartz.goal_revisions WHERE project_id=$1) THEN 'goal' END)
               ELSE '{}'::jsonb END
-           || CASE WHEN NOT $3 AND EXISTS (SELECT FROM swartz.textbook_jobs
-                WHERE book_id=owned.book_id AND status='cancelled' AND draft IS NOT NULL)
-              THEN jsonb_build_object('savedDraft',true) ELSE '{}'::jsonb END, g.markdown
-         FROM owned LEFT JOIN LATERAL (
-           SELECT version,manuscript->>'title' AS title,edition,created_at,goal_version FROM swartz.textbook_revisions
-           WHERE book_id=owned.book_id ORDER BY version DESC LIMIT 1
+           || CASE WHEN $1 IS NULL THEN jsonb_build_object('savedDrafts',coalesce((
+                SELECT jsonb_agg(jsonb_build_object('projectId',project_id,'projectTitle',project_title)
+                                 ORDER BY project_title,project_id) FROM saved), '[]'))
+              WHEN EXISTS (SELECT FROM saved) THEN jsonb_build_object('savedDraft',true)
+              ELSE '{}'::jsonb END, g.markdown
+         FROM (
+           SELECT book_id FROM owned WHERE $1 IS NOT NULL
+           UNION ALL SELECT NULL::uuid WHERE $1 IS NULL
+         ) selected LEFT JOIN LATERAL (
+           SELECT version,character_count,manuscript->>'title' AS title,edition,created_at,goal_version FROM swartz.textbook_revisions
+           WHERE book_id=selected.book_id ORDER BY version DESC LIMIT 1
          ) r ON true
          LEFT JOIN swartz.goal_revisions g ON NOT $3 AND g.project_id=$1 AND g.version=r.goal_version",
     )

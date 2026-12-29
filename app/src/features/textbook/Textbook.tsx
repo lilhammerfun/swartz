@@ -40,7 +40,7 @@ import {
   textbookComparisonHref,
   textbookHref,
 } from "@/features/workspace/navigation";
-import { useTextbook } from "./useTextbookStatus";
+import { useTextbook, textbookUpdates } from "./useTextbookStatus";
 import { bookError, numbered, type BookView } from "./book";
 import { ProposedPlan } from "@/features/learning/AskUser";
 import MessageText from "@/features/chat/MessageText";
@@ -294,12 +294,12 @@ export default function Textbook({
       } else if (body === "decline") {
         closeComparison();
       }
-      await client.invalidateQueries({ queryKey: ["textbook", project.id] });
+      await client.invalidateQueries(textbookUpdates(project.id));
       void client.invalidateQueries({ queryKey: ["learning"] });
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409)
-        void client.invalidateQueries({ queryKey: ["textbook", project.id] });
+        void client.invalidateQueries(textbookUpdates(project.id));
     },
   });
   /** Never redirect a previous approval button to a replacement preview. */
@@ -546,6 +546,15 @@ export default function Textbook({
                         onSelect={switchEdition}
                         onCompare={compareHistory}
                       />
+                    )}
+                    {edition?.characterCount != null && (
+                      <span className="whitespace-nowrap tabular-nums">
+                        {tr("{{n}} characters", {
+                          n: edition.characterCount.toLocaleString(
+                            i18n.language,
+                          ),
+                        })}
+                      </span>
                     )}
                     {edition && (
                       <time

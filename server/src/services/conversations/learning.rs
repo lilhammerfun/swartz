@@ -48,6 +48,9 @@ struct WritingRequest {
     /// Only true if explicitly asked to adapt existing prose to the goal.
     #[serde(default)]
     adapt: bool,
+    /// True only for an explicit request to rewrite every published section.
+    #[serde(default)]
+    rewrite: bool,
     /// Request public web research for this book only when explicitly requested.
     #[serde(default)]
     research: bool,
@@ -174,6 +177,7 @@ impl AskUser {
             model_id: prefs.author_model.unwrap_or_else(|| model.clone()),
             web_connection,
             adapt: request.adapt,
+            rewrite: request.rewrite,
         };
         let workload = drafts::preview(
             &mut db,

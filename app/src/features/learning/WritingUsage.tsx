@@ -25,16 +25,23 @@ export function WritingDetails({
         }),
         resume: t("Resume {{n}} remaining sections", { n }),
         adapt: t("Revise as needed across {{n}} sections", { n }),
+        rewrite: t("Rewrite all {{n}} sections", { n }),
+        resumeRewrite: t("Resume full rewrite ({{n}} sections left)", { n }),
         resumeAdapt: t("Resume revision across {{n}} sections", { n }),
       }[workload.kind]
-    : writing.author.adapt
-      ? t("Revise as needed across {{n}} sections", { n })
-      : t("Fill gaps in {{n}} sections", { n });
+    : writing.author.rewrite
+      ? t("Rewrite all {{n}} sections", { n })
+      : writing.author.adapt
+        ? t("Revise as needed across {{n}} sections", { n })
+        : t("Fill gaps in {{n}} sections", { n });
   return (
     <span className="flex flex-wrap gap-x-4 gap-y-1">
       <span>{scope}</span>
       <ModelName providerId={providerId} modelId={writing.author.modelId} />
       {writing.author.webConnection && <span>{t("Web search allowed")}</span>}
+      {writing.author.rewrite && writing.review && (
+        <span>{t("Review before publication")}</span>
+      )}
       {writing.review === false && (
         <span>{t("Auto-publish to private textbook")}</span>
       )}

@@ -117,6 +117,8 @@ export type BookView = {
   /** Newest first, without historical bodies. */
   history: {
     version: number;
+    /** Unicode characters across the section bodies of this edition. */
+    characterCount?: number;
     /** Public semantic version for this snapshot. */
     edition: string;
     createdAt: string;

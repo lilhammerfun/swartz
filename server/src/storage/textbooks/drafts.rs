@@ -410,6 +410,7 @@ pub(super) async fn read(
                 view["goalVersion"] = json!(draft.goal_version);
                 view["modelId"] = json!(draft.author.model_id);
                 view["adapt"] = json!(draft.author.adapt);
+                view["rewrite"] = json!(draft.author.rewrite);
                 if status == "cancelled" {
                     view["remainingRequests"] = json!(draft.remaining_requests());
                 }

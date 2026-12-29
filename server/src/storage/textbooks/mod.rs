@@ -321,7 +321,7 @@ pub(crate) async fn read(
     };
     // The reader switches snapshots by edition. Revision notes are available in project settings.
     let history: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('version',version,'createdAt',created_at,'edition',edition)
+        "SELECT jsonb_build_object('version',version,'createdAt',created_at,'edition',edition,'characterCount',character_count)
         FROM swartz.textbook_revisions WHERE book_id=$1 ORDER BY version DESC",
     )
     .bind(book)

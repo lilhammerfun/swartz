@@ -1,4 +1,4 @@
-//! Expose the workspace's project jobs to chat as a read-only Rig tool.
+//! Serve background tasks to the toolbar and project-scoped chat tool.
 //! Keep public tool filters independent of the textbook worker's vocabulary.
 use crate::{
     AppState,
@@ -43,25 +43,31 @@ pub(crate) struct ListJobs {
     pub project: Uuid,
 }
 
-/// Attach the one active writer's public progress to an owner-scoped page.
+/// Fetch independent writers concurrently so a stalled project cannot delay each following one.
 /// A stopped worker cannot hide saved results or block the reader indefinitely.
 pub(crate) async fn list(
     state: &AppState,
     user: Uuid,
-    project: Uuid,
     view: View<'_>,
 ) -> crate::models::Result<Value> {
-    let mut data = jobs::list(&state.pool, user, project, view).await?;
-    if let Some(rows) = data["jobs"].as_array_mut()
-        && let Some(job) = rows
+    use futures::StreamExt;
+    let mut data = jobs::list(&state.pool, user, view).await?;
+    if let Some(rows) = data["jobs"].as_array_mut() {
+        let writers = rows
             .iter_mut()
-            .find(|j| j["source"] == "draft" && j["status"] == "writing" && j["started"] == true)
-        && let Some(id) = job["id"].as_str().and_then(|s| Uuid::parse_str(s).ok())
-    {
-        match tokio::time::timeout(Duration::from_secs(2), temporal::query(state, id)).await {
-            Ok(Ok(progress)) => job["progress"] = json!(progress),
-            _ => job["unavailable"] = json!(true),
-        }
+            .filter(|j| j["source"] == "draft" && j["status"] == "writing" && j["started"] == true);
+        futures::stream::iter(writers)
+            .for_each_concurrent(8, |job| async move {
+                if let Some(id) = job["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                    match tokio::time::timeout(Duration::from_secs(2), temporal::query(state, id))
+                        .await
+                    {
+                        Ok(Ok(progress)) => job["progress"] = json!(progress),
+                        _ => job["unavailable"] = json!(true),
+                    }
+                }
+            })
+            .await;
     }
     Ok(data)
 }
@@ -135,16 +141,15 @@ impl Tool for ListJobs {
         }
         let offset = i64::from(args.offset.unwrap_or(0));
         let view = View::History {
+            project: self.project,
             status: filter(args.status.as_deref(), STATES)?,
             source: filter(args.kind.as_deref(), TYPES)?,
             limit: i64::from(limit) + 1,
             offset,
         };
-        let mut data = list(&self.state, self.user, self.project, view)
-            .await
-            .map_err(|e| {
-                ToolExecutionError::other("Background jobs unavailable.").with_source(e)
-            })?;
+        let mut data = list(&self.state, self.user, view).await.map_err(|e| {
+            ToolExecutionError::other("Background jobs unavailable.").with_source(e)
+        })?;
         let rows = data["jobs"]
             .as_array_mut()
             .ok_or_else(|| ToolExecutionError::other("Missing job list."))?;

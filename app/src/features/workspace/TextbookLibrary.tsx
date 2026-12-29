@@ -99,7 +99,9 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
               title={title}
               preview={status.preview}
               metadata={
-                (title !== project.title || status.edition) && (
+                (title !== project.title ||
+                  status.edition ||
+                  status.characterCount != null) && (
                   <>
                     {title !== project.title && (
                       <span className="truncate" title={project.title}>
@@ -107,6 +109,15 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
                       </span>
                     )}
                     {status.edition && <span>{status.edition}</span>}
+                    {status.characterCount != null && (
+                      <span className="shrink-0 tabular-nums">
+                        {tr("{{n}} characters", {
+                          n: status.characterCount.toLocaleString(
+                            i18n.language,
+                          ),
+                        })}
+                      </span>
+                    )}
                   </>
                 )
               }

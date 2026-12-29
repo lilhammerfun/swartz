@@ -1,9 +1,13 @@
-/** Follow the active project's editor in chat and during review.
+/** Follow account tasks and the active project editor in chat and during review.
  * Poll only while work can advance without a decision. The text, sources and
  * revision history are fetched once when the current reader needs an update. */
-import { useTranslation } from "react-i18next";
 import { useEffect, useRef } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryFilters,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { BookView, Job } from "./book";
 
@@ -33,6 +37,8 @@ export type Status = {
   savedDraft?: boolean;
   /** No published private edition while the first draft is in progress. */
   version: number | null;
+  /** Body characters in the published edition, excluding any pending rewrite. */
+  characterCount?: number | null;
   /** Current reader-facing metadata, absent until the first edition is published. */
   title: string | null;
   /** Plain text from the published goal, omitted if there is no description. */
@@ -79,6 +85,32 @@ function pollInterval(jobs: Status["jobs"]) {
   return waits.length ? Math.min(60000, ...waits) : false;
 }
 
+/** Keep project identity with the task through navigation and preview. */
+type TaskProject = { projectId: string; projectTitle: string };
+
+/** A project edit changes its local views and the account queue, leaving other books cached. */
+export function textbookUpdates(project: string): QueryFilters {
+  return {
+    queryKey: ["textbook"],
+    predicate: ({ queryKey }) =>
+      queryKey[1] === project || queryKey[1] === "tasks",
+  };
+}
+
+/** The toolbar needs all open tasks, without fetching each project's book. */
+export function useBackgroundTasks() {
+  return useQuery({
+    queryKey: ["textbook", "tasks", "status"],
+    queryFn: ({ signal }) =>
+      api<{
+        jobs: (Status["jobs"][number] & TaskProject & { published: boolean })[];
+        savedDrafts: TaskProject[];
+      }>("/background-tasks", { signal }),
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => pollInterval(query.state.data?.jobs ?? []),
+  });
+}
+
 /** The library shares the chat status cache without polling or loading prose. */
 export function textbookStatusOptions(project?: string) {
   return queryOptions({
@@ -93,8 +125,6 @@ export function textbookStatusOptions(project?: string) {
 
 /** Share the same invalidation key as book decisions and saved chat replies. */
 export function useTextbookStatus(project?: string) {
-  const { t: tr } = useTranslation();
-
   const client = useQueryClient();
   const { data, isPending, error, refetch } = useQuery(
     textbookStatusOptions(project),
@@ -140,30 +170,7 @@ export function useTextbookStatus(project?: string) {
     isPending,
     error,
     refetch,
-    label: data && editorLabel(data, tr),
   };
-}
-
-/** Describe the active job to users of the background task button. */
-export function editorLabel(data: Status, tr: (key: string) => string) {
-  const writing = data.jobs.find(
-    (j) => j.source === "draft" && j.status === "writing",
-  );
-  if (writing?.progress?.cancelling) return tr("Stopping after this step");
-  if (writing?.progress?.error) return tr("Writing needs attention");
-  if (writing?.progress?.paused) return tr("Paused");
-  if (writing?.unavailable) return tr("Author unavailable");
-  if (writing && !writing.started) return tr("Waiting for the author");
-  if (writing) return tr("Writing textbook");
-  if (data.jobs.some((j) => j.status === "writing"))
-    return data.version ? tr("Editing…") : tr("Drafting…");
-  if (data.jobs.some((j) => j.status === "proposed")) return tr("Review");
-  if (data.jobs.some((j) => j.status === "deferred")) return tr("Deferred");
-  if (data.jobs.some((j) => j.status === "failed")) return tr("Edit failed");
-  if (data.jobs.some((j) => j.status === "queued" && !j.readyAt))
-    return tr("Queued");
-  if (data.jobs.some((j) => j.readyAt)) return tr("Waiting for follow-ups");
-  if (data.savedDraft) return tr("Saved draft");
 }
 
 /** Keep reading snapshots independent from unpublished review and writing data. */

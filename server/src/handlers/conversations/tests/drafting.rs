@@ -589,7 +589,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         answer("The last entry comes off first."),
         answer("The oldest entry leaves first."),
     ]);
-    let (server, user, _, mut state) =
+    let (server, user, other, mut state) =
         server_with_state(&pool, &chat, None, Some(temporal_config())).await;
     let connection = user
         .create(
@@ -814,6 +814,62 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         adapted["manuscript"]["sections"][1],
         revised["manuscript"]["sections"][1]
     );
+    // An empty selection from the planner must still replace both chapters
+    // under a full rewrite grant, leaving the published snapshot intact.
+    user.request(
+        Method::PUT,
+        &format!("{book}/settings"),
+        json!({"outlineDepth":3,"reviewTextbook":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let rewriting = SequencedHttpClient::new([
+        answer(
+            r#"{"title":"Ignored","guide":"Compare orders","brief":{"reason":"Walk through both cases","revise":[]}}"#,
+        ),
+        answer(r#"{"material":"Last plate first."}"#),
+        answer(r#"{"changes":[{"key":"n1","markdown":"Lift B before A."}]}"#),
+        answer(r#"{"material":"First in line."}"#),
+        answer(r#"{"changes":[{"key":"n2","markdown":"先取 A，再取 B。"}]}"#),
+    ]);
+    state.model_transport = ConnectOptions::new().http(rewriting.clone());
+    let job = user.request(Method::POST,&format!("{book}/draft"),json!({
+        "version":4,"planVersion":adapted["planVersion"],"goalVersion":adapted["description"]["version"],
+        "author":{"connectionId":connection,"modelId":"text-only-editor","rewrite":true}
+    }),StatusCode::ACCEPTED).await;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        wait_for(&user, &book, |j| j["status"] == "proposed").await;
+        wait_for_completion(&state, job["id"].as_str().unwrap()).await;
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    let pending = user.get(&book).await;
+    assert_eq!(pending["version"], 4);
+    assert_eq!(pending["manuscript"], adapted["manuscript"]);
+    let replacement = &pending["jobs"][0]["proposal"]["manuscript"];
+    assert_eq!(replacement["title"], adapted["manuscript"]["title"]);
+    assert_eq!(replacement["sections"][0]["markdown"], "Lift B before A.");
+    assert_eq!(replacement["sections"][1]["markdown"], "先取 A，再取 B。");
+    assert_eq!(rewriting.requests().len(), 5);
+    let status = user.get(&format!("{book}/status")).await;
+    let count = "Lift the top plate first.Remove the first item. A leaves before B."
+        .chars()
+        .count();
+    assert_eq!(
+        status["characterCount"],
+        pending["history"][0]["characterCount"]
+    );
+    assert_eq!(status["characterCount"], count);
+    let tasks = user.get("/background-tasks").await;
+    assert_eq!(tasks["jobs"][0]["projectId"], project);
+    assert_eq!(tasks["jobs"][0]["id"], job["id"]);
+    assert_eq!(tasks["jobs"][0]["published"], true);
+    assert_eq!(other.get("/background-tasks").await["jobs"], json!([]));
     server.abort();
 }
 

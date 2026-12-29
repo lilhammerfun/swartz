@@ -99,11 +99,37 @@ async function account(page: Page) {
       items: [child],
       nextCursor: null,
     },
+    "background-tasks": {
+      savedDrafts: [],
+      jobs: [
+        {
+          id,
+          projectId: project.id,
+          projectTitle: project.title,
+          source: "draft",
+          status: "writing",
+          createdAt,
+          started: true,
+          progress: { completed: 1, total: 3 },
+        },
+        {
+          id: child.id,
+          projectId: child.id,
+          projectTitle: "Algebra",
+          source: "revision",
+          status: "proposed",
+          createdAt,
+          published: true,
+        },
+      ],
+    },
     [book]: {
       id,
       version: 1,
       manuscript: { title: project.title, sections: [section] },
-      history: [{ version: 1, edition: "1.0.0", createdAt }],
+      history: [
+        { version: 1, edition: "1.0.0", characterCount: 12345, createdAt },
+      ],
       discussions: [],
       jobs: [],
       images: {},
@@ -112,6 +138,7 @@ async function account(page: Page) {
       version: 1,
       title: project.title,
       edition: "1.0.0",
+      characterCount: 12345,
       publishedAt: createdAt,
       jobs: [],
     },
@@ -135,6 +162,33 @@ async function account(page: Page) {
   });
   return paths;
 }
+
+test("The toolbar preserves project identity across jobs and reviews", async ({
+  page,
+}) => {
+  await account(page);
+  await page.goto(chat);
+  await page.getByRole("button", { name: "Background tasks" }).click();
+  const panel = page.getByRole("dialog", { name: "Background tasks" });
+  await expect(panel.getByText(project.title)).toBeVisible();
+  await expect(panel.getByRole("progressbar")).toBeVisible();
+  await expect(panel.getByRole("link", { name: /Algebra/ })).toHaveAttribute(
+    "href",
+    "/textbook/?project=" + child.id + "&compare=" + child.id,
+  );
+});
+
+test("Library and textbook home show the published character count", async ({
+  page,
+}) => {
+  await account(page);
+  await page.goto("/textbook/");
+  await expect(page.getByText("12,345 characters")).toBeVisible();
+  await page.getByRole("link", { name: /12,345 characters/ }).click();
+  await expect(
+    page.locator(".edition-meta").getByText("12,345 characters"),
+  ).toBeVisible();
+});
 
 for (const url of [chat, compose]) {
   test(
@@ -226,13 +280,19 @@ test("Appearance loads only the session until project search opens", async ({
 async function writingApproval(
   page: Page,
   enoughData: boolean,
-  { research = false, review = true, modelId = "deepseek-flash" } = {},
+  {
+    research = false,
+    review = true,
+    modelId = "deepseek-flash",
+    rewrite = false,
+  } = {},
 ) {
   await account(page);
   const author = {
     connectionId: id,
     modelId,
     adapt: false,
+    ...(rewrite && { rewrite }),
     webConnection: research ? { provider: "deepseek", connectionId: id } : null,
   };
   const question = {
@@ -246,7 +306,7 @@ async function writingApproval(
       sections: 24,
       review,
       comparison: {
-        workload: { kind: "new", sections: 24, research },
+        workload: { kind: rewrite ? "rewrite" : "new", sections: 24, research },
         distribution: enoughData
           ? {
               count: 30,
@@ -285,6 +345,17 @@ async function writingApproval(
   await page.goto(chat);
   return author;
 }
+
+test("Full rewrite approval identifies coverage and review before publication", async ({
+  page,
+}) => {
+  await writingApproval(page, false, { rewrite: true });
+  await expect(
+    page.getByRole("button", { name: "Approve and write textbook" }),
+  ).toHaveAccessibleDescription(
+    /Rewrite all 24 sections.*Review before publication/,
+  );
+});
 
 test("Show 30-day usage before approving a writing task", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });

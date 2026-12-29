@@ -1,6 +1,6 @@
 "use client";
 
-/** Display the current project's outstanding work using the workspace's existing status query. */
+/** Display open work across the account, routing actions to each task's project. */
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -17,9 +17,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import type {
-  Status,
-  useTextbookStatus,
+import {
+  type Status,
+  useBackgroundTasks,
+  textbookUpdates,
 } from "@/features/textbook/useTextbookStatus";
 import DraftPreview from "@/features/textbook/DraftPreview";
 import { textbookComparisonHref } from "./navigation";
@@ -44,11 +45,10 @@ function FailedEdit({
         method: "POST",
         body: JSON.stringify(decision),
       }),
-    onSettled: () =>
-      client.invalidateQueries({ queryKey: ["textbook", projectId] }),
+    onSettled: () => client.invalidateQueries(textbookUpdates(projectId)),
   });
   return (
-    <div className="col-start-2 col-span-2 grid gap-2">
+    <div className="grid gap-2">
       <p className="text-muted-foreground">
         {bookError(new ApiError(error ?? "request_failed", 422))}
       </p>
@@ -88,25 +88,21 @@ function reviewHref(projectId: string, job?: Status["jobs"][number]) {
     : undefined;
 }
 
-/** Keep project work in the chat toolbar. Only a review opens a comparison. */
+/** Keep account work visible even when no project is selected. */
 export default function BackgroundTasks({
-  projectId,
-  status,
   onNavigate,
 }: {
-  /** The active project owns both the jobs and the destination. */
-  projectId: string;
-  /** Share polling with the rest of the workspace, even while the popover is closed. */
-  status: ReturnType<typeof useTextbookStatus>;
   /** Reveal the primary reader when following the textbook link. */
   onNavigate: () => void;
 }) {
-  const { t: tr } = useTranslation();
+  const { t: tr, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<string>();
+  const status = useBackgroundTasks();
+  const [preview, setPreview] = useState<{ projectId: string; id?: string }>();
   const label = tr("Background tasks");
   const jobs = status.data?.jobs ?? [];
-  const selected = jobs.find((job) => job.id === preview);
+  const saved = status.data?.savedDrafts ?? [];
+  const selected = jobs.find((job) => job.id === preview?.id);
   // Only animate a running author, even when the previous draft is open for review.
   const writing =
     !status.error &&
@@ -118,6 +114,14 @@ export default function BackgroundTasks({
         !job.progress?.error &&
         !job.progress?.paused,
     );
+  // Keep the date compact beside usage. The time element retains the exact timestamp.
+  const timestamp = new Intl.DateTimeFormat(i18n.language, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
   const titles = {
     project: tr("Draft textbook"),
     draft: tr("Write textbook"),
@@ -127,7 +131,7 @@ export default function BackgroundTasks({
   };
   const states = {
     queued: tr("Queued"),
-    writing: status.data?.version ? tr("Editing…") : tr("Drafting…"),
+    writing: tr("Drafting…"),
     proposed: tr("Awaiting review"),
     deferred: tr("Deferred"),
     failed: tr("Failed"),
@@ -149,7 +153,9 @@ export default function BackgroundTasks({
             className="icon-button relative"
             aria-label={label}
             aria-description={
-              status.error ? tr("Couldn’t load background tasks") : status.label
+              status.error
+                ? tr("Couldn’t load background tasks")
+                : tr("{{n}} open tasks", { n: jobs.length })
             }
             title={label}
           >
@@ -163,7 +169,7 @@ export default function BackgroundTasks({
                 }}
               />
             )}
-            {!writing && !open && jobs.length > 0 && (
+            {!writing && !open && (jobs.length > 0 || saved.length > 0) && (
               <span
                 aria-hidden="true"
                 className="absolute top-1 right-1 size-1.5 rounded-full bg-primary ring-1 ring-background"
@@ -188,7 +194,7 @@ export default function BackgroundTasks({
                 {tr("Retry")}
               </Button>
             </div>
-          ) : !jobs.length && !status.data?.savedDraft ? (
+          ) : !jobs.length && !saved.length ? (
             <p role="status" className="px-4 pb-4 text-muted-foreground">
               {status.isPending ? tr("Loading") : tr("No background tasks")}
             </p>
@@ -197,43 +203,113 @@ export default function BackgroundTasks({
               aria-live="polite"
               className="min-h-0 divide-y overflow-y-auto overscroll-contain border-t"
             >
-              {status.data?.savedDraft && (
-                <li>
+              {saved.map(({ projectId, projectTitle }) => (
+                <li key={projectId}>
                   <button
                     type="button"
                     className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent focus-visible:bg-accent"
                     onClick={() => {
                       setOpen(false);
-                      setPreview("saved");
+                      setPreview({ projectId });
                     }}
                   >
                     <IconTextbook className="size-4" />
-                    {tr("Saved draft")}
+                    <span className="grid min-w-0">
+                      <span>{tr("Saved draft")}</span>
+                      <span
+                        className="truncate text-xs text-muted-foreground"
+                        title={projectTitle}
+                      >
+                        {projectTitle}
+                      </span>
+                    </span>
                     <IconArrowRight className="ml-auto size-3.5" />
                   </button>
                 </li>
-              )}
+              ))}
               {jobs.map((job) => {
+                const { projectId, projectTitle } = job;
                 // Only a review links out of chat. A working book opens a read-only preview.
                 const href = reviewHref(projectId, job);
-                const liveDraft =
-                  job.source === "draft" && job.status === "writing";
+                const inProgress = job.status === "writing";
+                const liveDraft = job.source === "draft" && inProgress;
+                const taskStatus = (
+                  <span
+                    className="text-xs tabular-nums text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
+                    data-status={job.status}
+                  >
+                    {job.started === false
+                      ? tr("Waiting for the author")
+                      : job.unavailable
+                        ? tr("Author unavailable")
+                        : job.progress?.cancelling
+                          ? tr("Stopping after this step")
+                          : job.progress?.error
+                            ? tr("Needs attention")
+                            : job.progress?.paused
+                              ? tr("Paused")
+                              : job.progress?.total
+                                ? tr("{{done}} of {{total}} sections", {
+                                    done: job.progress.completed,
+                                    total: job.progress.total,
+                                  })
+                                : job.readyAt
+                                  ? tr("Waiting for follow-ups")
+                                  : inProgress && job.published
+                                    ? tr("Editing…")
+                                    : states[job.status]}
+                  </span>
+                );
                 const content = (
                   <>
-                    <IconTextbook
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-muted-foreground"
-                    />
-                    <span className="grid min-w-0 gap-1">
-                      <span className="font-medium">{titles[job.source]}</span>
+                    <span className="flex items-center gap-2">
+                      <IconTextbook
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                      <span className="flex flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                        <span className="font-medium">
+                          {titles[job.source]}
+                        </span>
+                        {!inProgress && taskStatus}
+                      </span>
+                      {(href || liveDraft) && (
+                        <IconArrowRight
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                      )}
+                    </span>
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      title={projectTitle}
+                    >
+                      {projectTitle}
+                    </span>
+                    {inProgress && (
+                      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Progress
+                          value={
+                            job.progress?.total
+                              ? (job.progress.completed * 100) /
+                                job.progress.total
+                              : null
+                          }
+                          aria-label={titles[job.source]}
+                          className="min-w-16 flex-1 bg-primary/15"
+                        />
+                        {taskStatus}
+                      </span>
+                    )}
+                    <span className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                       <time
                         dateTime={job.createdAt}
-                        className="text-xs text-muted-foreground tabular-nums"
+                        title={savedAt(job.createdAt)}
                       >
-                        {savedAt(job.createdAt)}
+                        {timestamp.format(new Date(job.createdAt))}
                       </time>
                       {job.usage && (
-                        <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
+                        <span className="inline-flex flex-wrap gap-x-1">
                           <span>
                             {job.usage.partial
                               ? tr("Tokens (partial)")
@@ -246,51 +322,9 @@ export default function BackgroundTasks({
                         </span>
                       )}
                     </span>
-                    <span
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground data-[status=failed]:text-destructive data-[status=proposed]:text-primary"
-                      data-status={job.status}
-                    >
-                      {job.started === false
-                        ? tr("Waiting for the author")
-                        : job.unavailable
-                          ? tr("Author unavailable")
-                          : job.progress?.cancelling
-                            ? tr("Stopping after this step")
-                            : job.progress?.error
-                              ? tr("Needs attention")
-                              : job.progress?.paused
-                                ? tr("Paused")
-                                : job.progress?.total
-                                  ? tr("{{done}} of {{total}} sections", {
-                                      done: job.progress.completed,
-                                      total: job.progress.total,
-                                    })
-                                  : job.readyAt
-                                    ? tr("Waiting for follow-ups")
-                                    : states[job.status]}
-                      {(href || liveDraft) && (
-                        <IconArrowRight
-                          aria-hidden="true"
-                          className="size-3.5"
-                        />
-                      )}
-                    </span>
-                    {job.status === "writing" && (
-                      <Progress
-                        value={
-                          job.progress?.total
-                            ? (job.progress.completed * 100) /
-                              job.progress.total
-                            : null
-                        }
-                        aria-label={titles[job.source]}
-                        className="col-span-3 bg-primary/15"
-                      />
-                    )}
                   </>
                 );
-                const row =
-                  "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3";
+                const row = "grid grid-cols-1 gap-2 px-4 py-3";
                 return (
                   <li key={job.id}>
                     {href ? (
@@ -309,7 +343,7 @@ export default function BackgroundTasks({
                         className={`${row} w-full text-left hover:bg-accent focus-visible:bg-accent`}
                         onClick={() => {
                           setOpen(false);
-                          setPreview(job.id);
+                          setPreview({ projectId, id: job.id });
                         }}
                       >
                         {content}
@@ -322,7 +356,7 @@ export default function BackgroundTasks({
                             projectId={projectId}
                             id={job.id}
                             error={job.error}
-                            canDismiss={!!status.data?.version}
+                            canDismiss={job.published}
                           />
                         )}
                       </div>
@@ -336,9 +370,9 @@ export default function BackgroundTasks({
       </Popover>
       {preview && (
         <DraftPreview
-          projectId={projectId}
+          projectId={preview.projectId}
           job={selected}
-          reviewHref={reviewHref(projectId, selected)}
+          reviewHref={reviewHref(preview.projectId, selected)}
           onNavigate={onNavigate}
           close={() => setPreview(undefined)}
         />

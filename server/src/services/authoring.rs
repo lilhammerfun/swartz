@@ -116,7 +116,9 @@ product facts distinct from hypotheses, source claims distinct from deductions, 
 observed results distinct from predictions. Retain contradictions with their conditions
 or flag missing facts. An answer alone does not prove a claim. Do not invent sources.
 If useful, capture a teaching design that makes a specific difficulty visible, such as
-two cases with the same observation and different causes. Keep it separate from facts.
+two cases with the same observation and different causes. Retain the reasoning between
+the starting example and the conclusion, including what to compare and why. Distinguish
+that teaching choice from the facts. Omit the conversation itself.
 "#;
 
 /// Decide the structure before choosing a demonstration or drafting paragraphs.
@@ -174,8 +176,7 @@ is independent reasoning, give a changed case after the demonstration. Leave the
 decision to the reader before giving a way to check it. Keep practice optional.
 Do not display a checklist of pedagogical labels.
 
-The people and systems in a case are the actors. Use direct address naturally in
-exercises or practical instructions. Questions belong when they advance the exposition.
+The people and systems in a case are the actors.
 The text must make sense to a new reader with the same background who has never met the
 author. Omit replies, reassurances, evaluations of the reader, revision stories,
 discussion history and reports of research or tool use. A correction reads as a fact
@@ -677,6 +678,7 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .append_preamble(AUTHOR)
         .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::DESIGN)
+        .append_preamble(pedagogy::AUTHOR_VOICE)
         .append_preamble(TEXTBOOK_MARKDOWN);
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));

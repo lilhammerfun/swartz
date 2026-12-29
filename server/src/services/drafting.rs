@@ -125,7 +125,9 @@ in reason describe the editorial purpose to the reader. List chapter prerequisit
 only where teaching a later chapter first would require an earlier one. Reference
 chapter keys. If adapt is true, select in revise only the existing sections whose
 explanations need to change for the current goal. Preserve relevant personal cases.
-Otherwise leave revise empty. Do not write the lessons yet.
+Otherwise leave revise empty. For rewrite the system assigns every section. Plan
+the connections between chapters around the existing goal, cases and outline.
+Do not write the lessons yet.
 "#;
 
 /// Chapter preparation can group small sections or split a difficult explanation.
@@ -134,7 +136,9 @@ Prepare compact working notes for just this chapter. Use the approved designs,
 the teaching schedule and the neighboring sections. In material work out the hard
 step using concrete data. Check the result against the starting conditions and
 a changed case. Check example signatures, intermediate states and outputs. Name
-source limitations. Leave the exposition for the writer. For calculations in these private notes use
+source limitations. Note where a reader might lose the thread, the question left
+by the preceding passage and how to guide attention through an example or figure
+to resolve it. Keep the useful intermediate reasoning. Leave the exposition for the writer. For calculations in these private notes use
 plain text and Unicode operators such as ≤ or ≥. Avoid TeX and backslashes.
 
 Assign each target key once, in reading order. A lesson includes its worked
@@ -158,6 +162,10 @@ Help the reader recognize when the result applies in a changed situation. Keep o
 useful, avoid summaries of future prose, avoid a uniform template. Preserve prior
 terminology, join to related sections and use seeAlso for useful keys. For a
 revision supply the complete replacement and retain useful worked examples.
+For rewrite, teach the assigned content afresh. Use the original for its substance,
+including qualifications, examples, sources and useful diagrams. Rebuild the path
+through the reasoning instead of polishing sentences or compressing it to an outline.
+Check neighboring prose with read_sections when needed for a natural transition.
 Use evidence for a short supporting derivation or verified reference. Do not
 repeat the lesson or chapter notes in that field. Use inline images
 only for an exact illustration returned by web_fetch, linked to its source.
@@ -240,6 +248,7 @@ fn material(work: &Work, step: Step, tools: bool) -> Value {
         input["adapt"] = json!(draft.author.adapt);
         input["topics"] = json!(work.plan.nodes);
     }
+    input["rewrite"] = json!(draft.author.rewrite);
     input
 }
 
@@ -311,6 +320,7 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
         Step::Design => agent.append_preamble(pedagogy::SYSTEMATIC),
         Step::Write { .. } => agent
             .append_preamble(pedagogy::DESIGN)
+            .append_preamble(pedagogy::AUTHOR_VOICE)
             .append_preamble(authoring::TEXTBOOK_MARKDOWN),
         _ => agent,
     };

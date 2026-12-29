@@ -46,6 +46,8 @@ export type DraftAuthor = import("../chat/model-options.ts").ModelChoice & {
   webConnection?: import("../chat/model-options.ts").ModelGroup["webConnection"];
   /** Existing prose is preserved unless explicitly included in the approved edit. */
   adapt: boolean;
+  /** Replace every section of the published edition. */
+  rewrite?: boolean;
 };
 
 export type Question = {
@@ -57,7 +59,14 @@ export type Question = {
     /** Comparable work at confirmation time. Older approvals have no estimate. */
     comparison?: {
       workload: {
-        kind: "new" | "fill" | "resume" | "adapt" | "resumeAdapt";
+        kind:
+          | "new"
+          | "fill"
+          | "resume"
+          | "adapt"
+          | "resumeAdapt"
+          | "rewrite"
+          | "resumeRewrite";
         /** Headings to write, or headings to review for a goal change. */
         sections: number;
         research: boolean;

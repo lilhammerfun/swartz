@@ -44,6 +44,8 @@ pub(crate) enum WritingKind {
     Resume,
     Adapt,
     ResumeAdapt,
+    Rewrite,
+    ResumeRewrite,
 }
 
 /// Aggregate model usage for a matching workload. Older pending approvals
@@ -68,9 +70,12 @@ pub(crate) struct Author {
     pub model_id: String,
     /// Absent means the author has no permission to use web tools.
     pub web_connection: Option<WebConnection>,
-    /// Only explicit adaptation to a changed goal may replace published prose.
+    /// Allow the planner to select replacements for a changed goal.
     #[serde(default)]
     pub adapt: bool,
+    /// Explicit consent to replace every section of a published book.
+    #[serde(default)]
+    pub rewrite: bool,
 }
 
 /// The planner chooses a title for an untitled book and a shared editorial map.
@@ -200,6 +205,10 @@ impl Draft {
     /// Use the same assignment rules in the confirmation and the funded job.
     pub fn workload(&self, published: bool, resumed: bool) -> Workload {
         let kind = match (self.author.adapt, resumed, published) {
+            (_, true, _) if self.author.rewrite && self.brief.is_some() => {
+                WritingKind::ResumeRewrite
+            }
+            _ if self.author.rewrite => WritingKind::Rewrite,
             (true, true, _) => WritingKind::ResumeAdapt,
             (true, false, _) => WritingKind::Adapt,
             (false, true, _) => WritingKind::Resume,
@@ -229,6 +238,9 @@ impl Draft {
         stopped: Option<(i64, Saved)>,
         author: Author,
     ) -> Result<Self> {
+        if author.rewrite && (author.adapt || published.is_none()) {
+            return Err(Error::Invalid("invalid_book_edit"));
+        }
         let version = published.as_ref().map_or(0, |(v, _)| *v);
         let mut unfinished = BTreeSet::new();
         let previous = match stopped {
@@ -237,6 +249,7 @@ impl Draft {
                     && prior.plan_version == plan_version
                     && prior.goal_version == goal_version
                     && prior.author.adapt == author.adapt
+                    && prior.author.rewrite == author.rewrite
                 {
                     // Reuse the exact working copy, including any paid replacements
                     // of published text. Only the new grant can authorize more calls.
@@ -304,7 +317,17 @@ impl Draft {
         if self.goal_version.is_none() {
             nonempty(&design.brief.objective)?;
         }
-        if !self.author.adapt {
+        if self.author.rewrite {
+            // The approved scope determines coverage. Each saved replacement consumes
+            // its key through the same checkpoint as a selective revision.
+            design.brief.revise = self
+                .book
+                .sections
+                .iter()
+                .filter(|s| !s.markdown.trim().is_empty())
+                .map(|s| s.key.clone())
+                .collect();
+        } else if !self.author.adapt {
             design.brief.revise.clear();
         }
         self.book.guide = design.guide;
@@ -329,7 +352,7 @@ impl Draft {
     pub fn revising(&self, section: &Section) -> bool {
         self.brief
             .as_ref()
-            .is_some_and(|b| b.revise.contains(&section.key))
+            .map_or(self.author.rewrite, |b| b.revise.contains(&section.key))
     }
 
     /// A pending continuation keeps its section open even when earlier parts are readable.
@@ -556,6 +579,7 @@ mod tests {
             model_id: "fixture".into(),
             web_connection: None,
             adapt,
+            rewrite: false,
         }
     }
 
@@ -738,8 +762,50 @@ mod tests {
         assert_eq!(draft.book.sections[1].markdown, "One way.\n\nContinuation.");
     }
 
+    /// A cancelled full rewrite resumes only the open assignments. Changing to
+    /// gap filling cannot carry over replacement rights or unpublished changes.
+    #[test]
+    fn resume_full_rewrite() {
+        let plan = course();
+        let mut book = Manuscript::planned(&plan).unwrap();
+        book.title = "Original".into();
+        for s in &mut book.sections {
+            s.markdown = "Old".into();
+        }
+        let mut grant = author(false);
+        grant.rewrite = true;
+        assert!(Draft::begin(&plan, 1, Some(1), None, None, grant.clone()).is_err());
+        let start = |saved, grant| {
+            Draft::begin(&plan, 1, Some(1), Some((1, book.clone())), saved, grant).unwrap()
+        };
+        let mut draft = start(None, grant.clone());
+        let scope = draft.workload(true, false);
+        assert!(matches!(scope.kind, WritingKind::Rewrite));
+        assert_eq!(scope.sections, 4);
+        design(&mut draft);
+        let root = plan.nodes[0].id.unwrap();
+        draft.prepare(
+            root,
+            Chapter {
+                material: "Map".into(),
+                lessons: vec![],
+            },
+        );
+        draft
+            .write(root, prose(json!([{"key":"n1","markdown":"New"}])), 2)
+            .unwrap();
+        let resumed = start(Some((1, Saved::Working(draft))), grant);
+        let remaining = resumed.workload(true, true);
+        assert!(matches!(remaining.kind, WritingKind::ResumeRewrite));
+        assert_eq!(remaining.sections, 3);
+        assert_eq!(resumed.book.sections[0].markdown, "New");
+        let fill = start(Some((1, Saved::Working(resumed))), author(false));
+        assert_eq!(fill.workload(true, true).sections, 0);
+        assert_eq!(fill.book.sections[0].markdown, "Old");
+    }
+
     /// Gap filling protects the published edition even if an author requests
-    /// a broader assignment. Only an explicit adaptation can replace prose.
+    /// a broader assignment. Selective changes require an adaptation grant.
     #[test]
     fn preserve_discussion_provenance_and_paid_replacements() {
         let plan = course();

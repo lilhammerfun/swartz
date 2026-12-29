@@ -207,9 +207,11 @@ profile details in the book or pass them to external tools."#,
         instructions.push_str(
             r#"
 Handle textbook work here in the conversation. Keep guidance and planning focused on learning.
-Only for a request to write a whole book
-or fill its missing sections, use ask_user with question and draft.writeTextbook set to
-{"adapt":false,"research":false}. Use this field alone for an existing approved plan.
+For whole-book writing use ask_user with question and draft.writeTextbook. Use this
+field alone for an existing approved plan. To write a new book or fill gaps use
+{"adapt":false,"rewrite":false,"research":false}. Only for an explicit request to
+rewrite the entire published textbook, set rewrite true and adapt false. This replaces
+every section under the approved outline. Keep the same mode to resume a stopped draft.
 For a standalone writing approval, use a short action heading in question, naming the
 book when known. For a combined proposal, keep the reasons for any goal or plan changes.
 Leave usage, scope, web access, publication mode and actions to the confirmation card.

@@ -414,14 +414,7 @@ export default function LearningPage() {
       supportToggle
     ) : (
       <ButtonGroup className="ml-auto gap-0" aria-label={tr("Workspace tools")}>
-        {selectedProject && (
-          <BackgroundTasks
-            key={selectedProject.id}
-            status={bookStatus}
-            projectId={selectedProject.id}
-            onNavigate={showPrimary}
-          />
-        )}
+        <BackgroundTasks onNavigate={showPrimary} />
         {selectedProject && !chatProblem && !chatLoading && (
           <ChatOverview>{renderSupportHome}</ChatOverview>
         )}

@@ -250,7 +250,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     other.assert_missing(&status).await;
     assert_eq!(
         user.get(&status).await,
-        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"jobs":[]})
+        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"characterCount":null,"jobs":[]})
     );
     assert!(user.get(&book).await["manuscript"].is_null());
     let thread = user.create("/threads", json!({"projectId":project})).await;
@@ -311,7 +311,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(ready.is_string());
     assert_eq!(
         overview,
-        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"jobs":[{
+        json!({"version":null,"title":null,"edition":null,"publishedAt":null,"characterCount":null,"jobs":[{
             "id":pending["jobs"][0]["id"],"status":"queued","source":"automatic","createdAt":created,"readyAt":ready
         }]})
     );
@@ -399,7 +399,7 @@ async fn textbook_lifecycle(pool: PgPool) {
     assert!(!v1["manuscript"].to_string().contains("Build a Rust CLI"));
     assert_eq!(
         user.get(&status).await,
-        json!({"version":1,"title":"Using Rust","preview":"Build a Rust CLI","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"jobs":[]})
+        json!({"version":1,"title":"Using Rust","preview":"Build a Rust CLI","edition":"0.1.0","publishedAt":v1["history"][0]["createdAt"],"characterCount":"Borrow **without** moving.".chars().count(),"jobs":[]})
     );
     assert_eq!(
         v1["manuscript"]["sections"][0]["sources"]

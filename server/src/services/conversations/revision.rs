@@ -14,8 +14,11 @@ one focused clarification first. Ordinary subject questions, requests for assess
 hypotheticals and requests for explanation only do not call for an edit.
 Use ask_user once with question explaining the obstacle and why the fix helps, and
 draft.revisions listing all proposed changes. Use the learner's language. Specify each
-target and concrete change, what to preserve, and only essential material or teaching
-design. Resolve references like "that example". The author sees this brief, not chat.
+target and concrete change, what to preserve, and the material or teaching design needed to teach it.
+When a worked explanation resolved a difficulty, pass on its concrete inputs, the
+intermediate reasoning that made it click and the decisive comparison or diagram
+reading path. Preserve that explanation in subject terms, without quoting the chat
+or reducing it to an instruction like "add an example". Resolve references like "that example". The author sees this brief, not chat.
 Never include private details. For combined outline and prose changes, first seek
 outline approval, then propose the prose against the saved headings separately.
 Use draft.bookTitle alone for a rename. Do not substitute record_learning, automatic

@@ -69,18 +69,24 @@ async fn open_section(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Chat tasks and published library metadata, without any book text.
+/// Account toolbar, including saved drafts. Ownership comes exclusively from the session.
+async fn tasks(State(s): State<AppState>, User(user): User) -> Result<Json<Value>> {
+    Ok(Json(
+        crate::services::jobs::list(&s, user, jobs::View::Account).await?,
+    ))
+}
+
+/// Project tasks and published library metadata, without any book text.
 async fn status(
     State(s): State<AppState>,
     User(user): User,
     Path(project): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let view = jobs::View::Workspace {
+        project,
         drafts: s.config.temporal.is_some(),
     };
-    Ok(Json(
-        crate::services::jobs::list(&s, user, project, view).await?,
-    ))
+    Ok(Json(crate::services::jobs::list(&s, user, view).await?))
 }
 
 /// Return the project settings page including read-only notes for published editions.
@@ -176,6 +182,7 @@ pub(super) fn router() -> axum::Router<AppState> {
             "/projects/{id}/textbook/revisions/{version}/sections/{section}/open",
             post(open_section),
         )
+        .route("/background-tasks", get(tasks))
         .route("/projects/{id}/textbook/status", get(status))
         .route(
             "/projects/{id}/textbook/settings",

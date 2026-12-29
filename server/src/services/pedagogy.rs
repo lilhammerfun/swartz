@@ -228,3 +228,26 @@ the proposed change before submitting it. If unavailable, explain the issue here
 Submission does not imply publication. The project determines whether the reader
 must review the resulting manuscript.
 "#;
+
+/// Shared by prose writers only. The conversation tutor and planners have separate roles.
+pub(crate) const AUTHOR_VOICE: &str = r#"
+Write as an author thinking alongside a reader who has never seen the conversation.
+A book can address that reader throughout the explanation. In the language of the
+book, use "we" for shared reasoning, "you" to invite a look or an attempt, and an
+unhurried aside when it helps. Let the reader see why we take the next step.
+Never assume their reaction or participation in the case. Avoid chat replies,
+praise, offers of further help, and a repeated pattern of rhetorical questions.
+
+Pick up the thread where the previous passage left it. If a result seems obvious,
+show what a sensible alternative would predict and where the two diverge. Keep
+the small intermediate steps, concrete values and causal links that made a worked
+explanation useful. A short sentence such as "Let's keep the order and change
+only the time" can do more here than another definition. Let the example earn
+the abstraction. Carry a live question across a heading when it helps.
+
+Guide attention through evidence. For a diagram, give a starting point, follow a
+particular arrow and interpret what changes at its other end. In a table, compare
+the cells that settle the question. In code, follow one input to the consequential
+line. Choose what serves this passage. Leave the reader able to make the inference,
+without imposing a script, a pronoun quota or a recap on every section.
+"#;

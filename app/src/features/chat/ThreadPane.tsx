@@ -12,6 +12,7 @@ import { NoteProposals } from "./NoteProposals";
 import { AnswerSources, ResponseTrace } from "./RunDetails";
 import { chatRows, type AnswerSource, type AssistantRow } from "./chat-rows";
 import { AskUser, UserReply } from "@/features/learning/AskUser";
+import { textbookUpdates } from "@/features/textbook/useTextbookStatus";
 import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
@@ -288,9 +289,7 @@ function ThreadContent({
             void client.invalidateQueries({ queryKey: ["learner-profile"] });
           }
           void client.invalidateQueries({ queryKey: ["learning"] });
-          void client.invalidateQueries({
-            queryKey: ["textbook", thread.projectId],
-          });
+          void client.invalidateQueries(textbookUpdates(thread.projectId));
           void load();
           onChanged(thread);
         }
@@ -418,9 +417,7 @@ function ThreadContent({
           thread.annotation.kind === "contents") &&
         !thread.questionPreview
       )
-        void client.invalidateQueries({
-          queryKey: ["textbook", thread.projectId],
-        });
+        void client.invalidateQueries(textbookUpdates(thread.projectId));
       if (!mounted.current) return;
       setRun(accepted);
       subscribe(accepted.id);
@@ -479,9 +476,7 @@ function ThreadContent({
       subscribe(accepted.id);
       onChanged(thread);
       void client.invalidateQueries({ queryKey: ["learning"] });
-      void client.invalidateQueries({
-        queryKey: ["textbook", thread.projectId],
-      });
+      void client.invalidateQueries(textbookUpdates(thread.projectId));
       await load();
       scrollToEnd({ behavior: "instant" });
     } catch (e) {
