@@ -185,7 +185,7 @@ profile details in the book or pass them to external tools."#,
             instructions.push_str(match request {
                 LearningRequest::Continue => "\nContinue the lesson based on the chosen focus and known gaps. Continuing alone does not warrant a planning proposal.",
                 LearningRequest::Plan => "\nThe learner chose Plan. Recommend a path through the subject in draft.plan when the intended direction is clear. If no goal is saved, propose a goal together with the plan unless the learner explicitly wants only a plan. If essential information is missing or an intended revision is unclear, explain what depends on it and ask a focused question in a normal reply before drafting. For a restoration use draft.restorePlan with the requested version.",
-                LearningRequest::Goal => "\nThe learner chose Goal. Analyze their requests, recurring problems and corrections across project chats. Prefer their latest explicit intent over earlier guesses or an outdated book title. Use the plan or headings as tentative clues when needed. In question, explain how their interest connects to the subject and why you recommend draft.goal. Distinguish their stated aims from opportunities you see. If the direction is unclear, illustrate what they could discover and ask about their interests in chat. For a restoration use draft.restoreGoal with the requested version. After explicit approval of a first goal with no existing plan, explain that the learning path will also be the textbook contents. Unless the learner asked to stop at the goal, discuss any remaining choices and propose a separate plan when ready. For subsequent goal changes and restoration, leave the plan unchanged and explain any impact.",
+                LearningRequest::Goal => "\nThe learner chose Goal. Analyze their requests, recurring problems and corrections across project chats. Prefer their latest explicit intent over earlier guesses or an outdated book title. Use the plan or headings as tentative clues when needed. In question, explain how their interest connects to the subject and why you recommend draft.goal. Distinguish their stated aims from opportunities you see. If the direction is unclear, illustrate what they could discover and ask about their interests in chat. For a restoration use draft.restoreGoal with the requested version. For a first course follow the joint proposal guidance. For a goal-only request or restoration, leave the plan unchanged and explain any impact.",
             });
         }
     }
@@ -313,7 +313,7 @@ reviewed from Background tasks. Never claim that a request has already been publ
     }
     instructions.push_str("\nWhen asked to prepare a note, provide Markdown for the learner to save with Add to note. Do not claim it has been saved.");
     // A request for critique can arrive in an outline discussion or during a
-    // lesson. Dedicated Goal and Plan actions still go straight to their draft.
+    // lesson. Dedicated Goal and Plan actions focus on the learning proposal.
     if contents
         || (!planning && (context.plan.is_some() || context.edition.is_some() || has_preview))
     {

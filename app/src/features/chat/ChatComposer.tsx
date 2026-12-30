@@ -54,7 +54,6 @@ export default function ChatComposer({
   onDraftChange,
   onSend,
   paused,
-  waitingForReply,
   onTogglePause,
   busy,
   loading,
@@ -76,8 +75,6 @@ export default function ChatComposer({
   onSend: () => void;
   /** A paused run accepts either a continuation or new guidance. */
   paused?: boolean;
-  /** The composer submits feedback while a decision is on screen. */
-  waitingForReply?: boolean;
   /** Only an active attempt has a resumable checkpoint. */
   onTogglePause?: () => void;
   busy: boolean;
@@ -175,14 +172,10 @@ export default function ChatComposer({
       ? runStatus === "running" && !recovering && !references.length
       : recovering ||
         (!!modelSelection.connectionId && !!modelSelection.value));
-  const sendLabel = active
-    ? waitingForReply
-      ? tr("Send answer")
-      : tr("Guide the response")
-    : tr("Send message");
+  const sendLabel = active ? tr("Guide the response") : tr("Send message");
   const pauseLabel = paused ? tr("Resume generating") : tr("Pause generating");
   // A typed intervention takes the place of playback in the same action slot.
-  const playback = runStatus === "running" && !waitingForReply && !value.trim();
+  const playback = runStatus === "running" && !value.trim();
   const settling = runStatus === "cancelling" || runStatus === "saving";
   const actionLabel = settling
     ? runStatus === "saving"
@@ -266,17 +259,15 @@ export default function ChatComposer({
           disabled={busy}
           readOnly={recovering}
           placeholder={
-            waitingForReply
-              ? tr("Reply or suggest changes here…")
-              : active
-                ? sendLabel
-                : annotation?.kind === "contents"
-                  ? tr("How would you like to change the contents?")
-                  : annotation
-                    ? tr("Ask about this passage")
-                    : tr(
-                        "Ask a question. Type @ to reference notes or textbook sections.",
-                      )
+            active
+              ? sendLabel
+              : annotation?.kind === "contents"
+                ? tr("How would you like to change the contents?")
+                : annotation
+                  ? tr("Ask about this passage")
+                  : tr(
+                      "Ask a question. Type @ to reference notes or textbook sections.",
+                    )
           }
         />
         <InputGroupAddon align="block-end" className="composer-toolbar gap-1.5">

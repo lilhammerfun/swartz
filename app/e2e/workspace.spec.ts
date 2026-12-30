@@ -381,6 +381,114 @@ async function openApproval(page: Page, question: object, text: string) {
   await page.goto(chat);
 }
 
+test("One proposal can return a written explanation without authorizing either document or a book", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await account(page);
+  const replies: unknown[] = [];
+  await page.route("**/runs/run/questions/approval", (route) => {
+    replies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  await openApproval(
+    page,
+    {
+      question: "Learn scheduling through experiments?",
+      projectId: project.id,
+      previousTitles: {},
+      options: [],
+      draft: {
+        goal: "Understand operating systems.",
+        plan: {
+          overview: "From programs to processes.",
+          nodes: [{ title: "Processes", depth: 0, markdown: "Run a program." }],
+        },
+      },
+      writing: {
+        author: { connectionId: id, modelId: "deepseek-flash" },
+        sections: 1,
+        review: true,
+      },
+    },
+    "I want to learn OS fundamentals.",
+  );
+  const card = page.getByRole("region", { name: "Your input requested" });
+  const confirm = card.getByRole("button", { name: "Confirm", exact: true });
+  const feedback = card.getByRole("textbox");
+  const discussion = card.getByRole("radio", { name: "Continue discussion" });
+  await expect(page.getByRole("textbox")).toHaveCount(1);
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(confirm).toBeDisabled();
+  await card.getByRole("button", { name: /Proposed plan/ }).click();
+  await expect(card).toContainText("From programs to processes.");
+  await discussion.check();
+  await feedback.fill("  ");
+  await expect(confirm).toBeDisabled();
+  const message = "为什么先讲调度？\n我更想先弄清程序是怎么运行的。";
+  await feedback.fill(message);
+  const write = card.getByRole("radio", {
+    name: /Approve goal and plan and write textbook/,
+  });
+  await write.check();
+  await card.getByRole("radio", { name: "Save goal and plan only" }).check();
+  await card.getByRole("radio", { name: "Decline" }).check();
+  await expect(feedback).toHaveValue(message);
+  await feedback.fill(message + "请保留目标。");
+  await expect(discussion).toBeChecked();
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  expect(replies).toEqual([]);
+  await confirm.click();
+  await expect
+    .poll(() => replies)
+    .toEqual([
+      {
+        decision: "answer",
+        feedback: message + "请保留目标。",
+        confirmGoal: false,
+      },
+    ]);
+});
+
+for (const action of ["Skip", "Decline"] as const) {
+  test(
+    action + " leaves writing and unsubmitted feedback out of the decision",
+    async ({ page }) => {
+      await writingApproval(page, false, { rewrite: true });
+      const replies: unknown[] = [];
+      await page.route("**/runs/run/questions/approval", (route) => {
+        replies.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+      });
+      const card = page.getByRole("region", { name: "Your input requested" });
+      await card.getByRole("textbox").fill("Unsent note");
+      await card
+        .getByRole("radio", {
+          name: action === "Skip" ? "Approve full rewrite" : "Decline",
+        })
+        .check();
+      expect(replies).toEqual([]);
+      await card
+        .getByRole("button", {
+          name: action === "Skip" ? "Skip" : "Confirm",
+          exact: true,
+        })
+        .click();
+      await expect
+        .poll(() => replies)
+        .toEqual([
+          {
+            decision: action === "Skip" ? "defer" : "decline",
+            feedback: "",
+            confirmGoal: false,
+          },
+        ]);
+    },
+  );
+}
+
 test("Local revision approval shows exact scope and sends no book grant", async ({
   page,
 }) => {
@@ -416,14 +524,16 @@ test("Local revision approval shows exact scope and sends no book grant", async 
     "Only this heading’s body, excluding subsections",
   );
   await expect(
-    card.getByRole("button", { name: /write textbook|full rewrite/i }),
+    card.getByRole("radio", { name: /write textbook|full rewrite/i }),
   ).toHaveCount(0);
   let submitted: unknown;
   await page.route("**/runs/run/questions/approval", (route) => {
     submitted = route.request().postDataJSON();
     return route.fulfill({ status: 204 });
   });
-  await card.getByRole("button", { name: "Approve revision" }).click();
+  await card.getByRole("radio", { name: "Approve revision" }).check();
+  expect(submitted).toBeUndefined();
+  await card.getByRole("button", { name: "Confirm" }).click();
   await expect
     .poll(() => submitted)
     .toEqual({ decision: "approve", feedback: "", confirmGoal: false });
@@ -434,7 +544,7 @@ test("Full rewrite approval identifies coverage and review before publication", 
 }) => {
   await writingApproval(page, false, { rewrite: true });
   await expect(
-    page.getByRole("button", { name: "Approve full rewrite" }),
+    page.getByRole("radio", { name: "Approve full rewrite" }),
   ).toHaveAccessibleDescription(
     /Rewrite all 24 sections.*Review before publication/,
   );
@@ -446,7 +556,7 @@ test("Changing a goal alone can leave the proposed revision unfunded", async ({
   await page.setViewportSize({ width: 375, height: 812 });
   await writingApproval(page, false, { change: "goal", adapt: true });
   const save = "Save goal only";
-  const revise = page.getByRole("button", {
+  const revise = page.getByRole("radio", {
     name: "Save and revise as needed",
   });
   await expect(revise).toHaveAccessibleDescription(
@@ -457,12 +567,10 @@ test("Changing a goal alone can leave the proposed revision unfunded", async ({
     replies.push(route.request().postDataJSON());
     return route.fulfill({ status: 204 });
   });
-  await revise.click();
-  const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: save }).click();
+  await revise.check();
+  await page.getByRole("radio", { name: save }).check();
   expect(replies).toEqual([]);
-  await dialog.getByRole("button", { name: save }).click();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect
     .poll(() => replies)
     .toEqual([{ decision: "approve", feedback: "", confirmGoal: true }]);
@@ -482,13 +590,14 @@ test("A course rewrite requires the same writing choice through goal confirmatio
   });
   const name = "Save and rewrite textbook";
   await expect(
-    page.getByRole("button", { name: "Save goal and plan only" }),
+    page.getByRole("radio", { name: "Save goal and plan only" }),
   ).toBeVisible();
-  await page.getByRole("button", { name }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("1.0.0");
+  await page.getByRole("radio", { name }).check();
+  await expect(
+    page.getByRole("region", { name: "Your input requested" }),
+  ).toContainText("1.0.0");
   expect(replies).toEqual([]);
-  await dialog.getByRole("button", { name }).click();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect
     .poll(() => replies)
     .toEqual([
@@ -506,10 +615,10 @@ test("A plan extension distinguishes the missing chapters from the full scope", 
 }) => {
   await writingApproval(page, false, { change: "plan" });
   await expect(
-    page.getByRole("button", { name: "Save plan only" }),
+    page.getByRole("radio", { name: "Save plan only" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Save and fill gaps" }),
+    page.getByRole("radio", { name: "Save and fill gaps" }),
   ).toHaveAccessibleDescription(
     /Fill 9 of 11 sections.*Review before publication/,
   );
@@ -530,7 +639,7 @@ test("Show 30-day usage before approving a writing task", async ({ page }) => {
   const curve = chart.getByRole("img", {
     name: "Total tokens per task, 10% 120K, 50% 180K, 90% 260K",
   });
-  const approval = page.getByRole("button", {
+  const approval = page.getByRole("radio", {
     name: "Approve and write textbook",
   });
   await expect(approval).toHaveAccessibleDescription(
@@ -548,9 +657,10 @@ test("Show 30-day usage before approving a writing task", async ({ page }) => {
   expect(await chart.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
-  await expect(card.getByRole("textbox")).toHaveCount(0);
+  await expect(card.getByRole("textbox")).toHaveCount(1);
+  await approval.check();
   expect(submitted).toBeUndefined();
-  await approval.click();
+  await card.getByRole("button", { name: "Confirm" }).click();
   await expect
     .poll(() => submitted)
     .toEqual({
@@ -578,7 +688,7 @@ test("A sparse comparison never shows zero or a fabricated estimate", async ({
     page.getByText("Not enough matching tasks in the last 30 days"),
   ).toBeVisible();
   await expect(page.getByRole("figure")).toHaveCount(0);
-  const approval = page.getByRole("button", {
+  const approval = page.getByRole("radio", {
     name: "Approve and write textbook",
   });
   await expect(approval).toHaveAccessibleDescription(

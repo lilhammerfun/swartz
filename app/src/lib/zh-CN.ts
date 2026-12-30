@@ -1,7 +1,6 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
   Account: "账户",
-  "Reply or suggest changes here…": "直接回复或提出修改意见…",
   Favorites: "我的收藏",
   "Add to favorites": "添加到收藏",
   "Remove from favorites": "取消收藏",
@@ -90,7 +89,7 @@ export default {
   "Help me recall what we covered in “{{project}}” and check what I remember before moving on.":
     "帮我回顾「{{project}}」已经讲过的内容，先看看我还记得多少，再往下学。",
   "Check my goal": "回顾学习目标",
-  "Set a learning goal": "定个学习目标",
+  "Set a learning goal and plan": "制定学习目标和计划",
   "Review my goal against our chats in “{{project}}” and suggest any changes.":
     "请结合我们在「{{project}}」里的对话，看看我的学习目标是否需要调整，给出建议。",
   "Learn from a real problem": "从实际问题学 SQL",
@@ -554,15 +553,18 @@ export default {
   "The approved goal becomes the textbook description.":
     "批准后，学习目标将作为教材描述。",
   "Your feedback": "你的反馈",
-  "Write your answer…": "输入回答…",
-  "Not now": "暂不决定",
+  "Choose a response": "选择回复方式",
+  "Continue discussion": "继续讨论",
+  "Ask a question or suggest changes…": "直接写下你的问题或修改意见…",
+  "Approve goal and plan and write textbook": "批准目标和计划并编写教材",
+  Confirm: "确认",
+  Skip: "跳过",
   Decline: "拒绝",
   "Approve revision": "批准修改方案",
   "Approval sends these changes to the author now. Publication follows the project’s review settings.":
     "批准后立即提交定向修改。成稿是否需要审阅，按项目设置执行。",
   "Approve goal and plan": "批准目标和计划",
   "Approve and save": "批准并保存",
-  "Send answer": "发送回答",
   "Project settings": "项目设置",
   General: "常规",
   "Study time": "学习时间",
@@ -579,8 +581,8 @@ export default {
   "Daily study time is estimated in UTC.": "每天按世界协调时（UTC）统计。",
   "After more than this many days without a message, the estimate only counts through the day of your last message. Your next message resumes it.":
     "超过设定天数未发消息，学习时间只计到上次对话当天。再次发消息后恢复估算。",
-  "Based on our chats in “{{project}}”, suggest a learning goal for me to review.":
-    "请结合我们在「{{project}}」里的对话，拟一个学习目标供我确认。",
+  "Based on our chats in “{{project}}”, help me clarify my learning goal and propose a plan alongside it.":
+    "请结合我们在「{{project}}」里的对话，帮我明确学习目标，并把目标和学习计划一起提给我确认。",
   Outline: "大纲",
   Deferred: "已暂缓",
   "Already current": "已是当前版本",
@@ -920,8 +922,6 @@ export default {
   "Only the textbook text changes.": "仅修改正文，教材修订号升级。",
   "This will replace the current learning goal.":
     "保存后将替换当前学习目标，原目标保留在历史记录中。",
-  "Change the learning goal?": "确认修改学习目标？",
-  "Confirm goal change": "确认修改目标",
   "Original contents": "原目录",
   "Revise contents": "修改目录",
   "Updated {{date}}": "更新于 {{date}}",

@@ -999,6 +999,8 @@ async fn reading_obstacle(pool: PgPool) {
     let model = SequencedHttpClient::new([
         answer("你是希望我现在解释这个例子，还是希望在教材里补上从架构图到验证步骤的过渡？"),
         learning_call("link", "record_learning", json!({"items":[{"id":section}]})),
+        proposal("feedback"),
+        answer("I will keep the original diagram."),
         proposal("first"),
         answer("保留原文。"),
         proposal("second"),
@@ -1052,7 +1054,7 @@ async fn reading_obstacle(pool: PgPool) {
     authoring::write(&state, &candidate).await.unwrap();
     assert_eq!(reader.requests().len(), 1);
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
-    for decision in ["decline", "defer", "approve"] {
+    for decision in ["answer", "decline", "defer", "approve"] {
         let body = json!({"text":"请在教材这一节补上从架构图到验证规则的过渡，其他地方不改。","connectionId":connection,
             "modelId":rig::providers::deepseek::DEEPSEEK_FLASH,"requestKey":Uuid::new_v4(),
             "textbook":{"version":1,"sectionId":section,"quote":target,"occurrence":0}});
@@ -1066,7 +1068,11 @@ async fn reading_obstacle(pool: PgPool) {
         user.request(
             Method::POST,
             &url,
-            json!({"decision":decision}),
+            if decision == "answer" {
+                json!({"decision":"answer","feedback":"Keep the original diagram."})
+            } else {
+                json!({"decision":decision})
+            },
             StatusCode::NO_CONTENT,
         )
         .await;
@@ -1081,6 +1087,13 @@ async fn reading_obstacle(pool: PgPool) {
             user.completed(&run).await;
         }
         assert!(claim_after_idle(&pool).await.unwrap().is_none());
+        if decision == "answer" {
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM swartz.approval_decisions")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 0);
+        }
     }
     server.abort();
 }
@@ -2525,14 +2538,15 @@ async fn saving_course_does_not_authorize_writing(pool: PgPool) {
         answer("Quality engineering prevents defects."),
         answer("What do you want to achieve?"),
         learning_call(
-            "goal",
+            "course",
             "ask_user",
-            json!({"question":"Does this goal fit?","draft":{"goal":goal}}),
+            json!({"question":"Study risks first?","draft":{"goal":goal,"plan":plan}}),
         ),
         learning_call(
-            "path",
+            "revised",
             "ask_user",
-            json!({"question":"Start with risks?","draft":{"plan":plan}}),
+            json!({"question":"Start with payment risks?","draft":{"goal":goal,"plan":{
+                "overview":"Start with payment risks.","nodes":plan["nodes"]}}}),
         ),
         answer("Plan saved."),
         answer("Start with duplicate charges."),
@@ -2568,16 +2582,33 @@ async fn saving_course_does_not_authorize_writing(pool: PgPool) {
     let run = start_turn(&user, &thread, &connection, "Improve my team.").await;
     let (url, proposal) = pending_question(&user, &run).await;
     assert_eq!(proposal["draft"]["goal"], goal);
-    assert!(user.context(&pool, &project).await["goal"].is_null());
+    assert_eq!(proposal["draft"]["plan"]["overview"], plan["overview"]);
     user.request(
         Method::POST,
         &url,
-        json!({"decision":"approve"}),
+        json!({"decision":"answer","feedback":"Keep the goal and start with payment risks."}),
         StatusCode::NO_CONTENT,
     )
     .await;
     let (url, proposal) = pending_question(&user, &run).await;
-    assert_eq!(proposal["draft"]["plan"]["overview"], plan["overview"]);
+    assert_eq!(proposal["draft"]["goal"], goal);
+    assert_eq!(
+        proposal["draft"]["plan"]["overview"],
+        "Start with payment risks."
+    );
+    assert!(user.context(&pool, &project).await["goal"].is_null());
+    let request: Value = serde_json::from_slice(&model.requests()[3].body).unwrap();
+    let feedback: Value = serde_json::from_str(
+        request["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        feedback["feedback"],
+        "Keep the goal and start with payment risks."
+    );
+    assert_eq!(feedback["status"], "not_saved");
     assert!(user.context(&pool, &project).await["plan"].is_null());
     assert_eq!(user.get(&status).await["jobs"], json!([]));
     user.request(
@@ -2601,7 +2632,7 @@ async fn saving_course_does_not_authorize_writing(pool: PgPool) {
     assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let course = user.context(&pool, &project).await;
     assert_eq!(course["goal"]["markdown"], goal);
-    assert_eq!(course["plan"]["overview"], "Start with risks.");
+    assert_eq!(course["plan"]["overview"], "Start with payment risks.");
     // A previously queued automatic lesson must not create a book after upgrade.
     legacy_project_job(&pool, &project).await;
     sqlx::query("UPDATE swartz.textbook_jobs SET generation=NULL")

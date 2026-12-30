@@ -343,7 +343,7 @@ impl Tool for AskUser {
 
     /// Separate model suggestions from the user's authoritative decision.
     fn description(&self) -> String {
-        "Request approval of a concrete change only after the intent and scope are understood. Use a normal chat reply for clarification. Submit the complete draft or restoration version. Include goal and plan together when both need revision. Explain how course changes affect published lessons. Include bookTitle for textbook title changes. The app provides approval controls. Only status=saved confirms a save.".into()
+        "Request approval of a concrete change only after the intent and scope are understood. Use a normal chat reply for clarification. Submit the complete draft or restoration version. For initial course planning or when both change, include goal and plan together unless the learner explicitly limits the request. Explain how course changes affect published lessons. Include bookTitle for textbook title changes. The app provides approval controls. Only status=saved confirms a save.".into()
     }
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
@@ -628,17 +628,12 @@ pub(super) async fn respond(
         return Err(Error::Conflict("question_closed"));
     }
     let Decision::Review(decision) = reply.decision else {
-        if question
-            .draft
-            .as_ref()
-            .is_some_and(|d| !d.revisions.is_empty())
-        {
-            return Err(Error::Invalid("invalid_decision"));
-        }
+        // Feedback on any proposal resumes the same conversation before
+        // recording a decision or admitting any work, including local edits.
         nonempty(&reply.feedback)?;
         study::talk(db, key.thread).await?;
         result["message"] = json!(
-            "Feedback only. No changes were saved. Discuss any remaining uncertainty in chat. Only submit a complete draft via ask_user once the intended correction and its scope are clear."
+            "No changes were saved or commissioned. Respond directly to the feedback. Keep discussing open questions in chat. When ready, submit the complete revised proposal, including all unsaved parts, via ask_user."
         );
         return Ok(result);
     };
