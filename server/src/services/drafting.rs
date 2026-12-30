@@ -129,62 +129,19 @@ Use chapter keys for necessary prerequisites. For adapt, select in revise
 only sections affected by the goal change. Otherwise leave revise empty.
 "#;
 
-/// Connect the book's purpose to the first chapter in finished prose.
-const OPEN_BOOK: &str = r#"
+/// An opening-only assignment leaves the worked lesson to a later heading.
+const INTRODUCTION_ONLY: &str = r#"
 Supply only the introduction under key as Markdown. On rewrite preserve
-existing substance and evidence. This is your first meeting. Use course.title
-and course.goal to understand why someone would come to you. The chapter's
-purpose and lessons explain why you are starting here. Leave the worked
-demonstration to the first lesson.
+existing substance and evidence. Use course.title and course.goal together
+with the chapter's purpose and lessons. Leave the worked demonstration
+to the first lesson.
+"#;
 
-Here is a teaching example from one course. The actual subject, language,
-audience and commitments come from the approved course.
-
-想一想，来找你学 Palantir Ontology 的人，坐下来听你说第一句话时，心里装着什么？
-
-“先把这门课最后想让你做到的事说清楚。学完之后，你应当能做到三件事。”
-这句话明明有“你”，也说清了学习目标，听起来却像在念教案。因为老师拿着一张已经填好的目标表，学生对这门课的好奇心还没有进入这场谈话。另一种开头是“客户今天要一个准信，订单能不能按时签收？”有了问题和例子，学生却连为什么坐在这里听我们讲订单都不知道。
-
-同样的内容，我可能会这样跟他讲：
-
-“在这本书里，我们将一起学习 Palantir Ontology。
-
-如果你曾经尝试了解 Palantir 的产品，可能会发现一个很有意思的现象。无论是在介绍它的数据平台，还是在介绍它的人工智能应用时，Palantir 都会反复提到一个叫作 Ontology 的东西。
-
-这个英文单词通常被翻译成「本体」。
-
-老实说，光看这个名字，恐怕很难想象它究竟是做什么的，更不用说理解为什么 Palantir 会如此重视它了。
-
-这也正是我想通过这本书和你一起弄明白的事情。
-
-在接下来的学习中，我们会逐渐了解 Palantir 是如何利用 Ontology 描述现实世界中的事物，如何把这些事物与企业已经拥有的数据联系起来，以及如何在此基础上开发能够帮助人们完成实际工作的应用程序。
-
-当然，我希望我们最终能够做到的，远远超过看懂 Palantir 的产品介绍。
-
-我们还会尝试使用 Python，在自己的计算机上实现一个简化版本的本体模型，并且在它的基础上开发一个真正能够运行的小应用。这样，当我们讨论某一项设计的时候，就有机会亲自动手验证它究竟解决了什么问题。
-
-不过，在开始学习 Ontology 之前，我想先花一章的时间，和你聊一聊企业是怎样使用数据的。
-
-为什么要从这里开始呢？
-
-因为在 Palantir 提出这套解决方案之前，企业就已经拥有了数据库，也已经开发了大量用于管理日常工作的软件。
-
-企业可以使用这些软件记录订单、管理库存、安排生产，甚至自动完成相当复杂的业务操作。
-
-既然如此，为什么还需要一个 Ontology 呢？
-
-如果我们没有弄清楚原来的做法究竟遇到了什么困难，那么，即便学会了如何定义一个对象、如何建立对象之间的关系，我们恐怕也很难真正理解 Palantir 为什么要这样设计它的产品。
-
-所以，这一章，我们先来认识一下这些困难。
-
-即使你从来没有接触过企业管理软件，也完全没有关系。我们会从一件很容易理解的小事开始。”
-
-这段话一开口就告诉了学生要学什么。之所以听得下去，是因为老师知道一个对这件事感兴趣的人究竟想弄明白什么。等他说到数据库，学生也能理解，接下来花在别处的时间，是在帮自己回答起初的疑问。
-
-知道自己要学习什么，与已经理解了这些知识，是完全不同的两件事。
-哪怕学生还不认识一个对象，他也能明白，亲手做一个小应用是为了有机会
-验证一种设计。这样他听到的是这门课能帮他弄明白什么。要是听完一段
-介绍，仍然只知道老师接下来要讲哪些名词，他的疑问就还没人接住。
+/// The introduction and the lesson share one heading and one writing budget.
+const FIRST_LESSON: &str = r#"
+This is your first meeting. Introduce the course, then teach the first
+lesson in the same Markdown passage. The opening leads into the work.
+Complete the assigned topic here, including its demonstration.
 "#;
 
 /// The same author picks up the actual preceding text. The chapter may span
@@ -199,17 +156,18 @@ replacements. For rewrite, teach afresh while preserving substance,
 qualifications, sources and useful illustrations. Keep evidence concise.
 Embed only exact images returned by web_fetch, linked to their sources.
 
-Pick up where you and the student left off. Use the preceding explanation
-in currentBook to make the transition. Keep the course goal in view but
-let this chapter's objective and each topic's scope determine what you
-teach now. Show how the next step helps. Keep the example consistent as
-you follow it together through words, diagrams and code. Give alternatives
+Where earlier prose exists, use what it actually established. Old text
+being replaced and later headings are not prior teaching. Carry a question
+across a page in terms the returning reader can recognize. Follow through
+on demonstrations you set up. Let the reader see what to look for, what
+happens and how it answers the question. Keep the example consistent
+across words, diagrams and code. Give alternatives
 a fair comparison under the same conditions. Separate assumptions in the
 example from general limits.
 "#;
 
-/// The first page needs the course destination and a reason to start here.
-/// Detailed teaching notes and the subject guide stay with the lesson writer.
+/// Only a dedicated introduction omits the technical guide. An opening
+/// that also teaches needs the complete lesson context, including prior prose.
 fn material(work: &Work, step: Step, tools: bool) -> Value {
     let draft = &work.draft;
     let audience = draft.audience.as_ref();
@@ -247,7 +205,7 @@ fn material(work: &Work, step: Step, tools: bool) -> Value {
             "title":draft.book.title,
             "goal":work.goal.as_deref().unwrap_or(&work.plan.overview),
         });
-        if draft.opens_book(chapter) {
+        if draft.introduction_only(chapter) {
             let root = &sections[0];
             input["key"] = json!(root.key);
             // The opening has no full manuscript. Only the remaining
@@ -346,14 +304,15 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
     if work.revision != revision {
         return Ok(());
     }
-    let opening = matches!(step, Step::Write { chapter, .. } if work.draft.opens_book(chapter));
+    let introduction_only =
+        matches!(step, Step::Write { chapter, .. } if work.draft.introduction_only(chapter));
     let (stage, prompt) = match step {
         Step::Outline => ("draft_outline", OUTLINE),
         Step::Design => ("draft_design", DESIGN),
         // A pre-upgrade activity may still be in the queue. Let the next
         // inspection choose the author without another paid preparation.
         Step::Prepare { .. } => return Ok(()),
-        Step::Write { .. } if opening => ("draft_write", OPEN_BOOK),
+        Step::Write { .. } if introduction_only => ("draft_write", INTRODUCTION_ONLY),
         Step::Write { .. } => ("draft_write", WRITE),
         Step::Publish => return Err(Error::Conflict("book_changed")),
     };
@@ -412,20 +371,25 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
     if step == Step::Design {
         agent = agent.append_preamble(pedagogy::SYSTEMATIC);
     }
-    if matches!(step, Step::Write { .. }) {
+    if let Step::Write { chapter, .. } = step {
         agent = agent.append_preamble(authoring::TEXTBOOK_MARKDOWN);
-        if !opening {
+        if !introduction_only {
             agent = agent
                 .append_preamble(pedagogy::DESIGN)
                 .append_preamble(pedagogy::TEACHING_EXAMPLE);
         }
-        agent = agent
-            .append_preamble(prompt)
-            .append_preamble(pedagogy::ONE_TO_ONE_TEACHING);
+        agent = agent.append_preamble(prompt);
+        if work.draft.opens_book(chapter) {
+            agent = agent.append_preamble(pedagogy::COURSE_OPENING);
+            if !introduction_only {
+                agent = agent.append_preamble(FIRST_LESSON);
+            }
+        }
+        agent = agent.append_preamble(pedagogy::ONE_TO_ONE_TEACHING);
     } else {
         agent = agent.append_preamble(prompt);
     }
-    if tools && step != Step::Outline && !opening {
+    if tools && step != Step::Outline && !introduction_only {
         agent = agent.tool(ReadSections::Editor(Arc::new(work.draft.book.clone())));
     }
     if let Some(access) = research {

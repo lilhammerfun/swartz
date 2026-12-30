@@ -137,6 +137,11 @@ async fn edit(pool: &PgPool, response: Value) {
     assert!(!system_text(&reader).contains(pedagogy::TUTOR));
     assert!(!system_text(&reader).contains(pedagogy::DESIGN));
     assert!(!system_text(&reader).contains(pedagogy::TEACHING_EXAMPLE));
+    assert!(!system_text(&reader).contains(pedagogy::COURSE_OPENING));
+    assert_eq!(
+        system_text(&body).contains(pedagogy::COURSE_OPENING),
+        head.is_none()
+    );
     assert!(system_text(&body).contains(pedagogy::ONE_TO_ONE_TEACHING));
     assert!(system_text(&body).contains(pedagogy::TEACHING_EXAMPLE));
     assert!(system_text(&body).contains(pedagogy::CORE));
@@ -1619,6 +1624,7 @@ async fn chat_revision(pool: PgPool) {
     // Direct revisions can bypass the commissioning editor.
     assert!(system_text(&prompt).contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
     assert!(system_text(&prompt).contains(pedagogy::ONE_TO_ONE_TEACHING));
+    assert!(!system_text(&prompt).contains(pedagogy::COURSE_OPENING));
     assert!(system_text(&prompt).contains(pedagogy::TEACHING_EXAMPLE));
     assert_eq!(material["revisionRequests"], json!([brief, correction]));
     assert_eq!(material["automatic"], false);

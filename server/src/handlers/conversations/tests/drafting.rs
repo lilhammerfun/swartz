@@ -224,6 +224,10 @@ async fn sample(pool: PgPool, chapter: bool) {
             instructions.contains(pedagogy::TEACHING_EXAMPLE),
             index > design + 1
         );
+        assert_eq!(
+            instructions.contains(pedagogy::COURSE_OPENING),
+            index == design + 1
+        );
         assert!(!instructions.contains(pedagogy::TUTOR));
     }
     assert_eq!(input(design)["topics"].as_array().unwrap().len(), 3);
@@ -485,7 +489,7 @@ async fn course_change_with_writing_offer(pool: PgPool) {
         }))
     }));
     let author = SequencedHttpClient::new(responses);
-    state.model_transport = ConnectOptions::new().http(author);
+    state.model_transport = ConnectOptions::new().http(author.clone());
     let stop = tokio_util::sync::CancellationToken::new();
     let exercise = async {
         wait_for(&user, &path, |j| j["status"] == "proposed").await;
@@ -497,6 +501,38 @@ async fn course_change_with_writing_offer(pool: PgPool) {
         exercise
     );
     worker.unwrap();
+    // A flat first chapter teaches in the opening response. Each subsequent
+    // writer gets the actual preceding lesson and no new course introduction.
+    let calls = author.requests();
+    assert_eq!(calls.len(), 12);
+    for (index, call) in calls.iter().enumerate() {
+        use crate::services::pedagogy;
+        let request: Value = serde_json::from_slice(&call.body).unwrap();
+        let instructions = system_text(&request);
+        assert_eq!(instructions.contains(pedagogy::COURSE_OPENING), index == 1);
+        assert_eq!(
+            instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
+            index > 0
+        );
+        if index == 1 {
+            let input = writing_input(&request);
+            assert_eq!(input["course"]["goal"], goal);
+            assert_eq!(input["topics"][0]["scope"], "Use Rust.");
+            assert_eq!(
+                input["targetKeys"],
+                json!([work.draft.book.sections[0].key])
+            );
+            assert_eq!(input["guide"], "Rust SDK");
+            assert!(tool_names(&request).contains(&"read_sections"));
+        }
+        if index == 2 {
+            let input = writing_input(&request);
+            assert_eq!(
+                input["currentBook"]["sections"][0]["markdown"],
+                "Rust example for Runtime"
+            );
+        }
+    }
     let book = user.get(&path).await;
     let published = &book["manuscript"]["sections"];
     let revised = &book["jobs"][0]["proposal"]["manuscript"]["sections"];
@@ -1160,6 +1196,7 @@ async fn fill_existing_then_discuss(pool: PgPool) {
         let request: Value = serde_json::from_slice(&call.body).unwrap();
         let instructions = system_text(&request);
         assert!(instructions.contains(pedagogy::GUIDED_DIDACTIC_CONVERSATION));
+        assert!(!instructions.contains(pedagogy::COURSE_OPENING));
         assert_eq!(
             instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
             phase == 2

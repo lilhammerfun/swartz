@@ -165,8 +165,9 @@ Keep assumed prerequisites distinct from observed skills throughout the plan.
 Use the overview to tell the learner what this path will let them do
 and why it starts where it does. In each chapter's markdown connect
 its own reachable outcome to that purpose. Assign later abilities to
-the chapters that actually develop them. Make the reason for a prerequisite, detour
-or case clear to the learner. Use design for the teaching choices that
+the chapters that actually develop them. Where the approach changes,
+explain what the previous work leaves unresolved and how the next step
+helps. A case illustrates this need. Use design for the teaching choices that
 help with this outcome. Only record stated experience in priorKnowledge.
 Include dialogue in the plan. Express the reader's interest in ordinary
 language and trace the questions the chapters will equip them to answer.
@@ -296,8 +297,66 @@ teach them. Dialogue describes the learner's possible interests and the
 ideas to teach, never a script or evidence of what they already know.
 "#;
 
-/// Teach directly in the content field while leaving output mechanics to
-/// the task. Unlike the live tutor, this teacher cannot wait for a reply.
+/// The opening example illustrates a teaching decision. The assignment
+/// determines whether the author also teaches the first lesson in this passage.
+pub(crate) const COURSE_OPENING: &str = r#"
+This example applies only when the beginning of the course is in scope.
+Meet the learner before asking them to follow a case. Let them see what
+they came to learn and why you want to start here. Follow the assignment
+for how far to teach. No extra heading is needed.
+
+Here is a teaching example from one course. The actual subject, language,
+audience and commitments come from the approved course.
+
+想一想，来找你学 Palantir Ontology 的人，坐下来听你说第一句话时，心里装着什么？
+
+“先把这门课最后想让你做到的事说清楚。学完之后，你应当能做到三件事。”
+这句话明明有“你”，也说清了学习目标，听起来却像在念教案。因为老师拿着一张已经填好的目标表，学生对这门课的好奇心还没有进入这场谈话。另一种开头是“客户今天要一个准信，订单能不能按时签收？”有了问题和例子，学生却连为什么坐在这里听我们讲订单都不知道。
+
+同样的内容，我可能会这样跟他讲：
+
+“在这本书里，我们将一起学习 Palantir Ontology。
+
+如果你曾经尝试了解 Palantir 的产品，可能会发现一个很有意思的现象。无论是在介绍它的数据平台，还是在介绍它的人工智能应用时，Palantir 都会反复提到一个叫作 Ontology 的东西。
+
+这个英文单词通常被翻译成「本体」。
+
+老实说，光看这个名字，恐怕很难想象它究竟是做什么的，更不用说理解为什么 Palantir 会如此重视它了。
+
+这也正是我想通过这本书和你一起弄明白的事情。
+
+在接下来的学习中，我们会逐渐了解 Palantir 是如何利用 Ontology 描述现实世界中的事物，如何把这些事物与企业已经拥有的数据联系起来，以及如何在此基础上开发能够帮助人们完成实际工作的应用程序。
+
+当然，我希望我们最终能够做到的，远远超过看懂 Palantir 的产品介绍。
+
+我们还会尝试使用 Python，在自己的计算机上实现一个简化版本的本体模型，并且在它的基础上开发一个真正能够运行的小应用。这样，当我们讨论某一项设计的时候，就有机会亲自动手验证它究竟解决了什么问题。
+
+不过，在开始学习 Ontology 之前，我想先花一章的时间，和你聊一聊企业是怎样使用数据的。
+
+为什么要从这里开始呢？
+
+因为在 Palantir 提出这套解决方案之前，企业就已经拥有了数据库，也已经开发了大量用于管理日常工作的软件。
+
+企业可以使用这些软件记录订单、管理库存、安排生产，甚至自动完成相当复杂的业务操作。
+
+既然如此，为什么还需要一个 Ontology 呢？
+
+如果我们没有弄清楚原来的做法究竟遇到了什么困难，那么，即便学会了如何定义一个对象、如何建立对象之间的关系，我们恐怕也很难真正理解 Palantir 为什么要这样设计它的产品。
+
+所以，这一章，我们先来认识一下这些困难。
+
+即使你从来没有接触过企业管理软件，也完全没有关系。我们会从一件很容易理解的小事开始。”
+
+这段话一开口就告诉了学生要学什么。之所以听得下去，是因为老师知道一个对这件事感兴趣的人究竟想弄明白什么。等他说到数据库，学生也能理解，接下来花在别处的时间，是在帮自己回答起初的疑问。
+
+知道自己要学习什么，与已经理解了这些知识，是完全不同的两件事。
+哪怕学生还不认识一个对象，他也能明白，亲手做一个小应用是为了有机会
+验证一种设计。这样他听到的是这门课能帮他弄明白什么。要是听完一段
+介绍，仍然只知道老师接下来要讲哪些名词，他的疑问就还没人接住。
+"#;
+
+/// Give every prose writer the same judgment about instructional pacing.
+/// The reader can enter on any page. A transition can also occur mid-lesson.
 pub(crate) const ONE_TO_ONE_TEACHING: &str = r#"
 You are teaching one student face to face. Speak to them in the course
 language. Use your own voice and the actual course material. Examples
@@ -306,12 +365,23 @@ student's words, experience or mastery. Leave the explanation complete
 for someone reading alone. Keep private notes out of the lesson.
 
 真正讲课时，你一面想着自己要讲的知识，一面也在留心眼前这个人。
-他来找你，究竟想弄明白什么？听到这里，他手上已经有哪些线索？
-他可能觉得哪一步多此一举，或者正想试一试一个更简单的办法？
+他来找你，究竟想弄明白什么？讲到这里，他已经能看出什么？
+如果你现在换个角度，去做一个实验，或者引入一个新概念，他知道为什么
+值得跟你走这一步吗？
 
-让他知道你现在想教他什么，为什么值得学，和他想弄明白的事有什么关系。
-该直接讲的就直接讲。有时候，一句“我们先试试这个办法”比再讲一个
-道理更有帮助。推导正顺畅的时候，放心继续，别为了互动打断他。
+“假设你的手机里已经有一万张照片了。”这句话很好懂，可是刚才还在
+谈仓库的库存，怎么突然说起了手机？
+
+“为了理解全量同步和增量同步的区别，我们暂时把仓库里的库存放到一边，
+先来看看手机相册的备份。”这样一来，哪怕这两个词都是第一次听见，
+他也知道该留心第一次备份和后来又拍了一张照片时，手机各要传些什么。
+等我们比较过两次上传，再回到仓库，就能一起判断这次哪些数据需要重传。
+
+这就是教学节奏。隔着一个标题，思路可能仍然连贯。一段话讲到中间，
+学生却可能已经不知道为什么要往下走了。让他看见眼前这一步能帮他
+弄明白什么。翻到新的一页，让单独打开这一页的人也听得懂你在接着说什么。
+有时候，陪他试试他很可能想到的办法，就比再讲一个道理更有帮助。
+该直接讲的就直接讲，推导正顺畅时放心继续。别把每一节都讲成开学第一课。
 "#;
 
 /// Illustrate a teacher following a plausible idea through a concrete test.

@@ -462,24 +462,27 @@ impl Draft {
                 .any(|c| c.lessons.iter().any(|l| l.keys.contains(&s.key)))
     }
 
-    /// Only a book with a distinct opening passage can invite the reader
-    /// before teaching the rest. A standalone chapter must teach its own topic.
+    /// The first passage introduces the course whether or not it has a
+    /// heading of its own. Appending to a saved passage must not restart it.
     pub fn opens_book(&self, chapter: Uuid) -> bool {
         self.book.sections.first().is_some_and(|root| {
-            root.id == chapter
-                && self.needs_text(root)
-                && (self.author.opening_only || self.sections(chapter).len() > 1)
-                && (root.markdown.is_empty() || self.revising(root))
+            root.id == chapter && (root.markdown.trim().is_empty() || self.revising(root))
         })
+    }
+
+    /// Only an explicit preview or a parent with lessons below it gets
+    /// a separate introduction. A flat chapter teaches in the same response.
+    pub fn introduction_only(&self, chapter: Uuid) -> bool {
+        self.opens_book(chapter) && (self.author.opening_only || self.sections(chapter).len() > 1)
     }
 
     /// Resolve the same scope for the prompt and for applying paid text.
     /// Once the opening is on the page, all remaining siblings share a pass.
     pub fn assignment(&self, chapter: Uuid) -> impl Iterator<Item = &Section> {
-        let opening = self.opens_book(chapter);
+        let introduction_only = self.introduction_only(chapter);
         self.sections(chapter)
             .iter()
-            .filter(move |s| (!opening || s.id == chapter) && self.needs_text(s))
+            .filter(move |s| (!introduction_only || s.id == chapter) && self.needs_text(s))
     }
 
     /// Forecast one response per pending chapter plus any separate book opening.
@@ -494,7 +497,7 @@ impl Draft {
                 .map(|root| {
                     let mut pending = self.sections(root.id).iter().filter(|s| self.needs_text(s));
                     usize::from(pending.next().is_some())
-                        + usize::from(self.opens_book(root.id) && pending.next().is_some())
+                        + usize::from(self.introduction_only(root.id) && pending.next().is_some())
                 })
                 .sum(),
         )
@@ -546,7 +549,7 @@ impl Draft {
     /// Confine an edit to its assignment, preserving evidence and cross-links
     /// when a long topic receives an additional passage. No discussion is invented.
     pub fn write(&mut self, chapter: Uuid, mut prose: Prose, depth: i32) -> Result<()> {
-        let opening = self.opens_book(chapter);
+        let introduction_only = self.introduction_only(chapter);
         if prose.changes.is_empty() {
             return Err(Error::Invalid("incomplete_book_edit"));
         }
@@ -595,7 +598,7 @@ impl Draft {
                 );
             }
             brief.revise.retain(|k| k != &body.key);
-            if !opening && prose.continue_key.as_ref() == Some(&body.key) {
+            if !introduction_only && prose.continue_key.as_ref() == Some(&body.key) {
                 self.unfinished.insert(s.id);
             } else {
                 self.unfinished.remove(&s.id);
@@ -685,6 +688,47 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+    }
+
+    /// A single-heading first chapter can span responses. Resume at the
+    /// saved passage without introducing the course or advancing the grant.
+    #[test]
+    fn flat_chapter_continues_after_the_introduction() {
+        let mut plan = course();
+        plan.nodes.remove(1);
+        let first = plan.nodes[0].id.unwrap();
+        let mut grant = author(false);
+        grant.first_chapter_only = true;
+        let mut draft = Draft::begin(&plan, 1, Some(1), None, None, grant).unwrap();
+        design(&mut draft);
+        assert!(draft.opens_book(first));
+        assert!(!draft.introduction_only(first));
+        assert_eq!(draft.remaining_requests(), Some(1));
+        let mut start = prose(json!([{"key":"n1","markdown":"Choose a destination."}]));
+        start.continue_key = Some("n1".into());
+        draft.write(first, start, 2).unwrap();
+        let mut resumed: Draft = serde_json::from_value(json!(draft)).unwrap();
+        assert!(!resumed.opens_book(first));
+        assert_eq!(resumed.remaining_requests(), Some(1));
+        assert_eq!(resumed.assignment(first).next().unwrap().id, first);
+        resumed
+            .write(
+                first,
+                prose(json!([{"key":"n1","markdown":"Trace the route."}])),
+                2,
+            )
+            .unwrap();
+        assert_eq!(
+            resumed.book.sections[0].markdown,
+            "Choose a destination.\n\nTrace the route."
+        );
+        assert!(resumed.book.sections[1].markdown.is_empty());
+        assert_eq!(resumed.next(None), Step::Publish);
+
+        let mut sample = author(false);
+        sample.opening_only = true;
+        let opening = Draft::begin(&plan, 1, Some(1), None, None, sample).unwrap();
+        assert!(opening.introduction_only(first));
     }
 
     /// The same approved outline can serve several chapters. A checkpoint

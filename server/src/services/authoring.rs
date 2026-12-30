@@ -156,8 +156,9 @@ for a first book or a changed central inquiry. For a local revision use the curr
 or recover the reader's starting point from the surrounding prose. Preserve
 unrelated steps. Locate missing knowledge before dependent lessons.
 For each assignment name the key, what the reader will learn there
-and how it advances their goal. Where a demonstration helped, preserve
-what made it useful. Connect changes to surrounding prose and references.
+and how it advances their goal. Identify the question the preceding
+explanation leaves open when it helps the transition. Preserve what
+made a demonstration useful. Connect changes to surrounding prose and references.
 Explain placement in rationale. Keep unsupported future lessons as headings.
 For a structural change supply the entire outline in preorder, levels 1 to maxLevels,
 retaining existing keys and giving additions unique short keys. Retain all planned
@@ -170,6 +171,10 @@ const AUTHOR: &str = r#"The lesson goes in markdown. Use the course language for
 and visible metadata. Preserve the purpose of a useful explanation
 and the evidence that made it clear. Connect this step to the goal
 within the assigned scope and the surrounding lessons.
+When writing the start of the course, introduce it even if the first
+heading also teaches a complete lesson. In a local edit, pick up the
+reader's question where the explanation needs help. Keep a working
+transition intact. Leave unassigned sections alone.
 Keep facts and assumptions consistent across sections. Prefer supplied
 facts to placeholders and explain what the evidence leaves open.
 Omit chat replies, evaluations of the learner, revision stories,
@@ -689,8 +694,13 @@ pub(crate) async fn write(state: &AppState, job: &jobs::Job) -> Result<()> {
         .append_preamble(pedagogy::DESIGN)
         .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION)
         .append_preamble(TEXTBOOK_MARKDOWN)
-        .append_preamble(pedagogy::TEACHING_EXAMPLE)
-        .append_preamble(pedagogy::ONE_TO_ONE_TEACHING);
+        .append_preamble(pedagogy::TEACHING_EXAMPLE);
+    // A first edition can start with a single lesson. The example guides an
+    // opening only when the editor actually assigns that part of the course.
+    if base.head.is_none() {
+        builder = builder.append_preamble(pedagogy::COURSE_OPENING);
+    }
+    builder = builder.append_preamble(pedagogy::ONE_TO_ONE_TEACHING);
     if tools && let Some((_, book)) = &base.head {
         builder = builder.tool(ReadSections::Editor(book.clone()));
     }
