@@ -312,6 +312,27 @@ export function AskUser({
   const draft = item ? item.draft : prompt.draft;
   const release = item?.draft?.release;
   const writing = item?.writing;
+  const saveOnly =
+    writing && (draft?.goal != null || draft?.plan)
+      ? draft.previousBookTitle
+        ? tr("Save without writing")
+        : draft.goal == null
+          ? tr("Save plan only")
+          : draft.plan
+            ? tr("Save goal and plan only")
+            : tr("Save goal only")
+      : null;
+  /** Keep the selected action visible through the goal-change confirmation. */
+  function writingAction(author: DraftAuthor) {
+    if (author.firstChapterOnly) return tr("Approve first chapter draft");
+    if (author.openingOnly) return tr("Approve opening draft");
+    if (saveOnly && release) {
+      if (author.rewrite) return tr("Save and rewrite textbook");
+      if (author.adapt) return tr("Save and revise as needed");
+      return tr("Save and fill gaps");
+    }
+    return tr("Approve and write textbook");
+  }
   const warning = release
     ? tr("Textbook {{from}} → {{to}}", release) +
       " " +
@@ -330,7 +351,9 @@ export function AskUser({
       confirmation.confirm({
         title: tr("Change the learning goal?"),
         description: warning,
-        label: tr("Confirm goal change"),
+        label: author
+          ? writingAction(author)
+          : (saveOnly ?? tr("Confirm goal change")),
         action: () => respond("approve", "", true, author),
       });
     } else void respond("approve", feedback, false, author);
@@ -534,15 +557,13 @@ export function AskUser({
                     >
                       {tr("Decline")}
                     </Button>
-                    {writing && draft.plan && (
+                    {saveOnly && (
                       <Button
                         variant="outline"
                         disabled={busy}
                         onClick={() => approve()}
                       >
-                        {draft.goal != null
-                          ? tr("Save goal and plan only")
-                          : tr("Save plan only")}
+                        {saveOnly}
                       </Button>
                     )}
                     <Button
@@ -555,11 +576,7 @@ export function AskUser({
                       onClick={() => approve(writing?.author)}
                     >
                       {writing
-                        ? writing.author.firstChapterOnly
-                          ? tr("Approve first chapter draft")
-                          : writing.author.openingOnly
-                            ? tr("Approve opening draft")
-                            : tr("Approve and write textbook")
+                        ? writingAction(writing.author)
                         : draft.revisions?.length
                           ? tr("Approve revision")
                           : draft.goal != null && draft.plan && !draft.bookTitle

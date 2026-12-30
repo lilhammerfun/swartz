@@ -40,15 +40,17 @@ pub(super) struct AskUser {
     pub writer: Option<(Uuid, String)>,
 }
 
-/// A request to fund a book, separate from saving learning documents.
-/// The tutor may describe scope, never select credentials or authorize work.
+/// Offer writing for explicit requests or when a proposed course change
+/// affects a published book. Omit for a save without a writing recommendation.
+/// Use an empty object to fill gaps while keeping existing lessons.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WritingRequest {
-    /// Only true if explicitly asked to adapt existing prose to the goal.
+    /// Fill gaps and revise only lessons affected by the change of course.
     #[serde(default)]
     adapt: bool,
-    /// True only for an explicit request to rewrite every published section.
+    /// Teach every section afresh when requested or the entire course needs it.
+    /// Do not combine with adapt.
     #[serde(default)]
     rewrite: bool,
     /// Only on explicit request to draft the opening of an unpublished book for review.
@@ -98,7 +100,7 @@ pub(super) struct Question {
     project_id: Uuid,
     /// Complete changes with resolved identities and version preconditions.
     draft: Option<Draft>,
-    /// Present only for a requested whole-book action, including a standalone fill.
+    /// Optional writing offer. The learner can approve course changes without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     writing: Option<Writing>,
     /// Historical goal shown when restoring an earlier revision.
@@ -342,7 +344,7 @@ impl Tool for AskUser {
 
     /// Separate model suggestions from the user's authoritative decision.
     fn description(&self) -> String {
-        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. The app shows approval controls automatically. Include bookTitle for textbook title changes. Only status=saved confirms a write.".into()
+        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. Explain how course changes affect published lessons. Include bookTitle for textbook title changes. The app provides approval controls. Only status=saved confirms a save.".into()
     }
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
@@ -477,13 +479,9 @@ pub(crate) async fn answer(
     if call.name().as_str() != AskUser::NAME {
         return Err(Error::Conflict("question_closed"));
     }
-    // Saving just the plan on a writing request must not commission an
-    // automatic edit. Ordinary learning discussions retain their own policy.
-    checkpoint.metadata_review |= question.writing.is_some()
-        || question
-            .draft
-            .as_ref()
-            .is_some_and(|d| d.book_title.is_some());
+    // A course decision by itself supplies no lesson for the automatic editor.
+    // A genuine teaching turn can still record coverage independently.
+    checkpoint.metadata_review |= question.draft.is_some();
     let kind = if question.draft.is_some() && matches!(reply.decision, Decision::Review(_)) {
         "swartz.decision"
     } else {
@@ -491,25 +489,37 @@ pub(crate) async fn answer(
     };
     let project = question.project_id;
     let writing = question.writing.take();
-    if let Some(preview) = &writing {
-        if let Some(author) = &reply.write_draft {
+    let approved = reply.decision == Decision::Review(Approval::Approve);
+    if let Some(author) = &reply.write_draft {
+        if !approved {
+            return Err(Error::Invalid("invalid_decision"));
+        }
+        if let Some(preview) = &writing {
             if *author != preview.author {
                 return Err(Error::Conflict("book_changed"));
             }
-        } else if reply.decision == Decision::Review(Approval::Approve)
-            && !question.draft.as_ref().is_some_and(|d| d.plan.is_some())
-        {
-            return Err(Error::Invalid("plan_required"));
+        } else {
+            // A first plan can carry a client-selected author. A published
+            // course needs the exact scope and price preview shown in chat.
+            if checkpoint
+                .learning
+                .as_ref()
+                .is_some_and(|c| c.edition.is_some())
+            {
+                return Err(Error::Conflict("book_changed"));
+            }
+            if question.draft.as_ref().is_none_or(|d| d.plan.is_none()) {
+                return Err(Error::Invalid("plan_required"));
+            }
         }
-    }
-    if reply.write_draft.is_some()
-        && (reply.decision != Decision::Review(Approval::Approve)
-            || writing.is_none()
-                && question
-                    .draft
-                    .as_ref()
-                    .is_none_or(|draft| draft.plan.is_none()))
+    } else if approved
+        && writing.is_some()
+        && !question
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.plan.is_some() || d.goal.is_some())
     {
+        // Standalone writing has no learning document to approve separately.
         return Err(Error::Invalid("plan_required"));
     }
     // A first title belongs to the commissioned manuscript. It cannot

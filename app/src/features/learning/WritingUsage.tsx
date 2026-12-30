@@ -5,7 +5,7 @@ import type { Question } from "./types";
 
 type Writing = NonNullable<Question["writing"]>;
 
-/** Show scope and model, flagging web access and automatic publication only when enabled. */
+/** Show the funded scope, model, optional web access and publication policy. */
 export function WritingDetails({
   writing,
   providerId,
@@ -45,10 +45,7 @@ export function WritingDetails({
       <span>{scope}</span>
       <ModelName providerId={providerId} modelId={writing.author.modelId} />
       {writing.author.webConnection && <span>{t("Web search allowed")}</span>}
-      {(writing.author.rewrite ||
-        writing.author.openingOnly ||
-        writing.author.firstChapterOnly) &&
-        writing.review && <span>{t("Review before publication")}</span>}
+      {writing.review && <span>{t("Review before publication")}</span>}
       {writing.review === false && (
         <span>{t("Auto-publish to private textbook")}</span>
       )}

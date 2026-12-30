@@ -285,28 +285,58 @@ async function writingApproval(
     review = true,
     modelId = "deepseek-flash",
     rewrite = false,
+    adapt = false,
+    change = "",
   } = {},
 ) {
   await account(page);
   const author = {
     connectionId: id,
     modelId,
-    adapt: false,
+    adapt,
     ...(rewrite && { rewrite }),
     webConnection: research ? { provider: "deepseek", connectionId: id } : null,
   };
+  const goal = change === "goal" || change === "both";
+  const plan = change === "plan" || change === "both";
+  const sections = plan ? 11 : 24;
   const question = {
     question: "Write the Temporal Cookbook",
     projectId: project.id,
     previousTitles: {},
     options: [],
-    draft: { goal: null, plan: null },
+    draft: {
+      goal: goal ? "Implement workflows in Rust." : null,
+      plan: plan
+        ? {
+            overview: "From tasks to replay.",
+            nodes: Array.from({ length: sections }, (_, i) => ({
+              depth: 0,
+              title: "Topic " + (i + 1),
+              markdown: "A new example.",
+            })),
+          }
+        : null,
+      ...(change && {
+        goalVersion: 1,
+        planVersion: 1,
+        release: {
+          from: "0.1.0",
+          to: goal ? "1.0.0" : "0.2.0",
+          impact: goal ? "major" : "minor",
+        },
+      }),
+    },
     writing: {
       author,
-      sections: 24,
+      sections,
       review,
       comparison: {
-        workload: { kind: rewrite ? "rewrite" : "new", sections: 24, research },
+        workload: {
+          kind: rewrite ? "rewrite" : adapt ? "adapt" : change ? "fill" : "new",
+          sections: change === "plan" ? 9 : sections,
+          research,
+        },
         distribution: enoughData
           ? {
               count: 30,
@@ -357,6 +387,81 @@ test("Full rewrite approval identifies coverage and review before publication", 
   );
 });
 
+test("Changing a goal alone can leave the proposed revision unfunded", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await writingApproval(page, false, { change: "goal", adapt: true });
+  const save = "Save goal only";
+  const revise = page.getByRole("button", {
+    name: "Save and revise as needed",
+  });
+  await expect(revise).toHaveAccessibleDescription(
+    /Revise as needed across 24 sections.*Review before publication/,
+  );
+  const replies: unknown[] = [];
+  await page.route("**/runs/run/questions/approval", (route) => {
+    replies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  await revise.click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: save }).click();
+  expect(replies).toEqual([]);
+  await dialog.getByRole("button", { name: save }).click();
+  await expect
+    .poll(() => replies)
+    .toEqual([{ decision: "approve", feedback: "", confirmGoal: true }]);
+});
+
+test("A course rewrite requires the same writing choice through goal confirmation", async ({
+  page,
+}) => {
+  const author = await writingApproval(page, false, {
+    change: "both",
+    rewrite: true,
+  });
+  const replies: unknown[] = [];
+  await page.route("**/runs/run/questions/approval", (route) => {
+    replies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  const name = "Save and rewrite textbook";
+  await expect(
+    page.getByRole("button", { name: "Save goal and plan only" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("1.0.0");
+  expect(replies).toEqual([]);
+  await dialog.getByRole("button", { name }).click();
+  await expect
+    .poll(() => replies)
+    .toEqual([
+      {
+        decision: "approve",
+        feedback: "",
+        confirmGoal: true,
+        writeDraft: author,
+      },
+    ]);
+});
+
+test("A plan extension distinguishes the missing chapters from the full scope", async ({
+  page,
+}) => {
+  await writingApproval(page, false, { change: "plan" });
+  await expect(
+    page.getByRole("button", { name: "Save plan only" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save and fill gaps" }),
+  ).toHaveAccessibleDescription(
+    /Fill 9 of 11 sections.*Review before publication/,
+  );
+});
+
 test("Show 30-day usage before approving a writing task", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const author = await writingApproval(page, true);
@@ -376,7 +481,7 @@ test("Show 30-day usage before approving a writing task", async ({ page }) => {
     name: "Approve and write textbook",
   });
   await expect(approval).toHaveAccessibleDescription(
-    /New book with 24 sections\s+deepseek-flash$/,
+    /New book with 24 sections\s+deepseek-flash.*Review before publication/,
   );
   const card = page.getByRole("region", { name: "Your input requested" });
   await expect(

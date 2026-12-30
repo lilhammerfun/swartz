@@ -545,34 +545,66 @@ pub(crate) async fn current_manuscript(db: &mut PgConnection, project: Uuid) -> 
     Ok(manuscript)
 }
 
-/// The current chat authorizes an edition through its live root project.
-/// With no explicit passage, only the root discussion's original outline can
-/// select an edition. Matching its book prevents a project move from redirecting
-/// a pending read to a different book with the same revision number.
+/// The host selects the edition before the model can request any section keys.
+pub(crate) enum ChatEdition {
+    /// A passage or the section open alongside the chat.
+    Section {
+        /// Immutable version supplied with the reader selection.
+        version: i64,
+        /// Selected section, checked against the resolved edition.
+        section: Uuid,
+    },
+    /// The edition quoted by the root discussion, even after a newer publication.
+    Contents,
+    /// The published course in the tutor's planning snapshot.
+    Course {
+        /// The original project must still own the conversation.
+        project: Uuid,
+        /// Edition label shown to the tutor, scoped to this project's book.
+        edition: String,
+    },
+}
+
+/// Resolve only the specified edition through the authenticated thread. A
+/// planning read cannot follow a moved thread into a different project's book.
 pub(crate) async fn chat_edition<'e>(
     db: impl sqlx::PgExecutor<'e>,
     user: Uuid,
     thread: Uuid,
-    version: Option<i64>,
+    source: &ChatEdition,
 ) -> Result<Manuscript> {
-    sqlx::query_scalar::<_, Json<Manuscript>>(
+    let (version, project, label) = match source {
+        ChatEdition::Section { version, .. } => (Some(*version), None, None),
+        ChatEdition::Contents => (None, None, None),
+        ChatEdition::Course { project, edition } => (None, Some(*project), Some(edition)),
+    };
+    let book = sqlx::query_scalar::<_, Json<Manuscript>>(
         "SELECT r.manuscript FROM swartz.threads t
          JOIN swartz.threads root ON root.id=t.root_thread_id AND root.owner_id=t.owner_id
          JOIN swartz.projects p ON p.id=root.project_id AND p.owner_id=t.owner_id
          JOIN swartz.textbooks b ON b.project_id=p.id
-         JOIN swartz.textbook_revisions r ON r.book_id=b.id AND r.version=coalesce($3,
-             (SELECT q.version FROM swartz.textbook_quotes q
-              WHERE q.thread_id=root.id AND q.book_id=b.id AND q.section_id IS NULL))
+         JOIN swartz.textbook_revisions r ON r.book_id=b.id
+         AND CASE WHEN $4::uuid IS NOT NULL THEN p.id=$4 AND r.edition=$5
+             ELSE r.version=coalesce($3, (SELECT q.version FROM swartz.textbook_quotes q
+                 WHERE q.thread_id=root.id AND q.book_id=b.id AND q.section_id IS NULL)) END
          WHERE t.id=$1 AND t.owner_id=$2 AND t.deleted_at IS NULL
            AND root.deleted_at IS NULL AND p.deleted_at IS NULL",
     )
     .bind(thread)
     .bind(user)
     .bind(version)
+    .bind(project)
+    .bind(label)
     .fetch_optional(db)
     .await?
     .map(|book| book.0)
-    .ok_or(Error::Invalid("invalid_passage"))
+    .ok_or(Error::Invalid("invalid_passage"))?;
+    if let ChatEdition::Section { section, .. } = source
+        && !book.sections.iter().any(|s| s.id == *section)
+    {
+        return Err(Error::Invalid("invalid_passage"));
+    }
+    Ok(book)
 }
 
 /// Open a real conversation anchored in the immutable edition. Its first user

@@ -19,8 +19,9 @@ When a worked explanation resolved a difficulty, pass on its concrete inputs, th
 intermediate reasoning that made it click and the decisive comparison or diagram
 reading path. Preserve that explanation in subject terms, without quoting the chat
 or reducing it to an instruction like "add an example". Resolve references like "that example". The author sees this brief, not chat.
-Never include private details. For combined outline and prose changes, first seek
-outline approval, then propose the prose against the saved headings separately.
+Never include private details. A targeted draft.revisions brief must use saved
+headings and needs its own approval. A change of course with a writing proposal
+uses draft.writeTextbook together with the new goal or plan instead.
 Use draft.bookTitle alone for a rename. Do not substitute record_learning, automatic
 editing or whole-book writing for this approval. Respect refusal or deferral.
 Only revisionQueued=true confirms submission. Acknowledge it briefly. Publication

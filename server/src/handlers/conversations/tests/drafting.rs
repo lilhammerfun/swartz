@@ -300,6 +300,221 @@ async fn sample(pool: PgPool, chapter: bool) {
     server.abort();
 }
 
+/// A change of medium can keep topic identities while making every old lesson
+/// unsuitable. Exercise the chat grant, the actual queue and the reviewed copy.
+#[sqlx::test]
+#[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
+async fn course_change_with_writing_offer(pool: PgPool) {
+    use super::textbooks::{claim_after_idle, system_text};
+    use crate::models::{learning::Draft, textbook::Manuscript};
+
+    let mut original: Draft = serde_json::from_value(json!({
+        "goal":"Trace shipping in Python pseudocode.",
+        "plan":{"overview":"One order","nodes":[
+            {"depth":0,"title":"Tasks","markdown":"Split the work."},
+            {"depth":0,"title":"Retries","markdown":"Keep shipments unique."}
+        ]}
+    }))
+    .unwrap();
+    let initial = original.plan.as_mut().unwrap();
+    initial.prepare(None).unwrap();
+    let mut manuscript = Manuscript::planned(initial).unwrap();
+    manuscript.title = "Python cookbook".into();
+    manuscript.guide = "Private author notes".into();
+    manuscript.sections[0].markdown = "Python order example".into();
+    manuscript.sections[1].markdown = "Python retry example".into();
+    let mut nodes: Vec<_> = [
+        "Runtime", "Tasks", "SDK", "Failures", "Retries", "Events", "Timers", "History", "Replay",
+        "Testing", "Project",
+    ]
+    .into_iter()
+    .map(|title| json!({"depth":0,"title":title,"markdown":"Use Rust."}))
+    .collect();
+    nodes[1]["id"] = json!(initial.nodes[0].id);
+    nodes[4]["id"] = json!(initial.nodes[1].id);
+    let plan = json!({"overview":"Build and operate a service.",
+        "dialogue":dialogue("How does a workflow recover?"),"nodes":nodes});
+    let goal = "Build and debug durable workflows in Rust.";
+    let chat = SequencedHttpClient::new([
+        learning_call(
+            "adapt",
+            "ask_user",
+            json!({"question":"Revise affected lessons?",
+            "draft":{"goal":"Explain reliable shipping.","writeTextbook":{"adapt":true}}}),
+        ),
+        answer("Saved the goal only."),
+        learning_call(
+            "extend",
+            "ask_user",
+            json!({"question":"Add and fill the other chapters?",
+            "draft":{"plan":plan,"writeTextbook":{}}}),
+        ),
+        answer("Kept the old plan."),
+        learning_call("read", "read_sections", json!({"keys":[]})),
+        learning_call("examples", "read_sections", json!({"keys":["n1","n2"]})),
+        learning_call(
+            "rewrite",
+            "ask_user",
+            json!({"question":"Both examples use Python. Rewrite for Rust?",
+            "draft":{"goal":goal,"bookTitle":"Rust cookbook","plan":plan,"writeTextbook":{"rewrite":true}}}),
+        ),
+        answer("Submitted for writing."),
+    ]);
+    let (server, user, _, mut state) =
+        server_with_state(&pool, &chat, None, Some(temporal_config())).await;
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"deepseek","apiKey":"test-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Temporal","reviewTextbook":true}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    let path = format!("/projects/{project}/textbook");
+    let pid: Uuid = project.parse().unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    storage::learning::approve(&mut tx, user.id, pid, thread.parse().unwrap(), &original)
+        .await
+        .unwrap();
+    sqlx::query("WITH b AS (INSERT INTO swartz.textbooks(project_id) VALUES ($1) RETURNING id)
+        INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition,goal_version,plan_version)
+        SELECT id,1,$2,'Python','0.1.0',1,1 FROM b")
+        .bind(pid).bind(json!(manuscript)).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+
+    // A learner can take just the goal even if no plan was proposed.
+    let run = start_turn(&user, &thread, &connection, "Broaden the learning goal.").await;
+    let (url, offer) = pending_question(&user, &run).await;
+    assert_eq!(offer["writing"]["comparison"]["workload"]["kind"], "adapt");
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve","confirmGoal":true}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    assert_eq!(user.context(&pool, &project).await["goal"]["version"], 2);
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+
+    // Retained headings are excluded from a fill, but included in a rewrite.
+    let run = start_turn(&user, &thread, &connection, "Expand the plan.").await;
+    let (url, offer) = pending_question(&user, &run).await;
+    let scope = &offer["writing"]["comparison"]["workload"];
+    assert_eq!(scope["kind"], "fill");
+    assert_eq!(scope["sections"], 9);
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"decline"}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    user.completed(&run).await;
+    assert_eq!(user.context(&pool, &project).await["planVersion"], 1);
+
+    let run = start_turn(
+        &user,
+        &thread,
+        &connection,
+        "I use Rust. Redesign the course around it.",
+    )
+    .await;
+    let (url, offer) = pending_question(&user, &run).await;
+    let writing = &offer["writing"];
+    assert_eq!(writing["review"], true);
+    assert_eq!(writing["comparison"]["workload"]["kind"], "rewrite");
+    assert_eq!(writing["comparison"]["workload"]["sections"], 11);
+    let requests = chat.requests();
+    let prompt: Value = serde_json::from_slice(&requests[4].body).unwrap();
+    assert!(system_text(&prompt).contains(crate::services::pedagogy::INSTRUCTIONAL_CHANGE_IMPACT));
+    assert!(tool_names(&prompt).contains(&"read_sections"));
+    let evidence = String::from_utf8_lossy(&requests[6].body);
+    assert!(evidence.contains("Python retry example"));
+    assert!(!evidence.contains("Private author notes"));
+    let mut reply = json!({"decision":"approve","confirmGoal":true,"writeDraft":writing["author"]});
+    reply["writeDraft"]["rewrite"] = json!(false);
+    user.request(Method::POST, &url, reply.clone(), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(user.context(&pool, &project).await["planVersion"], 1);
+    assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+    reply["writeDraft"] = writing["author"].clone();
+    // Changing publication policy invalidates the grant and rolls the
+    // goal, plan, title and approval record back together.
+    for review in [false, true] {
+        user.request(
+            Method::PUT,
+            &format!("{path}/settings"),
+            json!({"outlineDepth":3,"reviewTextbook":review}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        if !review {
+            user.request(Method::POST, &url, reply.clone(), StatusCode::CONFLICT)
+                .await;
+            let saved = user.context(&pool, &project).await;
+            assert_eq!(saved["bookTitle"], "Python cookbook");
+            assert_eq!(saved["planVersion"], 1);
+            assert_eq!(saved["goal"]["version"], 2);
+            assert!(drafts::undelivered(&pool).await.unwrap().is_empty());
+        }
+    }
+    user.request(Method::POST, &url, reply, StatusCode::NO_CONTENT)
+        .await;
+    user.completed(&run).await;
+    let [(job, Delivery::Start)] = drafts::undelivered(&pool).await.unwrap()[..] else {
+        panic!("Expected a single approved authoring task");
+    };
+    let work = drafts::current(&pool, job).await.unwrap().unwrap();
+    assert_eq!(work.goal.as_deref(), Some(goal));
+    assert_eq!(work.draft.plan_version, 2);
+    assert_eq!(work.draft.goal_version, Some(3));
+    assert_eq!(work.draft.book.title, "Rust cookbook");
+    assert!(work.draft.author.rewrite);
+    let responses = std::iter::once(result(json!({"title":"Rust cookbook","guide":"Rust SDK",
+        "brief":{"reason":"Realign all examples","revise":[]}})))
+    .chain(work.draft.book.sections.iter().map(|s| {
+        result(json!({
+            "changes":[{"key":s.key,"markdown":format!("Rust example for {}",s.title)}]
+        }))
+    }));
+    let author = SequencedHttpClient::new(responses);
+    state.model_transport = ConnectOptions::new().http(author);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let exercise = async {
+        wait_for(&user, &path, |j| j["status"] == "proposed").await;
+        wait_for_completion(&state, job).await;
+        stop.cancel();
+    };
+    let (worker, ()) = tokio::join!(
+        worker::run(state.clone(), stop.clone().cancelled_owned()),
+        exercise
+    );
+    worker.unwrap();
+    let book = user.get(&path).await;
+    let published = &book["manuscript"]["sections"];
+    let revised = &book["jobs"][0]["proposal"]["manuscript"]["sections"];
+    assert_eq!(published[1]["markdown"], "Python order example");
+    assert_eq!(published[4]["markdown"], "Python retry example");
+    assert_eq!(revised[1]["id"], published[1]["id"]);
+    assert_eq!(revised[4]["id"], published[4]["id"]);
+    assert_eq!(revised.as_array().unwrap().len(), 11);
+    for section in revised.as_array().unwrap() {
+        assert_eq!(
+            section["markdown"],
+            format!("Rust example for {}", section["title"].as_str().unwrap())
+        );
+    }
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
+    server.abort();
+}
+
 /// Demonstrate ambiguous delivery, priority subject to a prerequisite, a failed
 /// lesson, explicit retry, and the handover to ordinary editorial review.
 #[sqlx::test]

@@ -1,5 +1,5 @@
-//! Readers can inspect a passage or review the edition behind a table of
-//! contents. Only the private editor can inspect unpublished editorial evidence.
+//! Readers can inspect a passage, a quoted outline or the edition behind a
+//! course change. Only the private editor can inspect editorial evidence.
 use crate::{
     models::{conversation::RunKey, textbook::Manuscript},
     storage::textbooks,
@@ -12,7 +12,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::Arc;
-use uuid::Uuid;
 
 /// The host chooses the only readable book. The model supplies section keys only.
 pub(crate) enum ReadSections {
@@ -24,9 +23,8 @@ pub(crate) enum ReadSections {
         pool: PgPool,
         /// Authenticated user and conversation, resolved by the worker.
         run: RunKey,
-        /// A direct excerpt pins its version and section. Otherwise storage
-        /// resolves the original outline through the discussion's root thread.
-        passage: Option<(i64, Uuid)>,
+        /// Edition fixed by the host, never chosen by the model.
+        source: textbooks::ChatEdition,
     },
 }
 
@@ -47,7 +45,7 @@ impl Tool for ReadSections {
     fn description(&self) -> String {
         match self {
             Self::Editor(_) => "Read the complete current Markdown and evidence of related sections. Pass keys from currentBook.sections together.",
-            Self::Reader { .. } => "Read the selected textbook edition. Use [] to discover section keys and levels. Pass relevant keys together to read the published Markdown for those headings only."
+            Self::Reader { .. } => "Read the selected textbook edition. Use [] to discover section keys, levels and which headings have text. Pass relevant keys together to read the published Markdown for those headings only."
         }.into()
     }
 
@@ -73,19 +71,12 @@ impl Tool for ReadSections {
         let edition;
         let book = match self {
             Self::Editor(book) => book.as_ref(),
-            Self::Reader { pool, run, passage } => {
-                edition = textbooks::chat_edition(pool, run.user, run.thread, passage.map(|p| p.0))
+            Self::Reader { pool, run, source } => {
+                edition = textbooks::chat_edition(pool, run.user, run.thread, source)
                     .await
                     .map_err(|e| {
                         ToolExecutionError::not_found("Textbook unavailable.").with_source(e)
                     })?;
-                if let Some((_, section)) = passage
-                    && !edition.sections.iter().any(|s| s.id == *section)
-                {
-                    return Err(ToolExecutionError::not_found(
-                        "The quoted section is unavailable.",
-                    ));
-                }
                 &edition
             }
         };
@@ -97,7 +88,7 @@ impl Tool for ReadSections {
             .map(|s| match self {
                 Self::Editor(_) => json!({"key":s.key,"markdown":s.markdown,"evidence":s.evidence}),
                 Self::Reader { .. } if outline => {
-                    json!({"key":s.key,"title":s.title,"level":s.level})
+                    json!({"key":s.key,"title":s.title,"level":s.level,"hasText":!s.markdown.trim().is_empty()})
                 }
                 Self::Reader { .. } => json!({"key":s.key,"title":s.title,"markdown":s.markdown}),
             })

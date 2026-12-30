@@ -983,6 +983,11 @@ export default {
   "Read {{title}}": "阅读《{{title}}》",
   "Save goal and plan only": "仅保存目标和计划",
   "Save plan only": "仅保存计划",
+  "Save goal only": "仅保存目标",
+  "Save without writing": "仅保存变更，不编写正文",
+  "Save and rewrite textbook": "保存并重写整本教材",
+  "Save and revise as needed": "保存并按需修订教材",
+  "Save and fill gaps": "保存并补写缺失章节",
   "Saved draft": "已保留初稿",
   "Declining discards this draft. Your published editions stay unchanged.":
     "拒绝后将丢弃这份初稿，已经发布的版本保持不变。",

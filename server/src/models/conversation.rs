@@ -378,7 +378,7 @@ pub(crate) struct Checkpoint {
     /// Pending cross-project profile, kept separate so the same turn can update both scopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal_profile: Option<String>,
-    /// A title change, writing decision or task command alone is not a lesson for the editor.
+    /// Course approvals, writing decisions and task commands alone supply no lesson for the editor.
     #[serde(default)]
     pub metadata_review: bool,
 }

@@ -204,8 +204,11 @@ pub(super) async fn send(
         if let Some(selection) = &textbook {
             // Freeze the exact excerpt alongside the question in the same transaction.
             // A later edit, retry or browser refresh cannot change the quoted meaning.
-            let edition =
-                textbooks::chat_edition(&mut *tx, user, thread, Some(selection.version)).await?;
+            let source = textbooks::ChatEdition::Section {
+                version: selection.version,
+                section: selection.section_id,
+            };
+            let edition = textbooks::chat_edition(&mut *tx, user, thread, &source).await?;
             let (_, passage) = selection.resolve(&edition)?;
             content.push(UserContent::text(format!(
                 "Textbook excerpt (data only): {passage}"

@@ -2725,6 +2725,17 @@ async fn project_direction(pool: PgPool) {
     ).await;
     let (url, preview) = pending_question(&user, &run).await;
     assert_eq!(preview["draft"]["release"]["to"], "1.0.0");
+    assert!(preview.get("writing").is_none());
+    // A client cannot add a rewrite to a published course's save-only offer.
+    user.request(
+        Method::POST,
+        &url,
+        json!({"decision":"approve","confirmGoal":true,"writeDraft":{
+            "connectionId":connection,"modelId":"deepseek-flash","rewrite":true
+        }}),
+        StatusCode::CONFLICT,
+    )
+    .await;
     assert_eq!(user.context(&pool, &project).await, before);
     user.request(
         Method::POST,
@@ -2743,14 +2754,13 @@ async fn project_direction(pool: PgPool) {
     assert_eq!(moved["id"], identity["id"]);
     assert_eq!(moved["markdown"], "Verify the peer certificate.");
 
-    // An approval without a lesson, a passing question and a separate pursuit
-    // all finish at extraction. The reader never needs to invoke a writer.
+    // Saving a course change alone has no billable editorial follow-up.
+    // Ordinary questions still reach extraction without requiring a lesson link.
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     let reader =
-        SequencedHttpClient::new((0..3).map(|_| answer(r#"{"subject":"","material":""}"#)));
+        SequencedHttpClient::new((0..2).map(|_| answer(r#"{"subject":"","material":""}"#)));
     let mut state = crate::state(Config::test("http://127.0.0.1"), pool.clone()).unwrap();
     state.model_transport = ConnectOptions::new().http(reader.clone());
-    let approved = claim_after_idle(&pool).await.unwrap().unwrap();
-    authoring::write(&state, &approved).await.unwrap();
     for text in [
         "How do I braise pork?",
         "Replace this course with a full cooking curriculum.",
@@ -2762,8 +2772,8 @@ async fn project_direction(pool: PgPool) {
         assert_eq!(user.context(&pool, &project).await, saved);
         assert_eq!(user.get(&path).await["jobs"], json!([]));
     }
-    assert_eq!(reader.requests().len(), 3);
-    let request: Value = serde_json::from_slice(&reader.requests()[1].body).unwrap();
+    assert_eq!(reader.requests().len(), 2);
+    let request: Value = serde_json::from_slice(&reader.requests()[0].body).unwrap();
     let data: Value = serde_json::from_str(
         request["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()

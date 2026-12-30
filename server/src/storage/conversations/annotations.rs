@@ -133,8 +133,12 @@ pub(crate) async fn resolve(
             section_id,
             version,
         } => {
+            let source = crate::storage::textbooks::ChatEdition::Section {
+                version,
+                section: section_id,
+            };
             let edition =
-                crate::storage::textbooks::chat_edition(db, user, thread, Some(version)).await?;
+                crate::storage::textbooks::chat_edition(db, user, thread, &source).await?;
             let section = edition
                 .sections
                 .into_iter()
