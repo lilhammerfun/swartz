@@ -79,6 +79,14 @@ async fn approve_edit(user: &Account, book: &str, expected: &str) {
     let pending = user.get(book).await;
     let job = &pending["jobs"][0];
     assert_eq!(job["status"], "proposed");
+    let pending_items = user.get("/inbox?filter=pending").await;
+    assert!(
+        pending_items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "textbook" && item["id"] == job["id"])
+    );
     assert_eq!(job["baseVersion"], pending["version"]);
     assert_eq!(
         job["proposal"]["release"]["from"],
@@ -92,6 +100,14 @@ async fn approve_edit(user: &Account, book: &str, expected: &str) {
         StatusCode::NO_CONTENT,
     )
     .await;
+    let remaining = user.get("/inbox").await;
+    assert!(
+        !remaining["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == job["id"])
+    );
 }
 
 /// Supply the structured subject material at the model transport boundary.

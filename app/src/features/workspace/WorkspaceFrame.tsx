@@ -27,6 +27,8 @@ import {
   IconArrowBarToRight,
   IconSearch,
   IconBrandWikipedia,
+  IconUsersGroup,
+  IconInbox,
   IconBrandAnthropic,
 } from "@tabler/icons-react";
 import type { Note, Tab } from "@/lib/types";
@@ -118,14 +120,21 @@ export default function WorkspaceFrame({
     router.push(href, { scroll: false });
   }
   const inLibrary = area === "library";
-  /** The selected area toggles its menu. Keep the drawer open to choose a destination. */
-  function switchArea(target: "learning" | "library") {
+  /** The selected area toggles its menu. The inbox opens directly on the message list. */
+  function switchArea(target: "learning" | "library" | "community" | "inbox") {
     if (target === area) return toggleSidebar();
+    if (target === "inbox") {
+      showPrimary();
+      router.push("/inbox/", { scroll: false });
+      return;
+    }
     const fallback =
-      target === "library"
-        ? "/favorites/"
-        : (lastLearning.current ??
-          chatsHref(null, lastProject.current ?? projectId));
+      target === "community"
+        ? "/community/"
+        : target === "library"
+          ? "/favorites/"
+          : (lastLearning.current ??
+            chatsHref(null, lastProject.current ?? projectId));
     router.push(fallback, {
       scroll: false,
     });
@@ -147,7 +156,6 @@ export default function WorkspaceFrame({
         variant="ghost"
         className="rail-item"
         aria-current={area === "learning" ? "location" : undefined}
-
         onClick={() => switchArea("learning")}
       >
         <IconBrandAnthropic aria-hidden="true" />
@@ -161,6 +169,34 @@ export default function WorkspaceFrame({
       >
         <IconBrandWikipedia aria-hidden="true" />
         <span>{tr("Library")}</span>
+      </Button>
+      <Button
+        variant="ghost"
+        className="rail-item"
+        aria-current={area === "community" ? "location" : undefined}
+        onClick={() => switchArea("community")}
+      >
+        <IconUsersGroup aria-hidden="true" />
+        <span>{tr("Community")}</span>
+      </Button>
+      <Button
+        variant="ghost"
+        className="rail-item relative"
+        aria-current={area === "inbox" ? "location" : undefined}
+        aria-description={
+          user.inboxUnread > 0
+            ? tr("Unread messages ({{total}})", { total: user.inboxUnread })
+            : undefined
+        }
+        onClick={() => switchArea("inbox")}
+      >
+        <IconInbox aria-hidden="true" />
+        <span>{tr("Inbox")}</span>
+        {user.inboxUnread > 0 && (
+          <span className="rail-unread" aria-hidden="true">
+            {user.inboxUnread > 99 ? "99+" : user.inboxUnread}
+          </span>
+        )}
       </Button>
       <Button
         variant="ghost"

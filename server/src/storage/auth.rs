@@ -176,6 +176,7 @@ pub async fn revoke(pool: &PgPool, hash: &[u8]) -> Result<()> {
 pub async fn user(pool: &PgPool, user: Uuid) -> Result<Value> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',u.id,'displayName',u.display_name,
+        'inboxUnread',(SELECT count(*) FROM swartz.inbox_items(u.id) WHERE unread),
         'reading',jsonb_build_object('themedDiagrams',u.themed_diagrams,'textbookIdleMinutes',u.textbook_idle_minutes),
         'login',(array_agg(i.label ORDER BY i.id))[1],
         'githubLogin',(array_agg(i.label ORDER BY i.id) FILTER (WHERE i.provider='github'))[1],

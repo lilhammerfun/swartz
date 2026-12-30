@@ -2,10 +2,12 @@
 pub(crate) mod account_merge;
 pub(crate) mod approvals;
 pub mod auth;
+pub(crate) mod community;
 pub mod connections;
 pub mod conversations;
 pub(crate) mod favorites;
 pub(crate) mod goals;
+pub(crate) mod inbox;
 pub(crate) mod jobs;
 pub(crate) mod learning;
 pub mod notes;

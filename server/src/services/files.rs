@@ -161,6 +161,21 @@ fn destinations(markdown: &str) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
+/// A community post has no private file owner. Reject editor-only uploads
+/// and embedded images that the public preview would not display.
+pub(crate) fn contains_private_image(markdown: &str) -> bool {
+    if !markdown.contains("/api/v1/files/") && !markdown.contains(':') {
+        return false;
+    }
+    destinations(markdown).into_iter().any(|range| {
+        let url = &markdown[range];
+        url.starts_with("/api/v1/files/")
+            || url
+                .get(..11)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
+    })
+}
+
 /// A duplicated image retains the same original. Ignore repeated appearances.
 pub(crate) fn references(markdown: &str) -> Vec<Uuid> {
     if !markdown.contains("/api/v1/files/") {
@@ -284,6 +299,11 @@ mod tests {
         let id = Uuid::new_v4();
         let path = format!("/api/v1/files/{id}");
         let markup = format!(r#"<img alt="drawing" src="{path}" width="120" />"#);
+        assert!(contains_private_image(&markup));
+        assert!(contains_private_image(
+            "![drawing](data:image/png;base64,YQ==)"
+        ));
+        assert!(!contains_private_image(&format!("`![drawing]({path})`")));
         assert_eq!(references(&markup), vec![id]);
         assert_eq!(
             references(&format!("|figure|\n|---|\n|![alt]({path})|")),

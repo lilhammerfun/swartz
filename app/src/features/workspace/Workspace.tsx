@@ -46,6 +46,7 @@ import {
 import { AnswerPreviewLines } from "@/features/projects/AnswerPreviewLines";
 import { useConfirmation, useTheme } from "@/components/ui/controls";
 import { useLearningSession } from "@/features/chat/useLearningSession";
+import { ShareProvider } from "@/features/community/ShareButton";
 
 /** Keep private data in memory for this workspace only. Expose failures immediately
  * and let the affected panel own retries instead of replaying the whole startup. */
@@ -72,6 +73,7 @@ export default function Workspace({ children }: { children: ReactNode }) {
 /** Keep the initial shell mounted while the session and project requests settle. */
 function WorkspaceSession({ children }: { children: ReactNode }) {
   const { t: tr } = useTranslation();
+  const path = usePathname();
 
   const session = useQuery({
     queryKey: ["session"],
@@ -82,9 +84,13 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
   });
   const unauthorized =
     session.error instanceof ApiError && session.error.status === 401;
+  const publicReader = unauthorized && path.replace(/\/$/, "") === "/community";
   useEffect(() => {
-    if (unauthorized) redirectToLogin();
-  }, [unauthorized]);
+    if (unauthorized && !publicReader) redirectToLogin();
+  }, [unauthorized, publicReader]);
+  // Public links use the same reader and URL, with no private workspace,
+  // project queries, draft stores or signed-in navigation mounted.
+  if (publicReader) return children;
   if (!session.data && !session.isPending && !unauthorized)
     return (
       <main className="loading">
@@ -113,6 +119,11 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
 const Context = createContext<ReturnType<typeof useWorkspaceState> | null>(
   null,
 );
+/** Public routes share URLs across sessions. Scope their cached reads to the
+ * current account, or to an anonymous visitor after the session expires. */
+export function useViewerId() {
+  return useContext(Context)?.user.id ?? null;
+}
 /** Access the current signed-in account and navigation from a private route. */
 export function useWorkspace() {
   const state = useContext(Context);
@@ -158,7 +169,13 @@ function useWorkspaceState(user: Account) {
   // Browsing a book or note must never switch the learner's active conversation.
   const lastLearning = useRef<string | null>(null);
   const area =
-    view === "settings" ? null : view === "chats" ? "learning" : "library";
+    view === "settings"
+      ? null
+      : view === "chats"
+        ? "learning"
+        : view === "community" || view === "inbox"
+          ? view
+          : "library";
   useEffect(() => {
     if (locationState.settingsPage)
       lastSettings.current = settingsHref(locationState.settingsPage.id);
@@ -374,7 +391,7 @@ function WorkspaceContent({
       >
         <WebVitals />
 
-        {children}
+        <ShareProvider>{children}</ShareProvider>
         {confirmation.dialog}
       </AnswerPreviewLines>
     </Context.Provider>

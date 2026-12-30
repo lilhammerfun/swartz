@@ -6,6 +6,8 @@ import { workspaceReturnHref } from "../workspace/navigation.ts";
 export type Account = {
   /** The server-issued account identifier checked when confirming app access. */
   id: string;
+  /** Visible unread messages for the account, irrespective of the active project. */
+  inboxUnread: number;
   /** Saved for the reader across projects, devices and linked identities. */
   reading: { themedDiagrams: boolean; textbookIdleMinutes?: number };
   displayName: string;

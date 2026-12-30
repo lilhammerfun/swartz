@@ -4,14 +4,21 @@ import { imageCaptions } from "./image-captions.ts";
 import type { Message, Run } from "../../lib/types.ts";
 import type { ModelChoice } from "../chat/model-options.ts";
 
-/** The excerpt is independent of the thread or textbook once saved. */
-export type Excerpt = ModelChoice & {
-  /** Frozen project scope of the source. */
-  projectId: string;
+/** Only project excerpts have a model for optional placement suggestions.
+ * A community citation has no project or connection and is placed manually. */
+export type Excerpt = (
+  | (ModelChoice & {
+      /** Frozen project scope of the source. */
+      projectId: string;
+    })
+  | { projectId?: never; connectionId?: never; modelId?: never }
+) & {
   /** Original Markdown for the full answer, a text range or the selected blocks. */
   text: string;
   /** Only complete answers can include their own question. */
   question?: string;
+  /** Editable initial title when creating a note from a named source. */
+  title?: string;
 };
 
 /** Follow the run's question rather than the previous message, including on a retry or branch. */

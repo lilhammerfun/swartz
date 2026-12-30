@@ -15,6 +15,7 @@ import LibrarySection, {
 } from "@/features/workspace/LibrarySection";
 import { FavoriteAction } from "@/features/workspace/Favorites";
 import DocumentHeading from "@/components/DocumentHeading";
+import { ShareButton } from "@/features/community/ShareButton";
 import { type Ref, useEffect, useEffectEvent, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -295,6 +296,8 @@ export default function Textbook({
         closeComparison();
       }
       await client.invalidateQueries(textbookUpdates(project.id));
+      if (endpoint.includes("/jobs/"))
+        void client.invalidateQueries({ queryKey: ["session"] });
       void client.invalidateQueries({ queryKey: ["learning"] });
     },
     onError: (error) => {
@@ -650,12 +653,23 @@ export default function Textbook({
                 embedded={embedded}
                 title={section.title}
                 actions={
-                  !old && (
-                    <FavoriteAction
-                      target={{ projectId: project.id, sectionId: section.id }}
-                      title={section.title}
-                    />
-                  )
+                  <>
+                    {!old && (
+                      <FavoriteAction
+                        target={{
+                          projectId: project.id,
+                          sectionId: section.id,
+                        }}
+                        title={section.title}
+                      />
+                    )}
+                    {section.markdown && (
+                      <ShareButton
+                        title={section.title}
+                        markdown={section.markdown}
+                      />
+                    )}
+                  </>
                 }
                 icon={IconTextbook}
                 ancestors={ancestors}

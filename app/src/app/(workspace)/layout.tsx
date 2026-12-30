@@ -2,6 +2,7 @@
 import { Suspense, type ReactNode } from "react";
 import { WorkspaceSkeleton } from "@/components/LoadingViews";
 import Workspace from "@/features/workspace/Workspace";
+import "@/styles/community.css";
 
 // Private page names come from the signed-in workspace. A static title here
 // would replace the visible object's name on client-side navigation.

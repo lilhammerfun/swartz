@@ -165,6 +165,23 @@ pub fn visible_markdown(answer: &str) -> String {
     visible
 }
 
+/// Let prose describe a post in compact lists instead of flattening code into
+/// surrounding sentences. A code-only post still has a searchable preview.
+pub(crate) fn markdown_preview(markdown: &str, limit: usize) -> String {
+    let mut prose = String::new();
+    let mut code = String::new();
+    visible_blocks(markdown, |tag, block| {
+        let text = if tag == TagEnd::CodeBlock {
+            &mut code
+        } else {
+            &mut prose
+        };
+        text.push_str(block);
+        text.push(' ');
+    });
+    preview_text(if prose.is_empty() { &code } else { &prose }, limit)
+}
+
 /// Clip the first exchange for a source link without cutting a UTF-8 character.
 pub fn preview_text(text: &str, limit: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");

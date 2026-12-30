@@ -15,6 +15,7 @@ pub(crate) async fn summary(db: &mut PgConnection, current: Uuid, source: Uuid) 
             jsonb_build_object(
                 'identities',(SELECT jsonb_agg(jsonb_build_object('provider',provider,'label',label)
                     ORDER BY id) FROM swartz.sign_in_identities WHERE user_id=u.id),
+                'communityName',(SELECT name FROM swartz.community_profiles WHERE user_id=u.id),
                 'projects',(SELECT count(*) FROM swartz.projects WHERE owner_id=u.id AND deleted_at IS NULL),
                 'chats',(SELECT count(*) FROM swartz.threads t
                     LEFT JOIN swartz.textbook_quotes q ON q.thread_id=t.id
@@ -163,6 +164,7 @@ pub(crate) async fn lock_data(db: &mut PgConnection, current: Uuid, source: Uuid
         "SELECT FROM swartz.projects WHERE owner_id IN ($1,$2) ORDER BY id FOR UPDATE",
         "SELECT FROM swartz.threads WHERE owner_id IN ($1,$2) ORDER BY id FOR UPDATE",
         "SELECT FROM swartz.notes WHERE owner_id IN ($1,$2) FOR UPDATE",
+        "SELECT FROM swartz.community_profiles WHERE user_id IN ($1,$2) ORDER BY id FOR UPDATE",
     ] {
         sqlx::query(sql)
             .bind(current)
@@ -252,6 +254,16 @@ pub(crate) async fn transfer_secret(
 /// statement. Notes, forks and tombstones keep their original IDs and timestamps.
 /// Messages, learning progress, textbook history and assets follow those IDs.
 pub(crate) async fn transfer(db: &mut PgConnection, current: Uuid, source: Uuid) -> Result<()> {
+    super::community::transfer(db, current, source).await?;
+    sqlx::query(
+        "WITH moved AS (DELETE FROM swartz.inbox_reads WHERE user_id=$2 RETURNING item_id,read_at)
+         INSERT INTO swartz.inbox_reads(user_id,item_id,read_at)
+         SELECT $1,item_id,read_at FROM moved ON CONFLICT DO NOTHING",
+    )
+    .bind(current)
+    .bind(source)
+    .execute(&mut *db)
+    .await?;
     sqlx::query(
         "WITH usage_rows AS (UPDATE swartz.model_usage SET owner_id=$1 WHERE owner_id=$2),
               projects AS (UPDATE swartz.projects SET owner_id=$1 WHERE owner_id=$2),
