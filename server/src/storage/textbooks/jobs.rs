@@ -1,5 +1,5 @@
 //! Queue edits from completed turns and process outstanding work, including older manual submissions.
-use super::{append, first, learning, revision, settings};
+use super::{append, learning, revision, settings};
 use crate::models::{
     Error, Result,
     learning::Coverage,
@@ -24,6 +24,8 @@ pub(crate) struct Job {
     pub project_id: Uuid,
     /// Account authorized to use project resources and model credentials.
     pub owner_id: Uuid,
+    /// Published version authorized by a targeted approval, retained across retries.
+    pub base_version: Option<i64>,
     /// Policy at submission. Legacy work without a choice reviews every edit after edition one.
     pub review_required: Option<bool>,
     /// Confirmed project-wide work. A single-answer job has no generation snapshot.
@@ -41,10 +43,10 @@ impl Job {
     }
 }
 
-/// Admit a revision with its approval or a lesson with its answer. A revision supersedes automatic
-/// extraction, even when automatic processing is disabled. A declined or deferred
-/// plan must not reappear via automatic editing. Both documents must already
-/// exist when the lesson begins, so approving a first plan cannot enqueue itself.
+/// Admit an approved revision or an incremental lesson against a published book.
+/// Only a writing commission can start a book. A lesson begun before publication
+/// stays outside the automatic queue even if the first edition arrives mid-turn.
+/// Explicit revisions have their own consent, independent of automatic processing.
 /// Recheck membership in case the conversation moved while the model was answering.
 pub(crate) async fn enqueue_turn(
     tx: &mut sqlx::PgConnection,
@@ -52,34 +54,28 @@ pub(crate) async fn enqueue_turn(
     run: Uuid,
     requests: &[RevisionRequest],
 ) -> Result<bool> {
-    if !sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM swartz.projects p
+    let Some(book) = sqlx::query_scalar::<_, Uuid>(
+        "SELECT b.id FROM swartz.projects p
+        JOIN swartz.textbooks b ON b.project_id=p.id
         JOIN swartz.threads root ON root.project_id=p.id AND root.deleted_at IS NULL
         JOIN swartz.threads t ON t.root_thread_id=root.id AND t.deleted_at IS NULL
         JOIN swartz.runs r ON r.thread_id=t.id AND r.id=$2
         WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR (p.auto_systematize
+        AND EXISTS(SELECT FROM swartz.textbook_revisions WHERE book_id=b.id AND created_at<=r.started_at)
         AND EXISTS(SELECT FROM swartz.goal_revisions WHERE project_id=p.id AND created_at<=r.started_at)
         AND EXISTS(SELECT FROM swartz.plan_revisions WHERE project_id=p.id AND created_at<=r.started_at)
-        AND NOT EXISTS(
-            SELECT FROM swartz.approval_decisions d WHERE d.run_id=r.id
-            AND (d.subject='textbook' OR d.decision<>'approve'))
-        AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL))))",
+        AND NOT EXISTS(SELECT FROM swartz.textbook_quotes q WHERE q.thread_id=root.id AND q.section_id IS NULL)))",
         )
         .bind(project)
         .bind(run)
         .bind(!requests.is_empty())
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?
-    {
+    else {
         return Ok(false);
-    }
+    };
     // An absent revision brief asks the editor to evaluate the whole exchange.
     let requests = (!requests.is_empty()).then_some(Json(requests));
-    sqlx::query("INSERT INTO swartz.textbooks(project_id) VALUES($1) ON CONFLICT DO NOTHING")
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
-    let book = first(tx, project).await?.ok_or(Error::NotFound)?;
     // The chat transaction already holds the thread lock. Follow-ups extend the
     // same unclaimed job, even when the previous deadline passed during generation.
     if requests.is_none() {
@@ -105,9 +101,12 @@ pub(crate) async fn enqueue_turn(
         }
         return Ok(true);
     }
+    // The approval holds the project lock and has checked the displayed edition.
+    // Pin its revision here so a queued edit cannot silently move to a later book.
     let inserted = sqlx::query(
-        "INSERT INTO swartz.textbook_jobs(book_id,run_id,revision_requests,review_required)
-        SELECT $1,$2,$3,CASE WHEN auto_systematize THEN review_textbook END
+        "INSERT INTO swartz.textbook_jobs(book_id,run_id,revision_requests,base_version,review_required)
+        SELECT $1,$2,$3,(SELECT max(version) FROM swartz.textbook_revisions WHERE book_id=$1),
+               CASE WHEN auto_systematize THEN review_textbook END
         FROM swartz.projects WHERE id=$4
         ON CONFLICT DO NOTHING",
     )
@@ -182,7 +181,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>> {
                    (a.run_id IS NULL OR a.revision_requests IS NOT NULL OR j.revision_requests IS NOT NULL))))
         ORDER BY j.revision_requests IS NULL,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
         UPDATE swartz.textbook_jobs j SET status='writing',batch_thread=NULL,ready_at=NULL
-        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.batch_runs,j.excerpt,j.generation,j.revision_requests,j.review_required,n.project_id,n.owner_id")
+        FROM next n WHERE j.id=n.id RETURNING j.id,j.book_id,j.run_id,j.batch_runs,j.excerpt,j.generation,j.revision_requests,j.base_version,j.review_required,n.project_id,n.owner_id")
         .fetch_optional(pool).await?)
 }
 
@@ -237,8 +236,6 @@ struct Submission {
     runs: Vec<Uuid>,
     /// An explicit selection grants access to the excerpt alone.
     excerpt: Option<String>,
-    /// Explicit corrections retain their original scope, not the underlying chat.
-    revision_requests: Option<Json<Vec<RevisionRequest>>>,
 }
 
 /// Published context and original source material for one independent writing pass.
@@ -255,8 +252,6 @@ pub(crate) struct Base {
     pub earlier: Vec<Uuid>,
     /// Selected passages from earlier submissions.
     pub excerpts: Vec<String>,
-    /// Previously requested changes that still need to reach the book.
-    pub requests: Vec<RevisionRequest>,
     /// Live source identities rechecked before a revision commits.
     pub sources: Vec<Uuid>,
 }
@@ -271,6 +266,13 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
     let head = revision(&mut db, job.book_id, None)
         .await?
         .map(|(v, book)| (v, Arc::new(book)));
+    if job.revision_requests.is_some()
+        && !head
+            .as_ref()
+            .is_some_and(|(version, _)| Some(*version) == job.base_version)
+    {
+        return Err(Error::Conflict("revision_expired"));
+    }
     // A scoped approval must not absorb unrelated, unpublished discussions or
     // supersede their reviews. Automatic editing still consolidates that backlog.
     let prior = sqlx::query_as::<_, Submission>(
@@ -281,9 +283,9 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
               OR (status='failed' AND batch_runs IS NOT NULL))
            UNION ALL
            SELECT i.root,j.id FROM inputs i JOIN swartz.textbook_jobs j ON j.superseded_by=i.id
-           WHERE j.book_id=$1
+           WHERE j.book_id=$1 AND j.revision_requests IS NULL
          )
-         SELECT i.root,j.excerpt,j.revision_requests,
+         SELECT i.root,j.excerpt,
              ARRAY(SELECT m.id FROM swartz.textbook_material m
                WHERE m.owner_id=$2 AND m.project_id=$3 AND m.id=ANY(
                  CASE WHEN j.generation IS NOT NULL THEN
@@ -312,7 +314,6 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         predecessors: vec![],
         earlier: vec![],
         excerpts: vec![],
-        requests: vec![],
         sources: current.to_vec(),
     };
     let mut seen: std::collections::HashSet<_> = current.iter().copied().collect();
@@ -323,12 +324,9 @@ pub(crate) async fn base(pool: &PgPool, job: &Job) -> Result<Base> {
         if input.runs.is_empty() {
             continue;
         }
-        let full = input.excerpt.is_none() && input.revision_requests.is_none();
+        let full = input.excerpt.is_none();
         if let Some(text) = input.excerpt {
             base.excerpts.push(text);
-        }
-        if let Some(Json(requests)) = input.revision_requests {
-            base.requests.extend(requests);
         }
         for run in input.runs {
             if seen.insert(run) {
@@ -439,7 +437,11 @@ pub(crate) async fn finish(
             }
         }
         if !base_is_current(&mut tx, job.project_id, job.book_id, version, &p).await? {
-            return Err(Error::Conflict("book_changed"));
+            return Err(Error::Conflict(if job.revision_requests.is_some() {
+                "revision_expired"
+            } else {
+                "book_changed"
+            }));
         }
         // Keep the original inputs reachable until this replacement is published.
         // A failed pass never invalidates a review or consumes its sources.
@@ -557,6 +559,8 @@ pub(crate) struct Pending {
     pub book_id: Uuid,
     /// Only proposed or deferred previews can receive a decision.
     pub status: String,
+    /// An expired local approval cannot be retried against a newer edition.
+    pub error: Option<String>,
     /// Automatic batches may be included in an ongoing editorial pass.
     pub batch: bool,
     /// A review can only be applied to this exact head.
@@ -583,7 +587,7 @@ pub(crate) async fn pending(
     id: Uuid,
 ) -> Result<Pending> {
     sqlx::query_as(
-        "SELECT j.run_id,j.book_id,j.status,j.batch_runs IS NOT NULL AS batch,j.base_version,j.proposal FROM swartz.textbook_jobs j
+        "SELECT j.run_id,j.book_id,j.status,j.error,j.batch_runs IS NOT NULL AS batch,j.base_version,j.proposal FROM swartz.textbook_jobs j
          JOIN swartz.textbooks b ON b.id=j.book_id WHERE b.project_id=$1 AND j.id=$2 FOR UPDATE OF j")
         .bind(project).bind(id).fetch_optional(db).await?.ok_or(Error::NotFound)
 }

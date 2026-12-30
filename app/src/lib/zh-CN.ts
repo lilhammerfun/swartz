@@ -351,6 +351,14 @@ export default {
   "Submitted to the textbook author": "已提交给成书 Agent",
   "Not submitted": "未提交",
   "Textbook passage": "修订位置",
+  "The approved edit no longer applies. Confirm the scope again in chat using the latest edition.":
+    "原修改授权已失效。请在对话中根据最新版教材重新确认修改范围。",
+  "Replace only this text": "仅替换以下原文",
+  "Replace only this text (occurrence {{n}})": "仅替换以下原文（第 {{n}} 处）",
+  "Only this heading’s body, excluding subsections":
+    "仅限该标题下的正文，不含子章节",
+  "The edit exceeded or missed the approved scope. No changes were applied.":
+    "修改范围与批准的内容不符，本次修改未生效。",
   "Requested change": "修订要求",
   "Supporting material": "相关材料",
   "Teaching approach": "教学设计",
@@ -806,12 +814,12 @@ export default {
   "Use each chat’s model": "使用各对话的模型",
   "Use a separate model": "单独指定模型",
   "Select an available connection and model.": "请选择可用的连接和模型。",
-  "Automatic systematization": "自动成书",
-  "Automatic textbook updates": "自动成书",
-  "Require approval": "先审批再更新",
-  "No approval": "无需审批",
-  "After you approve a learning goal and plan, AI uses your API quota to update the textbook from lessons.":
-    "确认学习目标和计划后，AI 会根据学习讨论更新教材，使用你的 API 额度。",
+  "Textbook update from lessons": "根据学习讨论更新教材",
+  "Textbook publication": "教材发布方式",
+  "Review before publishing": "审批后发布",
+  "Publish automatically": "自动发布",
+  "You confirm initial writing, rewrites and requested edits before work starts. Once published, the textbook can be updated in the background from new lessons using your API quota.":
+    "首次编写、重写和你提出的修改都需要先确认。教材发布后，AI 会使用你的 API 额度，在后台评估学习讨论并按需更新教材。",
   "Wait before updating the textbook": "自动更新教材前的等待时间",
   "Follow-ups extend the wait. Switching or closing the chat ends it. Approved revision requests skip the wait.":
     "追问会重新计时。切换或关闭会话会结束等待。批准修改方案后，定向修改无需等待计时结束。",
@@ -820,10 +828,10 @@ export default {
   "30 min": "30 分钟",
   "1 hour": "1 小时",
   "Waiting for follow-ups": "等待追问",
-  "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.":
-    "草稿经你批准后才会发布。拒绝后，原始讨论会在下次有新学习内容时一起重新考虑。",
-  "Edits publish immediately, including the first edition.":
-    "从首版开始，每次改动都直接更新教材。",
+  "Review drafts in Background tasks before publication. Declined lesson updates can be reconsidered with later discussions.":
+    "草稿在后台任务中经你审批后发布。被拒绝的增量更新所依据的讨论，可以和后续学习内容一起重新评估。",
+  "Completed drafts publish directly to your private textbook.":
+    "编写完成后直接发布到你的个人教材。",
   "Review draft": "审批草稿",
   "The draft has changed. Review the latest version before deciding.":
     "草稿已有新改动，请查看最新内容后再审批。",
@@ -972,6 +980,7 @@ export default {
   "Approve a learning plan before writing the textbook.":
     "请先确认学习计划，再编写教材。",
   "Approve and write textbook": "确认编写教材",
+  "Approve full rewrite": "确认重写整本教材",
   "Author unavailable": "暂时无法连接编写服务",
   "Planning the teaching outline": "正在拟定教学提纲",
   "Designing the textbook": "正在设计全书知识结构",

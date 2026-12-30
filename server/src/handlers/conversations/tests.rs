@@ -2150,7 +2150,8 @@ async fn goal_from_project_chats(pool: PgPool) {
     server.abort();
 }
 
-/// An affirmative option can guide a proposed goal-only edit but cannot save it.
+/// An obsolete clarification call cannot open a card. An affirmative chat reply
+/// still needs a separate goal-only proposal and the owner's approval.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn learning_feedback_is_not_approval(pool: PgPool) {
@@ -2169,6 +2170,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
             "ask_user",
             json!({"question":"Switch to counting lines?","options":["确认","Discuss"]}),
         ),
+        answer("Do you want to count lines and keep the plan?"),
         learning_call("edit", "ask_user", proposal.clone()),
         answer("Saved the goal."),
         learning_call("same", "ask_user", proposal),
@@ -2206,31 +2208,30 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     let before = user.context(&pool, &project).await;
     assert_eq!(before["goal"]["markdown"], "Build a grep CLI");
 
-    let run = submit("Change the goal to a line-counting CLI. Keep the plan.").await;
-    let (option, question) = pending_question(&user, &run).await;
-    assert!(question["draft"].is_null());
-    user.request(
-        Method::POST,
-        &option,
-        json!({"decision":"answer","feedback":question["options"][0]}),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    let run = submit("I might want to count lines instead.").await;
+    let discussion = user.completed(&run).await;
+    assert_eq!(discussion["tools"][0]["status"], "failed");
+    assert_eq!(user.context(&pool, &project).await, before);
+    let run = submit("确认，目标改成统计行数，计划保持不变。").await;
     let (edit, preview) = pending_question(&user, &run).await;
     assert_eq!(user.context(&pool, &project).await, before);
     assert_eq!(preview["draft"]["goal"], goal);
     assert!(preview["draft"]["plan"].is_null());
     assert_eq!(preview["options"], json!([]));
-    let request: Value = serde_json::from_slice(&model.requests()[3].body).unwrap();
-    let feedback: Value = serde_json::from_str(
-        request["messages"].as_array().unwrap().last().unwrap()["content"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(feedback["feedback"], "确认");
-    assert_eq!(feedback["status"], "not_saved");
-    assert!(feedback.get("saved").is_none());
+    let request: Value = serde_json::from_slice(&model.requests()[4].body).unwrap();
+    let schema = &request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "ask_user")
+        .unwrap()["function"]["parameters"];
+    assert_eq!(schema["required"], json!(["question", "draft"]));
+    assert!(schema["properties"].get("options").is_none());
+    assert!(
+        request["messages"]
+            .to_string()
+            .contains("确认，目标改成统计行数")
+    );
     user.request(
         Method::POST,
         &edit,
@@ -2242,7 +2243,7 @@ async fn learning_feedback_is_not_approval(pool: PgPool) {
     approve(&edit).await;
     let saved = user.completed(&run).await;
     let result: Value =
-        serde_json::from_str(saved["tools"][1]["output"].as_str().unwrap()).unwrap();
+        serde_json::from_str(saved["tools"][0]["output"].as_str().unwrap()).unwrap();
     assert_eq!(result["status"], "saved");
     assert_eq!(result["saved"]["goalVersion"], 2);
     assert!(result["saved"]["planVersion"].is_null());
@@ -2268,11 +2269,7 @@ async fn learning_collaboration(pool: PgPool) {
     let call = learning_call;
     let plan = json!({"overview":"Geometry","nodes":[{"depth":0,"title":"Circle","markdown":"Radius"},{"depth":1,"title":"Area","markdown":"Derive area."}]});
     let model = SequencedHttpClient::new([
-        call(
-            "choose",
-            "ask_user",
-            json!({"question":"Which?","options":["Area","Volume"]}),
-        ),
+        answer("What would you like to understand about circles?"),
         call(
             "batch",
             "ask_user",
@@ -2311,23 +2308,10 @@ async fn learning_collaboration(pool: PgPool) {
         .request(Method::POST, &runs, input.clone(), StatusCode::ACCEPTED)
         .await;
     let path = format!("{runs}/{}", run["id"].as_str().unwrap());
-    let (first, choice) = pending_question(&user, &path).await;
-    assert_eq!(choice["options"][0], "Area");
+    let discussion = user.completed(&path).await;
+    assert!(discussion["tools"].as_array().is_none_or(Vec::is_empty));
+    let path = start_turn(&user, &thread, &connection, "Area with examples").await;
     let approve = json!({"decision":"approve"});
-    user.request(
-        Method::POST,
-        &first,
-        approve.clone(),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
-    user.request(
-        Method::POST,
-        &first,
-        json!({"decision":"answer","feedback":"Area with examples"}),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
     let (batch, preview) = pending_question(&user, &path).await;
     let exchanges: i64 =
         sqlx::query_scalar("SELECT count(*) FROM swartz.study_events WHERE kind='talk'")
@@ -2350,7 +2334,7 @@ async fn learning_collaboration(pool: PgPool) {
     .await;
     let result = user.completed(&path).await;
     let decision: Value =
-        serde_json::from_str(result["tools"][1]["output"].as_str().unwrap()).unwrap();
+        serde_json::from_str(result["tools"][0]["output"].as_str().unwrap()).unwrap();
     assert_eq!(decision["status"], "saved");
     assert_eq!(decision["saved"]["goalVersion"], 1);
     assert_eq!(decision["saved"]["planVersion"], 1);

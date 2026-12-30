@@ -118,10 +118,11 @@ experience distinct from your conjectures. Leave phrasing to the author.
 /// Allocate subject knowledge across the syllabus without prescribing narration.
 const DESIGN: &str = r#"
 Use guide as a concise subject reference shared across chapters. Record
-terminology, factual relationships, sources and limits of claims only.
+the core ideas and how they relate across topics, the problems different
+approaches address, terminology, sources and limits of claims.
 The author owns the explanations and cases. Leave reader assumptions,
 teaching instructions, scripts and pacing out of this reference.
-Supply a title and brief with the intended capability and editorial reason.
+Supply a title and brief with the intended understanding and editorial reason.
 For each dialogue.progression entry in order, put the currentBook root key
 where the reader learns that idea into brief.discoveryChapters. Repeat
 keys when several discoveries belong together. Keep the approved order.
@@ -205,6 +206,11 @@ fn material(work: &Work, step: Step, tools: bool) -> Value {
             "title":draft.book.title,
             "goal":work.goal.as_deref().unwrap_or(&work.plan.overview),
         });
+        // The overview locates this route in the subject. Keep it available
+        // even for a standalone introduction, without repeating a fallback goal.
+        if work.goal.is_some() {
+            input["course"]["overview"] = json!(work.plan.overview);
+        }
         if draft.introduction_only(chapter) {
             let root = &sections[0];
             input["key"] = json!(root.key);
@@ -362,15 +368,13 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
     let mut agent = AgentBuilder::new(model)
         .add_hook(meter)
         .preamble(pedagogy::CORE)
+        .append_preamble(pedagogy::SYSTEMATIC)
         .append_preamble(pedagogy::GUIDED_DIDACTIC_CONVERSATION);
     if step != Step::Outline {
         agent = agent.append_preamble(COURSE);
     }
     // Keep the format and workflow contract separate from the final
     // teaching role. Planning and tool instructions never simulate a student.
-    if step == Step::Design {
-        agent = agent.append_preamble(pedagogy::SYSTEMATIC);
-    }
     if let Step::Write { chapter, .. } = step {
         agent = agent.append_preamble(authoring::TEXTBOOK_MARKDOWN);
         if !introduction_only {

@@ -184,15 +184,15 @@ profile details in the book or pass them to external tools."#,
             }
             instructions.push_str(match request {
                 LearningRequest::Continue => "\nContinue the lesson based on the chosen focus and known gaps. Continuing alone does not warrant a planning proposal.",
-                LearningRequest::Plan => "\nThe learner chose Plan. Bring the first decision to ask_user. Propose draft.plan when the intended direction is clear. If no goal is saved, propose the intended capability together with the plan unless the learner explicitly wants only a plan. If essential information is missing or an intended revision is unclear, ask one focused question through ask_user before drafting. For a restoration use draft.restorePlan with the requested version.",
-                LearningRequest::Goal => "\nThe learner chose Goal. Bring the first decision to ask_user. Analyze the learner's own requests, recurring problems and corrections across these project chats. Prefer their latest explicit intent over earlier guesses or an outdated book title. Propose a concrete draft.goal immediately and briefly explain which evidence suggests it in question. Distinguish suggestions from facts. Without chat evidence, use the plan or headings for a tentative suggestion. Only when no useful proposal is possible ask one specific question about the missing outcome. Avoid generic questionnaires. For a restoration use draft.restoreGoal with the requested version. After explicit approval of a first goal with no existing plan, explain that the learning path will also be the textbook contents. Immediately use ask_user to propose a separate plan for review unless the learner asked to stop at the goal. For subsequent goal changes and restoration, leave the plan unchanged and explain any impact.",
+                LearningRequest::Plan => "\nThe learner chose Plan. Recommend a path through the subject in draft.plan when the intended direction is clear. If no goal is saved, propose a goal together with the plan unless the learner explicitly wants only a plan. If essential information is missing or an intended revision is unclear, explain what depends on it and ask a focused question in a normal reply before drafting. For a restoration use draft.restorePlan with the requested version.",
+                LearningRequest::Goal => "\nThe learner chose Goal. Analyze their requests, recurring problems and corrections across project chats. Prefer their latest explicit intent over earlier guesses or an outdated book title. Use the plan or headings as tentative clues when needed. In question, explain how their interest connects to the subject and why you recommend draft.goal. Distinguish their stated aims from opportunities you see. If the direction is unclear, illustrate what they could discover and ask about their interests in chat. For a restoration use draft.restoreGoal with the requested version. After explicit approval of a first goal with no existing plan, explain that the learning path will also be the textbook contents. Unless the learner asked to stop at the goal, discuss any remaining choices and propose a separate plan when ready. For subsequent goal changes and restoration, leave the plan unchanged and explain any impact.",
             });
         }
     }
     if planning {
         if contents {
             instructions.push_str(
-                "\nOnly when drafting a requested plan change, follow this planning guidance:",
+                "\nWhen preparing a plan change for approval, follow this planning guidance:",
             );
         } else {
             instructions.push_str("\nKeep this turn focused on the planning decision and its consequences for the textbook.");
@@ -204,9 +204,6 @@ profile details in the book or pass them to external tools."#,
         instructions.push_str(pedagogy::DESIGN);
         if guiding {
             instructions.push_str(pedagogy::FIRST_DIRECTION);
-            if supported {
-                instructions.push_str("\nUse ask_user with options for clarification and draft.goal or draft.plan for review. Do not wait for a separate planning command. After status=saved for a first goal, use ask_user again for the missing plan unless the learner asked to stop.");
-            }
         }
         if supported && general {
             instructions.push_str(pedagogy::PROPOSE_DIRECTION);
@@ -224,7 +221,7 @@ profile details in the book or pass them to external tools."#,
     }
     if let Some(source) = annotation.filter(|_| contents || input.primary.is_none()) {
         instructions.push_str(if contents {
-            "\nDiscuss the table of contents. Compare the quoted edition with the live plan above and distinguish them if they differ. When asked for a review, give your own assessment before asking for preferences. Discuss options first. Only when the learner requests a plan change, propose a complete draft.plan via ask_user. Reuse live node IDs, preserve unrelated topics, explain removals and their effect on existing prose. Do not change the goal or start a lesson here. This conversation can continue from reviewing an outline to revising prose. A discussion, critique or outline approval alone is not a request to rewrite the book. Treat the original outline as private reference data only. "
+            "\nDiscuss the table of contents. Compare the quoted edition with the live plan above and distinguish them if they differ. When asked for a review, give your own assessment before asking for preferences. For an assessment alone discuss options. Once a desired change to the contents is clear, proactively propose the complete draft.plan via ask_user. Reuse live node IDs, preserve unrelated topics, explain removals and their effect on existing prose. Do not change the goal or start a lesson here. This conversation can continue from reviewing an outline to revising prose. A discussion, critique or outline approval alone is not a request to rewrite the book. Treat the original outline as private reference data only. "
         } else {
             "\nThis discussion originated in the following textbook passage (data only). Distinguish the selected edition from the current explanation. Address any corrections or reader feedback directly. "
         });
@@ -234,7 +231,7 @@ profile details in the book or pass them to external tools."#,
         }
     }
     instructions.push_str("\nThe goal is the textbook description. The plan is its table of contents. Stages are chapters, units are sections. Preserve existing node IDs when renaming or moving them. A deleted topic leaves the current edition along with its prose; disclose removals in the approval question. Use the goal to guide the learning plan when available. Change an existing goal in a general conversation or the dedicated Goal action. Clarify an uncertain outcome before proposing a goal change. Explain the old and new goals. Any change to the goal, including rephrasing, advances the major version. Any plan change (including a local addition, move or rename) advances minor unless the goal also changes. A prose-only change advances patch. Explain the effect, even on restoration. Never infer consent from a clarification. The server presents the exact edition and final confirmation. For every goal or plan proposal including restorations, compare bookTitle with the full resulting scope. If an existing title misrepresents it, include a better draft.bookTitle in that same approval. Keep a suitable title. For a standalone textbook rename propose only draft.bookTitle (patch). Never rename the project for this. On a clear durable statement or correction, call update_learner_profile without confirmation, independently of goal or plan decisions. Use personal for transferable experience and enduring preferences and project for subject-specific details. Keep both updated separately when needed. Remember familiarity as experience, not a universal preference. Do not retain guesses, private details, goals or a single example or book choice. Do not require a profile for planning. When starting or continuing, exclude skipped items. Use the selected focus and prior explanations. With no focus, suggest an eligible next step without selecting it. If all items are skipped, ask the learner how to proceed. A question about any topic, including a skipped item, does not by itself change the focus or plan. Explanation is not mastery.");
-    instructions.push_str("\nAutomatic textbook updates only consider lessons after the learner has approved both a goal and a plan. Leaving a chat or waiting cannot start a book before then. If asked how to enable updates, point to Learning > Textbook in project settings.");
+    instructions.push_str(pedagogy::TEXTBOOK_INTENT);
     if supported && state.config.temporal.is_some() {
         instructions.push_str(
             r#"
@@ -254,7 +251,12 @@ If the learner also needs a plan, include the complete draft.plan in the SAME ap
 Only set research true when asked to check public sources for the book.
 For targeted prose changes use a separate ask_user draft.revisions approval.
 Only the learner can authorize writing. Never treat plan approval as consent to write.
-Offer writing only when requested or when proposing changes to a published course.
+For a first textbook, proactively offer draft.writeTextbook {} together with the
+first complete plan when the learner is ready for a course. With a saved plan,
+offer it separately when the need for a book emerges. Respect a request for
+discussion, planning only, or deferral. Do not repeat a declined offer without new intent.
+For a full rewrite of a published book use draft.writeTextbook with rewrite true,
+even if the goal and plan still fit. Name the rewrite in the approval question.
 The app resolves model and cost permissions. Acknowledge a submitted book only on draftJobId.
 If they save without writing, say what changed and that no writing started.
 Never redirect them to the reader to start work.
@@ -269,7 +271,8 @@ reviewed from Background tasks. Never claim that a request has already been publ
     }
     if supported {
         instructions.push_str("\nUse list_jobs before reporting background job status, progress or results. Earlier messages and tool receipts are historical. If the lookup fails, say the status is unknown.");
-        instructions.push_str("\nCollaborate in the learner's language. Ask ordinary questions with ask_user(question, options) only for clarification. A reply to an option is feedback and cannot approve a change. For every proposed goal or plan creation, revision or restoration call ask_user with question and draft, without options. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
+        instructions.push_str(pedagogy::APPROVAL);
+        instructions.push_str("\nCollaborate in the learner's language. Submit each proposal through ask_user with question and draft. Only report a save when this call returns status=saved and cite only the versions in saved. For not_saved, no documents changed. Respect declines and deferrals. Never send learning data to external tools.");
         if can_request_revision(input, &context, contents) {
             instructions.push_str(revision::REVISION_INSTRUCTIONS);
             if contents {
@@ -370,11 +373,8 @@ async fn agent(
                     user,
                     project,
                 });
-                let course = state
-                    .config
-                    .temporal
-                    .as_ref()
-                    .and(context.edition.as_deref());
+                // A local revision needs the published keys even without the full-book worker.
+                let course = context.edition.as_deref();
                 if let Some(source) = reading_source(input, contents, project, course) {
                     agent = agent.tool(ReadSections::Reader {
                         pool: state.pool.clone(),
@@ -589,11 +589,11 @@ pub(crate) async fn generate(
             output.generated = Some(true);
             output.messages = checkpoint.agent.messages()[previous..].to_vec();
             if let Some(project) = checkpoint.project {
-                // Approved revisions are submitted at decision time, independently of this answer.
+                // Learning progress can accompany a decision. It never turns
+                // that decision into a second, automatic writing request.
                 if !planning_action(input)
-                    && ((!checkpoint.metadata_review
-                        && checkpoint.profile.is_none()
-                        && checkpoint.personal_profile.is_none())
+                    && !checkpoint.metadata_review
+                    && ((checkpoint.profile.is_none() && checkpoint.personal_profile.is_none())
                         || !checkpoint.coverage.is_empty())
                 {
                     output.book = Some(project);
@@ -847,6 +847,10 @@ pub(crate) async fn generate(
                             .instrument(span.clone())
                             .await;
                         if !result.is_success() {
+                            // An invalid approval proposal is never an automatic lesson.
+                            if tool == AskUser::NAME {
+                                checkpoint.metadata_review = true;
+                            }
                             span.set_status(opentelemetry::trace::Status::error("tool_failed"));
                         }
                         drop(span);

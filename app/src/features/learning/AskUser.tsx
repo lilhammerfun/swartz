@@ -331,6 +331,7 @@ export function AskUser({
       if (author.adapt) return tr("Save and revise as needed");
       return tr("Save and fill gaps");
     }
+    if (author.rewrite) return tr("Approve full rewrite");
     return tr("Approve and write textbook");
   }
   const warning = release

@@ -58,14 +58,16 @@ function FailedEdit({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={action.isPending}
-          onClick={() => action.mutate("retry")}
-        >
-          {tr("Retry edit")}
-        </Button>
+        {error !== "revision_expired" && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={action.isPending}
+            onClick={() => action.mutate("retry")}
+          >
+            {tr("Retry edit")}
+          </Button>
+        )}
         {canDismiss && (
           <Button
             size="sm"
@@ -127,7 +129,7 @@ export default function BackgroundTasks({
     draft: tr("Write textbook"),
     revision: tr("Textbook revision from chat"),
     selection: tr("Organize selection"),
-    automatic: tr("Automatic systematization"),
+    automatic: tr("Textbook update from lessons"),
   };
   const states = {
     queued: tr("Queued"),

@@ -168,6 +168,12 @@ export function bookError(error: unknown) {
         execution_interrupted: translate(
           "Editing was interrupted. You can retry this change.",
         ),
+        revision_expired: translate(
+          "The approved edit no longer applies. Confirm the scope again in chat using the latest edition.",
+        ),
+        invalid_revision_scope: translate(
+          "The edit exceeded or missed the approved scope. No changes were applied.",
+        ),
         invalid_book_edit: translate("The model returned an incomplete edit."),
         incomplete_book_edit: translate(
           "The model stopped before finishing this edit.",

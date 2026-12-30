@@ -28,7 +28,7 @@ use uuid::Uuid;
 pub(super) struct AskUser {
     /// Whether this view addresses a published textbook in the current project.
     pub can_revise: bool,
-    /// Used only to resolve an explicit restoration from immutable revisions.
+    /// Resolve chapter targets and restored documents against saved project data.
     pub pool: PgPool,
     /// Owner resolved by session authentication.
     pub user: Uuid,
@@ -40,8 +40,8 @@ pub(super) struct AskUser {
     pub writer: Option<(Uuid, String)>,
 }
 
-/// Offer writing for explicit requests or when a proposed course change
-/// affects a published book. Omit for a save without a writing recommendation.
+/// Offer the first book with its plan, or propose writing for a request or
+/// course change that warrants it. Omit when the learner wants to save only.
 /// Use an empty object to fill gaps while keeping existing lessons.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -88,13 +88,13 @@ struct Comparison {
 }
 
 /// The exact server-resolved preview. This is host metadata, not the
-/// model's tool answer. An ordinary question has no draft.
+/// model's tool answer. Older pending clarifications may have no draft.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Question {
     /// The learner sees this question before responding.
     question: String,
-    /// Suggestions have no authority to modify project data.
+    /// Preserve old pending questions on resume. New approvals have no options.
     options: Vec<String>,
     /// Original owner-scoped project, fixed before showing the request.
     project_id: Uuid,
@@ -119,17 +119,14 @@ impl ContextValue for Question {
     const KEY: &'static str = "swartz.question";
 }
 
-/// Ordinary questions can offer suggestions. Only a separate draft gets approval controls.
+/// New calls pause the run only for a complete proposal. Clarification stays in chat.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Ask {
     /// Human-readable question including the reason for proposed changes.
     question: String,
-    /// Suggested responses are always feedback and never approval.
-    #[serde(default)]
-    options: Vec<String>,
-    /// Omitted for feedback. The server supplies the actions for an approval request.
-    draft: Option<Proposal>,
+    /// The exact action the learner can authorize.
+    draft: Proposal,
 }
 
 /// Everything the model requests to save together in a single explicit approval.
@@ -233,8 +230,10 @@ impl AskUser {
             {
                 return Err(Error::Invalid("invalid_book_edit"));
             }
+            let mut db = self.pool.acquire().await?;
+            let book = crate::storage::textbooks::current_manuscript(&mut db, self.project).await?;
+            book.revision_ranges(requests)?;
             for request in requests {
-                nonempty(&request.target)?;
                 nonempty(&request.change)?;
             }
         }
@@ -344,7 +343,7 @@ impl Tool for AskUser {
 
     /// Separate model suggestions from the user's authoritative decision.
     fn description(&self) -> String {
-        "Ask for feedback with question and optional options, or request a save with question and draft. Options only collect feedback. Propose a warranted correction with the complete draft or restoration version. Include goal and plan together when both need revision. Explain how course changes affect published lessons. Include bookTitle for textbook title changes. The app provides approval controls. Only status=saved confirms a save.".into()
+        "Request approval of a concrete change only after the intent and scope are understood. Use a normal chat reply for clarification. Submit the complete draft or restoration version. Include goal and plan together when both need revision. Explain how course changes affect published lessons. Include bookTitle for textbook title changes. The app provides approval controls. Only status=saved confirms a save.".into()
     }
 
     /// Flat preorder supports any tree depth without provider-specific recursive schema references.
@@ -357,7 +356,7 @@ impl Tool for AskUser {
             "description":"The complete learning path. Use design at the level of a meaningful outcome, usually a chapter. Keep relevant existing designs when moving topics. Explain how this outcome contributes to the goal.",
             "properties":{
             "dialogue":TeachingOutline::json_schema(&mut generator),
-            "overview":{"type":"string","description":"The overall ability and why this path fits the reader's starting point."},"nodes":{"type":"array","description":"One flat preorder array. Use depth for nesting. Never use a children field.","minItems":1,"items":{
+            "overview":{"type":"string","description":"How the chosen path fits the wider subject, what it develops and why it suits this learner."},"nodes":{"type":"array","description":"One flat preorder array. Use depth for nesting. Never use a children field.","minItems":1,"items":{
                 "type":"object","additionalProperties":false,"required":["depth","title","markdown"],"properties":{
                     "id":{"type":"string","description":"Copy existing ID for moves, edits or renames. Omit for new or replacement subjects."},
                     "depth":{"type":"integer","minimum":0,"description":"Preorder. Roots are 0, children one deeper."},
@@ -367,13 +366,12 @@ impl Tool for AskUser {
                 }
             }}
         }});
-        let mut schema = json!({"type":"object","additionalProperties":false,"required":["question"],"properties":{
-            "question":{"type":"string","description":"Ask a question or explain the proposed changes and their impact."},
-            "options":{"type":"array","items":{"type":"string"},"description":"Feedback only. Omit for approval. Never use options to confirm a save."},
+        let mut schema = json!({"type":"object","additionalProperties":false,"required":["question","draft"],"properties":{
+            "question":{"type":"string","description":"Explain the specific proposal and its impact for approval."},
             "draft":{"type":"object","additionalProperties":false,
                 "description":"Required for approval. Include only the documents to change. For a goal-only edit supply draft.goal and omit plan.",
                 "properties":{
-                    "goal":{"type":"string","description":"Complete reader-facing Markdown. State the desired ability, context and scope in the learner's language."},
+                    "goal":{"type":"string","description":"Complete reader-facing Markdown in the learner's language. Describe what they seek to understand, what that enables and the intended scope."},
                     "plan":plan,
                     "bookTitle":{"type":"string","description":"New title of an existing textbook. Supply alone for a rename or alongside a scope change."},
                     "restoreGoal":{"type":"integer","description":"Exact goal version to restore instead of providing goal."},
@@ -404,37 +402,30 @@ impl Tool for AskUser {
         nonempty(&args.question).map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
         let mut question = Question {
             question: args.question,
-            options: args.options,
+            options: Vec::new(),
             project_id: self.project,
             draft: None,
             writing: None,
-            restore_goal: args.draft.as_ref().and_then(|d| d.restore_goal),
-            restore_plan: args.draft.as_ref().and_then(|d| d.restore_plan),
+            restore_goal: args.draft.restore_goal,
+            restore_plan: args.draft.restore_plan,
             restore_goal_at: None,
             restore_plan_at: None,
             previous_titles: Default::default(),
         };
-        if let Some(proposal) = &mut args.draft {
-            if !question.options.is_empty() {
-                return Err(ToolExecutionError::invalid_args(
-                    "Omit options when submitting a draft. The app provides approval controls.",
-                ));
-            }
-            let draft = self
-                .draft(proposal, &mut question)
-                .await
-                .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
-            if draft.plan.is_some() {
-                question.previous_titles = self
-                    .context
-                    .plan
-                    .iter()
-                    .flat_map(|p| &p.nodes)
-                    .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
-                    .collect();
-            }
-            question.draft = Some(draft);
+        let draft = self
+            .draft(&mut args.draft, &mut question)
+            .await
+            .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
+        if draft.plan.is_some() {
+            question.previous_titles = self
+                .context
+                .plan
+                .iter()
+                .flat_map(|p| &p.nodes)
+                .filter_map(|node| node.id.map(|id| (id, node.title.clone())))
+                .collect();
         }
+        question.draft = Some(draft);
         ctx.insert_result(question)
             .map_err(|e| ToolExecutionError::other(e.to_string()))?;
         Ok(Value::Null)
@@ -479,8 +470,8 @@ pub(crate) async fn answer(
     if call.name().as_str() != AskUser::NAME {
         return Err(Error::Conflict("question_closed"));
     }
-    // A course decision by itself supplies no lesson for the automatic editor.
-    // A genuine teaching turn can still record coverage independently.
+    // Keep the entire decision turn out of automatic editing, including
+    // feedback on the proposal. Ordinary clarifications remain lesson material.
     checkpoint.metadata_review |= question.draft.is_some();
     let kind = if question.draft.is_some() && matches!(reply.decision, Decision::Review(_)) {
         "swartz.decision"
@@ -647,7 +638,7 @@ pub(super) async fn respond(
         nonempty(&reply.feedback)?;
         study::talk(db, key.thread).await?;
         result["message"] = json!(
-            "Feedback only. No changes were saved. If the reply establishes a needed correction within this project, submit a complete draft via ask_user without options for explicit approval."
+            "Feedback only. No changes were saved. Discuss any remaining uncertainty in chat. Only submit a complete draft via ask_user once the intended correction and its scope are clear."
         );
         return Ok(result);
     };
@@ -675,7 +666,8 @@ pub(super) async fn respond(
         let queued = crate::services::approvals::decide(db, review, decision, async |db| {
             learning::lock(db, key.user, project).await?;
             let edition = crate::storage::textbooks::edition(db, project).await?;
-            if edition.is_none()
+            if draft.revisions.iter().any(|request| request.key.is_empty())
+                || edition.is_none()
                 || edition.as_ref()
                     != checkpoint
                         .learning

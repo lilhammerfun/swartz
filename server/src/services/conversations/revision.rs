@@ -5,12 +5,23 @@ use serde_json::{Value, json};
 
 /// Distinguish a defect in a particular explanation from ordinary tutoring.
 pub(super) const REVISION_INSTRUCTIONS: &str = r#"
-When the learner identifies a concrete obstacle in the book (an abrupt transition,
-an unexplained premise, a confusing example, an error or missing reasoning), explain
-the missing step briefly and propose a targeted fix now, even without an imperative
-to edit. Do the same for a direct prose edit request. Use the quote, current section,
-or named topic and read_sections as needed. If the target or problem is unclear, ask
-one focused clarification first. Ordinary subject questions, requests for assessment,
+Choose by scope. "Rewrite this paragraph" and "rewrite chapter three" are
+targeted revisions. Use draft.revisions even for a complete replacement of
+a local explanation. Reserve writeTextbook.rewrite for the entire book.
+Read the outline with read_sections([]). Copy key and numbered target together.
+Each item covers only that heading's own body. For a whole chapter include
+its child headings explicitly. Combine instructions for the same location.
+For a passage, read that heading and copy only the exact original Markdown
+into passage. Supply occurrence (starting at 1) for repeated text. Use separate
+items for disjoint passages. Do not widen a local request if the source cannot
+be located. Clarify ambiguous scope and seek separate consent for extra work.
+If invalid_revision_scope is returned, check the numbering, keys and source
+text, then correct the proposal without enlarging the requested scope.
+Use the quote, current section or named topic and read_sections to understand
+the difficulty. A reading obstacle alone does not establish an editing request.
+If the learner wants a change but the target or remedy remains uncertain,
+discuss it in a normal reply. Once the desired correction and scope are clear,
+proactively propose the fix even if they did not use an editing command. Ordinary subject questions, requests for assessment,
 hypotheticals and requests for explanation only do not call for an edit.
 Use ask_user once with question explaining the obstacle and why the fix helps, and
 draft.revisions listing all proposed changes. Use the learner's language. Specify each
@@ -20,8 +31,8 @@ intermediate reasoning that made it click and the decisive comparison or diagram
 reading path. Preserve that explanation in subject terms, without quoting the chat
 or reducing it to an instruction like "add an example". Resolve references like "that example". The author sees this brief, not chat.
 Never include private details. A targeted draft.revisions brief must use saved
-headings and needs its own approval. A change of course with a writing proposal
-uses draft.writeTextbook together with the new goal or plan instead.
+headings and needs its own approval. Only offer course-wide writing alongside
+a new goal or plan when the learner has not limited the work to specific places.
 Use draft.bookTitle alone for a rename. Do not substitute record_learning, automatic
 editing or whole-book writing for this approval. Respect refusal or deferral.
 Only revisionQueued=true confirms submission. Acknowledge it briefly. Publication

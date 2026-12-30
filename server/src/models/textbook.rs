@@ -136,8 +136,18 @@ pub(crate) struct Settings {
 #[derive(Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RevisionRequest {
-    /// A recognizable location, concept or scope in the reader's textbook.
+    /// Exact heading key from read_sections. Old unbound requests cannot authorize a write.
+    #[serde(default)]
+    #[schemars(required)]
+    pub key: String,
+    /// Number and title from the same outline. Shown in the approval and history.
     pub target: String,
+    /// Exact Markdown to replace. Omission authorizes this heading's own body only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passage: Option<String>,
+    /// One-based occurrence of a repeated passage within this heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<usize>,
     /// Desired correction or improvement, including constraints on what to preserve.
     pub change: String,
     /// Only the facts, examples or references needed to resolve conversational shorthand.
@@ -147,6 +157,26 @@ pub(crate) struct RevisionRequest {
     /// The brief does not amend the approved plan or authorize changes elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<InstructionalDesign>,
+}
+
+/// A targeted author supplies prose only. The host owns the locations and metadata.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RevisionEdit {
+    /// Explain the change for the edition history, or why nothing changed.
+    reason: String,
+    /// One replacement per approved request, or none if no update is needed.
+    changes: Vec<Replacement>,
+}
+
+/// A replacement addresses one position in the approved list, never an arbitrary heading.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    /// One-based position in revisionRequests.
+    request: usize,
+    /// Only the replacement Markdown for the approved span or body.
+    markdown: String,
 }
 
 /// All completed sources included when the reader chose to generate a textbook.
@@ -197,6 +227,22 @@ pub(crate) struct Section {
     pub incomplete_links: bool,
     /// Originating exchanges. Resolve titles and destinations against live membership.
     pub sources: Vec<Uuid>,
+}
+
+impl Section {
+    /// The tutor and approval card identify a heading by its number in this edition.
+    pub(crate) fn revision_target(&self, number: &str) -> String {
+        format!("{number} {}", self.title)
+    }
+
+    /// Keep provenance for previous lessons and add each new source once.
+    fn add_sources(&mut self, sources: &[Uuid]) {
+        for &source in sources {
+            if !self.sources.contains(&source) {
+                self.sources.push(source);
+            }
+        }
+    }
 }
 
 /// One cumulative proposal. The job pins its published base, zero for an unpublished book.
@@ -583,6 +629,92 @@ impl Manuscript {
             })
     }
 
+    /// Resolve the exact ranges shown together for approval against one immutable edition.
+    /// Offsets are UTF-8 byte positions in the original Markdown, independent of rendering.
+    pub(crate) fn revision_ranges(
+        &self,
+        requests: &[RevisionRequest],
+    ) -> Result<Vec<(usize, std::ops::Range<usize>)>> {
+        let invalid = || Error::Invalid("invalid_revision_scope");
+        let mut ranges = Vec::new();
+        for request in requests {
+            let (index, (_, section)) = self
+                .numbered_sections()
+                .enumerate()
+                .find(|(_, (number, s))| {
+                    s.key == request.key && request.target == s.revision_target(number)
+                })
+                .ok_or_else(invalid)?;
+            let range = match &request.passage {
+                None if request.occurrence.is_none() => 0..section.markdown.len(),
+                Some(text) if !text.trim().is_empty() => {
+                    let mut matches = section.markdown.match_indices(text);
+                    let n = request
+                        .occurrence
+                        .unwrap_or(1)
+                        .checked_sub(1)
+                        .ok_or_else(invalid)?;
+                    let (start, _) = matches.nth(n).ok_or_else(invalid)?;
+                    if request.occurrence.is_none() && matches.next().is_some() {
+                        return Err(invalid());
+                    }
+                    start..start + text.len()
+                }
+                _ => return Err(invalid()),
+            };
+            ranges.push((index, range));
+        }
+        let mut sorted = ranges.clone();
+        sorted.sort_unstable_by_key(|(i, span)| (*i, span.start));
+        if sorted.is_empty()
+            || sorted.array_windows().any(|[(a, left), (b, right)]| {
+                a == b && (left.end > right.start || left.start == right.start)
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(ranges)
+    }
+
+    /// Apply one approved batch atomically. Work backwards so a variable-length
+    /// replacement never shifts another approved range. No model output here
+    /// can address a different section, rewrite the outline or change the title.
+    pub(crate) fn revise(
+        &self,
+        requests: &[RevisionRequest],
+        edit: RevisionEdit,
+        sources: &[Uuid],
+        depth: i32,
+    ) -> Result<Change> {
+        if edit.changes.is_empty() {
+            return Ok(Change::Unchanged);
+        }
+        let ranges = self.revision_ranges(requests)?;
+        let mut changes = edit.changes;
+        changes.sort_unstable_by_key(|change| change.request);
+        if ranges.len() != changes.len()
+            || changes
+                .iter()
+                .enumerate()
+                .any(|(i, change)| change.request != i + 1)
+        {
+            return Err(Error::Invalid("invalid_revision_scope"));
+        }
+        let mut patches: Vec<_> = ranges.into_iter().zip(changes).collect();
+        patches.sort_unstable_by_key(|((index, range), _)| (*index, range.start));
+        let mut book = self.clone();
+        for ((index, range), replacement) in patches.into_iter().rev() {
+            let section = &mut book.sections[index];
+            section.markdown.replace_range(range, &replacement.markdown);
+        }
+        for (before, after) in self.sections.iter().zip(&mut book.sections) {
+            if before.markdown != after.markdown {
+                after.add_sources(sources);
+            }
+        }
+        book.into_change(Some(self), depth, edit.reason, String::new(), None)
+    }
+
     /// Apply a sparse body edit to the exact snapshot the editor saw. Persisted
     /// identifiers and exchange provenance are never chosen by the model.
     pub fn edit(
@@ -682,11 +814,7 @@ impl Manuscript {
                 section.evidence = change.evidence;
                 section.see_also = links;
                 section.incomplete_links = missing;
-                for &source in sources {
-                    if !section.sources.contains(&source) {
-                        section.sources.push(source);
-                    }
-                }
+                section.add_sources(sources);
             }
         }
         for section in &mut book.sections {
@@ -694,6 +822,20 @@ impl Manuscript {
             section.see_also.retain(|id| live.contains(id));
             section.incomplete_links |= count != section.see_also.len();
         }
+        book.into_change(previous, depth, edit.reason, edit.impact, edit.initial_goal)
+    }
+
+    /// Both scoped and general edits use the same validation, versioning and review contract.
+    fn into_change(
+        self,
+        previous: Option<&Self>,
+        depth: i32,
+        reason: String,
+        impact: String,
+        initial_goal: Option<String>,
+    ) -> Result<Change> {
+        let first = previous.is_none_or(|book| book.title.is_empty());
+        let book = self;
         book.validate(depth)?;
         if first && book.sections.iter().all(|s| s.markdown.trim().is_empty()) {
             return Err(Error::Invalid("missing_opening"));
@@ -701,18 +843,18 @@ impl Manuscript {
         if previous.is_some_and(|p| p.same_content(&book)) {
             return Ok(Change::Unchanged);
         }
-        nonempty(&edit.reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
+        nonempty(&reason).map_err(|_| Error::Invalid("invalid_book_edit"))?;
         let plan_changed = previous.is_some_and(|p| p.plan(None) != book.plan(None));
         let proposal = Proposal {
             proposed_at: None,
             goal_version: None,
             plan_version: None,
-            initial_goal: if first { edit.initial_goal } else { None },
+            initial_goal: if first { initial_goal } else { None },
             initial_plan: None,
             bump: Impact::of(false, plan_changed),
             manuscript: book,
-            reason: edit.reason,
-            impact: edit.impact,
+            reason,
+            impact,
         };
         Ok(Change::Revised(Box::new(proposal)))
     }
@@ -749,6 +891,94 @@ mod tests {
             panic!("The initial draft must be readable")
         };
         p.manuscript
+    }
+
+    /// One approval can name nonadjacent spans and another heading without
+    /// granting access to intermediate text, child sections or book metadata.
+    #[test]
+    fn scoped_replacements_preserve_everything_else() {
+        let mut book = opening();
+        book.sections[0].markdown = "甲 **重复** 📚 重复。\n\n结尾".into();
+        let requests: Vec<RevisionRequest> = serde_json::from_value(json!([
+            {"key":"root","target":"1 Borrowing","passage":"重复","occurrence":2,"change":"Explain."},
+            {"key":"scope","target":"1.2 Duration","change":"Write this section."},
+            {"key":"root","target":"1 Borrowing","passage":"甲","change":"Introduce."}
+        ])).unwrap();
+        let edit = serde_json::from_value(json!({"reason":"Clarify","changes":[
+            {"request":3,"markdown":"新开头"}, {"request":1,"markdown":"另一个例子"},
+            {"request":2,"markdown":"Duration only"}
+        ]}))
+        .unwrap();
+        let id = Uuid::new_v4();
+        let Change::Revised(result) = book.revise(&requests, edit, &[id], 3).unwrap() else {
+            panic!("Expected the approved replacements")
+        };
+        let mut expected = book;
+        expected.sections[0].markdown = "新开头 **重复** 📚 另一个例子。\n\n结尾".into();
+        expected.sections[2].markdown = "Duration only".into();
+        expected.sections[0].sources.push(id);
+        expected.sections[2].sources.push(id);
+        assert_eq!(result.manuscript, expected);
+    }
+
+    /// Ambiguous targets and overlapping scopes fail before approval. A writer
+    /// cannot add its own keys, structural edits or duplicate replacements.
+    #[test]
+    fn reject_unbound_or_overlapping_revisions() {
+        let mut book = opening();
+        book.sections[0].markdown = "one two one".into();
+        let item = json!({"key":"root","target":"1 Borrowing","change":"Clarify."});
+        for extra in [
+            json!({"target":"1.1 Access"}),
+            json!({"key":"missing"}),
+            json!({"passage":"one"}),
+            json!({"passage":"one","occurrence":3}),
+            json!({"passage":"missing"}),
+            json!({"occurrence":1}),
+        ] {
+            let mut invalid = item.clone();
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(
+                book.revision_ranges(&[serde_json::from_value(invalid).unwrap()])
+                    .is_err()
+            );
+        }
+        let mut subset = item.clone();
+        subset["passage"] = json!("two");
+        let pair: Vec<RevisionRequest> = serde_json::from_value(json!([item, subset])).unwrap();
+        assert!(book.revision_ranges(&pair).is_err());
+        for field in [
+            "title",
+            "outline",
+            "dialogue",
+            "guide",
+            "initialGoal",
+            "topics",
+        ] {
+            assert!(
+                serde_json::from_value::<RevisionEdit>(
+                    json!({"reason":"x","changes":[],(field):"extra"})
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            serde_json::from_value::<RevisionEdit>(json!({"reason":"x","changes":[
+                {"request":1,"key":"scope","markdown":"override"}
+            ]}))
+            .is_err()
+        );
+        for positions in [vec![0], vec![2], vec![1, 1], vec![1, 2]] {
+            let changes: Vec<_> = positions
+                .iter()
+                .map(|n| json!({"request":n,"markdown":"override"}))
+                .collect();
+            let edit = serde_json::from_value(json!({"reason":"x","changes":changes})).unwrap();
+            assert!(book.revise(&pair[..1], edit, &[], 3).is_err());
+        }
     }
 
     /// An old outline can inform a revision without supplying a second opening.

@@ -82,15 +82,14 @@ impl Tool for ReadSections {
         };
         let outline = args.keys.is_empty() && matches!(self, Self::Reader { .. });
         Ok(book
-            .sections
-            .iter()
-            .filter(|s| outline || args.keys.contains(&s.key))
-            .map(|s| match self {
+            .numbered_sections()
+            .filter(|(_, s)| outline || args.keys.contains(&s.key))
+            .map(|(number, s)| match self {
                 Self::Editor(_) => json!({"key":s.key,"markdown":s.markdown,"evidence":s.evidence}),
                 Self::Reader { .. } if outline => {
-                    json!({"key":s.key,"title":s.title,"level":s.level,"hasText":!s.markdown.trim().is_empty()})
+                    json!({"key":s.key,"target":s.revision_target(&number),"title":s.title,"level":s.level,"hasText":!s.markdown.trim().is_empty()})
                 }
-                Self::Reader { .. } => json!({"key":s.key,"title":s.title,"markdown":s.markdown}),
+                Self::Reader { .. } => json!({"key":s.key,"target":s.revision_target(&number),"title":s.title,"markdown":s.markdown}),
             })
             .collect())
     }

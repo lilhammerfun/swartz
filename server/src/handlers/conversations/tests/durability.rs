@@ -628,8 +628,8 @@ async fn approval_is_atomic(pool: PgPool) {
     server.abort();
 }
 
-/// A single model response can contain a mix of immediate tools, ordinary
-/// feedback and a draft. Only one complete, ordered result batch is legal.
+/// A batch can mix immediate tools with proposals. Feedback on the first
+/// proposal must survive a restart without authorizing either change.
 #[sqlx::test]
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn resume_partial_batch(pool: PgPool) {
@@ -638,7 +638,7 @@ async fn resume_partial_batch(pool: PgPool) {
         notebook_turn(
             json!({"role":"assistant","content":"First, a question.","tool_calls":[
                 call(0,"lookup","list_jobs",json!({})),
-                call(1,"ask","ask_user",json!({"question":"Example?"})),
+                call(1,"ask","ask_user",json!({"question":"Study shapes?","draft":{"goal":"Shapes"}})),
                 call(2,"change","ask_user",json!({"question":"New goal?","draft":{"goal":"Geometry"}})),
                 call(3,"lookup-again","list_jobs",json!({})),
             ]}),

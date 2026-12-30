@@ -65,6 +65,8 @@ async fn merge_and_continue(pool: PgPool) {
     super::textbooks::approve_course(&pool, &source, &project, &root, json!({
         "goal":"Explain shapes", "plan":{"overview":"Geometry","nodes":[{"title":"Shapes","depth":0,"markdown":""}]}
     })).await;
+    super::textbooks::published_course(&pool, &source, &project, "Geometry", "Shapes.", |_| {})
+        .await;
     let first = source.ask(&root, &connection, "What is a circle?").await;
     let child = source
         .create(
@@ -106,19 +108,6 @@ async fn merge_and_continue(pool: PgPool) {
         vec![],
         &[],
     )
-    .await
-    .unwrap();
-    let book: Uuid = sqlx::query_scalar("SELECT id FROM swartz.textbooks WHERE project_id=$1")
-        .bind(project.parse::<Uuid>().unwrap())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO swartz.textbook_revisions(book_id,version,manuscript,reason,edition)
-        VALUES($1,1,'{\"title\":\"Geometry\",\"guide\":\"\",\"sections\":[]}','Opening','1.0.0')",
-    )
-    .bind(book)
-    .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
@@ -223,7 +212,7 @@ async fn merge_and_continue(pool: PgPool) {
         current
             .get(&format!("/projects/{project}/textbook/status"))
             .await["edition"],
-        "1.0.0"
+        "0.1.0"
     );
     let approver: Uuid = sqlx::query_scalar("SELECT user_id FROM swartz.approval_decisions")
         .fetch_one(&pool)
@@ -432,6 +421,11 @@ async fn finish_work_before_merge(pool: PgPool) {
             json!({"providerId":"groq","apiKey":"fixture-only"}),
         )
         .await;
+    super::textbooks::approve_course(&pool, &source, &project, &thread, json!({
+        "goal":"Explain shapes", "plan":{"overview":"Geometry","nodes":[{"title":"Shapes","depth":0,"markdown":""}]}
+    })).await;
+    super::textbooks::published_course(&pool, &source, &project, "Geometry", "Shapes.", |_| {})
+        .await;
     auth::link(&pool, &hash, &google()).await.unwrap();
     let body = json!({"id":current.get("/auth/merge").await["id"]});
     let assert_busy = async || {
@@ -446,9 +440,6 @@ async fn finish_work_before_merge(pool: PgPool) {
         assert_eq!(failure["error"]["code"], "merge_busy");
         assert_eq!(source.get("/session").await["id"], json!(source.id));
     };
-    super::textbooks::approve_course(&pool, &source, &project, &thread, json!({
-        "goal":"Explain shapes", "plan":{"overview":"Geometry","nodes":[{"title":"Shapes","depth":0,"markdown":""}]}
-    })).await;
     let paused = pause_execution(&pool).await;
     let run = source
         .submit(&thread, &connection, "What is a triangle?")

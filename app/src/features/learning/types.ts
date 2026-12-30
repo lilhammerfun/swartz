@@ -132,7 +132,13 @@ export type Question = {
 
 /** The exact instructions shown to the reader and sent to the author. */
 export type RevisionRequest = {
+  /** Old conversation history predates section-bound approvals. */
+  key?: string;
   target: string;
+  /** Literal Markdown. Omission authorizes the heading body alone. */
+  passage?: string;
+  /** One-based occurrence for identical passages. */
+  occurrence?: number;
   change: string;
   material?: string;
   design?: InstructionalDesign;

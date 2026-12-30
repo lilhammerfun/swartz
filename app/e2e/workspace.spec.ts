@@ -350,6 +350,12 @@ async function writingApproval(
       },
     },
   };
+  await openApproval(page, question, "Write the book.");
+  return author;
+}
+
+/** Load a server-owned proposal so the browser can only submit a decision. */
+async function openApproval(page: Page, question: object, text: string) {
   const run = {
     id: "run",
     threadId: id,
@@ -363,7 +369,7 @@ async function writingApproval(
   await page.route("**/threads/" + id + "/messages", (route) =>
     route.fulfill({
       json: {
-        items: [{ id: "q", kind: "user", seq: 1, text: "Write the book." }],
+        items: [{ id: "q", kind: "user", seq: 1, text }],
         runs: [run],
         branches: [],
       },
@@ -373,15 +379,62 @@ async function writingApproval(
     route.fulfill({ status: 204 }),
   );
   await page.goto(chat);
-  return author;
 }
+
+test("Local revision approval shows exact scope and sends no book grant", async ({
+  page,
+}) => {
+  await account(page);
+  await openApproval(
+    page,
+    {
+      question: "Revise the example and the summary?",
+      projectId: project.id,
+      previousTitles: {},
+      options: [],
+      draft: {
+        revisions: [
+          {
+            key: "n1",
+            target: "1 Rules",
+            passage: "**Example**",
+            occurrence: 2,
+            change: "Replace the duplicate.",
+          },
+          { key: "n3", target: "2.1 Summary", change: "Rewrite the summary." },
+        ],
+      },
+    },
+    "Revise just these two places.",
+  );
+  const card = page.getByRole("region", { name: "Your input requested" });
+  await expect(card).toContainText("1 Rules");
+  await expect(card).toContainText("Replace only this text (occurrence 2)");
+  await expect(card).toContainText("**Example**");
+  await expect(card).toContainText("2.1 Summary");
+  await expect(card).toContainText(
+    "Only this heading’s body, excluding subsections",
+  );
+  await expect(
+    card.getByRole("button", { name: /write textbook|full rewrite/i }),
+  ).toHaveCount(0);
+  let submitted: unknown;
+  await page.route("**/runs/run/questions/approval", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 204 });
+  });
+  await card.getByRole("button", { name: "Approve revision" }).click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({ decision: "approve", feedback: "", confirmGoal: false });
+});
 
 test("Full rewrite approval identifies coverage and review before publication", async ({
   page,
 }) => {
   await writingApproval(page, false, { rewrite: true });
   await expect(
-    page.getByRole("button", { name: "Approve and write textbook" }),
+    page.getByRole("button", { name: "Approve full rewrite" }),
   ).toHaveAccessibleDescription(
     /Rewrite all 24 sections.*Review before publication/,
   );

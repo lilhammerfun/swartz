@@ -216,6 +216,8 @@ async fn sample(pool: PgPool, chapter: bool) {
         use crate::services::pedagogy;
         let payload = serde_json::from_slice(&request.body).unwrap();
         let instructions = system_text(&payload);
+        assert!(instructions.contains(pedagogy::CORE));
+        assert!(instructions.contains(pedagogy::SYSTEMATIC));
         assert_eq!(
             instructions.contains(pedagogy::ONE_TO_ONE_TEACHING),
             index > design
@@ -245,7 +247,7 @@ async fn sample(pool: PgPool, chapter: bool) {
     assert_eq!(
         first["course"],
         json!({
-            "title":"Routes","goal":"Choose a route.","laterChapters":["Travel time"]
+            "title":"Routes","goal":"Choose a route.","overview":"Travel","laterChapters":["Travel time"]
         })
     );
     let current = &first["currentChapter"];
@@ -273,6 +275,7 @@ async fn sample(pool: PgPool, chapter: bool) {
     if chapter {
         let rest = input(2);
         assert_eq!(rest["course"]["goal"], first["course"]["goal"]);
+        assert_eq!(rest["course"]["overview"], first["course"]["overview"]);
         assert!(rest.get("goal").is_none());
         assert_eq!(rest["targetKeys"], json!(["n2"]));
         assert_eq!(rest["topics"][0]["key"], "n1");
@@ -340,6 +343,12 @@ async fn course_change_with_writing_offer(pool: PgPool) {
         "dialogue":dialogue("How does a workflow recover?"),"nodes":nodes});
     let goal = "Build and debug durable workflows in Rust.";
     let chat = SequencedHttpClient::new([
+        // A lesson link cannot override a save-only decision on a published course.
+        learning_call(
+            "link",
+            "record_learning",
+            json!({"items":[{"id":initial.nodes[0].id}]}),
+        ),
         learning_call(
             "adapt",
             "ask_user",
@@ -436,10 +445,10 @@ async fn course_change_with_writing_offer(pool: PgPool) {
     assert_eq!(writing["comparison"]["workload"]["kind"], "rewrite");
     assert_eq!(writing["comparison"]["workload"]["sections"], 11);
     let requests = chat.requests();
-    let prompt: Value = serde_json::from_slice(&requests[4].body).unwrap();
+    let prompt: Value = serde_json::from_slice(&requests[5].body).unwrap();
     assert!(system_text(&prompt).contains(crate::services::pedagogy::INSTRUCTIONAL_CHANGE_IMPACT));
     assert!(tool_names(&prompt).contains(&"read_sections"));
-    let evidence = String::from_utf8_lossy(&requests[6].body);
+    let evidence = String::from_utf8_lossy(&requests[7].body);
     assert!(evidence.contains("Python retry example"));
     assert!(!evidence.contains("Private author notes"));
     let mut reply = json!({"decision":"approve","confirmGoal":true,"writeDraft":writing["author"]});
@@ -1072,7 +1081,7 @@ async fn library_continuation(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "requires isolated PostgreSQL and SWARTZ_TEMPORAL_ADDRESS"]
 async fn fill_existing_then_discuss(pool: PgPool) {
-    use super::textbooks::{brief_response, claim_after_idle, commission, system_text};
+    use super::textbooks::{brief_response, claim_after_idle, published_course, system_text};
     use crate::services::{authoring, pedagogy};
     let chat = SequencedHttpClient::new([
         answer("The last entry comes off first."),
@@ -1113,24 +1122,20 @@ async fn fill_existing_then_discuss(pool: PgPool) {
     .await;
     let first = start_turn(&user, &thread, &connection, "How does a stack work?").await;
     user.completed(&first).await;
-    let automatic = claim_after_idle(&pool).await.unwrap().unwrap();
+    assert!(claim_after_idle(&pool).await.unwrap().is_none());
     // The complete edition eventually exceeds the tool-free inline window.
     let stack = "Remove the last item. ".repeat(420) + "Last stack example.";
-    let partial = SequencedHttpClient::new([
-        brief_response("The last entry comes off first."),
-        commission(&Value::Null),
-        result(
-            json!({"action":"revise","title":"Data structures","reason":"Model a stack",
-            "changes":[{"key":"n1","markdown":stack,"evidence":"A plate pile."}],"topics":[1]}),
-        ),
-    ]);
-    state.model_transport = ConnectOptions::new().http(partial);
-    authoring::write(&state, &automatic).await.unwrap();
+    let source: Uuid = first.rsplit('/').next().unwrap().parse().unwrap();
+    published_course(&pool, &user, &project, "Data structures", &stack, |book| {
+        book.sections[0].sources.push(source);
+        book.sections[0].evidence = "A plate pile.".into();
+    })
+    .await;
     let sparse = user.get(&book).await;
     let personal = &sparse["manuscript"]["sections"][0];
     assert_eq!(sparse["version"], 1);
     assert_eq!(sparse["manuscript"]["sections"][1]["markdown"], "");
-    assert_eq!(personal["sources"][0], json!(automatic.run_id));
+    assert_eq!(personal["sources"][0], json!(source));
     let before = user.context(&pool, &project).await;
     // The account may allow web access, but this commission gave no grant.
     enable_model_search(&user).await;

@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { SettingChoices, SettingRow } from "../settings/SettingsLayout";
 
-/** Both modes evaluate new exchanges. Only reviewed projects require approval. */
+/** Writing consent precedes this choice of how completed work is published. */
 export function TextbookReviewChoice({
   review,
   disabled,
@@ -15,21 +15,23 @@ export function TextbookReviewChoice({
   onChange: (review: boolean) => void;
 }) {
   const { t: tr } = useTranslation();
-  const label = tr("Automatic textbook updates");
+  const label = tr("Textbook publication");
   return (
     <SettingRow
       label={label}
       hint={
         <>
           {tr(
-            "After you approve a learning goal and plan, AI uses your API quota to update the textbook from lessons.",
+            "You confirm initial writing, rewrites and requested edits before work starts. Once published, the textbook can be updated in the background from new lessons using your API quota.",
           )}
           <span className="block mt-1">
             {review
               ? tr(
-                  "Only approved drafts are published. If you decline, the original discussions will be reconsidered with the next lesson.",
+                  "Review drafts in Background tasks before publication. Declined lesson updates can be reconsidered with later discussions.",
                 )
-              : tr("Edits publish immediately, including the first edition.")}
+              : tr(
+                  "Completed drafts publish directly to your private textbook.",
+                )}
           </span>
         </>
       }
@@ -39,8 +41,8 @@ export function TextbookReviewChoice({
         label={label}
         disabled={disabled}
         options={[
-          ["review", tr("Require approval")],
-          ["direct", tr("No approval")],
+          ["review", tr("Review before publishing")],
+          ["direct", tr("Publish automatically")],
         ]}
         value={review ? "review" : "direct"}
         onChange={(value) => onChange(value === "review")}

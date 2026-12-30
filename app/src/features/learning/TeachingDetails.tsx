@@ -43,6 +43,22 @@ export function RevisionDetails({ request }: { request: RevisionRequest }) {
         {tr("Textbook passage")}
       </dt>
       <dd>{request.target}</dd>
+      {request.passage != null ? (
+        <>
+          <dt className="mt-1 text-xs text-muted-foreground">
+            {request.occurrence
+              ? tr("Replace only this text (occurrence {{n}})", {
+                  n: request.occurrence,
+                })
+              : tr("Replace only this text")}
+          </dt>
+          <dd className="rounded-md bg-muted p-2">{request.passage}</dd>
+        </>
+      ) : request.key ? (
+        <dd className="text-xs text-muted-foreground">
+          {tr("Only this heading’s body, excluding subsections")}
+        </dd>
+      ) : null}
       <dt className="mt-1 text-xs text-muted-foreground">
         {tr("Requested change")}
       </dt>

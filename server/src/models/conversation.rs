@@ -378,7 +378,8 @@ pub(crate) struct Checkpoint {
     /// Pending cross-project profile, kept separate so the same turn can update both scopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal_profile: Option<String>,
-    /// Course approvals, writing decisions and task commands alone supply no lesson for the editor.
+    /// Course proposals and job commands exclude the turn from automatic editing,
+    /// independently of any progress recorded during the same turn.
     #[serde(default)]
     pub metadata_review: bool,
 }
