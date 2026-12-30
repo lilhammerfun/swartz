@@ -136,6 +136,20 @@ small {
 .workspace-rail .rail-item[aria-current] {
   color: var(--accent-ink);
 }
+.rail-unread {
+  position: absolute;
+  inset-block-start: var(--rail-item-padding);
+  inset-inline-end: 0;
+  padding-inline: 4px;
+  min-width: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-ink);
+  color: var(--surface);
+  box-shadow: 0 0 0 2px var(--sidebar);
+}
 .workspace-sidebar {
   /* Keep navigation hover states neutral below the project header. */
   --sidebar-accent: var(--control);
@@ -1179,14 +1193,17 @@ small {
   margin-bottom: 20px;
 }
 /* Categories own their secondary navigation, independent of the mobile drawer. */
-.settings-tabs {
+.section-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 22px;
   border-bottom: 1px solid var(--line);
   margin: -8px 0 24px;
 }
-.settings-tabs a {
+.section-tabs a {
+  display: inline-flex;
+  gap: calc(1.5 * var(--spacing));
+  align-items: baseline;
   padding: 9px 0;
   color: var(--muted);
   border-bottom: 2px solid transparent;
@@ -1195,11 +1212,11 @@ small {
   font-weight: 500;
   text-decoration: none;
 }
-.settings-tabs a:hover,
-.settings-tabs a[aria-current] {
+.section-tabs a:hover,
+.section-tabs a[aria-current] {
   color: var(--accent-ink);
 }
-.settings-tabs a[aria-current] {
+.section-tabs a[aria-current] {
   border-color: currentColor;
 }
 .settings-block + .settings-block,
@@ -1392,7 +1409,7 @@ small {
   .setting-control {
     justify-items: start;
   }
-  .settings-tabs {
+  .section-tabs {
     gap: 0 12px;
   }
   .settings-choices span {

@@ -20,6 +20,8 @@ import { api, ApiError, errorText } from "@/lib/api";
 
 /** Only public sign-in labels and counts are needed for a decision. */
 type Summary = Pick<Account, "identities"> & {
+  /** Public byline used for contributions, absent until the learner opts in. */
+  communityName: string | null;
   projects: number;
   chats: number;
   notes: number;
@@ -108,6 +110,17 @@ function Comparison({ current, other }: Review) {
         </tbody>
       </table>
       <div className="grid gap-2 text-sm leading-relaxed">
+        {other.communityName && (
+          <p className="wrap-anywhere">
+            {tr(
+              "Community posts and memberships from {{from}} will use the profile {{to}}.",
+              {
+                from: other.communityName,
+                to: current.communityName ?? other.communityName,
+              },
+            )}
+          </p>
+        )}
         <p>
           {tr(
             "Your current profile and preferences will stay in place. All other sessions will be signed out.",

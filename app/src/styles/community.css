@@ -1,0 +1,266 @@
+/* Community reading and discovery use the workspace rail, typography and
+   palette. The guest header occupies the same frame without private controls. */
+.community-guest {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.community-guest > header,
+.community-heading,
+.community-actions,
+.community-meta,
+.community-byline,
+.community-group-row,
+.community-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.community-guest > header,
+.community-heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+.community-guest > header {
+  padding: 12px clamp(12px, 4vw, 48px);
+  border-bottom: 1px solid var(--line);
+}
+.community-guest > header img {
+  background: white;
+  border-radius: var(--radius-control);
+}
+.community-scroll {
+  container: community / inline-size;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  overscroll-behavior: contain;
+}
+.community-page {
+  width: min(var(--reading-width), 100% - 2 * var(--library-inset));
+  margin-inline: auto;
+  padding-block: var(--document-top-inset) 80px;
+  overflow-wrap: anywhere;
+}
+.community-heading > *,
+.community-meta > *,
+.community-actions > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.community-page .document-meta {
+  flex-wrap: wrap;
+}
+.community-page h2 {
+  font-size: var(--text-subheading);
+  letter-spacing: -0.012em;
+}
+.community-page h3 {
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+.community-intro {
+  color: var(--muted);
+  line-height: 1.7;
+  margin-top: 12px;
+  white-space: pre-wrap;
+}
+.community-meta,
+.community-parent,
+.community-source {
+  color: var(--muted);
+  font-size: var(--text-ui);
+  line-height: 1.55;
+}
+.community-meta,
+.community-actions {
+  flex-wrap: wrap;
+}
+.community-meta {
+  gap: 6px 14px;
+}
+.community-byline {
+  display: inline-flex;
+  font-size: var(--text-ui);
+  color: var(--ink);
+  font-weight: 550;
+}
+.community-initial,
+.community-symbol {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--selected);
+  border-radius: 50%;
+  font-weight: 600;
+  width: 28px;
+  height: 28px;
+}
+.community-symbol {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-control);
+}
+.community-group-row:hover,
+.community-result:hover,
+.community-meta a:hover,
+.community-byline:hover {
+  color: var(--accent-ink);
+}
+.community-byline:hover bdi,
+.community-source a,
+.community-parent:hover,
+.community-meta a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.community-page > .section-tabs {
+  margin: 24px 0 16px;
+}
+.community-search {
+  margin: 20px 0 10px;
+}
+.community-search input {
+  min-width: 0;
+  flex: 1;
+}
+.community-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.community-list > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.community-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.community-topic-row,
+.community-group-row,
+.community-person-row {
+  padding-block: 20px;
+}
+.community-group-row {
+  gap: 14px;
+}
+.community-group-row > svg {
+  flex: none;
+  color: var(--accent-ink);
+}
+.community-result {
+  display: block;
+}
+.community-group-row p,
+.community-person-row p,
+.community-result p {
+  color: var(--muted);
+  margin-top: 4px;
+  font: 400 var(--text-ui)/1.65 var(--font-reading-system);
+}
+.community-person-row p {
+  margin-inline-start: 36px;
+}
+.community-accent,
+.community-source a {
+  color: var(--accent-ink);
+}
+.community-empty {
+  padding: 26px 0;
+  font-size: var(--text-ui);
+  line-height: 1.7;
+  color: var(--muted);
+}
+.community-section {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-top: 28px;
+}
+.community-reader > .community-meta,
+.community-reply > .community-meta {
+  margin-block: 12px;
+}
+.community-explanation {
+  padding-left: clamp(12px, 3cqi, 24px);
+  padding-top: 0;
+  border-left: 3px solid var(--accent-ink);
+  border-top: none;
+}
+.community-source {
+  margin: 16px 0;
+}
+.community-reply {
+  padding: 10px 0 16px;
+  scroll-margin-block: 16px;
+}
+.community-reply + .community-reply {
+  border-top: 1px solid var(--line);
+}
+.community-reply[data-highlight] {
+  box-shadow: -3px 0 var(--accent-ink);
+  padding-left: 14px;
+}
+.community-quote .prose {
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+  color: inherit;
+}
+.community-parent {
+  display: inline-block;
+  margin-top: 6px;
+}
+.community-quote {
+  min-width: 0;
+  border-left: 3px solid var(--divider);
+  padding: 4px 0 4px 14px;
+  margin: 8px 0;
+  font-size: var(--text-ui);
+  line-height: 1.65;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dialog-content.community-dialog {
+  max-width: min(640px, calc(100vw - 32px));
+  grid-template-columns: minmax(0, 1fr);
+}
+.community-preview {
+  border-block: 1px solid var(--line);
+  padding-block: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container community (max-width: 480px) {
+  .community-page {
+    width: calc(100% - 28px);
+  }
+  .community-actions {
+    gap: 6px;
+  }
+  .community-actions button {
+    white-space: normal;
+    height: auto;
+    min-height: var(--control-height);
+  }
+  .community-group-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 12px;
+  }
+  .community-page .document-title > h1 {
+    flex-basis: min(7em, 100%);
+  }
+  .community-page > .section-tabs {
+    margin-top: 14px;
+  }
+  .community-meta {
+    gap: 5px 9px;
+  }
+}

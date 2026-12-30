@@ -113,6 +113,12 @@ export default function Login({
             )}
           </>
         )}
+        <a
+          href="/community/"
+          className="text-center text-sm font-medium text-[var(--accent-ink)] hover:underline"
+        >
+          {tr("Browse the community")}
+        </a>
         <footer className="border-t pt-4 text-center text-xs leading-5 text-balance text-muted-foreground [&_a]:whitespace-nowrap [&_a]:text-[var(--accent-ink)] [&_a]:underline [&_a]:underline-offset-2">
           <Trans
             i18nKey="By continuing, you agree to the <terms>Terms of Service</terms>. See our <privacy>Privacy Policy</privacy>."

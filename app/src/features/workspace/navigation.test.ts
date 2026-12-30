@@ -277,6 +277,8 @@ test("mistyped locations never send an invalid identifier to a resource endpoint
 test("login returns only to a workspace path with its query and fragment intact", () => {
   for (const target of [
     "/chat/#answer",
+    "/inbox/?filter=pending",
+    "/community/?topic=" + threadId + "&version=2",
     notesHref("a & b", noteId) + "#section",
     settingsHref("web"),
   ]) {

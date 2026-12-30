@@ -1,5 +1,6 @@
 //! HTTP routes, request extraction, response projection and safe error mapping.
 mod auth;
+mod community;
 mod connections;
 mod conversations;
 mod favorites;
@@ -7,6 +8,7 @@ mod files;
 mod goals;
 mod health;
 mod home;
+mod inbox;
 mod notes;
 mod pages;
 mod projects;
@@ -61,6 +63,7 @@ impl IntoResponse for Error {
 pub(crate) fn router(config: &crate::config::Config) -> axum::Router<crate::AppState> {
     axum::Router::new()
         .merge(auth::router(config))
+        .merge(community::router())
         .merge(connections::router())
         .merge(conversations::router())
         .merge(favorites::router())
@@ -68,6 +71,7 @@ pub(crate) fn router(config: &crate::config::Config) -> axum::Router<crate::AppS
         .merge(goals::router())
         .merge(health::router())
         .merge(home::router())
+        .merge(inbox::router())
         .merge(notes::router())
         .merge(projects::router())
         .merge(reading::router())

@@ -34,9 +34,11 @@ export function threadSubtree(id: string, threads: Thread[]) {
   return removed;
 }
 
-/** The signed-in routes exported by Next and accepted as local sign-in destinations. */
+/** Static routes eligible for local sign-in return, including public community links. */
 export const workspaceAreas = [
   "chat",
+  "community",
+  "inbox",
   "favorites",
   "notes",
   "textbook",
@@ -200,7 +202,10 @@ export function workspaceLocation(
 ) {
   const area = workspaceArea(pathname);
   const view = !area || area === "chat" ? "chats" : area;
-  const project = view === "favorites" ? null : params.get("project");
+  const project =
+    view === "favorites" || view === "community" || view === "inbox"
+      ? null
+      : params.get("project");
   const projectScope = view === "settings" && project !== null;
   const section =
     params.get("section") ?? (projectScope ? "general" : settingsPages[0].id);

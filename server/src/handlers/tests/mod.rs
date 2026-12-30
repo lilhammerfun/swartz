@@ -3,6 +3,7 @@
 mod account_merge;
 mod annotations;
 mod authentication;
+mod community;
 mod connections;
 mod conversations;
 mod drafting;

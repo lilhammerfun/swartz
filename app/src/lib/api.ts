@@ -66,6 +66,15 @@ export function errorText(error: unknown): string {
     (
       {
         empty_text: translate("Enter a name or question."),
+        profile_required: translate(
+          "Create a community profile to contribute.",
+        ),
+        private_community_image: translate(
+          "Remove private images before sharing. Your originals stay in your workspace.",
+        ),
+        explanation_changed: translate(
+          "Someone revised this explanation. Copy your draft and open the latest version.",
+        ),
         run_control_unavailable: translate(
           "The response has changed. Check its current status.",
         ),

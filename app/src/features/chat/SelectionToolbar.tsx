@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import { Spinner } from "@/components/ui/spinner";
 import { CopyText } from "./AnswerActions";
+import { ShareButton } from "@/features/community/ShareButton";
 import type { Passage } from "./AnswerBody";
 
 /** The toolbar only needs an anchor and clipboard text. The owner retains the source metadata. */
@@ -47,6 +48,7 @@ export function SelectionToolbar({
   followUpLabel,
   followUpTitle,
   onFollowUp,
+  share,
   children,
   busy,
 }: {
@@ -66,6 +68,8 @@ export function SelectionToolbar({
   children?: ReactNode;
   /** Omit when this selection cannot start a discussion. */
   onFollowUp?: () => void;
+  /** Offer a separate publication draft only on private workspace content. */
+  share?: boolean;
   /** Prevent duplicate requests while opening a discussion. */
   busy: boolean;
 }) {
@@ -190,6 +194,7 @@ export function SelectionToolbar({
         </span>
       )}
       <CopyText text={value.markdown} label={tr("Copy Markdown")} />
+      {share && <ShareButton markdown={value.markdown} onOpen={onClear} />}
       {onAdd && (
         <IconButton
           label={tr("Add to note")}

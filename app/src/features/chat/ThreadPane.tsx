@@ -19,6 +19,7 @@ import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
 import { AnswerActions, CopyText } from "./AnswerActions";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { ShareButton } from "@/features/community/ShareButton";
 import type { ModelPickerProps } from "./ModelPicker";
 import type { ModelChoice } from "./model-options";
 import {
@@ -936,6 +937,7 @@ function ThreadContent({
                               >
                                 <IconFeather />
                               </IconButton>
+                              <ShareButton markdown={assistant.message.text} />
                             </AnswerActions>
                           )}
                         </>
@@ -1008,6 +1010,7 @@ function ThreadContent({
         <SelectionToolbar
           key={selection.value.kind}
           label={tr("Selected answer actions")}
+          share
           value={selection.value}
           onClear={() => setSelection(null)}
           onAdd={(markdown) => excerpt(selection.message, markdown)}

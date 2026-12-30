@@ -60,7 +60,7 @@ export default function ExcerptDialog({
     includeQuestion ? question : undefined,
   );
   const [placement, setPlacement] = useState<Placement | null>(null);
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(excerpt.title ?? "");
   const [loading, setLoading] = useState<"suggest" | "read" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -20,6 +20,128 @@ fn google() -> Identity {
     }
 }
 
+/// Consolidating two bylines preserves private membership, topic links, and external
+/// followers. A pair of subscriptions between the merged accounts must disappear.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn community_byline_merge(pool: PgPool) {
+    let (server, source, current) = test_server(&pool, &SequencedHttpClient::new([]), None).await;
+    let reader = Account::new(&pool, current.api.trim_end_matches("/api/v1"), 3).await;
+    let first = super::community::byline(&source, "First").await;
+    let retained = super::community::byline(&current, "Retained").await;
+    super::community::byline(&reader, "Reader").await;
+    let club = reader
+        .create(
+            "/community/groups",
+            json!({"name":"Rust","description":"","private":true}),
+        )
+        .await;
+    reader
+        .request(
+            Method::PUT,
+            &format!("/community/groups/{club}/members/{first}"),
+            Value::Null,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    source
+        .request(
+            Method::PUT,
+            "/inbox/read",
+            Value::Null,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    for (account, profile) in [
+        (&current, &first),
+        (&source, &retained),
+        (&reader, &first),
+        (&reader, &retained),
+    ] {
+        account
+            .request(
+                Method::PUT,
+                &format!("/community/people/{profile}/follow"),
+                Value::Null,
+                StatusCode::NO_CONTENT,
+            )
+            .await;
+    }
+    let group = source
+        .create(
+            "/community/groups",
+            json!({"name":"Geometry","description":"","private":true}),
+        )
+        .await;
+    source
+        .request(
+            Method::PUT,
+            &format!("/community/groups/{group}/members/{retained}"),
+            Value::Null,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    let id = source
+        .create(
+            "/community/topics",
+            json!({"title":"Area","markdown":"A triangle","groupId":group}),
+        )
+        .await;
+    let path = format!("/community/topics/{id}");
+    source
+        .create(
+            &format!("{path}/replies"),
+            json!({"markdown":"Which height?"}),
+        )
+        .await;
+    source
+        .request(
+            Method::PUT,
+            &format!("{path}/summary"),
+            json!({"version":0,"markdown":"A perpendicular."}),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    auth::link(&pool, &session(&pool, &source).await, &google())
+        .await
+        .unwrap();
+    assert!(matches!(
+        auth::link(&pool, &session(&pool, &current).await, &google())
+            .await
+            .unwrap(),
+        Completion::MergeRequired
+    ));
+    let review = current.get("/auth/merge").await;
+    assert_eq!(review["current"]["communityName"], "Retained");
+    assert_eq!(review["other"]["communityName"], "First");
+    current
+        .request(
+            Method::POST,
+            "/auth/merge",
+            json!({"id":review["id"]}),
+            StatusCode::OK,
+        )
+        .await;
+    let mine = current.get("/community/me").await;
+    assert_eq!(mine["following"], json!([]));
+    assert_eq!(mine["groups"].as_array().unwrap().len(), 1);
+    let inbox = current.get("/inbox").await;
+    assert_eq!(inbox["items"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox["items"][0]["groupId"], club);
+    assert_eq!(inbox["items"][0]["unread"], false);
+    assert_eq!(mine["groups"][0]["ownerId"], retained);
+    let topic = current.get(&path).await;
+    assert_eq!(topic["author"]["id"], retained);
+    assert_eq!(topic["replies"][0]["author"]["id"], retained);
+    assert_eq!(topic["history"][0]["author"]["id"], retained);
+    assert_eq!(
+        reader.get("/community/me").await["following"],
+        json!([{"id":retained,"name":"Retained"}])
+    );
+    reader.assert_missing(&path).await;
+    server.abort();
+}
+
 /// An older workspace contains real chats, a branch, a credential and a notebook.
 /// Both provider logins must reach the retained profile and can continue the same chat.
 #[sqlx::test]
