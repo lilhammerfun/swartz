@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import { IconChevronRight, IconRoute, IconTarget } from "@tabler/icons-react";
-import { useConfirmation } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -43,7 +42,7 @@ export function UserReply({ reply }: { reply: LearningReply }) {
         ? tr("Approve and write textbook")
         : tr("Approve and save"),
     decline: tr("Decline"),
-    defer: tr("Not now"),
+    defer: tr("Skip"),
   }[reply.decision];
   return (
     <>
@@ -300,12 +299,17 @@ export function AskUser({
 }) {
   const { t: tr } = useTranslation();
 
+  // A numeric choice belongs to an older, pending clarification. It can only
+  // send feedback. The parent keys each approval by its server request ID.
+  const [choice, setChoice] = useState<
+    "write" | "save" | "decline" | "answer" | number | null
+  >(null);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hint = useId();
   const writingHint = useId();
-  const confirmation = useConfirmation();
+  const group = useId();
   const client = useQueryClient();
   const { pending, question, options } = prompt;
   const item = pending?.item;
@@ -322,7 +326,7 @@ export function AskUser({
             ? tr("Save goal and plan only")
             : tr("Save goal only")
       : null;
-  /** Keep the selected action visible through the goal-change confirmation. */
+  /** Explain the exact writing grant independently of the submit button. */
   function writingAction(author: DraftAuthor) {
     if (author.firstChapterOnly) return tr("Approve first chapter draft");
     if (author.openingOnly) return tr("Approve opening draft");
@@ -332,6 +336,8 @@ export function AskUser({
       return tr("Save and fill gaps");
     }
     if (author.rewrite) return tr("Approve full rewrite");
+    if (draft?.goal && draft.plan)
+      return tr("Approve goal and plan and write textbook");
     return tr("Approve and write textbook");
   }
   const warning = release
@@ -343,30 +349,40 @@ export function AskUser({
         patch: tr("Only the textbook title changes."),
       }[release.impact]
     : tr("This will replace the current learning goal.");
-  /** A second, explicit decision is required for a change to an existing objective. */
-  function approve(author?: DraftAuthor) {
-    if (
-      item?.draft?.goal != null &&
-      (item.draft.goalVersion != null || release?.impact === "major")
-    ) {
-      confirmation.confirm({
-        title: tr("Change the learning goal?"),
-        description: warning,
-        label: author
-          ? writingAction(author)
-          : (saveOnly ?? tr("Confirm goal change")),
-        action: () => respond("approve", "", true, author),
-      });
-    } else void respond("approve", feedback, false, author);
-  }
-  /** The server commits the reply and any approved changes before acknowledging it. */
-  async function respond(
-    decision: "answer" | "approve" | "decline" | "defer",
-    text = feedback,
-    confirmGoal = false,
-    writeDraft?: DraftAuthor,
-  ) {
-    if (!pending) return;
+  const replacesGoal =
+    !!item?.draft?.goal &&
+    (item.draft.goalVersion != null || release?.impact === "major");
+  const saveLabel =
+    saveOnly ??
+    (draft?.revisions?.length
+      ? tr("Approve revision")
+      : draft?.goal && draft.plan && !draft.bookTitle
+        ? tr("Approve goal and plan")
+        : tr("Approve and save"));
+  const canConfirm =
+    choice !== null && (choice !== "answer" || !!feedback.trim());
+
+  /** Only the selected response contributes to the request. Switching choices
+   * keeps unsent text local and cannot grant permission to write a book. */
+  async function respond(skip = false) {
+    if (!pending || busy || (!skip && !canConfirm)) return;
+    const selected = skip ? null : choice;
+    const decision =
+      selected === null
+        ? "defer"
+        : selected === "save" || selected === "write"
+          ? "approve"
+          : selected === "decline"
+            ? "decline"
+            : "answer";
+    const text =
+      typeof selected === "number"
+        ? options[selected]
+        : selected === "answer"
+          ? feedback
+          : "";
+    const writeDraft = selected === "write" ? writing?.author : undefined;
+    const confirmGoal = decision === "approve" && replacesGoal;
     setBusy(true);
     setError("");
     try {
@@ -396,6 +412,31 @@ export function AskUser({
     }
   }
 
+  /** Native radio navigation stages a choice without submitting the approval. */
+  function option(
+    value: NonNullable<typeof choice>,
+    label: string,
+    description?: string,
+  ) {
+    return (
+      <label
+        key={value}
+        className="flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted has-checked:bg-primary/5 has-disabled:cursor-default"
+      >
+        <input
+          type="radio"
+          className="size-4 shrink-0 accent-primary"
+          name={group}
+          value={value}
+          checked={choice === value}
+          aria-describedby={description}
+          onChange={() => setChoice(value)}
+        />
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+      </label>
+    );
+  }
+
   // A standalone writing request has no document to expand after the decision.
   if (
     !pending &&
@@ -414,7 +455,6 @@ export function AskUser({
       className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere"
       aria-label={pending ? tr("Your input requested") : tr("Ask user")}
     >
-      {confirmation.dialog}
       {question && <MessageText sources={run.sources}>{question}</MessageText>}
       <Item
         variant="outline"
@@ -501,109 +541,70 @@ export function AskUser({
                 tr("The approved goal becomes the textbook description.")
               )}
             </p>
-            {release && <p className="font-medium">{warning}</p>}
-            {!draft && options.length > 0 && (
-              <div className="grid min-w-0 grid-cols-1 gap-2">
-                {options.map((text, index) => (
-                  <Button
-                    key={index}
-                    aria-describedby={hint}
-                    disabled={!pending || busy}
-                    className="h-auto min-h-10 min-w-0 justify-start text-left whitespace-normal"
-                    onClick={() =>
-                      void respond(
-                        "answer",
-                        [text, feedback.trim()].filter(Boolean).join("\n"),
-                      )
-                    }
-                  >
-                    <span className="min-w-0 wrap-anywhere">{text}</span>
-                  </Button>
-                ))}
-              </div>
+            {(release || replacesGoal) && (
+              <p className="font-medium">{warning}</p>
             )}
-            {pending && !draft && (
-              <Textarea
-                aria-label={tr("Your feedback")}
-                aria-describedby={hint}
-                rows={2}
-                placeholder={tr("Write your answer…")}
-                value={feedback}
-                disabled={busy}
-                onChange={(e) => setFeedback(e.target.value)}
-              />
-            )}
-            {error && (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            )}
-            {pending && (
-              <ItemFooter className="flex-wrap justify-end gap-2">
-                {draft ? (
-                  <>
-                    {!writing && (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => void respond("defer")}
-                      >
-                        {tr("Not now")}
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void respond("decline")}
-                    >
-                      {tr("Decline")}
-                    </Button>
-                    {saveOnly && (
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => approve()}
-                      >
-                        {saveOnly}
-                      </Button>
-                    )}
-                    <Button
-                      variant="default"
-                      aria-describedby={
-                        writing ? `${writingHint} ${hint}` : hint
-                      }
-                      className="h-auto min-h-8 whitespace-normal"
-                      disabled={busy}
-                      onClick={() => approve(writing?.author)}
-                    >
-                      {writing
-                        ? writingAction(writing.author)
-                        : draft.revisions?.length
-                          ? tr("Approve revision")
-                          : draft.goal != null && draft.plan && !draft.bookTitle
-                            ? tr("Approve goal and plan")
-                            : tr("Approve and save")}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void respond("defer")}
-                    >
-                      {tr("Not now")}
-                    </Button>
-                    <Button
-                      variant="default"
-                      disabled={busy || !feedback.trim()}
-                      onClick={() => void respond("answer")}
-                    >
-                      {tr("Send answer")}
-                    </Button>
-                  </>
+            {pending ? (
+              <>
+                <fieldset disabled={busy} className="grid min-w-0 gap-0.5">
+                  <legend className="sr-only">{tr("Choose a response")}</legend>
+                  {draft ? (
+                    <>
+                      {writing &&
+                        option(
+                          "write",
+                          writingAction(writing.author),
+                          `${writingHint} ${hint}`,
+                        )}
+                      {(!writing || saveOnly) &&
+                        option("save", saveLabel, writing ? undefined : hint)}
+                      {option("decline", tr("Decline"))}
+                    </>
+                  ) : (
+                    options.map((text, index) => option(index, text, hint))
+                  )}
+                  {option("answer", tr("Continue discussion"))}
+                  <Textarea
+                    aria-label={tr("Your feedback")}
+                    placeholder={tr("Ask a question or suggest changes…")}
+                    className="mt-1 max-h-48 resize-y"
+                    rows={2}
+                    value={feedback}
+                    onChange={(event) => {
+                      setChoice("answer");
+                      setFeedback(event.target.value);
+                    }}
+                  />
+                </fieldset>
+                {error && (
+                  <p role="alert" className="text-destructive">
+                    {error}
+                  </p>
                 )}
-              </ItemFooter>
+                <ItemFooter className="justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void respond(true)}
+                  >
+                    {tr("Skip")}
+                  </Button>
+                  <Button
+                    disabled={busy || !canConfirm}
+                    onClick={() => void respond()}
+                  >
+                    {tr("Confirm")}
+                  </Button>
+                </ItemFooter>
+              </>
+            ) : (
+              options.length > 0 && (
+                <ul>
+                  {options.map((text, index) => (
+                    <li key={index}>{text}</li>
+                  ))}
+                </ul>
+              )
             )}
           </div>
         )}

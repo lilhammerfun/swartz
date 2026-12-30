@@ -151,20 +151,13 @@ export function updateRun(
   });
 }
 
-/** During an outstanding question only explicit decision buttons authorize a
- * change. Free text from the composer follows the ordinary feedback path. */
+/** Intervene during generation. Pending approvals are handled by their own card. */
 export function controlRun(
   run: Run,
   action: "pause" | "resume" | "steer",
   text?: string,
 ) {
   const path = `/threads/${run.threadId}/runs/${run.id}`;
-  const question = Object.keys(run.questions ?? {})[0];
-  if (action === "steer" && question)
-    return api<void>(`${path}/questions/${question}`, {
-      method: "POST",
-      body: JSON.stringify({ decision: "answer", feedback: text }),
-    });
   return api<Run>(`${path}/control`, {
     method: "POST",
     body: JSON.stringify({ action, text }),

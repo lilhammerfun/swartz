@@ -122,14 +122,14 @@ export default function SwartzGreeting({
     request: "continue",
   };
   const goal: Suggestion = {
-    label: data?.goal ? t("Check my goal") : t("Set a learning goal"),
+    label: data?.goal ? t("Check my goal") : t("Set a learning goal and plan"),
     prompt: data?.goal
       ? t(
           "Review my goal against our chats in “{{project}}” and suggest any changes.",
           { project: project.title },
         )
       : t(
-          "Based on our chats in “{{project}}”, suggest a learning goal for me to review.",
+          "Based on our chats in “{{project}}”, help me clarify my learning goal and propose a plan alongside it.",
           { project: project.title },
         ),
     request: "goal",

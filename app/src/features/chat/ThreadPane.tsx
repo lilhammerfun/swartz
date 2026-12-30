@@ -507,14 +507,13 @@ function ThreadContent({
       if (action === "steer" && drafts.get(thread.id) === draft)
         updateDraft({ text: "" });
       if (!mounted.current) return;
-      if (thread.sourceThreadId && value && !!value.paused !== !!run.paused)
+      if (thread.sourceThreadId && !!value.paused !== !!run.paused)
         onChanged(thread);
-      if (value)
-        setRun((current) =>
-          current?.id === value.id && current.revision < value.revision
-            ? value
-            : current,
-        );
+      setRun((current) =>
+        current?.id === value.id && current.revision < value.revision
+          ? value
+          : current,
+      );
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -1036,30 +1035,32 @@ function ThreadContent({
           </Button>
         </SelectionToolbar>
       )}
-      <ChatComposer
-        mentionOptions={mentionOptions}
-        inputRef={input}
-        quoteRef={quoteRef}
-        draft={draft}
-        onDraftChange={updateDraft}
-        context={
-          latest &&
-          latest.connectionId === connectionId &&
-          latest.modelId === modelId
-            ? latest.context
-            : undefined
-        }
-        onSend={() => (active ? void control("steer") : void send())}
-        paused={run?.paused}
-        waitingForReply={!!Object.keys(run?.questions ?? {}).length}
-        onTogglePause={() => void control(run?.paused ? "resume" : "pause")}
-        busy={busy || !!initialMessage}
-        loading={loading || !!loadError}
-        runStatus={run?.status}
-        recovering={!!draft.request}
-        annotation={thread.annotation}
-        modelSelection={modelSelection}
-      />
+      {/* The pending card owns the only response field until the decision is resolved. */}
+      {!Object.keys(run?.questions ?? {}).length && (
+        <ChatComposer
+          mentionOptions={mentionOptions}
+          inputRef={input}
+          quoteRef={quoteRef}
+          draft={draft}
+          onDraftChange={updateDraft}
+          context={
+            latest &&
+            latest.connectionId === connectionId &&
+            latest.modelId === modelId
+              ? latest.context
+              : undefined
+          }
+          onSend={() => (active ? void control("steer") : void send())}
+          paused={run?.paused}
+          onTogglePause={() => void control(run?.paused ? "resume" : "pause")}
+          busy={busy || !!initialMessage}
+          loading={loading || !!loadError}
+          runStatus={run?.status}
+          recovering={!!draft.request}
+          annotation={thread.annotation}
+          modelSelection={modelSelection}
+        />
+      )}
     </section>
   );
 }
