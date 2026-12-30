@@ -1,7 +1,7 @@
 {
   "uid": "swartz-overview",
   "title": "Swartz / Overview",
-  "description": "Service health, user-perceived workspace performance and API behavior. Rates and percentiles reflect only observed samples.",
+  "description": "Public availability, API performance, chat delivery and browser experience. Counter changes are estimates between scrapes. Percentiles require observations within the finite histogram bounds.",
   "tags": [
     "swartz"
   ],
@@ -38,15 +38,15 @@
   ],
   "panels": [
     {
-      "id": 1,
+      "id": 3,
       "type": "stat",
-      "title": "Website",
-      "description": "Public landing page over HTTPS.",
+      "title": "Readiness",
+      "description": "Public API check over HTTPS including database access and executor ownership.",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "h": 4,
-        "w": 4
+        "w": 5,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -55,7 +55,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "—",
+          "noValue": "Unknown",
           "color": {
             "mode": "thresholds"
           },
@@ -91,7 +91,7 @@
               "options": {
                 "match": "null+nan",
                 "result": {
-                  "text": "—",
+                  "text": "Unknown",
                   "color": "#909399"
                 }
               }
@@ -104,7 +104,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -112,191 +112,10 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "probe_success{job=\"swartz-probe\",check=\"website\"}",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
         }
-      ]
-    },
-    {
-      "id": 2,
-      "type": "stat",
-      "title": "API liveness",
-      "description": "Public response includes the expected status.",
-      "gridPos": {
-        "x": 4,
-        "y": 0,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "Down",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "Up",
-                  "color": "green"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "probe_success{job=\"swartz-probe\",check=\"live\"}",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "Database readiness",
-      "description": "Application readiness checks PostgreSQL.",
-      "gridPos": {
-        "x": 8,
-        "y": 0,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "Down",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "Up",
-                  "color": "green"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
       },
       "targets": [
         {
@@ -314,15 +133,15 @@
       ]
     },
     {
-      "id": 4,
+      "id": 1,
       "type": "stat",
-      "title": "Object storage",
-      "description": "Private RustFS readiness. See Knowledge for actual object operations.",
+      "title": "Website",
+      "description": "Public landing page over HTTPS.",
       "gridPos": {
-        "x": 12,
+        "x": 5,
         "y": 0,
-        "h": 4,
-        "w": 4
+        "w": 5,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -331,7 +150,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "—",
+          "noValue": "Unknown",
           "color": {
             "mode": "thresholds"
           },
@@ -367,7 +186,7 @@
               "options": {
                 "match": "null+nan",
                 "result": {
-                  "text": "—",
+                  "text": "Unknown",
                   "color": "#909399"
                 }
               }
@@ -380,7 +199,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -388,7 +207,105 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "probe_success{job=\"swartz-probe\",check=\"website\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Storage",
+      "description": "Private object storage readiness probe.",
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Unknown",
+                  "color": "#909399"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
       },
       "targets": [
         {
@@ -409,12 +326,12 @@
       "id": 5,
       "type": "stat",
       "title": "Redis",
-      "description": "Cache exporter connection. A cache outage does not take the application offline.",
+      "description": "Exporter connectivity to Redis. Cache errors can fall back to PostgreSQL.",
       "gridPos": {
-        "x": 16,
+        "x": 15,
         "y": 0,
-        "h": 4,
-        "w": 4
+        "w": 4,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -423,7 +340,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "—",
+          "noValue": "Unknown",
           "color": {
             "mode": "thresholds"
           },
@@ -459,7 +376,7 @@
               "options": {
                 "match": "null+nan",
                 "result": {
-                  "text": "—",
+                  "text": "Unknown",
                   "color": "#909399"
                 }
               }
@@ -472,7 +389,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -480,7 +397,10 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
       },
       "targets": [
         {
@@ -498,15 +418,15 @@
       ]
     },
     {
-      "id": 6,
+      "id": 100,
       "type": "stat",
-      "title": "Firing alerts",
-      "description": "Swartz alerts, including shared target failures.",
+      "title": "API scrape",
+      "description": "Prometheus can read the application metrics endpoint.",
       "gridPos": {
-        "x": 20,
+        "x": 19,
         "y": 0,
-        "h": 4,
-        "w": 4
+        "w": 5,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -515,7 +435,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "—",
+          "noValue": "Unknown",
           "color": {
             "mode": "thresholds"
           },
@@ -523,12 +443,107 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
               },
               {
-                "color": "red",
+                "color": "green",
                 "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Unknown",
+                  "color": "#909399"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "up{job=\"swartz\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Firing alerts",
+      "description": "Active Swartz alert instances at the end of the range. Zero means no firing series were seen while scrape targets were present. It does not confirm notification delivery.",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 5,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
               }
             ]
           },
@@ -538,7 +553,7 @@
               "options": {
                 "match": "null+nan",
                 "result": {
-                  "text": "—",
+                  "text": "Unknown",
                   "color": "#909399"
                 }
               }
@@ -551,7 +566,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -559,7 +574,10 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
       },
       "targets": [
         {
@@ -568,7 +586,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(ALERTS{product=\"swartz\",alertstate=\"firing\"}) or (max(up{product=\"swartz\"}) * 0)",
+          "expr": "count(ALERTS{product=\"swartz\",alertstate=\"firing\"}) or (count(up{product=\"swartz\"}) * 0)",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -577,15 +595,96 @@
       ]
     },
     {
-      "id": 7,
-      "type": "stat",
-      "title": "Running chats",
-      "description": "Includes runs waiting for a user or a save retry.",
+      "id": 101,
+      "type": "timeseries",
+      "title": "Alert history",
+      "description": "Firing instances per alert rule and severity. Pending alerts are excluded. A gap means no firing series were returned.",
+      "gridPos": {
+        "x": 5,
+        "y": 4,
+        "w": 19,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No firing series",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "lineInterpolation": "stepAfter",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/.*critical.*/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (alertname, severity) (ALERTS{product=\"swartz\",alertstate=\"firing\"})",
+          "legendFormat": "{{alertname}} ({{severity}})",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "API traffic (5m)",
+      "description": "Requests per second, excluding health probes and Web Vitals. Includes polling, retries and unmatched routes.",
       "gridPos": {
         "x": 0,
-        "y": 4,
-        "h": 4,
-        "w": 4
+        "y": 9,
+        "w": 8,
+        "h": 7
       },
       "datasource": {
         "type": "prometheus",
@@ -593,108 +692,96 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "reqps",
           "noValue": "—",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "palette-classic"
           },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
                 }
               }
-            }
-          ]
-        },
-        "overrides": []
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "4xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "3xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "swartz_chat_active{job=\"swartz\"}",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
         }
-      ]
-    },
-    {
-      "id": 8,
-      "type": "stat",
-      "title": "Questions in 1h",
-      "description": "Prometheus estimates over the last hour. A restart can make the first interval incomplete.",
-      "gridPos": {
-        "x": 4,
-        "y": 4,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 0,
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
       },
       "targets": [
         {
@@ -703,292 +790,24 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum (increase(swartz_chat_admissions_total{job=\"swartz\",kind=\"question\"}[1h]))",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 9,
-      "type": "stat",
-      "title": "Chat success in 1h",
-      "description": "Successful runs divided by finished runs, excluding cancellations. A dash indicates that no current measurement is available.",
-      "gridPos": {
-        "x": 8,
-        "y": 4,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "swartz:chat_success:ratio1h",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "First visible text P95",
-      "description": "Estimated over the last hour. Excludes reasoning and runs without visible output.",
-      "gridPos": {
-        "x": 12,
-        "y": 4,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\"}[1h])))",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "type": "stat",
-      "title": "API latency P95",
-      "description": "15-minute estimate, excluding health and browser telemetry.",
-      "gridPos": {
-        "x": 16,
-        "y": 4,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"}[15m])))",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
+          "expr": "sum by (class) (label_replace(swartz:api_requests:rate5m, \"class\", \"$1\", \"status\", \"([0-9])..\"))",
+          "legendFormat": "{{class}}xx",
+          "instant": false,
+          "range": true,
           "editorMode": "code"
         }
       ]
     },
     {
       "id": 12,
-      "type": "stat",
-      "title": "API 5xx in 5m",
-      "description": "No traffic yields no measurement.",
-      "gridPos": {
-        "x": 20,
-        "y": 4,
-        "h": 4,
-        "w": 4
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "swartz:api_server_error:ratio5m",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 13,
       "type": "timeseries",
-      "title": "Public API readiness over 24h",
-      "description": "The dashed line marks a 99.9% operational reference for collected probes. Check sample counts for gaps and incomplete windows.",
+      "title": "API server errors (5m)",
+      "description": "Share of API responses with status 500–599. No requests means no ratio. The first occurrence of a new status can precede its first scrape. Check the error logs below.",
       "gridPos": {
-        "x": 0,
-        "y": 8,
-        "h": 8,
-        "w": 12
+        "x": 8,
+        "y": 9,
+        "w": 8,
+        "h": 7
       },
       "datasource": {
         "type": "prometheus",
@@ -1002,30 +821,93 @@
             "mode": "palette-classic"
           },
           "min": 0,
-          "max": 1,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 0,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false,
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+            "pointSize": 4,
+            "axisSoftMax": 0.01
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx"
+            },
+            "properties": [
               {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 0.999
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
               }
             ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "swartz:api_server_error:ratio5m",
+          "legendFormat": "5xx",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "API latency P95 (15m)",
+      "description": "Time to response headers, including polling. Excludes probes, Web Vitals and streaming body delivery. Gaps include no observations or P95 above 300 s.",
+      "gridPos": {
+        "x": 16,
+        "y": 9,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
           }
         },
         "overrides": []
@@ -1049,20 +931,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "avg_over_time(probe_success{job=\"swartz-probe\",check=\"ready\"}[24h])",
-          "legendFormat": "Ready",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "avg_over_time(probe_success{job=\"swartz-probe\",check=\"live\"}[24h])",
-          "legendFormat": "Live",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"}[15m])))\n  and (sum(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\",le=~\"300([.]0)?\"}[15m])) >= 0.95 * (sum(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\",le=\"+Inf\"}[15m])) > 0))",
+          "legendFormat": "API",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -1070,15 +940,15 @@
       ]
     },
     {
-      "id": 14,
+      "id": 9,
       "type": "timeseries",
-      "title": "Readiness samples over 24h",
-      "description": "The initial window is partial. A missing scrape must not be interpreted as success.",
+      "title": "Chat outcomes (1h)",
+      "description": "Estimated committed transitions. Failures include interrupted runs. Cancellations are shown separately.",
       "gridPos": {
-        "x": 12,
-        "y": 8,
-        "h": 8,
-        "w": 12
+        "x": 0,
+        "y": 16,
+        "w": 8,
+        "h": 7
       },
       "datasource": {
         "type": "prometheus",
@@ -1094,11 +964,1015 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 25,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Answered"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cancelled"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_runs_total{job=\"swartz\",outcome=\"succeeded\"}[1h]))",
+          "legendFormat": "Answered",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_runs_total{job=\"swartz\",outcome=~\"failed|interrupted\"}[1h]))",
+          "legendFormat": "Failed",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_runs_total{job=\"swartz\",outcome=\"cancelled\"}[1h]))",
+          "legendFormat": "Cancelled",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "type": "timeseries",
+      "title": "Chat success (1h)",
+      "description": "Successful answers divided by committed non-cancelled runs. No eligible completions means no ratio.",
+      "gridPos": {
+        "x": 8,
+        "y": 16,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "swartz:chat_success:ratio1h",
+          "legendFormat": "Success",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "First chat text P95 (1h)",
+      "description": "New run dispatch to first nonempty text at the server. Excludes recovered runs, reasoning and browser rendering. Gaps include P95 above 300 s.",
+      "gridPos": {
+        "x": 16,
+        "y": 16,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\"}[1h])))\n  and (sum(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[1h])) >= 0.95 * (sum(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[1h])) > 0))",
+          "legendFormat": "First text",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "title": "API operations",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "id": 103,
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 16,
+      "type": "bargauge",
+      "title": "Slowest operations by P95",
+      "description": "Six highest P95 values over the selected range. A single observed request can dominate. Excludes probes and Web Vitals. Values above the 300 s finite bound are omitted.",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, histogram_quantile(0.95, sum by (le, method, endpoint)(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"}[$__range])))\n  and (sum by (method, endpoint)(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\",le=~\"300([.]0)?\"}[$__range])) >= 0.95 * (sum by (method, endpoint)(rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\",le=\"+Inf\"}[$__range])) > 0)))",
+          "legendFormat": "{{method}} {{endpoint}}",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "type": "bargauge",
+      "title": "Busiest operations (estimated)",
+      "description": "Estimated requests over the selected range, excluding probes and Web Vitals. New label sets may miss the first request.",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, sum by (method, endpoint)(increase(axum_http_requests_total{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"}[$__range])) > 0)",
+          "legendFormat": "{{method}} {{endpoint}}",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 105,
+      "type": "bargauge",
+      "title": "Operations with server errors",
+      "description": "Highest estimated 5xx counts over the selected range. Inspect logs for individual failures, including the first response on a new series.",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, sum by (method, endpoint)(increase(axum_http_requests_total{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\",status=~\"5..\"}[$__range])) > 0)",
+          "legendFormat": "{{method}} {{endpoint}}",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "type": "timeseries",
+      "title": "API requests in flight",
+      "description": "Pending responses at scrape time. Excludes probes and Web Vitals.",
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(axum_http_requests_pending{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"})",
+          "legendFormat": "Pending",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "logs",
+      "title": "HTTP server errors",
+      "description": "Expand a record to open its trace in Tempo when available. Up to 100 recent API errors, including health and telemetry endpoints.",
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "enableLogDetails": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service=\"swartz\"} | json kind=\"fields.event\", status=\"fields.status\" | kind=\"http\" | status=~\"5..\"",
+          "maxLines": 100,
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "title": "Browser experience",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "id": 107,
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Page load P75 (1h)",
+      "description": "Signed-in workspace reports. Timings are converted from milliseconds to seconds on ingestion.",
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ttfb"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "TTFB"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fcp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "FCP"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lcp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "LCP"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.75, sum by (le, vital)(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=~\"ttfb|fcp|lcp\"}[1h])))\n  and (sum by (vital)(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=~\"ttfb|fcp|lcp\",le=~\"300([.]0)?\"}[1h])) >= 0.75 * (sum by (vital)(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=~\"ttfb|fcp|lcp\",le=\"+Inf\"}[1h])) > 0))",
+          "legendFormat": "{{vital}}",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Interaction latency P75 (1h)",
+      "description": "Browser INP observations only. A visit without interaction may have no INP sample.",
+      "gridPos": {
+        "x": 12,
+        "y": 50,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.75, sum by (le)(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=\"inp\"}[1h])))\n  and (sum(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=\"inp\",le=~\"300([.]0)?\"}[1h])) >= 0.75 * (sum(rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=\"inp\",le=\"+Inf\"}[1h])) > 0))",
+          "legendFormat": "INP",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Layout shift P75 (1h)",
+      "description": "Unitless CLS score. P75 above 5 is outside the finite buckets.",
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.75, sum by (le)(rate(swartz_web_cls_bucket{job=\"swartz\"}[1h])))\n  and (sum(rate(swartz_web_cls_bucket{job=\"swartz\",le=~\"5([.]0)?\"}[1h])) >= 0.75 * (sum(rate(swartz_web_cls_bucket{job=\"swartz\",le=\"+Inf\"}[1h])) > 0))",
+          "legendFormat": "CLS",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Browser samples (1h)",
+      "description": "Estimated reports per vital. These are not unique visitors or page views.",
+      "gridPos": {
+        "x": 12,
+        "y": 58,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ttfb"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "TTFB"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fcp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "FCP"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lcp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "LCP"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "INP"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (vital)(increase(swartz_web_vital_seconds_count{job=\"swartz\"}[1h]))",
+          "legendFormat": "{{vital}}",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_web_cls_count{job=\"swartz\"}[1h]))",
+          "legendFormat": "CLS",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "title": "Availability and coverage",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "id": 108,
+      "gridPos": {
+        "x": 0,
+        "y": 66,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "API probe success (24h)",
+      "description": "Share of successful observed probes over the preceding day. Missing checks are excluded.",
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(probe_success{job=\"swartz-probe\",check=~\"ready|live\"}[24h])",
+          "legendFormat": "{{check}}",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Readiness samples (24h)",
+      "description": "Returned probe observations versus scrape attempts. Both can drop during a monitoring outage.",
+      "gridPos": {
+        "x": 12,
+        "y": 67,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
           }
         },
         "overrides": []
@@ -1123,7 +1997,7 @@
             "uid": "prometheus"
           },
           "expr": "count_over_time(probe_success{job=\"swartz-probe\",check=\"ready\"}[24h])",
-          "legendFormat": "Probe samples",
+          "legendFormat": "Results",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -1135,490 +2009,10 @@
             "uid": "prometheus"
           },
           "expr": "count_over_time(up{job=\"swartz-probe\",check=\"ready\"}[24h])",
-          "legendFormat": "Scrapes",
+          "legendFormat": "Attempts",
           "instant": false,
           "range": true,
           "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "type": "timeseries",
-      "title": "API traffic by status",
-      "description": "Five-minute rate by HTTP response status. Health and browser telemetry are excluded.",
-      "gridPos": {
-        "x": 0,
-        "y": 16,
-        "h": 8,
-        "w": 12
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "swartz:api_requests:rate5m",
-          "legendFormat": "{{status}}",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "type": "timeseries",
-      "title": "API latency by route P95",
-      "description": "Slowest active route templates in each 15-minute window. No query parameters are captured.",
-      "gridPos": {
-        "x": 12,
-        "y": 16,
-        "h": 8,
-        "w": 12
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "topk(6, histogram_quantile(0.95, sum by (le, endpoint) (rate(axum_http_requests_duration_seconds_bucket{job=\"swartz\",endpoint!~\".*/health/.*|.*/web-vitals\"}[15m]))))",
-          "legendFormat": "{{endpoint}}",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 17,
-      "type": "timeseries",
-      "title": "Workspace loading P75",
-      "description": "Hourly distribution of authenticated page loads. May include background tabs.",
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "h": 8,
-        "w": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.75, sum by (le, vital) (rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=~\"ttfb|fcp|lcp\"}[1h])))",
-          "legendFormat": "{{vital}}",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 18,
-      "type": "timeseries",
-      "title": "Interaction latency P75",
-      "description": "Only includes visits with a measured interaction.",
-      "gridPos": {
-        "x": 8,
-        "y": 24,
-        "h": 8,
-        "w": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.75, sum by (le) (rate(swartz_web_vital_seconds_bucket{job=\"swartz\",vital=\"inp\"}[1h])))",
-          "legendFormat": "INP",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 19,
-      "type": "timeseries",
-      "title": "Layout shift P75",
-      "description": "Cumulative Layout Shift is unitless. A page with no sample is not scored.",
-      "gridPos": {
-        "x": 16,
-        "y": 24,
-        "h": 8,
-        "w": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.75, sum by (le) (rate(swartz_web_cls_bucket{job=\"swartz\"}[1h])))",
-          "legendFormat": "CLS",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 20,
-      "type": "timeseries",
-      "title": "Workspace observations in 1h",
-      "description": "Reported measurements, not unique people. Prometheus estimates over the last hour. A restart can make the first interval incomplete.",
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "h": 8,
-        "w": 12
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (vital) (increase(swartz_web_vital_seconds_count{job=\"swartz\"}[1h]))",
-          "legendFormat": "{{vital}}",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum (increase(swartz_web_cls_count{job=\"swartz\"}[1h]))",
-          "legendFormat": "cls",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 21,
-      "type": "timeseries",
-      "title": "Current scrape health",
-      "description": "A successful scrape does not imply a successful blackbox probe.",
-      "gridPos": {
-        "x": 12,
-        "y": 32,
-        "h": 8,
-        "w": 12
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "max": 1,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up{product=\"swartz\"}",
-          "legendFormat": "{{job}} {{check}}",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 22,
-      "type": "logs",
-      "title": "HTTP server errors",
-      "description": "Expand a record and select View trace to inspect its spans in Tempo. At most 100 matching lines are shown.",
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "h": 10,
-        "w": 24
-      },
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "showTime": true,
-        "showLabels": false,
-        "enableLogDetails": true,
-        "wrapLogMessage": true,
-        "sortOrder": "Descending",
-        "dedupStrategy": "none"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "{service=\"swartz\"} | json status=\"fields.status\" | status=~\"5..\"",
-          "maxLines": 100,
-          "queryType": "range"
         }
       ]
     }
