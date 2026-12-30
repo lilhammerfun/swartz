@@ -1,7 +1,7 @@
 {
   "uid": "swartz-conversations",
   "title": "Swartz / Conversations and AI",
-  "description": "Chat, tools, model usage and completion traces. Timings are observed at the server and summarized over rolling windows.",
+  "description": "Chat admissions, committed answers, tools and provider outcomes in the web process. Counts are estimated changes between scrapes. Missing usage is not estimated. Independent draft workers are outside this scrape.",
   "tags": [
     "swartz"
   ],
@@ -38,83 +38,15 @@
   ],
   "panels": [
     {
-      "id": 1,
+      "id": 3,
       "type": "stat",
-      "title": "Answers in 1h",
-      "description": "Prometheus estimates over the last hour. A restart can make the first interval incomplete.",
+      "title": "Active runs",
+      "description": "Includes runs waiting for input, resumption or a save retry.",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "h": 4,
-        "w": 6
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 0,
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum (increase(swartz_chat_runs_total{job=\"swartz\",outcome=\"succeeded\"}[1h]))",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
-        }
-      ]
-    },
-    {
-      "id": 2,
-      "type": "stat",
-      "title": "Failed in 1h",
-      "description": "Prometheus estimates over the last hour. A restart can make the first interval incomplete.",
-      "gridPos": {
-        "x": 6,
-        "y": 0,
-        "h": 4,
-        "w": 6
+        "w": 6,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -127,21 +59,12 @@
           "color": {
             "mode": "thresholds"
           },
-          "decimals": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 3
+                "value": null,
+                "color": "blue"
               }
             ]
           },
@@ -164,7 +87,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -172,74 +95,10 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum (increase(swartz_chat_runs_total{job=\"swartz\",outcome=~\"failed|interrupted\"}[1h]))",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "editorMode": "code"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
         }
-      ]
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "Active runs",
-      "description": "Includes runs waiting for input.",
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "h": 4,
-        "w": 6
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "—",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "—",
-                  "color": "#909399"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "horizontal"
       },
       "targets": [
         {
@@ -257,15 +116,15 @@
       ]
     },
     {
-      "id": 4,
+      "id": 1,
       "type": "stat",
-      "title": "Answer time P95",
-      "description": "Last hour, including time spent waiting for the learner.",
+      "title": "Answers (1h)",
+      "description": "Estimated committed answers, including successful retries.",
       "gridPos": {
-        "x": 18,
+        "x": 6,
         "y": 0,
-        "h": 4,
-        "w": 6
+        "w": 6,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -273,11 +132,19 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "short",
           "noValue": "—",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
           },
           "mappings": [
             {
@@ -298,7 +165,7 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": ""
         },
@@ -306,7 +173,10 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
       },
       "targets": [
         {
@@ -315,7 +185,163 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(swartz_chat_run_wall_seconds_bucket{job=\"swartz\",outcome=\"succeeded\"}[1h])))",
+          "expr": "sum(increase(swartz_chat_runs_total{job=\"swartz\",outcome=\"succeeded\"}[1h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Failed runs (1h)",
+      "description": "Estimated failed and interrupted runs. Excludes cancellations.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#909399"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_runs_total{job=\"swartz\",outcome=~\"failed|interrupted\"}[1h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 100,
+      "type": "stat",
+      "title": "Save failures (1h)",
+      "description": "Failed answer persistence attempts. A later retry can still succeed.",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#909399"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "text": {
+          "valueSize": 26
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_storage_failures_total{job=\"swartz\"}[1h]))",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -326,13 +352,13 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Questions and retries",
-      "description": "New committed admissions per 15 minutes. Idempotent replays are excluded.",
+      "title": "Chat admissions (15m)",
+      "description": "New admissions after commit. A retry reuses an existing question.",
       "gridPos": {
         "x": 0,
         "y": 4,
-        "h": 8,
-        "w": 12
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -348,11 +374,13 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
           }
         },
         "overrides": []
@@ -376,7 +404,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (kind) (increase(swartz_chat_admissions_total{job=\"swartz\"}[15m]))",
+          "expr": "sum by (kind)(increase(swartz_chat_admissions_total{job=\"swartz\"}[15m]))",
           "legendFormat": "{{kind}}",
           "instant": false,
           "range": true,
@@ -387,13 +415,13 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "Run outcomes",
-      "description": "Durable final transitions per 15 minutes. User cancellations remain separate.",
+      "title": "Run outcomes (15m)",
+      "description": "Committed terminal transitions, including runs that began before this window.",
       "gridPos": {
         "x": 12,
         "y": 4,
-        "h": 8,
-        "w": 12
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -409,14 +437,81 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 25,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "interrupted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "succeeded"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cancelled"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "tooltip": {
@@ -437,7 +532,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (outcome) (increase(swartz_chat_runs_total{job=\"swartz\"}[15m]))",
+          "expr": "sum by (outcome)(increase(swartz_chat_runs_total{job=\"swartz\"}[15m]))",
           "legendFormat": "{{outcome}}",
           "instant": false,
           "range": true,
@@ -448,13 +543,13 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "First visible text P95",
-      "description": "Run start and model request start have different clocks. Tool-only calls do not yield visible text.",
+      "title": "First text P95 (1h)",
+      "description": "Run dispatch to first nonempty text received by the server. Excludes restored runs, reasoning and tool-only output. P95 above 300 s is omitted.",
       "gridPos": {
         "x": 0,
         "y": 12,
-        "h": 8,
-        "w": 8
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -470,11 +565,12 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
           }
         },
         "overrides": []
@@ -498,20 +594,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\"}[15m])))",
-          "legendFormat": "From run start",
-          "instant": false,
-          "range": true,
-          "editorMode": "code"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(swartz_model_first_text_seconds_bucket{job=\"swartz\"}[15m])))",
-          "legendFormat": "Model call / {{provider}}",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\"}[1h])))\n  and (sum(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[1h])) >= 0.95 * (sum(rate(swartz_chat_first_text_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[1h])) > 0))",
+          "legendFormat": "Chat",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -521,13 +605,13 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Run duration P95",
-      "description": "Elapsed time across the full run, including pauses and waits. Estimated over 15 minutes.",
+      "title": "Run duration P95 (1h)",
+      "description": "Wall time to a committed outcome, including pauses, user input and save retries. P95 above one day is omitted.",
       "gridPos": {
-        "x": 8,
+        "x": 12,
         "y": 12,
-        "h": 8,
-        "w": 8
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -543,14 +627,31 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "tooltip": {
@@ -571,7 +672,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(swartz_chat_run_wall_seconds_bucket{job=\"swartz\"}[15m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome)(rate(swartz_chat_run_wall_seconds_bucket{job=\"swartz\"}[1h])))\n  and (sum by (outcome)(rate(swartz_chat_run_wall_seconds_bucket{job=\"swartz\",le=~\"86400([.]0)?\"}[1h])) >= 0.95 * (sum by (outcome)(rate(swartz_chat_run_wall_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[1h])) > 0))",
           "legendFormat": "{{outcome}}",
           "instant": false,
           "range": true,
@@ -582,13 +683,13 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Time waiting P95",
-      "description": "Completed waits for user input, resumption or an explicit save retry.",
+      "title": "Completed waits P95 (1h)",
+      "description": "Time spent waiting for the user, resumption or an explicit save retry. Excludes ongoing waits and P95 above one day.",
       "gridPos": {
-        "x": 16,
-        "y": 12,
-        "h": 8,
-        "w": 8
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -604,11 +705,12 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
           }
         },
         "overrides": []
@@ -632,7 +734,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, reason) (rate(swartz_chat_wait_wall_seconds_bucket{job=\"swartz\"}[15m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, reason)(rate(swartz_chat_wait_wall_seconds_bucket{job=\"swartz\"}[1h])))\n  and (sum by (reason)(rate(swartz_chat_wait_wall_seconds_bucket{job=\"swartz\",le=~\"86400([.]0)?\"}[1h])) >= 0.95 * (sum by (reason)(rate(swartz_chat_wait_wall_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[1h])) > 0))",
           "legendFormat": "{{reason}}",
           "instant": false,
           "range": true,
@@ -641,15 +743,15 @@
       ]
     },
     {
-      "id": 10,
+      "id": 101,
       "type": "timeseries",
-      "title": "Model calls by provider",
-      "description": "Calls in 15 minutes. Distinguishes rate limiting from provider failures and interruptions.",
+      "title": "Long chat events (1h)",
+      "description": "Estimated observations above the last finite bucket. These are not timeouts.",
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 20,
-        "h": 8,
-        "w": 12
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -665,11 +767,13 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
           }
         },
         "overrides": []
@@ -693,8 +797,179 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (provider, outcome) (increase(swartz_model_calls_total{job=\"swartz\"}[15m]))",
-          "legendFormat": "{{provider}} / {{outcome}}",
+          "expr": "sum(increase(swartz_chat_first_text_seconds_count{job=\"swartz\"}[1h])) - sum(increase(swartz_chat_first_text_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[1h]))",
+          "legendFormat": "First text > 5 min",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_run_wall_seconds_count{job=\"swartz\"}[1h])) - sum(increase(swartz_chat_run_wall_seconds_bucket{job=\"swartz\",le=~\"86400([.]0)?\"}[1h]))",
+          "legendFormat": "Run > 1 day",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_chat_wait_wall_seconds_count{job=\"swartz\"}[1h])) - sum(increase(swartz_chat_wait_wall_seconds_bucket{job=\"swartz\",le=~\"86400([.]0)?\"}[1h]))",
+          "legendFormat": "Wait > 1 day",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "title": "Model calls",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "id": 102,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Model outcomes (15m)",
+      "description": "Completed model calls across tasks. A call interruption may be a pause. Provider errors exclude rate limits.",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 25,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other errors"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Rate limit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_model_calls_total{job=\"swartz\",outcome=\"success\"}[15m]))",
+          "legendFormat": "Success",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_model_calls_total{job=\"swartz\",outcome=\"provider_rate_limit\"}[15m]))",
+          "legendFormat": "Rate limit",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_model_calls_total{job=\"swartz\",outcome=\"interrupted\"}[15m]))",
+          "legendFormat": "Interrupted",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_model_calls_total{job=\"swartz\",outcome!~\"success|provider_rate_limit|interrupted\"}[15m]))",
+          "legendFormat": "Other errors",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -703,14 +978,14 @@
     },
     {
       "id": 11,
-      "type": "timeseries",
-      "title": "Model calls by task",
-      "description": "Includes agent model turns, delegated work and editorial tasks.",
+      "type": "bargauge",
+      "title": "Calls by task",
+      "description": "Six busiest purposes by estimated completions over the selected range. Excludes calls with no observed outcome.",
       "gridPos": {
         "x": 12,
-        "y": 20,
-        "h": 8,
-        "w": 12
+        "y": 29,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -719,32 +994,33 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "—",
+          "noValue": "No observations",
           "color": {
-            "mode": "palette-classic"
+            "mode": "continuous-BlPu"
           },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
         },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
         }
       },
       "targets": [
@@ -754,24 +1030,86 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (purpose) (increase(swartz_model_calls_total{job=\"swartz\"}[15m]))",
+          "expr": "topk(6, sum by (purpose)(increase(swartz_model_calls_total{job=\"swartz\"}[$__range])) > 0)",
           "legendFormat": "{{purpose}}",
-          "instant": false,
-          "range": true,
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "type": "bargauge",
+      "title": "Calls by provider",
+      "description": "Six busiest providers by estimated completions in the selected range. Custom models are grouped by vendor.",
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, sum by (provider)(increase(swartz_model_calls_total{job=\"swartz\"}[$__range])) > 0)",
+          "legendFormat": "{{provider}}",
+          "instant": true,
+          "range": false,
           "editorMode": "code"
         }
       ]
     },
     {
       "id": 12,
-      "type": "timeseries",
-      "title": "Provider rate limits",
-      "description": "Proportion of observed calls that reached a rate limit in 15 minutes.",
+      "type": "bargauge",
+      "title": "Rate limit share by provider",
+      "description": "Rate-limited completions divided by all observed completions per provider. Six highest shares over the selected range.",
       "gridPos": {
-        "x": 0,
-        "y": 28,
-        "h": 8,
-        "w": 12
+        "x": 12,
+        "y": 37,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -780,33 +1118,33 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "noValue": "—",
+          "noValue": "No observations",
           "color": {
-            "mode": "palette-classic"
+            "mode": "continuous-BlPu"
           },
-          "min": 0,
-          "max": 1,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
         },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
         }
       },
       "targets": [
@@ -816,24 +1154,24 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (provider) (increase(swartz_model_calls_total{job=\"swartz\",outcome=\"provider_rate_limit\"}[15m])) or sum by (provider) (increase(swartz_model_calls_total{job=\"swartz\"}[15m])) * 0) / (sum by (provider) (increase(swartz_model_calls_total{job=\"swartz\"}[15m])) > 0)",
+          "expr": "topk(6, (sum by (provider)(increase(swartz_model_calls_total{job=\"swartz\",outcome=\"provider_rate_limit\"}[$__range])) or sum by (provider)(increase(swartz_model_calls_total{job=\"swartz\"}[$__range])) * 0) / (sum by (provider)(increase(swartz_model_calls_total{job=\"swartz\"}[$__range])) > 0))",
           "legendFormat": "{{provider}}",
-          "instant": false,
-          "range": true,
+          "instant": true,
+          "range": false,
           "editorMode": "code"
         }
       ]
     },
     {
       "id": 13,
-      "type": "timeseries",
-      "title": "Chat model duration P95",
-      "description": "Only the main conversation streaming loop is timed, including time before the first visible text.",
+      "type": "bargauge",
+      "title": "Chat model latency P95",
+      "description": "Six slowest providers for successful chat calls over the selected range. Excludes other tasks and P95 above 300 s.",
       "gridPos": {
-        "x": 12,
-        "y": 28,
-        "h": 8,
-        "w": 12
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -842,32 +1180,33 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "noValue": "—",
+          "noValue": "No observations",
           "color": {
-            "mode": "palette-classic"
+            "mode": "continuous-BlPu"
           },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
         },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
         }
       },
       "targets": [
@@ -877,10 +1216,72 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, provider, outcome) (rate(swartz_model_call_seconds_bucket{job=\"swartz\"}[15m])))",
-          "legendFormat": "{{provider}} / {{outcome}}",
-          "instant": false,
-          "range": true,
+          "expr": "topk(6, histogram_quantile(0.95, sum by (le, provider)(rate(swartz_model_call_seconds_bucket{job=\"swartz\",outcome=\"success\"}[$__range])))\n  and (sum by (provider)(rate(swartz_model_call_seconds_bucket{job=\"swartz\",outcome=\"success\",le=~\"300([.]0)?\"}[$__range])) >= 0.95 * (sum by (provider)(rate(swartz_model_call_seconds_bucket{job=\"swartz\",outcome=\"success\",le=\"+Inf\"}[$__range])) > 0)))",
+          "legendFormat": "{{provider}}",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "type": "bargauge",
+      "title": "Model time to first text P95",
+      "description": "Chat model call start to first nonempty text. Includes calls that later failed. Six highest P95 values up to 300 s over the selected range.",
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, histogram_quantile(0.95, sum by (le, provider)(rate(swartz_model_first_text_seconds_bucket{job=\"swartz\"}[$__range])))\n  and (sum by (provider)(rate(swartz_model_first_text_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[$__range])) >= 0.95 * (sum by (provider)(rate(swartz_model_first_text_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[$__range])) > 0)))",
+          "legendFormat": "{{provider}}",
+          "instant": true,
+          "range": false,
           "editorMode": "code"
         }
       ]
@@ -888,13 +1289,13 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Reported token volume",
-      "description": "Only usage returned by providers is counted. Missing usage is not estimated.",
+      "title": "Reported tokens (1h)",
+      "description": "Input and output reported by providers across tasks. Missing usage is excluded.",
       "gridPos": {
         "x": 0,
-        "y": 36,
-        "h": 8,
-        "w": 12
+        "y": 53,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -910,11 +1311,13 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
           }
         },
         "overrides": []
@@ -938,8 +1341,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (provider, direction) (increase(swartz_model_tokens_total{job=\"swartz\"}[1h]))",
-          "legendFormat": "{{provider}} / {{direction}}",
+          "expr": "sum by (direction)(increase(swartz_model_tokens_total{job=\"swartz\"}[1h]))",
+          "legendFormat": "{{direction}}",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -949,13 +1352,13 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Output token throughput",
-      "description": "Reported output tokens per wall-clock second across all tasks. This does not measure per-stream decoding speed.",
+      "title": "Output tokens per second (5m)",
+      "description": "Aggregate reported output per wall-clock second. This does not measure the decoding speed of one stream.",
       "gridPos": {
         "x": 12,
-        "y": 36,
-        "h": 8,
-        "w": 12
+        "y": 53,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -963,7 +1366,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "suffix:tokens/s",
           "noValue": "—",
           "color": {
             "mode": "palette-classic"
@@ -971,11 +1374,12 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 7,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4
           }
         },
         "overrides": []
@@ -999,8 +1403,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (provider) (rate(swartz_model_tokens_total{job=\"swartz\",direction=\"output\"}[5m]))",
-          "legendFormat": "{{provider}} tokens/s",
+          "expr": "sum(rate(swartz_model_tokens_total{job=\"swartz\",direction=\"output\"}[5m]))",
+          "legendFormat": "Output",
           "instant": false,
           "range": true,
           "editorMode": "code"
@@ -1008,15 +1412,28 @@
       ]
     },
     {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Tool executions",
-      "description": "Completed calls in 15 minutes. Unknown tool names share one label.",
+      "title": "Tools and subagents",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "id": 105,
       "gridPos": {
         "x": 0,
-        "y": 44,
-        "h": 8,
-        "w": 12
+        "y": 61,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Tool outcomes (15m)",
+      "description": "Completed calls, including delegated work. A tool error does not determine the final chat outcome.",
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -1032,11 +1449,96 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 25,
             "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome)(increase(swartz_agent_tool_seconds_count{job=\"swartz\"}[15m]))",
+          "legendFormat": "{{outcome}}",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "type": "timeseries",
+      "title": "Calls over 5 minutes (1h)",
+      "description": "Estimated tool and chat model calls above the 300 s histogram limit.",
+      "gridPos": {
+        "x": 12,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "spanNulls": false,
+            "pointSize": 4,
+            "axisSoftMax": 1
           }
         },
         "overrides": []
@@ -1060,24 +1562,98 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (tool, outcome) (increase(swartz_agent_tool_seconds_count{job=\"swartz\"}[15m]))",
-          "legendFormat": "{{tool}} / {{outcome}}",
+          "expr": "sum(increase(swartz_agent_tool_seconds_count{job=\"swartz\"}[1h])) - sum(increase(swartz_agent_tool_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[1h]))",
+          "legendFormat": "Tools",
           "instant": false,
           "range": true,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(swartz_model_call_seconds_count{job=\"swartz\"}[1h])) - sum(increase(swartz_model_call_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[1h]))",
+          "legendFormat": "Chat model",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 107,
+      "type": "bargauge",
+      "title": "Calls by tool",
+      "description": "Six busiest tools by estimated completed calls in the selected range.",
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No observations",
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk(6, sum by (tool)(increase(swartz_agent_tool_seconds_count{job=\"swartz\"}[$__range])) > 0)",
+          "legendFormat": "{{tool}}",
+          "instant": true,
+          "range": false,
           "editorMode": "code"
         }
       ]
     },
     {
       "id": 17,
-      "type": "timeseries",
-      "title": "Tool and subagent duration P95",
-      "description": "Measured at dispatch, including delegated execution and excluding subsequent user decisions.",
+      "type": "bargauge",
+      "title": "Tool duration P95",
+      "description": "Six slowest tools by P95 over the selected range. Includes delegated execution and excludes later user decisions. P95 above 300 s is omitted.",
       "gridPos": {
         "x": 12,
-        "y": 44,
-        "h": 8,
-        "w": 12
+        "y": 70,
+        "w": 12,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -1086,32 +1662,33 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "noValue": "—",
+          "noValue": "No observations",
           "color": {
-            "mode": "palette-classic"
+            "mode": "continuous-BlPu"
           },
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "sizing": "auto",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
         },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
+        "minVizHeight": 16,
+        "maxVizHeight": 72,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 17
         }
       },
       "targets": [
@@ -1121,10 +1698,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, tool) (rate(swartz_agent_tool_seconds_bucket{job=\"swartz\"}[15m])))",
+          "expr": "topk(6, histogram_quantile(0.95, sum by (le, tool)(rate(swartz_agent_tool_seconds_bucket{job=\"swartz\"}[$__range])))\n  and (sum by (tool)(rate(swartz_agent_tool_seconds_bucket{job=\"swartz\",le=~\"300([.]0)?\"}[$__range])) >= 0.95 * (sum by (tool)(rate(swartz_agent_tool_seconds_bucket{job=\"swartz\",le=\"+Inf\"}[$__range])) > 0)))",
           "legendFormat": "{{tool}}",
-          "instant": false,
-          "range": true,
+          "instant": true,
+          "range": false,
           "editorMode": "code"
         }
       ]
@@ -1132,13 +1709,13 @@
     {
       "id": 18,
       "type": "logs",
-      "title": "Completed runs and textbook jobs",
-      "description": "Expand a run to see its trace link. Search in Loki by the run_id field for the same run across resumptions.",
+      "title": "Chat and editing events",
+      "description": "Expand a record to open its trace when available. Search by run_id in Loki to follow a resumed run. Up to 100 recent records.",
       "gridPos": {
         "x": 0,
-        "y": 52,
-        "h": 10,
-        "w": 24
+        "y": 78,
+        "w": 24,
+        "h": 8
       },
       "datasource": {
         "type": "loki",
@@ -1154,7 +1731,8 @@
         "enableLogDetails": true,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
-        "dedupStrategy": "none"
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
       },
       "targets": [
         {

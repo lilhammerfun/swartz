@@ -20,7 +20,22 @@ pub(crate) fn connect() -> Option<ConnectionManager> {
         .set_connection_timeout(Some(BUDGET))
         .set_number_of_retries(0);
     match Client::open(url).and_then(|c| ConnectionManager::new_lazy_with_config(c, config)) {
-        Ok(conn) => Some(conn),
+        Ok(conn) => {
+            // Establish a baseline before the first lookup. Otherwise a rare
+            // fallback first scraped at one is invisible to increase(). Leave
+            // these series absent when the application runs without a cache.
+            for cache in ["activity", "edition"] {
+                for outcome in ["hit", "miss", "invalid", "error"] {
+                    metrics::counter!("swartz_cache_reads_total", "cache" => cache, "outcome" => outcome)
+                        .increment(0);
+                }
+                for outcome in ["ok", "error"] {
+                    metrics::counter!("swartz_cache_writes_total", "cache" => cache, "outcome" => outcome)
+                        .increment(0);
+                }
+            }
+            Some(conn)
+        }
         Err(_) => {
             tracing::warn!("Redis configuration unavailable, reading from PostgreSQL");
             None
