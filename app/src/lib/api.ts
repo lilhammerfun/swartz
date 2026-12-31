@@ -200,6 +200,9 @@ export function errorText(error: unknown): string {
           "Provider rate limit reached. Try again later.",
         ),
         provider_timeout: translate("The provider timed out. Try again later."),
+        model_request_failed: translate(
+          "The model request could not be completed. Check the task log for details.",
+        ),
         provider_network: translate(
           "Couldn’t reach the provider. Check the base URL and network.",
         ),

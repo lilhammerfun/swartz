@@ -4,7 +4,7 @@ use super::web::web_url;
 use crate::models::web::{Illustration, Original};
 use reqwest::{Client, Url, header::CONTENT_TYPE};
 use scraper::{Html, Selector};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
 
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -92,7 +92,10 @@ async fn get(
 }
 
 /// Project only image links from the article. Do not return raw HTML or scripts.
-fn collect<'a>(page: &Url, links: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Illustration> {
+pub(super) fn collect<'a>(
+    page: &Url,
+    links: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Vec<Illustration> {
     let mut urls = std::collections::HashSet::new();
     links
         .filter_map(|(src, alt)| {
@@ -111,8 +114,34 @@ fn collect<'a>(page: &Url, links: impl Iterator<Item = (&'a str, &'a str)>) -> V
         .collect()
 }
 
+/// Project attributed originals from Responses API search items only. The
+/// thumbnail and any image-like strings in assistant text stay out of the book.
+pub(crate) fn hosted(raw: &Value) -> impl Iterator<Item = Illustration> + '_ {
+    raw["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "web_search_call" && item["status"] == "completed")
+        .flat_map(|item| item["results"].as_array().into_iter().flatten())
+        .filter(|item| item["type"] == "image_result")
+        .filter_map(|item| {
+            let page = web_url(item["source_website_url"].as_str()?)?;
+            let url = web_url(item["image_url"].as_str()?)?;
+            (public(&page) && public(&url)).then(|| Illustration {
+                url: url.into(),
+                page: page.into(),
+                alt: item["caption"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(256)
+                    .collect(),
+            })
+        })
+}
+
 /// Prefer document content over navigation logos where a page exposes a main region.
-fn markup(page: &Url, html: &str) -> Vec<Illustration> {
+fn markup(page: &Url, html: &str, include_images: bool) -> Value {
     static MAIN: LazyLock<Selector> =
         LazyLock::new(|| Selector::parse("article, main, [role=main]").unwrap());
     static IMG: LazyLock<Selector> =
@@ -122,24 +151,63 @@ fn markup(page: &Url, html: &str) -> Vec<Illustration> {
         .select(&MAIN)
         .next()
         .unwrap_or_else(|| doc.root_element());
-    collect(
+    static TITLE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("title").unwrap());
+    let title = doc
+        .select(&TITLE)
+        .next()
+        .map(|node| node.text().collect::<String>());
+    let text = scope
+        .descendants()
+        .filter_map(|node| {
+            let text = node.value().as_text()?;
+            (!node
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|ancestor| {
+                    matches!(
+                        ancestor.value().name(),
+                        "script" | "style" | "noscript" | "template" | "nav" | "footer" | "head"
+                    )
+                }))
+            .then_some(text.trim())
+            .filter(|s| !s.is_empty())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut result = json!({"url":page.as_str(), "title":title, "content":text});
+    if include_images {
+        result["images"] = json!(collect(
+            page,
+            scope.select(&IMG).filter_map(|img| {
+                Some((
+                    img.attr("data-src").or_else(|| img.attr("src"))?,
+                    img.attr("alt").unwrap_or_default(),
+                ))
+            }),
+        ));
+    }
+    result
+}
+
+/// Read a public article and any requested references from the same bounded response.
+pub(super) async fn read_page(http: &Client, page: &Url, include_images: bool) -> Option<Value> {
+    let (canonical, _, bytes) = get(
+        http,
         page,
-        scope.select(&IMG).filter_map(|img| {
-            Some((
-                img.attr("data-src").or_else(|| img.attr("src"))?,
-                img.attr("alt").unwrap_or_default(),
-            ))
-        }),
+        PAGE_BYTES,
+        &["text/html", "application/xhtml+xml"],
     )
+    .await?;
+    Some(markup(
+        &canonical,
+        &String::from_utf8_lossy(&bytes),
+        include_images,
+    ))
 }
 
 /// Use native extraction when available. Text-only providers need a bounded
 /// read of the public HTML to recover the original image links and captions.
-pub(super) async fn references(
-    http: &Client,
-    page: &Url,
-    native: &Value,
-) -> Option<Vec<Illustration>> {
+pub(super) async fn references(http: &Client, page: &Url, native: &Value) -> Option<Value> {
     if let Some(images) = native.as_array() {
         let images = collect(
             page,
@@ -151,17 +219,10 @@ pub(super) async fn references(
             }),
         );
         if !images.is_empty() {
-            return Some(images);
+            return Some(json!(images));
         }
     }
-    let (canonical, _, bytes) = get(
-        http,
-        page,
-        PAGE_BYTES,
-        &["text/html", "application/xhtml+xml"],
-    )
-    .await?;
-    Some(markup(&canonical, &String::from_utf8_lossy(&bytes)))
+    Some(read_page(http, page, true).await?["images"].take())
 }
 
 /// Original image bytes must agree with their claimed type. Never serve
@@ -192,15 +253,18 @@ mod tests {
     #[test]
     fn only_public_content_images() {
         let page = Url::parse("https://docs.example.org/foundry/guide/").unwrap();
-        let images = markup(
+        let result = markup(
             &page,
-            r#"<img src="/logo.png"><main>
+            r#"<img src="/logo.png"><main>Diagram<script>hidden</script>
             <img src="../os.png" alt="A &amp; B"><img src="/foundry/os.png#dup">
             <img src="data:image/svg+xml,..."><img src="https://127.0.0.1/file">
             <img src="https://[::1]/file"><img src="https://user:password@docs.example.org/">
             <img src="//other.example.org:8000/x"><img src="http://other.example.org/p">
             <img data-src="//cdn.example.org/two.png"></main>"#,
+            true,
         );
+        assert_eq!(result["content"], "Diagram");
+        let images: Vec<Illustration> = serde_json::from_value(result["images"].clone()).unwrap();
         assert_eq!(images.len(), 2);
         assert_eq!(images[0].url, "https://docs.example.org/foundry/os.png");
         assert_eq!(images[0].alt, "A & B");

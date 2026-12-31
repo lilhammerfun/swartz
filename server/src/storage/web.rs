@@ -3,13 +3,13 @@ use crate::models::{Error, Result, web::WebConnection};
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
-/// Public account settings never read key material.
+/// Public account settings never read key material. Legacy DeepSeek pins
+/// imply both flags are off. Ignore them on read and clear them on selection
+/// so the previous release can still use the same database after rollback.
 #[derive(sqlx::FromRow, Default)]
 pub(crate) struct Settings {
     /// Use the active model provider only when explicitly enabled.
     pub model_search: bool,
-    /// Selected DeepSeek model connection, cleared automatically on deletion.
-    deepseek_connection_id: Option<Uuid>,
     /// Only active when the user explicitly selects the saved Tavily key.
     tavily_enabled: bool,
     /// Random credential identifier also used to bind authenticated encryption.
@@ -24,7 +24,7 @@ impl Settings {
         if self.tavily_enabled {
             self.tavily_id.map(WebConnection::Tavily)
         } else {
-            self.deepseek_connection_id.map(WebConnection::DeepSeek)
+            None
         }
     }
 }
@@ -32,34 +32,13 @@ impl Settings {
 /// Use the caller's transaction during admission to avoid acquiring another pool connection.
 pub(crate) async fn settings(db: impl PgExecutor<'_>, owner: Uuid) -> Result<Settings> {
     Ok(sqlx::query_as(
-        "SELECT w.model_search,c.id AS deepseek_connection_id,w.tavily_enabled,w.tavily_id,w.tavily_key_suffix
-        FROM swartz.web_settings w LEFT JOIN swartz.model_connections c
-        ON c.id=w.deepseek_connection_id AND c.owner_id=w.owner_id AND c.base_url IS NULL
-        WHERE w.owner_id=$1",
+        "SELECT model_search,tavily_enabled,tavily_id,tavily_key_suffix
+        FROM swartz.web_settings WHERE owner_id=$1",
     )
     .bind(owner)
     .fetch_optional(db)
     .await?
     .unwrap_or_default())
-}
-
-/// Authorize the model connection in the same statement that saves the preference.
-pub(crate) async fn select_deepseek(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<()> {
-    let saved = sqlx::query(
-        "INSERT INTO swartz.web_settings(owner_id,deepseek_connection_id)
-        SELECT owner_id,id FROM swartz.model_connections
-        WHERE owner_id=$1 AND id=$2 AND provider_id='deepseek' AND base_url IS NULL
-        ON CONFLICT(owner_id) DO UPDATE SET deepseek_connection_id=excluded.deepseek_connection_id,
-            model_search=false,tavily_enabled=false",
-    )
-    .bind(owner)
-    .bind(id)
-    .execute(pool)
-    .await?;
-    if saved.rows_affected() == 0 {
-        return Err(Error::NotFound);
-    }
-    Ok(())
 }
 
 /// Replace the key and selection together so a subsequent turn sees a consistent credential.
@@ -108,7 +87,7 @@ pub(crate) async fn set_model_search(pool: &PgPool, owner: Uuid, enabled: bool) 
     Ok(())
 }
 
-/// Forget only Tavily, leaving a selected DeepSeek connection intact.
+/// Forget only Tavily, preserving the current model preference.
 pub(crate) async fn delete_tavily(pool: &PgPool, owner: Uuid) -> Result<()> {
     sqlx::query(
         "UPDATE swartz.web_settings SET tavily_enabled=false, tavily_id=NULL,

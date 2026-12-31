@@ -125,10 +125,8 @@ async fn capabilities(
     if s.config.terminal_image.is_some() {
         tools.push("bash");
     }
-    let web = crate::services::web::resolve(&s.pool, u, &c, id).await?;
-    if matches!(web, Some(crate::models::web::WebConnection::Native(_))) {
-        tools.push("web_search");
-    } else if web.is_some() {
+    let web = crate::services::web::resolve(&s.pool, u, &c, id, None).await?;
+    if web.is_some() {
         tools.extend(["web_search", "web_fetch"]);
     }
     Ok(Json(

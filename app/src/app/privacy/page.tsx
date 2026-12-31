@@ -73,10 +73,16 @@ export default function Privacy() {
         </p>
         <p>
           Your chosen AI provider receives prompts and relevant context, which
-          can include attachments, note excerpts and tool results. When you
-          enable web access, DeepSeek or Tavily can receive search queries and
-          URLs. Terminal commands run in an isolated environment. Providers
-          handle requests under their own policies.
+          can include attachments, note excerpts and tool results. Terminal
+          commands run in an isolated environment.
+        </p>
+        <p>
+          When you enable web access, your model provider or Tavily may receive
+          search queries and URLs, depending on your search settings. Swartz may
+          also request pages and original images directly from public websites.
+          Swartz may send selected images to the model you use to write your
+          textbook and save illustrations with the book. Providers handle
+          requests under their own policies.
         </p>
       </section>
       <section>

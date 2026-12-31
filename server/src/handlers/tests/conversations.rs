@@ -10,12 +10,6 @@ async fn automatic_chat_tools(pool: PgPool) {
     let (server, user, _) = test_server(&pool, &model, Some("sandbox-fixture")).await;
     let id = user.create("/model-connections",
         json!({"providerId":"deepseek","baseUrl":"https://gateway.example.com/v1","apiKey":"fixture"})).await;
-    let ds = user
-        .create(
-            "/model-connections",
-            json!({"providerId":"deepseek","apiKey":"direct-fixture"}),
-        )
-        .await;
     let project = user
         .create("/projects", json!({"title":"Study","background":""}))
         .await;
@@ -33,7 +27,7 @@ async fn automatic_chat_tools(pool: PgPool) {
     user.request(
         Method::PUT,
         "/web-settings",
-        json!({"provider":"deepseek","connectionId":ds}),
+        json!({"provider":"tavily","apiKey":"search-fixture"}),
         StatusCode::NO_CONTENT,
     )
     .await;

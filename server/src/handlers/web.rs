@@ -8,7 +8,6 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 /// Choose the active model, a specific external credential, or no search.
 #[derive(Deserialize)]
@@ -23,8 +22,6 @@ enum Selection {
     None,
     /// Use search supplied by the current model provider.
     Model,
-    /// Refer to an existing, owned connection. Never copy the model key.
-    DeepSeek { connection_id: Uuid },
     /// An omitted key reselects the previously saved Tavily credential.
     Tavily { api_key: Option<String> },
 }
@@ -46,9 +43,6 @@ async fn save(
     match input {
         Selection::None | Selection::Model => {
             web::set_model_search(&state.pool, user, matches!(input, Selection::Model)).await?
-        }
-        Selection::DeepSeek { connection_id } => {
-            web::select_deepseek(&state.pool, user, connection_id).await?
         }
         Selection::Tavily { api_key: Some(key) } => {
             services::web::save_tavily(&state, user, &key).await?

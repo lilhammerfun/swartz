@@ -25,6 +25,11 @@ test("Switching languages updates non-React messages and preserves literal user 
       title + "的操作",
     );
     assert.equal(errorText(error), "请输入名称或问题。");
+    assert.equal(
+      errorText(new ApiError("model_request_failed", 422)),
+      "模型请求未完成，请查看任务日志了解原因。",
+    );
+    assert.match(errorText(new ApiError("provider_network", 422)), /网络/);
     assert.equal(translate("Unknown {{title}}", { title }), "Unknown " + title);
   } finally {
     await i18n.changeLanguage("en");

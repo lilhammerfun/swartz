@@ -211,7 +211,7 @@ pub(crate) async fn source(pool: &PgPool, job: &Job) -> Result<Source> {
         "SELECT (r.request_snapshot->>'connectionId')::uuid AS connection,
         r.request_snapshot->>'modelId' AS model,t.id AS thread,
         ARRAY(SELECT item->>'output' FROM jsonb_array_elements(r.activity->'tools') item
-            WHERE $4 AND item->>'name'='web_fetch' AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
+            WHERE $4 AND item->>'name' IN ('web_fetch','web_search') AND item->>'status'='completed' AND item->>'output' IS NOT NULL) AS pages,
         r.request_snapshot->'textbook' AS textbook, coalesce(r.request_snapshot->'options','{}'::jsonb) AS options
         FROM swartz.runs r JOIN swartz.threads t ON t.id=r.thread_id
         JOIN swartz.threads root ON root.id=t.root_thread_id

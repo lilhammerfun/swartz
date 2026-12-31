@@ -150,13 +150,6 @@ async fn gateway_connection(pool: PgPool) {
     }
     assert!(!saved.to_string().contains("gateway-fixture"));
     assert!(user.get(&format!("{path}/capabilities")).await["webConnection"].is_null());
-    user.request(
-        Method::PUT,
-        "/web-settings",
-        json!({"provider":"deepseek","connectionId":id}),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
     other
         .request(Method::POST, &test, request.clone(), StatusCode::NOT_FOUND)
         .await;

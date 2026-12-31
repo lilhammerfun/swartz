@@ -1,6 +1,7 @@
 //! Commission a complete book from approved learning documents. Each paid step
 //! uses the existing Rig transport, teaching guidance, permissions and ledger.
 //! The worker schedules independent steps and never receives editorial content.
+use super::illustrations::Illustrations;
 use super::{authoring, connections, pedagogy, reading::ReadSections, web};
 use crate::{
     AppState,
@@ -19,8 +20,8 @@ use crate::{
 };
 use rig::AgentBuilder;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
-use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 /// Apply chat and direct commands to the exact live workflow owned by this project.
@@ -83,7 +84,10 @@ pub(crate) async fn admit(
             &author.model_id,
             None,
         )?;
-        if !tools || web::resolve(&mut *db, user, &credential, id).await? != Some(grant) {
+        if !tools
+            || web::resolve(&mut *db, user, &credential, id, Some(&author.model_id)).await?
+                != Some(grant)
+        {
             return Err(Error::Invalid("web_unavailable"));
         }
     }
@@ -141,8 +145,7 @@ afresh, retaining verified substance, sources and required illustrations.
 Write targetKeys in order as Markdown. Use number for printed positions.
 Replace revised bodies in full. Append only new prose to continueKeys.
 If space runs out, defer later headings and set continueKey only for an
-unfinished last passage. Keep evidence concise. Embed only exact web_fetch
-images with source links.
+unfinished last passage. Keep evidence concise. Preserve image source links.
 "#;
 
 /// Only a dedicated introduction omits the technical guide. An opening
@@ -323,11 +326,13 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
             author.connection_id,
             &options,
             &connection,
+            &author.model_id,
         )
         .await?
     } else {
         None
     };
+    let vision = connection.accepts_images(&author.model_id);
     let model = connection.connect(&author.model_id, state.model_transport.clone())?;
     let records = material(&work, step, tools);
     let mut agent = AgentBuilder::new(model)
@@ -361,19 +366,18 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
     if tools && step != Step::Outline && !introduction_only {
         agent = agent.tool(ReadSections::Editor(Arc::new(work.draft.book.clone())));
     }
+    let images = Illustrations::default();
     if let Some(access) = research {
-        agent = access.attach(agent, state);
+        agent = images.attach(access.attach(agent, state, true), state, vision);
     }
-    let mut pages = BTreeMap::new();
     match step {
         Step::Outline => {
-            work.draft.book.dialogue = Some(
-                authoring::structured_result(agent, &records, tools, turns, stage, None).await?,
-            );
+            work.draft.book.dialogue =
+                Some(authoring::structured_result(agent, &records, tools, turns, stage).await?);
         }
         Step::Design => {
             let design: Design =
-                authoring::structured_result(agent, &records, tools, turns, stage, None).await?;
+                authoring::structured_result(agent, &records, tools, turns, stage).await?;
             work.draft.design(design)?;
         }
         Step::Prepare { .. } => unreachable!(),
@@ -395,13 +399,12 @@ pub(crate) async fn write(state: &AppState, id: Uuid, revision: i64, step: Step)
                 tools,
                 turns,
                 stage,
-                Some(&mut pages),
             )
             .await?;
             work.draft.write(chapter, prose, work.depth)?;
         }
         Step::Publish => unreachable!(),
     }
-    let originals = authoring::illustrations(state, work.book, &work.draft.book, pages).await?;
+    let originals = images.originals(state, work.book, &work.draft.book).await?;
     drafts::save(&state.pool, work, originals).await
 }

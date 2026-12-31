@@ -165,7 +165,7 @@ pub(super) async fn send(
     )?;
     let has_terminal = state.config.terminal_image.is_some();
     let web_connection = if supports_tools && requested.web != Some(false) {
-        crate::services::web::resolve(&mut *tx, user, &c, connection).await?
+        crate::services::web::resolve(&mut *tx, user, &c, connection, Some(&model)).await?
     } else {
         None
     };
@@ -377,7 +377,14 @@ pub(super) async fn retry(
     if input.options.web
         && (input.options.web_connection.is_none()
             || input.options.web_connection
-                != crate::services::web::resolve(&mut *tx, user, &c, input.connection_id).await?)
+                != crate::services::web::resolve(
+                    &mut *tx,
+                    user,
+                    &c,
+                    input.connection_id,
+                    Some(&input.model_id),
+                )
+                .await?)
     {
         return Err(Error::Invalid("web_unavailable"));
     }

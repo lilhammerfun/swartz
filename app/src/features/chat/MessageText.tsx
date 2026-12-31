@@ -25,7 +25,6 @@ import {
   IconCheck,
   IconCopy,
   IconExternalLink,
-  IconDownload,
   IconX,
 } from "@tabler/icons-react";
 
@@ -36,8 +35,7 @@ const Sources = createContext(sourceIndex());
 export type ImageSources = Record<string, { id: string; page: string }>;
 const Images = createContext<ImageSources | undefined>(undefined);
 
-/** Linked thumbnails may also be wrapped in emphasis. Their full-size and
- * download actions must not be nested inside another interactive link. */
+/** Avoid nesting the full-size image link inside a Markdown link. */
 function containsImage(node: ElementContent): boolean {
   return (
     node.type === "element" &&
@@ -70,38 +68,20 @@ const components: Components = {
     }
     const original = "/api/v1/textbook/images/" + image.id;
     return (
-      <span className="my-3 block">
-        <a
-          href={original}
-          target="_blank"
-          rel="noreferrer"
-          title={tr("Open full-size image")}
-        >
-          <img
-            className="mx-auto block max-w-full"
-            loading="lazy"
-            src={original}
-            alt={props.alt || tr("Textbook illustration")}
-          />
-        </a>
-        <span className="mt-2 flex select-none flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm">
-          <a
-            className="inline-flex items-center gap-1"
-            href={image.page}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {tr("View source")} <IconExternalLink size={14} />
-          </a>
-          <a
-            className="inline-flex items-center gap-1"
-            href={original}
-            download={url.pathname.split("/").pop() || "illustration"}
-          >
-            <IconDownload size={14} /> {tr("Download image")}
-          </a>
-        </span>
-      </span>
+      <a
+        className="my-3 block"
+        href={original}
+        target="_blank"
+        rel="noreferrer"
+        title={tr("Open full-size image")}
+      >
+        <img
+          className="mx-auto block max-w-full"
+          loading="lazy"
+          src={original}
+          alt={props.alt || tr("Textbook illustration")}
+        />
+      </a>
     );
   },
   "answer-body": AnswerBody,

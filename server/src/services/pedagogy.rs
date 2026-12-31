@@ -276,7 +276,7 @@ conditions. Ask whether a different setup could do what this one cannot.
 Distinguish assumptions, observations and conclusions. Use verified
 originals when requested. Label illustrative code and schematic models.
 Never present invented syntax as a product API.
-For original diagrams use fenced mermaid blocks unless another format is requested.
+For diagrams you draw yourself use fenced mermaid blocks unless another format is requested.
 Prefer top-to-bottom layouts, short labels and meaningful arrows. Quote flowchart labels
 with punctuation. Give each diagram one purpose and explain the insight. Use plain-text
 art only on request. Preserve code, quotation and terminal formatting.
