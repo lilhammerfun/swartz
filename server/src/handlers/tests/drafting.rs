@@ -78,10 +78,16 @@ fn dialogue(question: &str) -> Value {
     })
 }
 
-/// Decode the editorial input independently of system instructions and schemas.
+/// Planning sends JSON alone. A teaching request carries a Rig text
+/// document followed by the learner's question on the chat wire.
 fn writing_input(request: &Value) -> Value {
-    let message = request["messages"].as_array().unwrap().last().unwrap();
-    serde_json::from_str(message["content"].as_str().unwrap()).unwrap()
+    let content = &request["messages"].as_array().unwrap().last().unwrap()["content"];
+    if let Some(text) = content.as_str() {
+        return serde_json::from_str(text).unwrap();
+    }
+    let document = content[0]["text"].as_str().unwrap();
+    let data = document.lines().find(|line| line.starts_with('{')).unwrap();
+    serde_json::from_str(data).unwrap()
 }
 
 /// Exercise a sample via chat approval. Even when the project auto-publishes,
@@ -176,7 +182,7 @@ async fn sample(pool: PgPool, chapter: bool) {
     // An unknown key in a later chapter must not give the first writer
     // that chapter's answer, or alter the approved plan.
     let design = result(json!({"title":"Routes","guide":"Use the same map.",
-               "brief":{"reason":"Start here.","discoveryChapters":["n1","n1","unknown"]}}));
+        "brief":{"reason":"Start here.","discoveryChapters":["n1","n1","unknown"]}}));
     let opening = result(
         json!({"changes":[{"key":"n1","markdown":"A map."},{"key":"n3","markdown":"Extra."}]}),
     );
@@ -224,18 +230,22 @@ async fn sample(pool: PgPool, chapter: bool) {
         );
         assert_eq!(
             instructions.contains(pedagogy::TEACHING_EXAMPLE),
-            index > design + 1
+            index > design
         );
         assert_eq!(
             instructions.contains(pedagogy::COURSE_OPENING),
             index == design + 1
         );
+        if index > design {
+            let user = payload["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(user["role"], "user");
+            assert_eq!(user["content"][1]["text"], inquiry["readerQuestion"]);
+        }
         assert!(!instructions.contains(pedagogy::TUTOR));
     }
     assert_eq!(input(design)["topics"].as_array().unwrap().len(), 3);
     assert_eq!(input(design)["dialogue"], inquiry);
-    // The introduction has both destinations, including a prose fallback
-    // for plans without a structured chapter objective.
+    // Preserve the inquiry for the first page even with a separate opening.
     let first = input(design + 1);
     assert_eq!(first["key"], "n1");
     assert!(first.get("readerQuestion").is_none());
@@ -253,21 +263,18 @@ async fn sample(pool: PgPool, chapter: bool) {
     let current = &first["currentChapter"];
     assert_eq!(current["title"], "Maps");
     assert_eq!(current["lessons"], json!(["Roads"]));
+    assert_eq!(first["dialogue"]["motivation"], inquiry["motivation"]);
     assert_eq!(
-        current["purpose"],
-        if chapter {
-            "Find a way back."
-        } else {
-            "Start with a map."
-        }
+        first["dialogue"]["readerQuestion"],
+        inquiry["readerQuestion"]
     );
-    if chapter {
-        assert_eq!(current["demonstration"], "A road atlas.");
-    } else {
-        assert!(current.get("demonstration").is_none());
-    }
+    assert_eq!(
+        first["dialogue"]["progression"],
+        json!([inquiry["progression"][0], inquiry["progression"][1]])
+    );
+    assert!(!first.to_string().contains("A road atlas."));
     assert!(first.get("guide").is_none() && first.get("currentBook").is_none());
-    assert!(first.get("topics").is_none() && first.get("dialogue").is_none());
+    assert!(first.get("topics").is_none());
     assert_eq!(
         tool_names(&serde_json::from_slice(&calls[design + 1].body).unwrap()),
         ["final_result"]
@@ -283,6 +290,10 @@ async fn sample(pool: PgPool, chapter: bool) {
         assert_eq!(input(design)["topics"][0]["markdown"], "Start with a map.");
         assert_eq!(rest["topics"][0]["design"]["objective"], "Find a way back.");
         assert_eq!(rest["topics"][1]["scope"], "Trace roads.");
+        assert_eq!(
+            rest["topics"][0]["design"]["demonstration"],
+            "A road atlas."
+        );
         assert_eq!(
             rest["dialogue"]["progression"],
             json!([inquiry["progression"][0], inquiry["progression"][1]])
