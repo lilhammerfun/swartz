@@ -163,6 +163,52 @@ async function account(page: Page) {
   return paths;
 }
 
+test("Web search follows the model or an explicitly selected Tavily key", async ({
+  page,
+}) => {
+  await account(page);
+  let selected: string | null = null;
+  let suffix: string | null = null;
+  await page.route("**/api/v1/web-settings", async (route) => {
+    if (route.request().method() === "PUT") {
+      const input = route.request().postDataJSON();
+      selected = input.provider === "none" ? null : input.provider;
+      if (input.apiKey) suffix = input.apiKey.slice(-4);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({
+      json: {
+        selected: selected && { provider: selected },
+        tavilyKeySuffix: suffix,
+      },
+    });
+  });
+  await page.goto("/settings/?section=web");
+  const form = page
+    .locator("form")
+    .filter({ hasText: "Allow the agent to search the web" });
+  const save = form.getByRole("button", { name: "Save settings" });
+  await form.getByRole("checkbox").check();
+  await expect(
+    form.getByRole("radio", { name: "Current model" }),
+  ).toBeChecked();
+  await form.getByText("External service (Tavily)").click();
+  await expect(form.getByRole("combobox")).toHaveCount(0);
+  await expect(form.getByText(/DeepSeek/)).toHaveCount(0);
+  await form.getByLabel("Tavily API key").fill("tvly-fixture-1234");
+  await save.click();
+  await expect(page.getByText("••••1234")).toBeVisible();
+  expect(selected).toBe("tavily");
+  await form.getByText("Current model", { exact: true }).click();
+  await save.click();
+  await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
+  expect(selected).toBe("model");
+  await form.getByRole("checkbox").uncheck();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect.poll(() => selected).toBeNull();
+});
+
 test("The toolbar preserves project identity across jobs and reviews", async ({
   page,
 }) => {

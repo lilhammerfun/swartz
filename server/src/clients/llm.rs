@@ -29,6 +29,13 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    /// Check image input separately from tool support on the actual author model.
+    pub(crate) fn accepts_images(&self, model: &str) -> bool {
+        self.catalog
+            .resolve(&format!("{}/{model}", self.provider_id))
+            .is_ok_and(|m| m.spec.input.image)
+    }
+
     /// Use Rig's native URL override for every model call, including note placement and probes.
     pub(crate) fn connect(
         self,
@@ -410,7 +417,16 @@ pub(crate) fn failure(stage: &str, error: &PromptError) -> (&'static str, bool) 
         Some(408 | 504) => "provider_timeout",
         Some(500..=599) => "provider_unavailable",
         _ if report.kind == ErrorKind::Timeout => "provider_timeout",
-        _ if report.kind == ErrorKind::Http => "provider_network",
+        // A permanent HTTP error can be a local refusal before any network
+        // request. Do not diagnose connectivity from the transport layer alone.
+        _ if report.kind == ErrorKind::Http && report.retryable => "provider_network",
+        _ if matches!(
+            report.kind,
+            ErrorKind::Http | ErrorKind::Denied | ErrorKind::Request
+        ) =>
+        {
+            "model_request_failed"
+        }
         _ => "provider_error",
     };
     tracing::warn!(
@@ -488,6 +504,25 @@ mod tests {
             assert_eq!(diagnostic(secret), "[redacted]");
         }
         assert_eq!(diagnostic(&"界".repeat(600)).chars().count(), 512);
+    }
+
+    /// The HTTP adapter distinguishes local failures from transient transport failures.
+    #[test]
+    fn local_refusal_is_not_a_network_outage() {
+        use rig::completion::PromptError;
+        for (error, code) in [
+            (
+                rig::http_client::Error::permanent("local refusal"),
+                "model_request_failed",
+            ),
+            (
+                rig::http_client::Error::transient("connection reset"),
+                "provider_network",
+            ),
+        ] {
+            let report = rig::error::ProviderError::Http(error.into()).report();
+            assert_eq!(failure("test", &PromptError::Report(report)), (code, false));
+        }
     }
 
     /// A transport timeout stays unknown; a definite provider rejection before output permits retry.

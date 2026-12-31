@@ -10,17 +10,31 @@ use crate::{
     storage::{connections::Credential, web},
 };
 use rig::{AgentBuilder, completion::ProviderToolDefinition};
+use serde_json::json;
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-/// Provider-hosted tools run inside the model request, without a separate credential.
-fn hosted(provider: &str) -> Option<ProviderToolDefinition> {
+/// Provider-side search must coexist with the agent's local functions.
+/// A missing model ID means the caller is listing connection capabilities.
+fn hosted(provider: &str, model: Option<&str>) -> Option<Access> {
     match provider {
-        "openai" => Some(ProviderToolDefinition::new("web_search")),
-        "anthropic" => Some(
-            ProviderToolDefinition::new("web_search_20250305")
-                .with_config("name", serde_json::json!("web_search")),
-        ),
+        "openai"
+            if model.is_none_or(|m| {
+                !m.starts_with("gpt-4.1-nano")
+                    && !m.starts_with("gpt-5-nano")
+                    && !m.starts_with("o1")
+                    && !m.starts_with("o3-mini")
+            }) =>
+        {
+            Some(Access::OpenAi)
+        }
+        "anthropic" => Some(Access::Claude),
+        "gcp.gemini"
+            if model.is_none_or(|m| m.starts_with("gemini-3") || m.starts_with("gemini-4")) =>
+        {
+            Some(Access::Gemini)
+        }
+        "xai" if model.is_none_or(|m| m.starts_with("grok-4")) => Some(Access::Grok),
         _ => None,
     }
 }
@@ -30,6 +44,7 @@ fn hosted(provider: &str) -> Option<ProviderToolDefinition> {
 fn source(
     settings: web::Settings,
     provider: &str,
+    model: Option<&str>,
     direct: bool,
     id: Uuid,
 ) -> Option<WebConnection> {
@@ -42,7 +57,7 @@ fn source(
     if provider == "deepseek" {
         return Some(WebConnection::DeepSeek(id));
     }
-    hosted(provider).map(|_| WebConnection::Native(id))
+    hosted(provider, model).map(|_| WebConnection::Native(id))
 }
 
 /// Resolve the account preference within the caller's transaction.
@@ -51,10 +66,12 @@ pub(crate) async fn resolve(
     user: Uuid,
     model: &Credential,
     connection: Uuid,
+    model_id: Option<&str>,
 ) -> Result<Option<WebConnection>> {
     Ok(source(
         web::settings(db, user).await?,
         &model.provider_id,
+        model_id,
         model.base_url.is_none(),
         connection,
     ))
@@ -80,21 +97,57 @@ pub(crate) async fn save_tavily(state: &AppState, owner: Uuid, key: &str) -> Res
 
 /// A run uses exactly one search implementation.
 pub(crate) enum Access {
-    /// The model service executes the search itself.
-    Hosted(ProviderToolDefinition),
-    /// Swartz calls a search and page-reading API.
+    /// Responses API with structured web search results.
+    OpenAi,
+    /// Anthropic Messages with a versioned server tool.
+    Claude,
+    /// Google Search grounding in GenerateContent.
+    Gemini,
+    /// xAI Responses with web search.
+    Grok,
+    /// Swartz calls the current DeepSeek provider or the chosen Tavily service.
     Tools(WebKey),
 }
 
 impl Access {
-    /// Keep chat and textbook tool registration identical.
-    pub fn attach(self, builder: AgentBuilder, state: &AppState) -> AgentBuilder {
-        match self {
-            Self::Hosted(tool) => builder.provider_tool(tool),
-            Self::Tools(key) => builder
-                .tool(WebSearch::new(state.http.clone(), key.clone()))
-                .tool(WebFetch::new(state, key)),
-        }
+    /// Register exactly one search path. All paths can inspect a public source
+    /// page without provisioning a second search service.
+    pub fn attach(self, builder: AgentBuilder, state: &AppState, textbook: bool) -> AgentBuilder {
+        let search = ProviderToolDefinition::new("web_search");
+        let builder = match self {
+            Self::OpenAi if textbook => {
+                use rig::providers::openai::extension::{Include, OpenAiOptions};
+                let search = search
+                    .with_config("search_content_types", json!(["image", "text"]))
+                    .with_config("image_settings", json!({"caption":true,"max_results":3}));
+                // Tool arguments have no output_text annotations. A saved
+                // lesson must remain readable outside the Responses session.
+                builder.provider_tool(search)
+                    .provider_option(OpenAiOptions::default().include([Include::WebSearchCallResults]))
+                    .append_preamble(
+                        "The reader sees only the Markdown in final_result. Cite a consulted page directly beside the claim as [descriptive title](https://...) using its actual URL. Internal search references and citation tokens do not work in a book."
+                    )
+            }
+            Self::OpenAi => builder.provider_tool(search),
+            Self::Claude => builder.provider_tool(
+                ProviderToolDefinition::new("web_search_20250305")
+                    .with_config("name", json!("web_search")),
+            ),
+            // GenerateContent uses a keyed object instead of a type tag.
+            Self::Gemini => builder.additional_params(json!({
+                "tools": [{"googleSearch": {}}],
+                "toolConfig": {"includeServerSideToolInvocations": true}
+            })),
+            Self::Grok => {
+                builder.provider_tool(search.with_config("enable_image_search", json!(textbook)))
+            }
+            Self::Tools(key) => {
+                return builder
+                    .tool(WebSearch::new(state.http.clone(), key.clone()))
+                    .tool(WebFetch::new(state, Some(key)));
+            }
+        };
+        builder.tool(WebFetch::new(state, None))
     }
 }
 
@@ -105,7 +158,15 @@ pub(crate) async fn access(
     input: &RunInput,
     model: &llm::Connection,
 ) -> Result<Option<Access>> {
-    for_model(state, user, input.connection_id, &input.options, model).await
+    for_model(
+        state,
+        user,
+        input.connection_id,
+        &input.options,
+        model,
+        &input.model_id,
+    )
+    .await
 }
 
 /// Reuse the source turn's granted web capability for an editor without
@@ -116,6 +177,7 @@ pub(crate) async fn for_model(
     connection_id: Uuid,
     options: &crate::models::conversation::RunOptions,
     model: &llm::Connection,
+    model_id: &str,
 ) -> Result<Option<Access>> {
     if !options.web {
         return Ok(None);
@@ -123,9 +185,11 @@ pub(crate) async fn for_model(
     let connection = options
         .web_connection
         .ok_or(Error::Invalid("web_unavailable"))?;
+    let model_id = Some(model_id);
     if source(
         web::settings(&state.pool, user).await?,
         &model.provider_id,
+        model_id,
         model.base_url.is_none(),
         connection_id,
     ) != Some(connection)
@@ -134,24 +198,12 @@ pub(crate) async fn for_model(
     }
     let key = match connection {
         WebConnection::Native(_) => {
-            return hosted(&model.provider_id)
-                .map(|tool| Some(Access::Hosted(tool)))
+            return hosted(&model.provider_id, model_id)
+                .map(Some)
                 .ok_or(Error::Invalid("web_unavailable"));
         }
-        WebConnection::DeepSeek(id) => {
-            let separate;
-            let search = if connection_id == id {
-                model
-            } else {
-                separate = connections::load(state, user, id).await?;
-                &separate
-            };
-            // Recheck the exact credential we will send, even if the URL changed after admission.
-            if search.provider_id != "deepseek" || search.base_url.is_some() {
-                return Err(Error::Invalid("web_unavailable"));
-            }
-            WebKey::DeepSeek(search.key.clone())
-        }
+        // The source check above binds both provider and ID to this direct connection.
+        WebConnection::DeepSeek(_) => WebKey::DeepSeek(model.key.clone()),
         WebConnection::Tavily(id) => {
             let sealed = web::tavily_key(&state.pool, user, id).await?;
             WebKey::Tavily(connections::open(

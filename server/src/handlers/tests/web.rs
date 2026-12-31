@@ -6,16 +6,18 @@ use super::*;
 #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create test databases"]
 async fn hosted_search(pool: PgPool) {
     let model = SequencedHttpClient::new(
-        (0..2).map(|_| MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "fixture".into())),
+        (0..4).map(|_| MockHttpResponse::ErrorResponse(StatusCode::UNAUTHORIZED, "fixture".into())),
     );
     let (server, user, _) = test_server(&pool, &model, None).await;
     enable_model_search(&user).await;
     let project = user
         .create("/projects", json!({"title":"Search","background":""}))
         .await;
-    for (provider, kind) in [
-        ("openai", "web_search"),
-        ("anthropic", "web_search_20250305"),
+    for (provider, kind, model_id) in [
+        ("openai", "web_search", "gpt-6.2-astra"),
+        ("anthropic", "web_search_20250305", "claude-sonnet-4-6"),
+        ("xai", "web_search", "grok-4.7"),
+        ("gcp.gemini", "googleSearch", "gemini-3.5-flash"),
     ] {
         let id = user
             .create(
@@ -28,17 +30,11 @@ async fn hosted_search(pool: PgPool) {
             .await;
         assert_eq!(caps["webConnection"]["provider"], "native");
         assert!(
-            !caps["tools"]
+            caps["tools"]
                 .as_array()
                 .unwrap()
                 .contains(&json!("web_fetch"))
         );
-        let model_id = &caps["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["tools"] == true)
-            .unwrap()["id"];
         let thread = user.create("/threads", json!({"projectId":project})).await;
         let runs = format!("/threads/{thread}/runs");
         let run = user.request(Method::POST,&runs,json!({"requestKey":Uuid::new_v4(),"connectionId":id,"modelId":model_id,"text":"Research this"}),StatusCode::ACCEPTED).await;
@@ -50,10 +46,17 @@ async fn hosted_search(pool: PgPool) {
         let body: Value = serde_json::from_slice(&model.requests().last().unwrap().body).unwrap();
         let tools = body["tools"].as_array().unwrap();
         assert!(
-            tools.iter().any(|tool| tool["type"] == kind),
+            tools
+                .iter()
+                .any(|tool| tool["type"] == kind || tool.get(kind).is_some()),
             "{provider} {tools:?}"
         );
-        assert!(!tools.iter().any(|tool| tool["name"] == "note_read"));
+        assert!(body["tools"].to_string().contains("web_fetch"));
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool["name"] == "web_search" && tool["type"] == "function")
+        );
     }
     server.abort();
 }
@@ -87,7 +90,28 @@ async fn personal_web_settings(pool: PgPool) {
     let model_caps = format!("/model-connections/{groq}/capabilities");
     let ds_caps = format!("/model-connections/{deepseek}/capabilities");
     assert!(user.get(&ds_caps).await["webConnection"].is_null());
+
+    // Simulate the preceding release having pinned a different DeepSeek key.
+    // Neither provider may inherit that choice. The first explicit selection
+    // must also clear the pin for a server rolling back to the prior release.
+    sqlx::query("INSERT INTO swartz.web_settings(owner_id,deepseek_connection_id) VALUES($1,$2)")
+        .bind(user.id)
+        .bind(second.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(user.get(settings).await["selected"].is_null());
+    assert!(user.get(&ds_caps).await["webConnection"].is_null());
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
     enable_model_search(&user).await;
+    let pin: Option<Uuid> = sqlx::query_scalar(
+        "SELECT deepseek_connection_id FROM swartz.web_settings WHERE owner_id=$1",
+    )
+    .bind(user.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(pin.is_none());
     assert_eq!(
         user.get(settings).await["selected"],
         json!({"provider":"model"})
@@ -121,17 +145,19 @@ async fn personal_web_settings(pool: PgPool) {
         )
         .await;
     assert_eq!(error["error"]["code"], "web_unavailable");
-    let pick = json!({"provider":"deepseek","connectionId":second});
-    other
-        .request(Method::PUT, settings, pick.clone(), StatusCode::NOT_FOUND)
-        .await;
-    user.request(
-        Method::PUT,
-        settings,
-        json!({"provider":"deepseek","connectionId":groq}),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
+    // A second model key cannot be pinned as an external search service.
+    let response = user
+        .client
+        .put(format!("{}{settings}", user.api))
+        .json(&json!({"provider":"deepseek","connectionId":second}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        user.get(settings).await["selected"],
+        json!({"provider":"model"})
+    );
     user.request(
         Method::PUT,
         settings,
@@ -170,10 +196,12 @@ async fn personal_web_settings(pool: PgPool) {
             .any(|bytes| bytes == key.as_bytes())
     );
     input["options"]["webConnection"] = saved["selected"].clone();
-    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
-        .await;
-    assert_eq!(user.get(&model_caps).await["webConnection"], pick);
-    assert_eq!(user.get(&ds_caps).await["webConnection"], pick);
+    enable_model_search(&user).await;
+    assert!(user.get(&model_caps).await["webConnection"].is_null());
+    assert_eq!(
+        user.get(&ds_caps).await["webConnection"]["connectionId"],
+        deepseek
+    );
     let stale = user
         .request(
             Method::POST,
@@ -212,12 +240,11 @@ async fn personal_web_settings(pool: PgPool) {
     .await;
     assert!(user.get(&ds_caps).await["webConnection"].is_null());
     assert!(user.get(&model_caps).await["webConnection"].is_null());
-    user.request(Method::PUT, settings, pick.clone(), StatusCode::NO_CONTENT)
-        .await;
+    enable_model_search(&user).await;
     user.delete("/web-settings/tavily").await;
     assert_eq!(
         user.get(settings).await,
-        json!({"selected":pick,"tavilyKeySuffix":null})
+        json!({"selected":{"provider":"model"},"tavilyKeySuffix":null})
     );
     user.delete(&format!("/model-connections/{second}")).await;
     assert!(user.get(&model_caps).await["webConnection"].is_null());

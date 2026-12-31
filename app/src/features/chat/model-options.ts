@@ -9,9 +9,9 @@ export type ModelChoice = {
   modelId: string;
 };
 
-/** Only the public provider reference is returned by Web settings. */
+/** The resolved route for a single run. DeepSeek uses the active model key. */
 export type WebConnection = {
-  provider: "deepseek" | "tavily";
+  provider: "native" | "deepseek" | "tavily";
   connectionId: string;
 };
 
@@ -28,8 +28,7 @@ export type ModelGroup = {
     efforts?: string[];
   }[];
   /** An explicit search grant must refer to the provider resolved for this connection. */
-  webConnection?:
-    WebConnection | { provider: "native"; connectionId: string } | null;
+  webConnection?: WebConnection | null;
   /** A failed catalog does not prevent using other connections. */
   error?: string;
   /** A refresh can keep the user's previous selection visible. */

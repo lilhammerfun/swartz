@@ -2,44 +2,27 @@
 
 /** Choose a search source for all model connections. */
 import { useTranslation } from "react-i18next";
-import { useState, type ComponentProps, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { IconChevronDown, IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@tabler/icons-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/controls";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsActions, SettingRow, SettingChoices } from "./SettingsLayout";
 import ModelLogo from "@/features/chat/ModelLogo";
-import {
-  connectionName,
-  type WebConnection,
-} from "@/features/chat/model-options";
 import { api, errorText } from "@/lib/api";
-import type Connections from "./Connections";
 
 /** The encrypted key stays on the server even when another selection is active. */
 type Preferences = {
-  selected: WebConnection | { provider: "model" } | null;
+  selected: { provider: "model" | "tavily" } | null;
   tavilyKeySuffix: string | null;
 };
 
 /** Show external credentials only when a separate search service is selected. */
-export default function WebSettings({
-  items,
-  refreshing,
-  refreshError,
-  onChanged,
-}: ComponentProps<typeof Connections>) {
+export default function WebSettings({ onChanged }: { onChanged: () => void }) {
   const { t: tr } = useTranslation();
 
   const settings = useQuery({
@@ -52,33 +35,14 @@ export default function WebSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const deepseek = items.filter(
-    (item) => item.providerId === "deepseek" && !item.baseUrl,
-  );
   const saved = settings.data?.selected;
-  const current =
-    saved?.provider === "deepseek"
-      ? saved.connectionId
-      : (saved?.provider ?? "none");
+  const current = saved?.provider ?? "none";
   const selected = selection ?? current;
   const suffix = settings.data?.tavilyKeySuffix;
   const hasKey = suffix != null;
   const changed =
     selected !== current || (selected === "tavily" && !!key.trim());
-  const disabled = busy || refreshing || settings.isFetching;
-  const choices = [
-    ...deepseek.map((item) => ({
-      id: item.id,
-      label: connectionName(item, deepseek),
-      providerId: item.providerId,
-    })),
-    { id: "tavily", label: "Tavily", providerId: "tavily" },
-  ];
-  const choice = choices.find((item) => item.id === selected);
-  const external = selected !== "none" && selected !== "model";
-  const missing = external && !choice;
-  const previousExternal =
-    current === "none" || current === "model" ? "tavily" : current;
+  const disabled = busy || settings.isFetching;
 
   /** Drop unsaved secret material whenever its destination changes. */
   function select(id: string) {
@@ -100,16 +64,14 @@ export default function WebSettings({
   /** Leave the secret out when reactivating a saved key. */
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (disabled || missing || !changed) return;
+    if (disabled || !changed) return;
     setBusy(true);
     setError("");
     setNotice("");
     const input =
       selected === "tavily"
         ? { provider: "tavily", apiKey: key.trim() || undefined }
-        : selected === "none" || selected === "model"
-          ? { provider: selected }
-          : { provider: "deepseek", connectionId: selected };
+        : { provider: selected };
     try {
       await api("/web-settings", {
         method: "PUT",
@@ -141,14 +103,14 @@ export default function WebSettings({
   return (
     <>
       <div className="grid gap-4">
-        {settings.error || refreshError ? (
+        {settings.error ? (
           <Alert variant="destructive" className="error-bar">
-            {settings.error ? errorText(settings.error) : refreshError}
+            {errorText(settings.error)}
             <Button variant="ghost" onClick={onChanged}>
               {tr("Reload")}
             </Button>
           </Alert>
-        ) : !settings.data || (refreshing && !items.length) ? (
+        ) : !settings.data ? (
           <div aria-busy="true" className="grid gap-3">
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-9 w-full" />
@@ -182,15 +144,13 @@ export default function WebSettings({
                   disabled={disabled}
                   options={[
                     ["model", tr("Current model")],
-                    ["external", tr("External service")],
+                    ["tavily", tr("External service (Tavily)")],
                   ]}
-                  value={external ? "external" : "model"}
-                  onChange={(value) =>
-                    select(value === "external" ? previousExternal : "model")
-                  }
+                  value={selected}
+                  onChange={select}
                 />
                 <p className="muted">
-                  {external
+                  {selected === "tavily"
                     ? tr(
                         "Models with tool support use this service. Searches count toward its quota.",
                       )
@@ -198,49 +158,6 @@ export default function WebSettings({
                         "Use the current provider’s search when available. No external service is used as a fallback.",
                       )}
                 </p>
-              </div>
-            )}
-            {external && (
-              <div className="grid min-w-0 gap-2">
-                <Label id="web-provider-label" htmlFor="web-provider">
-                  {tr("Search provider")}
-                </Label>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      id="web-provider"
-                      aria-labelledby="web-provider-label web-provider-value"
-                      type="button"
-                      disabled={disabled}
-                      className="h-9 min-w-0 justify-start font-normal"
-                    >
-                      {choice?.providerId && (
-                        <ModelLogo providerId={choice.providerId} />
-                      )}
-                      <span id="web-provider-value" className="truncate">
-                        {choice?.label ?? tr("Connection removed")}
-                      </span>
-                      <IconChevronDown className="ml-auto" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    className="w-(--radix-dropdown-menu-trigger-width)"
-                  >
-                    <DropdownMenuRadioGroup
-                      aria-label={tr("Search provider")}
-                      value={selected}
-                      onValueChange={select}
-                    >
-                      {choices.map(({ id, label, providerId }) => (
-                        <DropdownMenuRadioItem key={id} value={id}>
-                          {providerId && <ModelLogo providerId={providerId} />}
-                          <span className="truncate">{label}</span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
               </div>
             )}
             {selected === "tavily" && (
@@ -274,7 +191,6 @@ export default function WebSettings({
               disabled={
                 disabled ||
                 !changed ||
-                missing ||
                 (selected === "tavily" && !hasKey && !key.trim())
               }
             />

@@ -168,18 +168,25 @@ impl AskUser {
         let prefs = textbooks::settings(&mut db, self.project).await?;
         let connection_id = prefs.author_connection.unwrap_or(*connection);
         let credential = connections::credential(&mut *db, self.user, connection_id).await?;
+        let model_id = prefs.author_model.unwrap_or_else(|| model.clone());
         let web_connection = if request.research {
             Some(
-                crate::services::web::resolve(&mut *db, self.user, &credential, connection_id)
-                    .await?
-                    .ok_or(Error::Invalid("web_unavailable"))?,
+                crate::services::web::resolve(
+                    &mut *db,
+                    self.user,
+                    &credential,
+                    connection_id,
+                    Some(&model_id),
+                )
+                .await?
+                .ok_or(Error::Invalid("web_unavailable"))?,
             )
         } else {
             None
         };
         let author = Author {
             connection_id,
-            model_id: prefs.author_model.unwrap_or_else(|| model.clone()),
+            model_id,
             web_connection,
             adapt: request.adapt,
             rewrite: request.rewrite,

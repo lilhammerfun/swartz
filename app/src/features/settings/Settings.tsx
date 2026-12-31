@@ -144,7 +144,7 @@ export function SettingsPage({
                 ) : (
                   <>
                     <h2>{tr("Web search")}</h2>
-                    <WebSettings {...connections} />
+                    <WebSettings onChanged={connections.onChanged} />
                   </>
                 )}
               </section>

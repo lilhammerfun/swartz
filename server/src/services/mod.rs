@@ -9,6 +9,7 @@ pub(crate) mod desktop_login;
 pub(crate) mod drafting;
 pub mod email;
 pub(crate) mod home;
+mod illustrations;
 pub(crate) mod jobs;
 pub(crate) mod pedagogy;
 pub mod projects;

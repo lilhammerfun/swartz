@@ -6,16 +6,16 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "provider", content = "connectionId", rename_all = "lowercase")]
 pub enum WebConnection {
-    /// Provider-hosted search on this model connection, without a local fetch tool.
+    /// Provider-hosted search on this model connection, with no separate key.
     Native(Uuid),
-    /// An existing model connection, including the active DeepSeek chat connection.
+    /// DeepSeek's search API using the active DeepSeek model connection only.
     DeepSeek(Uuid),
     /// A personal, encrypted search-only key. Replacing it changes its ID.
     Tavily(Uuid),
 }
 
 /// Public image reference returned by a web tool. No binary payload enters chat history.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Illustration {
     /// Absolute HTTPS address observed on the public page.
     pub url: String,

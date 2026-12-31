@@ -230,6 +230,8 @@ export default {
   "Provider rate limit reached. Try again later.":
     "请求已达服务商频率上限，请稍后重试。",
   "The provider timed out. Try again later.": "服务商响应超时，请稍后重试。",
+  "The model request could not be completed. Check the task log for details.":
+    "模型请求未完成，请查看任务日志了解原因。",
   "Couldn’t reach the provider. Check the base URL and network.":
     "无法连接服务商，请检查接口地址和网络。",
   "The provider is unavailable. Try again later.":
@@ -393,7 +395,6 @@ export default {
   "Open full-size image": "打开原图",
   "Textbook illustration": "教材插图",
   "View source": "查看来源",
-  "Download image": "下载图片",
   "Copy code": "复制代码",
   "Copy link": "复制链接",
   "You are opening an external link": "即将打开外部链接",
@@ -798,13 +799,11 @@ export default {
   "Allow the agent to search the web": "允许 Agent 联网搜索",
   "Search source": "搜索来源",
   "Current model": "当前模型",
-  "External service": "外部服务",
-  "Search provider": "搜索服务商",
+  "External service (Tavily)": "外部服务（Tavily）",
   "Models with tool support use this service. Searches count toward its quota.":
     "支持工具调用的模型统一使用该服务，搜索会消耗其配额。",
   "Use the current provider’s search when available. No external service is used as a fallback.":
     "使用当前模型服务商提供的搜索能力。不支持时不会自动改用外部服务。",
-  "Connection removed": "连接已移除",
   "Tavily API key": "Tavily API 密钥",
   "Leave blank to keep your saved key": "留空则保留已保存的密钥",
   "Your key is encrypted and saved to your account.":

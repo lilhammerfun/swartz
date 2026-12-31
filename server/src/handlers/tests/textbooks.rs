@@ -215,7 +215,13 @@ async fn edit(pool: &PgPool, response: Value) {
         assert!(records.get("guide").is_none());
         assert_eq!(
             tool_names(&body),
-            ["final_result", "read_sections", "web_fetch", "web_search"]
+            [
+                "final_result",
+                "read_sections",
+                "view_image",
+                "web_fetch",
+                "web_search"
+            ]
         );
         assert!(!body["messages"].to_string().contains("Run the example."));
         assert!(
@@ -227,7 +233,7 @@ async fn edit(pool: &PgPool, response: Value) {
     } else {
         assert_eq!(
             tool_names(&body),
-            ["final_result", "web_fetch", "web_search"]
+            ["final_result", "view_image", "web_fetch", "web_search"]
         );
     }
 }

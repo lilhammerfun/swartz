@@ -767,7 +767,13 @@ async fn commission_and_review(pool: PgPool) {
         );
         assert_eq!(
             tool_names(&serde_json::from_slice(&calls[2].body).unwrap()),
-            ["final_result", "read_sections", "web_fetch", "web_search"]
+            [
+                "final_result",
+                "read_sections",
+                "view_image",
+                "web_fetch",
+                "web_search"
+            ]
         );
         assert!(String::from_utf8_lossy(&model.requests()[5].body).contains("Connect A to B."));
         assert!(jobs::claim(&pool).await.unwrap().is_none());

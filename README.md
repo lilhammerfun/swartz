@@ -36,7 +36,7 @@ We hope that one day you’ll share your drawing and your explanation with someo
 - **Markdown notes with rich blocks**: Capture excerpts directly from chats or textbooks with optional AI placement suggestions, and edit with Excalidraw drawings, Mermaid diagrams, KaTeX math, and `.md`/`.docx` export.
 - **Study goals, plans, and time estimates**: Draft and approve versioned learning goals and plans, track topic progress, and estimate study time per project.
 - **Evolving private textbooks**: Generate and revise a private textbook from your learning plan and project discussions, complete with section-anchored discussions, edition history, structural review, and undo.
-- **Bring Your Own Key (BYOK) & tools**: Connect your own model provider keys or compatible HTTPS gateways (encrypted on the server), with notebook search, web search (DeepSeek or Tavily), subagents, and an optional sandboxed Bash terminal.
+- **Bring Your Own Key (BYOK) & tools**: Connect your own model provider keys or compatible HTTPS gateways (encrypted on the server), with notebook search, subagents, and an optional sandboxed Bash terminal. For web search, use the current model provider’s search when supported or select Tavily explicitly. If you previously selected a separate DeepSeek connection for search, re-enable web search in Settings and choose a source.
 
 ## Built with Rig
 
