@@ -1,0 +1,24 @@
+# The minimal stack omits the cache and asynchronous textbook authoring.
+# Authentication is configured independently in the deployment environment.
+name: swartz-minimal
+services:
+  postgres:
+    extends: { file: compose.yaml, service: postgres }
+  storage:
+    extends: { file: compose.yaml, service: storage }
+  web:
+    extends: { file: compose.yaml, service: web }
+    depends_on: !override
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    environment:
+      SWARTZ_TEMPORAL_ADDRESS: !reset null
+      SWARTZ_REDIS_URL: !reset null
+
+configs:
+  buckets:
+    content: '["swartz"]'
+
+volumes:
+  postgres:
+  objects:
