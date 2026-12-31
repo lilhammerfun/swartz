@@ -103,21 +103,18 @@ pub(crate) async fn start(
     provider: Provider,
     link: Option<Vec<u8>>,
 ) -> Result<(String, String)> {
-    let (endpoint, id, redirect) = match provider {
+    let (endpoint, settings) = match provider {
         Provider::GitHub => (
             "https://github.com/login/oauth/authorize",
-            &state.config.github_client_id,
-            &state.config.github_redirect_uri,
+            &state.config.github,
         ),
-        Provider::Google => {
-            let google = state.config.google.as_ref().ok_or(Error::NotFound)?;
-            (
-                "https://accounts.google.com/o/oauth2/v2/auth",
-                &google.client_id,
-                &google.redirect_uri,
-            )
-        }
+        Provider::Google => (
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            &state.config.google,
+        ),
     };
+    let oauth = settings.as_ref().ok_or(Error::NotFound)?;
+    let (id, redirect) = (&oauth.client_id, &oauth.redirect_uri);
     let mut url = reqwest::Url::parse(endpoint).map_err(anyhow::Error::from)?;
     if provider == Provider::Google {
         url.query_pairs_mut()
@@ -184,7 +181,13 @@ pub(crate) async fn finish(
 ) -> Result<Completion> {
     let identity = match attempt.provider {
         Provider::GitHub => {
-            clients::github::identity(&state.http, &state.config, code, &attempt.verifier).await?
+            clients::github::identity(
+                &state.http,
+                state.config.github.as_ref().ok_or(Error::NotFound)?,
+                code,
+                &attempt.verifier,
+            )
+            .await?
         }
         Provider::Google => {
             clients::google::identity(

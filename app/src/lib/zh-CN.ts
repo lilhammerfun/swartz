@@ -1,6 +1,9 @@
 /** Interface translations only. User documents, model output and protocol values are never keys. */
 export default {
   Account: "账户",
+  "Personal workspace": "个人工作区",
+  "Anyone who can reach this instance can use this workspace without signing in.":
+    "任何能访问此服务的人都可以直接使用这个工作区，无需登录。",
   Favorites: "我的收藏",
   "Add to favorites": "添加到收藏",
   "Remove from favorites": "取消收藏",

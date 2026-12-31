@@ -1,6 +1,6 @@
 //! Exchange the authorization code server-side. Only the Google userinfo endpoint
 //! receives the short-lived access token. No token or profile data is logged.
-use crate::{config::Google, models::identity::Identity};
+use crate::{config::OAuth, models::identity::Identity};
 use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
@@ -55,7 +55,7 @@ fn verified(profile: Profile) -> anyhow::Result<Identity> {
 /// Userinfo authenticates the subject directly; no unsigned ID-token claims are consumed.
 pub(crate) async fn identity(
     http: &Client,
-    google: &Google,
+    google: &OAuth,
     code: &str,
     verifier: &str,
 ) -> anyhow::Result<Identity> {

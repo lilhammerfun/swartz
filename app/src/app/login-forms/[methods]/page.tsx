@@ -1,11 +1,18 @@
-/** Static alternatives for servers without Google or email. The root export enables both. */
+/** Static sign-in choices for deployments using a subset of the supported providers. */
 import Login from "@/features/auth/Login";
 
 export const dynamicParams = false;
 
-/** GitHub is always available. The server selects one export when it starts. */
+/** The root export covers all three providers. Personal mode skips the form. */
 export function generateStaticParams() {
-  return ["github", "github-google", "github-email"].map((methods) => ({
+  return [
+    "github",
+    "github-google",
+    "github-email",
+    "google",
+    "google-email",
+    "email",
+  ].map((methods) => ({
     methods,
   }));
 }
@@ -17,10 +24,12 @@ export default async function Page({
   params: Promise<{ methods: string }>;
 }) {
   const { methods } = await params;
+  const enabled = methods.split("-");
   return (
     <Login
-      google={methods === "github-google"}
-      email={methods === "github-email"}
+      github={enabled.includes("github")}
+      google={enabled.includes("google")}
+      email={enabled.includes("email")}
     />
   );
 }

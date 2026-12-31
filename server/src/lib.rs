@@ -33,6 +33,9 @@ pub struct AppState {
     pub(crate) catalog: tokio::sync::watch::Sender<rig::catalog::Catalog>,
     /// Credential-free Rig transport options. Each turn supplies the owner's key on a clone.
     pub model_transport: rig::providers::registry::ConnectOptions,
+    /// Local identity resolved once for the lifetime of a personal web process.
+    /// No application bearer token is issued that could survive a change of mode.
+    pub(crate) local_owner: Arc<tokio::sync::OnceCell<uuid::Uuid>>,
     /// Short-lived OAuth attempts bound to the initiating browser.
     pub attempts: Arc<Mutex<services::auth::Attempts>>,
     /// Short-lived requests pairing an unauthenticated desktop with a browser session.
@@ -72,6 +75,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         model_transport: rig::providers::registry::ConnectOptions::new()
             .http(rig::http_client::ReqwestClient::from(models)),
         http: client().build()?,
+        local_owner: Arc::default(),
         attempts: Arc::default(),
         desktop_logins: Arc::default(),
         codes: Arc::default(),
@@ -83,7 +87,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .nest("/v1", handlers::router())
+        .nest("/v1", handlers::router(&state.config))
         .fallback(|| async { models::Error::NotFound })
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(

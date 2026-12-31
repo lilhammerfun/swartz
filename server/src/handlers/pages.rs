@@ -18,11 +18,20 @@ pub(crate) fn router(state: &AppState) -> Router {
     let pages = ServeDir::new(root).not_found_service(ServeFile::new(root.join("404.html")));
     let workspace = get_service(pages.clone()).route_layer(from_fn(redirect_workspace));
     // Choose a prerendered form once. No provider credentials enter the static export.
-    let form = match (state.config.google.is_some(), state.config.resend.is_some()) {
-        (true, true) => "index.html",
-        (true, false) => "login-forms/github-google/index.html",
-        (false, true) => "login-forms/github-email/index.html",
-        (false, false) => "login-forms/github/index.html",
+    let form = match (
+        state.config.github.is_some(),
+        state.config.google.is_some(),
+        state.config.resend.is_some(),
+    ) {
+        (true, true, true) => "index.html",
+        (true, true, false) => "login-forms/github-google/index.html",
+        (true, false, true) => "login-forms/github-email/index.html",
+        (true, false, false) => "login-forms/github/index.html",
+        (false, true, true) => "login-forms/google-email/index.html",
+        (false, true, false) => "login-forms/google/index.html",
+        (false, false, true) => "login-forms/email/index.html",
+        // The personal owner always resolves in login_entry, so no form is served.
+        (false, false, false) => "index.html",
     };
     let entry = get_service(ServeFile::new(root.join(form)))
         .route_layer(from_fn_with_state(state.clone(), login_entry));

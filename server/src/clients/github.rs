@@ -1,5 +1,5 @@
 //! Exchange GitHub authorization codes and read stable user identities without retaining access tokens.
-use crate::{config::Config, models::identity::Identity};
+use crate::{config::OAuth, models::identity::Identity};
 use serde::Deserialize;
 
 /// Authenticated GitHub identity; names are display data, never ownership keys.
@@ -15,7 +15,7 @@ struct Profile {
 /// Exchange once and fetch /user; errors omit provider payloads and secrets.
 pub async fn identity(
     http: &reqwest::Client,
-    config: &Config,
+    config: &OAuth,
     code: &str,
     verifier: &str,
 ) -> anyhow::Result<Identity> {
@@ -28,11 +28,11 @@ pub async fn identity(
         .post("https://github.com/login/oauth/access_token")
         .header("Accept", "application/json")
         .form(&[
-            ("client_id", config.github_client_id.as_str()),
-            ("client_secret", config.github_client_secret.as_str()),
+            ("client_id", config.client_id.as_str()),
+            ("client_secret", config.client_secret.as_str()),
             ("code", code),
             ("code_verifier", verifier),
-            ("redirect_uri", config.github_redirect_uri.as_str()),
+            ("redirect_uri", config.redirect_uri.as_str()),
         ])
         .send()
         .await?;

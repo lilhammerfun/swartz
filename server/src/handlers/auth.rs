@@ -159,7 +159,7 @@ fn clear_cookie(state: &AppState, response: &mut Response, name: &str) {
 /// Return available methods without revealing any provider configuration or account data.
 async fn methods(State(state): State<AppState>) -> Json<Value> {
     Json(
-        json!({"github":true,"google":state.config.google.is_some(),"email":state.config.resend.is_some()}),
+        json!({"github":state.config.github.is_some(),"google":state.config.google.is_some(),"email":state.config.resend.is_some()}),
     )
 }
 
@@ -389,9 +389,15 @@ async fn logout(
 }
 
 /// Preserve existing GitHub URLs; no callback accepts a client-controlled redirect or owner ID.
-pub(super) fn router() -> Router<AppState> {
-    Router::new()
+pub(super) fn router(config: &crate::config::Config) -> Router<AppState> {
+    let routes = Router::new()
         .route("/auth/methods", get(methods))
+        .route("/session", get(session));
+    // There is no external identity to pair, merge, link or log out in local mode.
+    if config.single_user {
+        return routes;
+    }
+    routes
         .route("/auth/desktop/start", post(start_desktop))
         .route(
             "/auth/desktop/{id}",
@@ -411,6 +417,5 @@ pub(super) fn router() -> Router<AppState> {
         .route("/auth/{provider}/link", post(link))
         .route("/auth/{provider}/callback", get(callback))
         .route("/auth/logout", post(logout))
-        .route("/session", get(session))
         .layer(axum::extract::DefaultBodyLimit::max(4096))
 }

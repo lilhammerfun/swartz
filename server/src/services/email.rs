@@ -221,7 +221,7 @@ pub(crate) async fn confirm(
 mod tests {
     //! Verify delivery controls and exercise the HTTP session flow without sending mail.
     use super::*;
-    use crate::config::{Config, Google, Resend};
+    use crate::config::{Config, OAuth, Resend};
     use reqwest::{Client, StatusCode, header};
     use serde_json::{Value, json};
     use sqlx::PgPool;
@@ -383,7 +383,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let mut config = Config::test(&origin);
-        config.google = Some(Google {
+        config.google = Some(OAuth {
             client_id: "web".into(),
             client_secret: "client-secret".into(),
             redirect_uri: format!("{origin}/api/v1/auth/google/callback"),

@@ -21,10 +21,11 @@ pub(crate) async fn save_identity(
     owner: Option<Uuid>,
 ) -> Result<Uuid> {
     let (provider, subject, label, avatar, display) = match identity {
+        Identity::Local => ("local", "personal".to_owned(), "Personal", None, "Personal"),
         Identity::GitHub { id, login, name } => (
             "github",
             id.to_string(),
-            login,
+            login.as_str(),
             None,
             name.as_deref()
                 .filter(|n| !n.trim().is_empty())
@@ -37,11 +38,11 @@ pub(crate) async fn save_identity(
         } => (
             "google",
             subject.clone(),
-            email,
+            email.as_str(),
             avatar_url.as_deref(),
             email.as_str(),
         ),
-        Identity::Email(email) => ("email", email.clone(), email, None, email.as_str()),
+        Identity::Email(email) => ("email", email.clone(), email.as_str(), None, email.as_str()),
     };
     let candidate = owner.unwrap_or_else(Uuid::new_v4);
     let saved: Option<(Uuid,i64)> = sqlx::query_as(

@@ -69,6 +69,8 @@ export default function AccountMenu({
 }) {
   const { t: tr } = useTranslation();
   // GitHub profiles without a public name use the login as their display name.
+  const personal = user.identities[0].provider === "local";
+  const login = personal ? tr("Personal workspace") : user.login;
   const name = user.displayName.trim();
   const showName = name && name !== user.login;
   return (
@@ -78,9 +80,9 @@ export default function AccountMenu({
           variant="ghost"
           size="icon"
           className="mb-0.5 rounded-full data-[state=open]:bg-accent"
-          title={user.login}
+          title={login}
           aria-label={tr("Account menu for {{account}}", {
-            account: user.login,
+            account: login,
           })}
         >
           <AccountAvatar account={user} />
@@ -97,7 +99,7 @@ export default function AccountMenu({
             }
           >
             {user.identities[0].provider === "github" ? "@" : ""}
-            {user.login}
+            {login}
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -117,11 +119,15 @@ export default function AccountMenu({
           {theme.dark ? <IconSun /> : <IconMoon />}
           {theme.dark ? tr("Switch to light mode") : tr("Switch to dark mode")}
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void logout()}>
-          <IconLogout />
-          {tr("Sign out")}
-        </DropdownMenuItem>
+        {!personal && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void logout()}>
+              <IconLogout />
+              {tr("Sign out")}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

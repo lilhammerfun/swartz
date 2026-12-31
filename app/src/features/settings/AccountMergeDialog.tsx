@@ -34,7 +34,12 @@ type Review = { id: string; current: Summary; other: Summary };
 /** Show all methods that gain access, including other logins on the verified account. */
 function Logins({ account }: { account: Summary }) {
   const { t: tr } = useTranslation();
-  const providers = { github: "GitHub", google: "Google", email: tr("Email") };
+  const providers = {
+    local: tr("Personal workspace"),
+    github: "GitHub",
+    google: "Google",
+    email: tr("Email"),
+  };
   return (
     <ul className="grid gap-1 text-sm">
       {account.identities.map(({ provider, label }, index) => (

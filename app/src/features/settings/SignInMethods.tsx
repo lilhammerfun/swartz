@@ -33,9 +33,11 @@ export default function SignInMethods({
 }) {
   const { t: tr } = useTranslation();
 
+  const personal = account.identities[0].provider === "local";
   const client = useQueryClient();
   const methods = useQuery({
     queryKey: ["sign-in-methods"],
+    enabled: !personal,
     queryFn: ({ signal }) => signInMethods(signal),
   });
   const params = useSearchParams();
@@ -108,6 +110,19 @@ export default function SignInMethods({
         void client.invalidateQueries({ queryKey: [key] });
     }
   }
+  if (personal) {
+    return (
+      <section className="grid gap-2">
+        <h2>{tr("Personal workspace")}</h2>
+        <p className="muted">
+          {tr(
+            "Anyone who can reach this instance can use this workspace without signing in.",
+          )}
+        </p>
+      </section>
+    );
+  }
+
   const rows = [
     {
       id: "github",
@@ -217,8 +232,7 @@ export default function SignInMethods({
               const linked = account.identities.filter(
                 (item) => item.provider === id,
               );
-              if (id !== "email" && !methods.data[id] && !linked.length)
-                return null;
+              if (!methods.data[id] && !linked.length) return null;
               return (
                 <li key={id} className="grid gap-3 py-4">
                   <div className="flex flex-wrap items-center gap-3">

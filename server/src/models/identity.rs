@@ -1,4 +1,4 @@
-//! External sign-in identities have separate namespaces, even when their email strings match.
+//! Local and external sign-in identities have separate namespaces, even when their email strings match.
 use serde::Deserialize;
 
 /// Supported authorization-code issuers, each with a distinct registered callback.
@@ -9,8 +9,10 @@ pub enum Provider {
     Google,
 }
 
-/// Proof of a verified login. Only the server's provider clients and code verifier construct these.
+/// Server-established workspace ownership. No request can select a local identity.
 pub enum Identity {
+    /// One installation-owned workspace, independent of all externally verified identities.
+    Local,
     /// A GitHub account identified by its stable numeric ID.
     GitHub {
         /// GitHub's immutable identity, independent of login renames.

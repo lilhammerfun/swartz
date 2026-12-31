@@ -11,8 +11,8 @@ pub(crate) fn authoring_health_port() -> anyhow::Result<u16> {
 }
 
 /// OAuth credentials belong to one deployment and one exact callback origin.
-pub struct Google {
-    /// Public identifier of the web application registered with Google.
+pub struct OAuth {
+    /// Public identifier of the web application registered with this provider.
     pub client_id: String,
     /// Used only in the server-to-server token exchange.
     pub client_secret: String,
@@ -101,14 +101,12 @@ pub struct Config {
     pub listen_addr: String,
     /// Public browser origin used for Origin validation and secure-cookie policy.
     pub public_origin: String,
-    /// Public client ID of the GitHub OAuth application.
-    pub github_client_id: String,
-    /// GitHub OAuth client secret, retained only on the server.
-    pub github_client_secret: String,
-    /// Complete callback URI registered with the GitHub OAuth application.
-    pub github_redirect_uri: String,
-    /// Google is offered only when both OAuth client settings are available.
-    pub google: Option<Google>,
+    /// Explicit local deployment with one private workspace and no remote sign-in.
+    pub single_user: bool,
+    /// Each provider is available only when configured for the web process.
+    pub github: Option<OAuth>,
+    /// Optional Google OpenID Connect application.
+    pub google: Option<OAuth>,
     /// Email sign-in requires both the sender and the sending credential.
     pub resend: Option<Resend>,
     /// Absent in ordinary deployments. Only a reserved review identity can use it.
@@ -143,13 +141,6 @@ impl Config {
         let encryption_key = key
             .try_into()
             .map_err(|_| anyhow::anyhow!("Encryption key must decode to 32 bytes"))?;
-        let web = |key| {
-            if worker {
-                Ok(String::new())
-            } else {
-                required(key)
-            }
-        };
         let local = optional("SWARTZ_LOCAL_MODEL_BASE_URL");
         let public_origin = if worker && local.is_none() {
             String::new()
@@ -160,28 +151,62 @@ impl Config {
         let local_model_base_url = local
             .map(|value| local_model_root(&value, &listen_addr, &public_origin))
             .transpose()?;
+        let single_user = !worker
+            && optional("SWARTZ_SINGLE_USER")
+                .map(|value| value.parse::<bool>())
+                .transpose()?
+                .unwrap_or(false);
+        if single_user {
+            let origin = reqwest::Url::parse(&public_origin)?;
+            anyhow::ensure!(
+                matches!(origin.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+                    && origin.origin().ascii_serialization() == public_origin,
+                "SWARTZ_SINGLE_USER requires a loopback PUBLIC_ORIGIN"
+            );
+        }
+        // Workers and personal instances never need provider secrets, even when
+        // started from a directory containing the shared development dotenv files.
+        let credential = |key| {
+            if worker || single_user {
+                None
+            } else {
+                optional(key)
+            }
+        };
+        let github = credential("GITHUB_CLIENT_ID")
+            .zip(credential("GITHUB_CLIENT_SECRET"))
+            .map(|(client_id, client_secret)| OAuth {
+                client_id,
+                client_secret,
+                redirect_uri: optional("GITHUB_REDIRECT_URI")
+                    .unwrap_or_else(|| format!("{public_origin}/api/v1/auth/github/callback")),
+            });
+        let google = credential("GOOGLE_CLIENT_ID")
+            .zip(credential("GOOGLE_CLIENT_SECRET"))
+            .map(|(client_id, client_secret)| OAuth {
+                client_id,
+                client_secret,
+                redirect_uri: format!("{public_origin}/api/v1/auth/google/callback"),
+            });
+        let resend = credential("RESEND_API_KEY")
+            .zip(credential("RESEND_FROM"))
+            .map(|(api_key, from)| Resend { api_key, from });
+        anyhow::ensure!(
+            worker || single_user || github.is_some() || google.is_some() || resend.is_some(),
+            "Configure GitHub, Google or email sign-in, or explicitly set SWARTZ_SINGLE_USER=true for a private local installation"
+        );
         Ok(Self {
             temporal: Temporal::from_env()?,
             database_url: required("DATABASE_URL")?,
             listen_addr,
             local_model_base_url,
-            github_client_id: web("GITHUB_CLIENT_ID")?,
-            github_client_secret: web("GITHUB_CLIENT_SECRET")?,
-            github_redirect_uri: web("GITHUB_REDIRECT_URI")?,
-            google: optional("GOOGLE_CLIENT_ID")
-                .zip(optional("GOOGLE_CLIENT_SECRET"))
-                .map(|(client_id, client_secret)| Google {
-                    client_id,
-                    client_secret,
-                    redirect_uri: format!("{public_origin}/api/v1/auth/google/callback"),
-                }),
-            review_login: optional("SWARTZ_REVIEW_LOGIN")
-                .filter(|_| !worker)
+            single_user,
+            github,
+            google,
+            resend,
+            review_login: credential("SWARTZ_REVIEW_LOGIN")
                 .map(|value| ReviewLogin::parse(&value))
                 .transpose()?,
-            resend: optional("RESEND_API_KEY")
-                .zip(optional("RESEND_FROM"))
-                .map(|(api_key, from)| Resend { api_key, from }),
             encryption_key,
             public_origin,
             terminal_image: std::env::var("SWARTZ_TERMINAL_IMAGE")
@@ -240,10 +265,13 @@ impl Config {
             database_url: String::new(),
             listen_addr: origin.trim_start_matches("http://").to_owned(),
             public_origin: origin.to_owned(),
-            github_client_id: "fixture".into(),
-            github_client_secret: "fixture-only".into(),
-            github_redirect_uri: format!("{origin}/api/v1/auth/github/callback"),
             encryption_key: [7; 32],
+            single_user: false,
+            github: Some(OAuth {
+                client_id: "fixture".into(),
+                client_secret: "fixture-only".into(),
+                redirect_uri: format!("{origin}/api/v1/auth/github/callback"),
+            }),
             google: None,
             resend: None,
             review_login: None,

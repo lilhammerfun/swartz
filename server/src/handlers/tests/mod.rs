@@ -2,6 +2,7 @@
 //! together. Only GitHub login and the external provider are replaced with fixtures.
 mod account_merge;
 mod annotations;
+mod authentication;
 mod connections;
 mod conversations;
 mod drafting;

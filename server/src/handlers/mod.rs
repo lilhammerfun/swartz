@@ -58,9 +58,9 @@ impl IntoResponse for Error {
 }
 
 /// Combine business routes without resolving process state or changing their URLs.
-pub(crate) fn router() -> axum::Router<crate::AppState> {
+pub(crate) fn router(config: &crate::config::Config) -> axum::Router<crate::AppState> {
     axum::Router::new()
-        .merge(auth::router())
+        .merge(auth::router(config))
         .merge(connections::router())
         .merge(conversations::router())
         .merge(favorites::router())

@@ -15,9 +15,11 @@ import { isNativeApp } from "./session";
 
 /** Render only enabled actions. No authentication request runs until the visitor acts. */
 export default function Login({
+  github,
   google,
   email,
 }: {
+  github: boolean;
   google: boolean;
   email: boolean;
 }) {
@@ -62,45 +64,50 @@ export default function Login({
                 {tr("Sign-in was not completed. Try again.")}
               </Alert>
             )}
-            <div className="grid gap-3">
-              {google && (
-                <Button
-                  asChild
-                  className="login-button google-button"
-                  variant="ghost"
-                >
-                  <a href={apiUrl("/auth/google/start")}>
-                    {/* Google's official neutral web icon includes its own padding. */}
-                    <img
-                      src="/google-signin.png"
-                      className="h-full w-auto"
-                      width="40"
-                      height="40"
-                      alt=""
-                    />
-                    {tr("Continue with Google")}
-                  </a>
-                </Button>
-              )}
+            {(github || google) && (
+              <div className="grid gap-3">
+                {google && (
+                  <Button
+                    asChild
+                    className="login-button google-button"
+                    variant="ghost"
+                  >
+                    <a href={apiUrl("/auth/google/start")}>
+                      {/* Google's official neutral web icon includes its own padding. */}
+                      <img
+                        src="/google-signin.png"
+                        className="h-full w-auto"
+                        width="40"
+                        height="40"
+                        alt=""
+                      />
+                      {tr("Continue with Google")}
+                    </a>
+                  </Button>
+                )}
 
-              <Button asChild className="login-button" variant="outline">
-                <a href={apiUrl("/auth/github/start")}>
-                  <IconBrandGithub className="size-5" />
-                  {tr("Continue with GitHub")}
-                </a>
-              </Button>
-            </div>
+                {github && (
+                  <Button asChild className="login-button" variant="outline">
+                    <a href={apiUrl("/auth/github/start")}>
+                      <IconBrandGithub className="size-5" />
+                      {tr("Continue with GitHub")}
+                    </a>
+                  </Button>
+                )}
+              </div>
+            )}
             {email && (
               <>
-                {" "}
-                <div
-                  className="flex items-center gap-3 text-xs text-muted-foreground"
-                  aria-hidden="true"
-                >
-                  <span className="h-px flex-1 bg-border" />
-                  {tr("or")}
-                  <span className="h-px flex-1 bg-border" />
-                </div>
+                {(github || google) && (
+                  <div
+                    className="flex items-center gap-3 text-xs text-muted-foreground"
+                    aria-hidden="true"
+                  >
+                    <span className="h-px flex-1 bg-border" />
+                    {tr("or")}
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                )}
                 <EmailAccess />
               </>
             )}

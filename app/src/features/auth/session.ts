@@ -12,7 +12,10 @@ export type Account = {
   login: string;
   githubLogin: string | null;
   /** Verified labels in linking order. The first identity is the profile login. */
-  identities: { provider: "github" | "google" | "email"; label: string }[];
+  identities: {
+    provider: "github" | "google" | "email" | "local";
+    label: string;
+  }[];
   /** First available Google photo in linking order. */
   googleAvatarUrl: string | null;
 };
