@@ -93,6 +93,8 @@ impl Temporal {
 
 /// Process configuration shared by authentication and credential storage.
 pub struct Config {
+    /// Only the standalone authoring process has a Temporal activity deadline for model streams.
+    pub(crate) authoring_worker: bool,
     /// Absent unless the service accepts explicit, plan-based commissions.
     pub(crate) temporal: Option<Temporal>,
     /// Swartz PostgreSQL connection URL containing credentials; never log it.
@@ -196,6 +198,7 @@ impl Config {
             "Configure GitHub, Google or email sign-in, or explicitly set SWARTZ_SINGLE_USER=true for a private local installation"
         );
         Ok(Self {
+            authoring_worker: worker,
             temporal: Temporal::from_env()?,
             database_url: required("DATABASE_URL")?,
             listen_addr,
@@ -261,6 +264,7 @@ impl Config {
     /// Build an isolated HTTP test configuration with all outbound providers disabled by default.
     pub(crate) fn test(origin: &str) -> Self {
         Self {
+            authoring_worker: false,
             temporal: None,
             database_url: String::new(),
             listen_addr: origin.trim_start_matches("http://").to_owned(),

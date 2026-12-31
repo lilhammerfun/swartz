@@ -51,14 +51,21 @@ pub struct AppState {
 }
 /// Build shared resources after migrations; initialization does not invoke any models.
 pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
+    let timeout = std::time::Duration::from_secs(300);
     let client = || {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
-            .timeout(std::time::Duration::from_secs(300))
+    };
+    // A chapter may stream for longer than five minutes. Detect stalled
+    // reads here and let Temporal bound the whole authoring activity.
+    let models = if config.authoring_worker {
+        client().read_timeout(timeout)
+    } else {
+        client().timeout(timeout)
     };
     // Filter at connection time, including subsequent DNS lookups for saved gateway hosts.
-    let models = client()
+    let models = models
         .dns_resolver(Arc::new(
             reqwest_ssrf_guard::Acl::new().deny_local_network(),
         ))
@@ -74,7 +81,7 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
         catalog: tokio::sync::watch::Sender::new(rig::catalog::Catalog::builtin().clone()),
         model_transport: rig::providers::registry::ConnectOptions::new()
             .http(rig::http_client::ReqwestClient::from(models)),
-        http: client().build()?,
+        http: client().timeout(timeout).build()?,
         local_owner: Arc::default(),
         attempts: Arc::default(),
         desktop_logins: Arc::default(),
