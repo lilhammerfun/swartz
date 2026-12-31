@@ -57,7 +57,7 @@ async fn read(
     ))
 }
 /// Apply the binary limit only to this endpoint; ordinary JSON requests keep their own limit.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/files",

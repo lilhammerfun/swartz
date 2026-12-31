@@ -21,7 +21,7 @@ async fn ready(State(s): State<AppState>) -> StatusCode {
 }
 
 /// Expose probes under the same version prefix as other API operations.
-pub(crate) fn router() -> axum::Router<AppState> {
+pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/health/live", axum::routing::get(live))
         .route("/health/ready", axum::routing::get(ready))

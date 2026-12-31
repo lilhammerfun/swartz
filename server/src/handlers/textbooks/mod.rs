@@ -1,4 +1,7 @@
 //! Authenticated textbook reading, settings, editorial decisions and discussions.
+mod drafts;
+mod images;
+
 use crate::{
     AppState,
     middleware::User,
@@ -176,6 +179,8 @@ async fn rename(
 /// The project determines the private workspace. Public publishing is separate.
 pub(super) fn router() -> axum::Router<AppState> {
     axum::Router::new()
+        .merge(drafts::router())
+        .merge(images::router())
         .route("/projects/{id}/textbook", get(read).patch(rename))
         .route("/projects/{id}/textbook/sections", get(sections))
         .route(

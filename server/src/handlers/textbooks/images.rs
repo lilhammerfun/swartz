@@ -26,6 +26,6 @@ async fn image(
 }
 
 /// Isolate authenticated binary responses from the JSON reader projection.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new().route("/textbook/images/{id}", get(image))
 }

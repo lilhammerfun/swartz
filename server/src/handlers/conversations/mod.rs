@@ -16,8 +16,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 mod admission;
 mod runs;
-#[cfg(test)]
-mod tests;
 use uuid::Uuid;
 #[derive(Deserialize)]
 /// Renaming requires an explicit nonempty display name.

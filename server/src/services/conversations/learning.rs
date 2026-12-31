@@ -5,7 +5,7 @@ use crate::{
         Error, Result as BusinessResult,
         approval::{Decision as Approval, Review, Subject},
         conversation::{Checkpoint, RunKey},
-        drafting::{Author, Distribution, Workload},
+        drafting::{Author, Distribution, Scope, Workload},
         learning::{
             Coverage, Decision, Draft, Impact, InstructionalDesign, Learning, LearningEvidence,
             Plan, Release, Reply, TeachingOutline,
@@ -541,7 +541,7 @@ pub(crate) async fn answer(
                 return Err(Error::Conflict("book_changed"));
             }
         }
-        let scope = drafts::Scope {
+        let scope = Scope {
             initial_title,
             // A confirmed task can start before this turn finishes. Resolve both
             // pending profile changes here, without committing either one early.

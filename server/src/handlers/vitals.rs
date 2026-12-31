@@ -49,7 +49,7 @@ async fn report(_: User, Json(sample): Json<Sample>) -> Result<StatusCode> {
 }
 
 /// Apply the normal API origin and cookie checks, with a smaller body allowance.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new().route(
         "/web-vitals",
         post(report).layer(DefaultBodyLimit::max(256)),

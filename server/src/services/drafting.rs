@@ -8,15 +8,14 @@ use crate::{
     models::{
         Error, Result,
         conversation::RunOptions,
-        drafting::{Author, Design, Prose, Step},
+        drafting::{Author, Command, Design, Prose, Scope, Step},
         nonempty,
     },
     storage::{
         learning,
-        textbooks::drafts::{self, Scope, Work},
+        textbooks::drafts::{self, Work},
         usage,
     },
-    workers::drafts::Command,
 };
 use rig::AgentBuilder;
 use serde_json::{Value, json};

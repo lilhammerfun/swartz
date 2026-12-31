@@ -1,8 +1,7 @@
 //! Swartz Web API composition: account identities, BYOK conversations and personal Markdown knowledge.
 pub mod clients;
 pub mod config;
-mod controllers;
-pub use controllers::health::authoring_probe;
+pub use handlers::authoring_probe;
 mod handlers;
 pub mod initializers;
 mod middleware;
@@ -83,19 +82,8 @@ pub fn state(config: config::Config, pool: PgPool) -> anyhow::Result<AppState> {
 }
 /// Reserve the API namespace for JSON responses and serve the static application elsewhere.
 pub fn router(state: AppState) -> Router {
-    let v1 = handlers::router()
-        .merge(controllers::health::router())
-        .merge(controllers::vitals::router())
-        .merge(controllers::web::router())
-        .merge(controllers::search::router())
-        .merge(controllers::home::router())
-        .merge(controllers::reading::router())
-        .merge(controllers::files::router())
-        .merge(controllers::textbook_drafts::router())
-        .merge(controllers::textbook_images::router())
-        .merge(controllers::auth::router());
     let api = Router::new()
-        .nest("/v1", v1)
+        .nest("/v1", handlers::router())
         .fallback(|| async { models::Error::NotFound })
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(
@@ -111,7 +99,7 @@ pub fn router(state: AppState) -> Router {
                 )
                 .build(),
         );
-    let pages = controllers::pages::router(&state);
+    let pages = handlers::pages(&state);
     Router::new()
         .nest("/api", api)
         .with_state(state)

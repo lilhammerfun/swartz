@@ -45,7 +45,7 @@ async fn name_project(
 }
 
 /// Keep project reads behind the same authentication boundary as the chat.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/projects/{id}/resume", get(resume))
         .route("/projects/{id}/name-from/{run}", post(name_project))

@@ -3,10 +3,11 @@
 use crate::{
     AppState,
     middleware::User,
-    models::{Result, drafting::Author},
+    models::{
+        Result,
+        drafting::{Author, Command, Scope},
+    },
     services::drafting,
-    storage::textbooks::drafts::Scope,
-    workers::drafts::Command,
 };
 use axum::{
     Json, Router,
@@ -62,7 +63,7 @@ async fn control(
 }
 
 /// Keep the existing textbook resource as the only browser entry point.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/projects/{id}/textbook/draft", post(start))
         .route("/projects/{id}/textbook/draft/{job}", post(control))

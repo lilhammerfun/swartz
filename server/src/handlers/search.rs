@@ -42,6 +42,6 @@ async fn find(
 }
 
 /// Mount the project search beside the other authenticated project resources.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new().route("/projects/{id}/search", get(find))
 }

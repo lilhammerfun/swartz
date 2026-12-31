@@ -2,8 +2,8 @@
 //! model credentials. Every operation addresses the durable job UUID.
 use crate::{
     AppState,
-    models::drafting::Delivery,
-    workers::drafts::{Command, Progress, TextbookDraft},
+    models::drafting::{Command, Delivery},
+    workers::drafts::{Progress, TextbookDraft},
 };
 use temporalio_client::{
     Client, ClientOptions, Connection, ConnectionOptions, WorkflowIdConflictPolicy,

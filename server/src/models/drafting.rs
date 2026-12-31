@@ -13,6 +13,32 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+/// The scope authorized by a library request or the plan decision transaction.
+pub(crate) struct Scope {
+    /// First title approved in chat. Otherwise the planner names the manuscript.
+    pub initial_title: Option<String>,
+    /// Chat can carry a newer staged profile. Standalone requests read it under the project lock.
+    pub audience: Option<Audience>,
+    /// Zero before edition one. A plan approval already locked and checked the edition.
+    pub version: Option<i64>,
+    /// Project plan revision, starting at one.
+    pub plan: i64,
+    /// Optional objective revision, absent before the first goal.
+    pub goal: Option<i64>,
+}
+
+/// A retry acknowledges a specific failure. Replaying a button press must
+/// never authorize a second billable attempt after a later failure.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Command {
+    Pause,
+    Resume,
+    Cancel,
+    Retry { failure: u32 },
+    Prioritize { chapter: Uuid },
+}
+
 /// Private teaching context fixed for a commission and kept out of the published manuscript.
 #[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub(crate) struct Audience {

@@ -65,7 +65,7 @@ async fn forget(State(state): State<AppState>, User(user): User) -> Result<Statu
 }
 
 /// Register authenticated, same-origin preferences separately from model-provider credentials.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/web-settings", get(read).put(save))
         .route("/web-settings/tavily", delete(forget))

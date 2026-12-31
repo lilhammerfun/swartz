@@ -56,7 +56,7 @@ pub(super) struct Operation {
     job: uuid::Uuid,
     /// Use the same signal schema as direct controls, including the retry attempt.
     #[serde(flatten)]
-    command: crate::workers::drafts::Command,
+    command: crate::models::drafting::Command,
 }
 
 impl Tool for ControlTextbook {

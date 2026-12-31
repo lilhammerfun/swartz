@@ -1,13 +1,28 @@
 //! HTTP routes, request extraction, response projection and safe error mapping.
+mod auth;
 mod connections;
 mod conversations;
 mod favorites;
+mod files;
 mod goals;
+mod health;
+mod home;
 mod notes;
+mod pages;
 mod projects;
+mod reading;
+mod search;
 mod study;
+#[cfg(test)]
+mod tests;
 mod textbooks;
 mod usage;
+mod vitals;
+mod web;
+
+pub use health::authoring_probe;
+pub(crate) use pages::router as pages;
+
 use crate::models::Error;
 use axum::{
     Json,
@@ -45,13 +60,21 @@ impl IntoResponse for Error {
 /// Combine business routes without resolving process state or changing their URLs.
 pub(crate) fn router() -> axum::Router<crate::AppState> {
     axum::Router::new()
+        .merge(auth::router())
         .merge(connections::router())
-        .merge(projects::router())
-        .merge(goals::router())
-        .merge(study::router())
-        .merge(usage::router())
-        .merge(textbooks::router())
         .merge(conversations::router())
-        .merge(notes::router())
         .merge(favorites::router())
+        .merge(files::router())
+        .merge(goals::router())
+        .merge(health::router())
+        .merge(home::router())
+        .merge(notes::router())
+        .merge(projects::router())
+        .merge(reading::router())
+        .merge(search::router())
+        .merge(study::router())
+        .merge(textbooks::router())
+        .merge(usage::router())
+        .merge(vitals::router())
+        .merge(web::router())
 }

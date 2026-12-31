@@ -389,7 +389,7 @@ async fn logout(
 }
 
 /// Preserve existing GitHub URLs; no callback accepts a client-controlled redirect or owner ID.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/methods", get(methods))
         .route("/auth/desktop/start", post(start_desktop))

@@ -30,6 +30,6 @@ async fn save(
 }
 
 /// Keep personal preferences independent of project and textbook settings.
-pub(crate) fn router() -> Router<AppState> {
+pub(super) fn router() -> Router<AppState> {
     Router::new().route("/reading-settings", put(save))
 }

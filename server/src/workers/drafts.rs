@@ -4,7 +4,10 @@
 use crate::{
     AppState,
     clients::temporal,
-    models::{Error, drafting::Step},
+    models::{
+        Error,
+        drafting::{Command, Step},
+    },
     services::drafting,
     storage::textbooks::drafts,
 };
@@ -19,18 +22,6 @@ use temporalio_sdk::{
     runtime::worker_tuner::{FixedSizeSlotSupplier, TunerHolder},
 };
 use uuid::Uuid;
-
-/// A retry acknowledges a specific failure. Replaying a button press must
-/// never authorize a second billable attempt after a later failure.
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
-pub enum Command {
-    Pause,
-    Resume,
-    Cancel,
-    Retry { failure: u32 },
-    Prioritize { chapter: Uuid },
-}
 
 /// Workflow query result for the live textbook status. Prose stays in PostgreSQL.
 #[derive(Clone, Default, Serialize, Deserialize)]
