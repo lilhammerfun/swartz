@@ -1,6 +1,7 @@
 name: Swartz delivery
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -25,8 +26,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SIGNING_CONFIGURED: ${{ secrets.APPLE_CERTIFICATE != '' || secrets.APPLE_CERTIFICATE_PASSWORD != '' || secrets.APPLE_ID != '' || secrets.APPLE_PASSWORD != '' }}
         run: |
-          # Compare the entire push. The desktop loads ordinary web changes directly.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- app/src-tauri rust-toolchain.toml .github/workflows/build.yml; then
+          # Only native changes publish installers. Workflow edits can be tested by dispatch.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- app/src-tauri rust-toolchain.toml; then
             # Keep the last signed release until signing is enabled. Manual checks and
             # partial configurations must still surface missing credentials as errors.
             if [[ "$GITHUB_EVENT_NAME" == push && "$SIGNING_CONFIGURED" == false ]]; then
@@ -238,6 +239,10 @@ jobs:
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: web
+    permissions:
+      contents: write
+      pull-requests: read
+      issues: read
     runs-on: ubuntu-24.04
     environment:
       name: production
@@ -246,11 +251,28 @@ jobs:
       group: swartz-production
       cancel-in-progress: false
     steps:
+      # Resolve version history after acquiring the production concurrency slot.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Plan the deployed server version
+        id: plan
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const policy = require('./.github/scripts/server-version.cjs')
+            await policy.plan({ github, context, core })
       - uses: actions/download-artifact@v4
+        if: steps.plan.outputs.version
         with:
           name: swartz-web
       - name: Publish checked revision
+        if: steps.plan.outputs.version
+        id: publish
         env:
+          SERVER_VERSION: ${{ steps.plan.outputs.version }}
           DEPLOY_KEY: ${{ secrets.SWARTZ_DEPLOY_KEY }}
           KNOWN_HOST: ${{ vars.SWARTZ_KNOWN_HOST }}
           DEPLOY_HOST: ${{ vars.SWARTZ_DEPLOY_HOST }}
@@ -259,17 +281,38 @@ jobs:
           set -euo pipefail
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then echo "Superseded by $head"; exit 0; fi
+          # The existing dotenv loader reads this release-local file in both processes.
+          printf 'SWARTZ_VERSION=%s\n' "$SERVER_VERSION" > .env.server.local
+          gzip -d swartz.tar.gz
+          tar -rf swartz.tar .env.server.local
+          gzip -1 swartz.tar
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/swartz
           chmod 600 ~/.ssh/swartz
           printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ~/.ssh/swartz \
             "swartz-deploy@$DEPLOY_HOST" "$GITHUB_SHA" < swartz.tar.gz
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
       - name: Check public HTTPS readiness
+        if: steps.publish.outputs.deployed
+        env:
+          SERVER_VERSION: ${{ steps.plan.outputs.version }}
         run: |
+          set -euo pipefail
           for url in https://app.openswartz.dev/api/v1/health/ready https://openswartz.dev/ https://openswartz.dev/en/; do
             code=$(curl --fail --silent --show-error --location --max-redirs 0 \
               --retry 5 --retry-all-errors --retry-delay 3 --max-time 10 \
               --output /dev/null --write-out '%{http_code}' "$url")
             test "$code" = 200
           done
+          curl -fsS --max-time 10 https://app.openswartz.dev/api/v1/health/live |
+            jq -e '.revision == env.GITHUB_SHA and .version == env.SERVER_VERSION'
+      - name: Tag the verified revision and prepare release notes
+        if: steps.publish.outputs.deployed && steps.plan.outputs.tag
+        uses: actions/github-script@v8
+        env:
+          SERVER_TAG: ${{ steps.plan.outputs.tag }}
+        with:
+          script: |
+            const policy = require('./.github/scripts/server-version.cjs')
+            await policy.record({ github, context, core }, process.env.SERVER_TAG)

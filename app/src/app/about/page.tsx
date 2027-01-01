@@ -1,5 +1,6 @@
 /** The public OAuth homepage must describe Swartz without loading a private session. */
 import { SupportEmail } from "../PolicyPage";
+import ServerVersion from "./ServerVersion";
 
 export const metadata = {
   title: "Swartz",
@@ -79,6 +80,7 @@ export default function About() {
           Privacy Policy
         </a>
         <SupportEmail />
+        <ServerVersion />
       </footer>
     </main>
   );

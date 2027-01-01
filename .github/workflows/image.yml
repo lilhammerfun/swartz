@@ -32,7 +32,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: registry
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       # Build on native runners. Neither architecture moves the release tag on its own.
       - uses: docker/build-push-action@v7
         id: build
@@ -42,6 +44,7 @@ jobs:
           build-args: |
             RUST_PROFILE=release
             SWARTZ_REVISION=${{ github.sha }}
+            SWARTZ_VERSION=${{ steps.registry.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
