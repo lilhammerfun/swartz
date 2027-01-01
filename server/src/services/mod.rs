@@ -3,6 +3,7 @@ pub(crate) mod account_merge;
 pub(crate) mod approvals;
 pub mod auth;
 pub(crate) mod authoring;
+pub(crate) mod community;
 pub mod connections;
 pub mod conversations;
 pub(crate) mod desktop_login;

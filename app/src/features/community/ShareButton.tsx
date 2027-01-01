@@ -1,57 +1,48 @@
 "use client";
-/** Hand a private selection to a workspace-level editor that survives removal
- * of the floating toolbar. Never put the draft or the source ID in a URL. */
+/** A single workspace-level dialog handles discovery, thread actions and
+ * whole-book sharing. It receives only a source, never a fragment of text. */
 import dynamic from "next/dynamic";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconShare } from "@tabler/icons-react";
 import { IconButton } from "@/components/ui/controls";
-import type { Publication } from "./api";
+import type { Source } from "./api";
 
 const PublishDialog = dynamic(() => import("./PublishDialog"));
-const Share = createContext<((draft: Publication) => void) | null>(null);
+const Share = createContext<((source?: Source) => void) | null>(null);
 
-/** Load community forms only for an explicit share or new discussion. */
+/** Distinguish the closed state from opening the picker without a source. */
 export function ShareProvider({ children }: { children: ReactNode }) {
-  const [draft, setDraft] = useState<Publication>();
+  const [source, setSource] = useState<Source | null>();
   return (
-    <Share.Provider value={setDraft}>
+    <Share.Provider value={(value) => setSource(value ?? null)}>
       {children}
-      {draft && (
-        <PublishDialog draft={draft} onClose={() => setDraft(undefined)} />
+      {source !== undefined && (
+        <PublishDialog initial={source} onClose={() => setSource(undefined)} />
       )}
     </Share.Provider>
   );
 }
 
-/** Signed-in routes share a single publication draft for every source. */
+/** Guests never mount the private publisher. */
 export function useShare() {
   return useContext(Share);
 }
 
-/** Copy only the current selection, note or chapter and dismiss selection UI. */
-export function ShareButton({
-  title,
-  markdown,
-  onOpen,
-}: {
-  title?: string;
-  markdown: string;
-  onOpen?: () => void;
-}) {
-  const open = useShare();
+/** A section button still publishes the selected edition in its entirety. */
+export function ShareButton({ source }: { source: Source }) {
   const { t: tr } = useTranslation();
-  if (!open || !markdown.trim()) return null;
-  return (
+  const open = useShare();
+  return open ? (
     <IconButton
-      label={tr("Share to community")}
-      onClick={() => {
-        open({ title, markdown });
-        onOpen?.();
-        window.getSelection()?.removeAllRanges();
-      }}
+      label={
+        source.kind === "textbook"
+          ? tr("Share entire textbook")
+          : tr("Share conversation")
+      }
+      onClick={() => open(source)}
     >
       <IconShare />
     </IconButton>
-  );
+  ) : null;
 }

@@ -1,5 +1,5 @@
 //! Project account notifications from current business records. Reading a message
-//! never accepts an invitation or resolves a pending textbook review.
+//! never changes a post or resolves a pending textbook review.
 use crate::models::{Result, conversation::markdown_preview};
 use serde_json::Value;
 use sqlx::PgPool;

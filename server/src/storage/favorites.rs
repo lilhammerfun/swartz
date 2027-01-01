@@ -1,5 +1,5 @@
-//! Resolve favorites against live private resources. Ownership follows the source
-//! so merging accounts requires no second owner update or copy of the content.
+//! Private items derive ownership from their document. Public shares have a
+//! separate reader per bookmark and never carry a copy of the public snapshot.
 use crate::models::{Error, Result};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -9,9 +9,12 @@ use uuid::Uuid;
 pub(crate) async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Value>> {
     let rows = sqlx::query_as(
         "SELECT jsonb_build_object('id',f.id,'noteId',n.id,'projectId',p.id,
-            'sectionId',f.section_id,'title',coalesce(n.title,s.value->>'title',r.manuscript->>'title'),
-            'parent',CASE WHEN f.section_id IS NOT NULL THEN r.manuscript->>'title' ELSE p.title END), g.markdown
+            'shareId',post.id,'shareKind',post.content->>'kind',
+            'sectionId',f.section_id,'title',coalesce(n.title,s.value->>'title',r.manuscript->>'title',post.content->>'title'),
+            'parent',CASE WHEN f.section_id IS NOT NULL THEN r.manuscript->>'title' ELSE coalesce(p.title,author.name) END), coalesce(g.markdown,post.thought)
          FROM swartz.favorites f
+         LEFT JOIN swartz.community_shares post ON post.id=f.share_id AND f.reader_id=$1
+         LEFT JOIN swartz.community_profiles author ON author.id=post.author_id
          LEFT JOIN swartz.notes n ON n.id=f.note_id AND n.owner_id=$1 AND n.deleted_at IS NULL
          LEFT JOIN swartz.textbooks b ON b.id=f.book_id
          LEFT JOIN swartz.projects p ON p.id=b.project_id AND p.owner_id=$1 AND p.deleted_at IS NULL
@@ -23,7 +26,7 @@ pub(crate) async fn list(pool: &PgPool, user: Uuid) -> Result<Vec<Value>> {
            ON f.section_id IS NULL AND g.project_id=p.id AND g.version=r.goal_version
          LEFT JOIN LATERAL jsonb_array_elements(r.manuscript->'sections') s
            ON s.value->>'id'=f.section_id::text
-         WHERE n.id IS NOT NULL OR (r.manuscript IS NOT NULL AND (f.section_id IS NULL OR s.value IS NOT NULL))
+         WHERE post.id IS NOT NULL OR n.id IS NOT NULL OR (r.manuscript IS NOT NULL AND (f.section_id IS NULL OR s.value IS NOT NULL))
          ORDER BY f.created_at DESC, f.id"
     ).bind(user).fetch_all(pool).await?;
     Ok(rows
@@ -63,10 +66,20 @@ pub(crate) async fn textbook(
     Ok(())
 }
 
+/// Save an existing share once per reader, independent of public attribution.
+pub(crate) async fn share(pool: &PgPool, user: Uuid, id: Uuid) -> Result<()> {
+    sqlx::query(
+        "WITH target AS (SELECT id FROM swartz.community_shares WHERE id=$1 FOR KEY SHARE),
+         saved AS (INSERT INTO swartz.favorites(share_id,reader_id) SELECT id,$2 FROM target ON CONFLICT DO NOTHING)
+         SELECT id FROM target",
+    ).bind(id).bind(user).fetch_optional(pool).await?.ok_or(Error::NotFound)?;
+    Ok(())
+}
+
 /// Delete only the shortcut. A foreign favorite and a missing one are indistinguishable.
 pub(crate) async fn remove(pool: &PgPool, user: Uuid, id: Uuid) -> Result<()> {
     sqlx::query(
-        "DELETE FROM swartz.favorites f WHERE f.id=$2 AND (
+        "DELETE FROM swartz.favorites f WHERE f.id=$2 AND (f.reader_id=$1 OR
       EXISTS (SELECT FROM swartz.notes n WHERE n.id=f.note_id AND n.owner_id=$1)
       OR EXISTS (SELECT FROM swartz.textbooks b JOIN swartz.projects p ON p.id=b.project_id
                  WHERE b.id=f.book_id AND p.owner_id=$1)) RETURNING id",

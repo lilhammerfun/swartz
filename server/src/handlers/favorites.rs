@@ -10,10 +10,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// A book uses its workspace project URL, optionally anchored at a chapter.
+/// A public bookmark needs only a share ID. A private book may specify a section.
 #[derive(Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Target {
+    Share {
+        share_id: Uuid,
+    },
     Note {
         note_id: Uuid,
     },
@@ -35,6 +38,7 @@ async fn save(
     Json(target): Json<Target>,
 ) -> Result<StatusCode> {
     match target {
+        Target::Share { share_id } => favorites::share(&s.pool, user, share_id).await?,
         Target::Note { note_id } => favorites::note(&s.pool, user, note_id).await?,
         Target::Textbook {
             project_id,

@@ -1,6 +1,5 @@
 "use client";
-/** Share the account-wide search lifecycle between the library, excerpt picker
- * and the reader's private lookup of notes referencing a community link. */
+/** Share the account-wide search lifecycle between the library and excerpt picker. */
 import { useState, useEffect } from "react";
 import { api, errorText } from "@/lib/api";
 import type { NoteSummary } from "@/lib/types";
@@ -13,7 +12,11 @@ function noteSearchPath(query: string) {
 
 /** A pending search belongs to one query. Invalidate saved results when
  * the caller refreshes its list, and discard a late result after a route change. */
-export function useNoteSearch(query: string, items?: NoteSummary[], delay = 0) {
+export function useNoteSearch(
+  query: string,
+  items: NoteSummary[],
+  delay: number,
+) {
   const [attempt, retrySearch] = useState(0);
   const [result, setResult] = useState<{
     path: string;

@@ -32,7 +32,17 @@ import {
 const Sources = createContext(sourceIndex());
 
 /** Public Markdown URLs map to private, immutable originals for this edition only. */
-export type ImageSources = Record<string, { id: string; page: string }>;
+export type ImageSources = Record<
+  string,
+  {
+    /** Opaque identity of the original illustration. */
+    id: string;
+    /** Publication page for attribution. */
+    page: string;
+    /** Only public readers resolve the image through a share-scoped route. */
+    shareId?: string;
+  }
+>;
 const Images = createContext<ImageSources | undefined>(undefined);
 
 /** Avoid nesting the full-size image link inside a Markdown link. */
@@ -66,7 +76,9 @@ const components: Components = {
         </defaultComponents.a>
       );
     }
-    const original = "/api/v1/textbook/images/" + image.id;
+    const original = image.shareId
+      ? "/api/v1/community/shares/" + image.shareId + "/images/" + image.id
+      : "/api/v1/textbook/images/" + image.id;
     return (
       <a
         className="my-3 block"

@@ -519,6 +519,15 @@ export default function Textbook({
                         title={book.manuscript.title}
                       />
                     )}
+                    {book.version && (
+                      <ShareButton
+                        source={{
+                          kind: "textbook",
+                          id: project.id,
+                          version: book.version,
+                        }}
+                      />
+                    )}
                   </LibraryHeading>
                   {rename && (
                     <RenameDialog
@@ -663,10 +672,13 @@ export default function Textbook({
                         title={section.title}
                       />
                     )}
-                    {section.markdown && (
+                    {book.version && (
                       <ShareButton
-                        title={section.title}
-                        markdown={section.markdown}
+                        source={{
+                          kind: "textbook",
+                          id: project.id,
+                          version: book.version,
+                        }}
                       />
                     )}
                   </>

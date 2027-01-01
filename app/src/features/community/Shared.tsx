@@ -4,7 +4,7 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { IconLock, IconWorld } from "@tabler/icons-react";
+import { InitialAvatar } from "@/components/InitialAvatar";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/controls";
 import { Input } from "@/components/ui/input";
@@ -62,32 +62,22 @@ export function Pending() {
 }
 
 /** A profile link never uses an email address or an identity-provider photo. */
-export function BylineLink({ person }: { person: Byline }) {
+export function BylineLink({
+  person,
+  onNavigate,
+}: {
+  person: Byline;
+  onNavigate?: () => void;
+}) {
   return (
     <Link
       href={communityHref({ person: person.id })}
       className="community-byline"
+      onNavigate={onNavigate}
     >
-      <span className="community-initial" aria-hidden="true">
-        {Array.from(person.name)[0]}
-      </span>
+      <InitialAvatar name={person.name} className="community-initial" />
       <bdi>{person.name}</bdi>
     </Link>
-  );
-}
-
-/** Name the audience wherever a reader might share or reply. */
-export function Audience({ privateGroup }: { privateGroup?: boolean }) {
-  const { t: tr } = useTranslation();
-  return (
-    <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
-      {privateGroup ? (
-        <IconLock aria-hidden="true" size={15} />
-      ) : (
-        <IconWorld aria-hidden="true" size={15} />
-      )}
-      {privateGroup ? tr("Group members only") : tr("Public")}
-    </span>
   );
 }
 
@@ -105,7 +95,7 @@ export function Published({ at }: { at: string }) {
   );
 }
 
-/** A collection owns its next page, so switching groups or changing the
+/** A collection owns its next page, so switching feeds or changing the
  * search cannot append old results to a new directory. */
 export function Collection<T extends { id: string }>({
   path,
@@ -161,7 +151,7 @@ export function Collection<T extends { id: string }>({
 }
 
 /** The learner writes a public name explicitly. Nothing is copied from account
- * settings, including when a private group prompted profile creation. */
+ * settings or private project information. */
 export function ProfileDialog({
   profile,
   onClose,
@@ -169,7 +159,7 @@ export function ProfileDialog({
 }: {
   profile?: Profile | null;
   onClose: () => void;
-  onSaved?: (id: string) => void;
+  onSaved?: () => void;
 }) {
   const { t: tr } = useTranslation();
   const [name, setName] = useState(profile?.name ?? "");
@@ -190,7 +180,7 @@ export function ProfileDialog({
           event.preventDefault();
           write.mutate(
             { path: "/me", method: "PUT", body: { name, bio } },
-            { onSuccess: (data) => onSaved?.(data.id) },
+            { onSuccess: onSaved },
           );
         }}
       >

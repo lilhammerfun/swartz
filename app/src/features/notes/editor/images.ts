@@ -316,32 +316,6 @@ export function placeImage(
   })(view);
 }
 
-/** Prepare a separate publication draft without fetching or exposing private
- * images. Parse actual image nodes so examples inside code remain literal. */
-export function communityMarkdown(markdown: string) {
-  if (!markdown.includes("/api/v1/files/") && !/data:image\//i.test(markdown))
-    return markdown;
-  const state = EditorState.create({ doc: markdown });
-  const source = state.doc.toString();
-  const parts: string[] = [];
-  let offset = 0;
-  noteMarkdown.language.parser.parse(source).iterate({
-    enter(ref) {
-      if (!["Image", "HTMLTag", "HTMLBlock"].includes(ref.name)) return;
-      const image = parseImage(state, ref.node);
-      if (!image || !(isFileUrl(image.src) || /^data:image\//i.test(image.src)))
-        return;
-      parts.push(
-        source.slice(offset, ref.from),
-        image.alt || translate("Image"),
-      );
-      offset = ref.to;
-      return false;
-    },
-  });
-  return offset ? parts.join("") + source.slice(offset) : markdown;
-}
-
 /** Resolve each private image once. Fail the export instead of producing a broken document. */
 export async function portableMarkdown(markdown: string) {
   const images = new Map<string, string>();

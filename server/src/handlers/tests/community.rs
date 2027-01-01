@@ -26,299 +26,384 @@ fn guest(account: &Account) -> Account {
     }
 }
 
-/// A selection is a standalone snapshot, while replies, summaries and public
-/// continuations keep stable references to their own discussion.
+/// Exercise the same owner-authorized preview and publish sequence as the UI.
+pub(super) async fn publish(account: &Account, source: Value, thought: &str) -> String {
+    let preview = account
+        .request(
+            Method::POST,
+            "/community/preview",
+            source.clone(),
+            StatusCode::OK,
+        )
+        .await;
+    account
+        .create(
+            "/community/shares",
+            json!({"source":source,"revision":preview["revision"],"thought":thought}),
+        )
+        .await
+}
+
+/// Use a real conversation and publisher, with only the model provider scripted.
+pub(super) async fn chat(user: &Account) -> (String, String, String) {
+    let connection = user
+        .create(
+            "/model-connections",
+            json!({"providerId":"groq","apiKey":"fixture-only"}),
+        )
+        .await;
+    let project = user
+        .create(
+            "/projects",
+            json!({"title":"Private project","background":"Private instructions"}),
+        )
+        .await;
+    let thread = user.create("/threads", json!({"projectId":project})).await;
+    (connection, project, thread)
+}
+
+/// A follow-up includes later main turns already present at publication, but
+/// neither unrelated branches nor anything typed after confirmation.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
-async fn public_discussion(pool: PgPool) {
-    let (server, writer, reader) = test_server(&pool, &SequencedHttpClient::new([]), None).await;
-    let visitor = guest(&writer);
-    let profile = byline(&writer, "River").await;
-    for image in [
-        "![private](/api/v1/files/325f299e-94d6-44c1-aa55-8d34fbadb91b)",
-        r#"<img alt="drawing" src="data:image/png;base64,YQ==">"#,
-    ] {
-        let rejected = writer
-            .request(
-                Method::POST,
-                "/community/topics",
-                json!({"title":"Private image","markdown":image}),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
-            .await;
-        assert_eq!(rejected["error"]["code"], "private_community_image");
-    }
-    let note = writer
-        .create(
-            "/notes",
-            json!({"title":"private name","markdown":"Only this. Secret context."}),
-        )
+async fn conversation_snapshot(pool: PgPool) {
+    let model = SequencedHttpClient::new([
+        answer("There are two routes."),
+        answer("First follow-up."),
+        answer("Sibling secret."),
+        answer("After the fork."),
+        answer("Never published."),
+        answer("A continuation of the whole share."),
+        answer("A private continuation."),
+    ]);
+    let (server, writer, reader) = test_server(&pool, &model, None).await;
+    let visitor = guest(&reader);
+    let author = byline(&writer, "River").await;
+    let (connection, _, root) = chat(&writer).await;
+    let first = writer.ask(&root, &connection, "How many routes?").await;
+    let branch_path = format!("/threads/{root}/branches");
+    let link = json!({"sourceMessageId":first["resultMessageId"],"selectedText":"two routes"});
+    let child = writer.create(&branch_path, link.clone()).await;
+    writer.ask(&child, &connection, "Which one?").await;
+    let sibling = writer.create(&branch_path, link).await;
+    writer
+        .ask(&sibling, &connection, "Unrelated question")
         .await;
-    let group = writer
-        .create(
-            "/community/groups",
-            json!({"name":"图论","description":"Matching","private":false}),
-        )
-        .await;
-    let topic = writer
-        .create(
-            "/community/topics",
-            json!({"groupId":group,"title":"派单","markdown":"Only this."}),
-        )
-        .await;
-    let path = format!("/community/topics/{topic}");
-    let public = visitor.get(&path).await;
-    assert_eq!(public["author"], json!({"id":profile,"name":"River"}));
-    assert_eq!(public["markdown"], "Only this.");
-    assert!(!public.to_string().contains("Secret"));
-    assert!(!public.to_string().contains(&writer.id.to_string()));
-    assert_eq!(
-        visitor.get("/community/groups?q=图论").await["items"][0]["id"],
-        group
-    );
-    assert_eq!(
-        visitor.get("/community/people?q=graph").await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    reader.assert_missing(&format!("/notes/{note}")).await;
-    let deleted = writer
-        .client
-        .delete(format!("{}/notes/{note}", writer.api))
-        .header(header::IF_MATCH, "1")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
-    assert_eq!(visitor.get(&path).await["markdown"], "Only this.");
-    let follow = format!("/community/people/{profile}/follow");
-    reader
-        .request(Method::PUT, &follow, Value::Null, StatusCode::NO_CONTENT)
-        .await;
-    assert_eq!(
-        reader.get("/community/topics?following=true").await["items"][0]["id"],
-        topic
-    );
-    reader.delete(&follow).await;
-    assert_eq!(
-        reader.get("/community/topics?following=true").await["items"],
-        json!([])
-    );
-    let replies = format!("{path}/replies");
-    visitor
-        .request(
-            Method::POST,
-            &replies,
-            json!({"markdown":"Anonymous"}),
-            StatusCode::UNAUTHORIZED,
-        )
-        .await;
-    byline(&reader, "Stone").await;
+    let source = json!({"kind":"conversation","id":child});
     reader
         .request(
             Method::POST,
-            &replies,
-            json!({"markdown":"Join first"}),
+            "/community/preview",
+            source.clone(),
             StatusCode::NOT_FOUND,
         )
         .await;
-    reader
-        .request(
-            Method::PUT,
-            &format!("/community/groups/{group}/join"),
-            Value::Null,
-            StatusCode::NO_CONTENT,
-        )
-        .await;
-    let reply = reader
-        .create(
-            &replies,
-            json!({"markdown":"Three slots?","quote":"Only this."}),
-        )
-        .await;
-    writer
-        .create(
-            &replies,
-            json!({"parentId":reply,"quote":"Three slots?","markdown":"Three seats."}),
-        )
-        .await;
-    let linked = reader
-        .create(
-            "/community/topics",
-            json!({"sourceId":topic,"title":"Seats","markdown":"A matching problem"}),
-        )
-        .await;
-    reader
+    let preview = writer
         .request(
             Method::POST,
-            &format!("/community/topics/{linked}/replies"),
-            json!({"parentId":reply,"markdown":"Wrong root"}),
-            StatusCode::NOT_FOUND,
+            "/community/preview",
+            source.clone(),
+            StatusCode::OK,
         )
         .await;
-    let summary = format!("{path}/summary");
-    reader
+    writer.ask(&root, &connection, "Later main question").await;
+    let changed = writer
         .request(
-            Method::PUT,
-            &summary,
-            json!({"version":0,"markdown":"Not an editor"}),
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    writer
-        .request(
-            Method::PUT,
-            &summary,
-            json!({"version":0,"markdown":"One seat per slot"}),
-            StatusCode::NO_CONTENT,
-        )
-        .await;
-    writer
-        .request(
-            Method::PUT,
-            &summary,
-            json!({"version":0,"markdown":"Stale"}),
+            Method::POST,
+            "/community/shares",
+            json!({"source":source,"revision":preview["revision"]}),
             StatusCode::CONFLICT,
         )
         .await;
-    writer
-        .request(
-            Method::PUT,
-            &summary,
-            json!({"version":1,"markdown":"Revised"}),
-            StatusCode::NO_CONTENT,
-        )
-        .await;
+    assert_eq!(changed["error"]["code"], "share_changed");
+    assert_eq!(visitor.get("/community/shares").await["items"], json!([]));
+    let id = publish(&writer, source, "Try switching the order.").await;
+    writer.ask(&root, &connection, "After publication").await;
+    let url = format!("/community/shares/{id}");
+    let share = visitor.get(&url).await;
+    assert_eq!(share["author"], json!({"id":author,"name":"River"}));
+    assert_eq!(share["thought"], "Try switching the order.");
+    let content = &share["content"];
+    assert_eq!(content["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(content["turns"][1]["answer"], "After the fork.");
+    assert_eq!(content["focus"]["after"], 0);
+    assert_eq!(content["focus"]["turns"][0]["question"], "Which one?");
+    assert_eq!(content["focus"]["turns"][0]["answer"], "First follow-up.");
+    let public = share.to_string();
+    for secret in [
+        "Never published",
+        "Sibling secret",
+        "Unrelated question",
+        "Private instructions",
+        "Private project",
+        &root,
+        &child,
+        &connection,
+        &writer.id.to_string(),
+    ] {
+        assert!(!public.contains(secret), "{public}");
+    }
+    let card = &visitor.get("/community/shares?q=Which").await["items"][0];
+    assert_eq!(card["id"], id);
+    assert_eq!(card["content"]["count"], 3);
+    assert!(card["content"].get("turns").is_none());
     assert_eq!(
-        visitor.get(&format!("{path}?version=1")).await["summary"]["markdown"],
-        "One seat per slot"
-    );
-    let latest = visitor.get(&path).await;
-    assert_eq!(latest["summary"]["markdown"], "Revised");
-    assert_eq!(
-        visitor
-            .get(&format!("/community/topics?group={group}"))
-            .await["items"][0]["preview"],
-        "Only this."
-    );
-    let explanations = visitor.get("/community/topics?explained=true").await;
-    assert_eq!(explanations["items"][0]["preview"], "Revised");
-    assert_eq!(explanations["items"][0]["version"], 2);
-    assert_eq!(latest["history"].as_array().unwrap().len(), 2);
-    assert_eq!(latest["links"][0]["id"], linked);
-    assert_eq!(latest["replies"][1]["parentId"], reply);
-    visitor
-        .request(Method::GET, "/inbox", Value::Null, StatusCode::UNAUTHORIZED)
-        .await;
-    let inbox = reader.get("/inbox").await;
-    let messages = inbox["items"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
-    assert_eq!(messages[0]["kind"], "explanation");
-    assert_eq!(messages[0]["version"], 2);
-    assert_eq!(messages[1]["version"], 1);
-    assert_eq!(messages[2]["kind"], "reply");
-    assert_eq!(messages[2]["preview"], "Three seats.");
-    assert_eq!(messages[2]["id"], latest["replies"][1]["id"]);
-    assert_eq!(writer.get("/inbox").await["items"][0]["id"], reply);
-    assert_eq!(writer.get("/session").await["inboxUnread"], 1);
-    let mark = format!("/inbox/{}/read", messages[0]["id"].as_str().unwrap());
-    writer
-        .request(Method::PUT, &mark, Value::Null, StatusCode::NO_CONTENT)
-        .await;
-    assert_eq!(reader.get("/session").await["inboxUnread"], 3);
-    reader
-        .request(Method::PUT, &mark, Value::Null, StatusCode::NO_CONTENT)
-        .await;
-    assert_eq!(
-        reader.get("/inbox?filter=unread").await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(reader.get("/inbox").await["items"][0]["unread"], false);
-    assert_eq!(
-        reader.get("/inbox?filter=pending").await["items"],
+        visitor.get("/community/shares?view=books").await["items"],
         json!([])
     );
-    reader
-        .request(Method::DELETE, &path, Value::Null, StatusCode::NOT_FOUND)
+    for view in ["following", "mine", "saved"] {
+        visitor
+            .request(
+                Method::GET,
+                &format!("/community/shares?view={view}"),
+                Value::Null,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await;
+    }
+    let (own, project, _) = chat(&reader).await;
+    let whole = json!({"kind":"community","shareId":id,"anchor":{"kind":"conversation"}});
+    let session = reader
+        .create("/threads", json!({"projectId":project,"origin":whole}))
         .await;
-    reader.delete(&format!("{replies}/{reply}")).await;
+    reader
+        .ask(&session, &own, "Continue the shared conversation")
+        .await;
+    let sent = model.requests();
+    let context = String::from_utf8_lossy(&sent.last().unwrap().body);
+    assert!(context.contains("First follow-up.") && context.contains("After the fork."));
+    assert!(!context.contains("Never published.") && !context.contains("Sibling secret."));
+    let origin = json!({"kind":"community","shareId":id,"anchor":{"kind":"followUp","turn":0}});
+    let fork = reader
+        .create("/threads", json!({"projectId":project,"origin":origin}))
+        .await;
+    assert_eq!(
+        reader.get(&format!("/threads/{fork}")).await["sourceShareId"],
+        id
+    );
+    reader.ask(&fork, &own, "My question").await;
+    let requests = model.requests();
+    let request = String::from_utf8_lossy(&requests.last().unwrap().body);
+    assert!(request.contains("First follow-up.") && request.contains("How many routes?"));
+    assert!(!request.contains("After the fork.") && !request.contains("Sibling secret."));
+    let timeline = reader.get(&format!("/threads/{fork}/messages")).await;
+    assert_eq!(timeline["items"][0]["text"], "My question");
     assert_eq!(writer.get("/inbox").await["items"], json!([]));
-    let remaining = visitor.get(&path).await;
-    assert!(remaining["replies"][0]["markdown"].is_null());
-    assert!(remaining["replies"][1]["quote"].is_null());
-    assert_eq!(remaining["replies"][1]["markdown"], "Three seats.");
-    writer.delete(&path).await;
-    assert!(visitor.get(&path).await["markdown"].is_null());
-    assert!(visitor.get(&format!("/community/topics/{linked}")).await["source"]["title"].is_null());
+    byline(&reader, "Kai").await;
+    let follow = publish(
+        &reader,
+        json!({"kind":"conversation","id":fork}),
+        "A different angle.",
+    )
+    .await;
+    let continuation = visitor.get(&format!("/community/shares/{follow}")).await;
+    assert_eq!(continuation["sourceId"], id);
+    assert_eq!(
+        continuation["content"]["turns"][0]["question"],
+        "My question"
+    );
+    assert_eq!(
+        writer.get("/inbox").await["items"][0]["kind"],
+        "continuation"
+    );
+    assert_eq!(
+        visitor.get(&format!("/community/shares?source={id}")).await["items"][0]["id"],
+        follow
+    );
+    reader
+        .request(Method::DELETE, &url, Value::Null, StatusCode::NOT_FOUND)
+        .await;
+    writer.delete(&url).await;
+    visitor.assert_missing(&url).await;
+    assert!(visitor.get(&format!("/community/shares/{follow}")).await["sourceId"].is_null());
+    assert_eq!(
+        reader.get(&format!("/threads/{fork}/messages")).await["items"][0]["text"],
+        "My question"
+    );
     server.abort();
 }
 
-/// An invited account cannot browse, read, reply or expose a private backlink
-/// until it joins. Removing membership immediately revokes direct links too.
+/// A complete book can be studied privately. Only public sections and linked
+/// images follow the copy; the author's personal evidence and history cannot.
 #[sqlx::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
-async fn invitation_and_private_references(pool: PgPool) {
-    let (server, owner, other) = test_server(&pool, &SequencedHttpClient::new([]), None).await;
-    let visitor = guest(&owner);
-    let owner_id = byline(&owner, "A").await;
-    let other_id = byline(&other, "B").await;
-    let public = owner
-        .create(
-            "/community/topics",
-            json!({"title":"Example","markdown":"Public"}),
-        )
-        .await;
-    let group = owner
-        .create(
-            "/community/groups",
-            json!({"name":"Secret club","description":"Closed","private":true}),
-        )
-        .await;
-    let path = format!("/community/groups/{group}");
-    let member = format!("{path}/members/{other_id}");
-    let topic = owner
-        .create(
-            "/community/topics",
-            json!({"groupId":group,"title":"Secret","markdown":"Secret notes","sourceId":public}),
-        )
-        .await;
-    let private = format!("/community/topics/{topic}");
-    let original = format!("/community/topics/{public}");
-    other
+async fn edition_copy_and_images(pool: PgPool) {
+    let (server, writer, reader) = test_server(&pool, &SequencedHttpClient::new([]), None).await;
+    let visitor = guest(&reader);
+    let (_, project, root) = chat(&writer).await;
+    byline(&writer, "Ari").await;
+    textbooks::approve_course(
+        &pool,
+        &writer,
+        &project,
+        &root,
+        json!({"goal":"Private book goal","plan":{"overview":"Editor context","nodes":[
+            {"title":"Lookup","depth":0,"markdown":""},{"title":"Splitting","depth":1,"markdown":""}
+        ]}}),
+    )
+    .await;
+    let image_url = "https://example.org/diagram.png";
+    let opening = format!("How the index works.\n\n![Diagram]({image_url})");
+    textbooks::published_course(&pool, &writer, &project, "Indexing", &opening, |m| {
+        m.guide = "Private guide".into();
+        m.sections[0].sources = vec![Uuid::new_v4()];
+        m.sections[0].evidence = "Private evidence".into();
+        m.sections[0].see_also = vec![m.sections[1].id];
+        m.sections[1].markdown = "Second section".into();
+    })
+    .await;
+    let mut images = vec![];
+    for url in [image_url, "https://example.org/not-in-this-edition.png"] {
+        let id:Uuid=sqlx::query_scalar("INSERT INTO swartz.textbook_images(book_id,source_url,page_url,mime,data)
+                SELECT id,$2,'https://example.org/book','image/png',$3 FROM swartz.textbooks WHERE project_id=$1 RETURNING id")
+            .bind(project.parse::<Uuid>().unwrap()).bind(url).bind(&b"image bytes"[..]).fetch_one(&pool).await.unwrap();
+        images.push(id);
+    }
+    let source = json!({"kind":"textbook","id":project,"version":1});
+    reader
         .request(
-            Method::PUT,
-            &format!("{path}/join"),
-            Value::Null,
+            Method::POST,
+            "/community/preview",
+            source.clone(),
             StatusCode::NOT_FOUND,
         )
         .await;
-    other
-        .request(Method::PUT, &member, Value::Null, StatusCode::NOT_FOUND)
+    let id = publish(&writer, source, "Learn by tracing one lookup.").await;
+    let path = format!("/community/shares/{id}");
+    let shared = visitor.get(&path).await;
+    let content = &shared["content"];
+    assert_eq!(content["sections"].as_array().unwrap().len(), 2);
+    assert_eq!(content["sections"][1]["markdown"], "Second section");
+    assert_eq!(content["sections"][0]["seeAlso"], json!([1]));
+    assert_eq!(content["images"].as_object().unwrap().len(), 1);
+    for source in [
+        "Private guide",
+        "Private evidence",
+        "Private book goal",
+        "Editor context",
+        &project,
+        &root,
+    ] {
+        assert!(!shared.to_string().contains(source));
+    }
+    let image_path = format!("{path}/images/{}", images[0]);
+    let response = visitor
+        .client
+        .get(format!("{}{image_path}", visitor.api))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(&response.bytes().await.unwrap()[..], b"image bytes");
+    visitor
+        .assert_missing(&format!("{path}/images/{}", images[1]))
         .await;
-    owner
-        .request(Method::PUT, &member, Value::Null, StatusCode::NO_CONTENT)
+    visitor
+        .request(
+            Method::POST,
+            &format!("{path}/study"),
+            Value::Null,
+            StatusCode::UNAUTHORIZED,
+        )
         .await;
-    assert_eq!(other.get("/community/me").await["groups"], json!([]));
-    let inbox = other.get("/inbox?filter=pending").await;
-    let invitation = &inbox["items"][0];
-    assert_eq!(invitation["kind"], "invitation");
-    assert_eq!(invitation["title"], "Secret club");
-    assert_eq!(invitation["groupId"], group);
-    assert!(!inbox.to_string().contains("Secret notes"));
-    assert!(!inbox.to_string().contains("Closed"));
-    let offer = format!(
-        "/community/invitations/{}",
-        invitation["id"].as_str().unwrap()
+    let other = reader.create(&format!("{path}/study"), Value::Null).await;
+    let book = format!("/projects/{other}/textbook");
+    let copy = reader.get(&book).await;
+    assert_eq!(copy["manuscript"]["title"], "Indexing");
+    assert_eq!(
+        copy["manuscript"]["sections"][1]["markdown"],
+        "Second section"
     );
-    owner
-        .request(Method::PUT, &offer, Value::Null, StatusCode::NOT_FOUND)
+    assert_eq!(copy["manuscript"]["sections"][0]["sources"], json!([]));
+    assert_eq!(copy["images"].as_object().unwrap().len(), 1);
+    assert_ne!(copy["images"][image_url]["id"], images[0].to_string());
+    writer.assert_missing(&book).await;
+    let card = &visitor.get("/community/shares?view=books").await["items"][0];
+    assert_eq!(card["content"]["chapters"], 1);
+    assert_eq!(card["content"]["preview"], "How the index works.");
+    writer.delete(&path).await;
+    visitor.assert_missing(&image_path).await;
+    assert_eq!(reader.get(&book).await["manuscript"]["title"], "Indexing");
+    server.abort();
+}
+
+/// Private follows and bookmarks share neither reader identity nor read state.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn reactions_and_inbox(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Yes.")]);
+    let (server, writer, reader) = test_server(&pool, &model, None).await;
+    let visitor = guest(&reader);
+    let (connection, _, root) = chat(&writer).await;
+    writer
+        .ask(&root, &connection, "Can we study together?")
         .await;
-    other
+    let profile = byline(&writer, "River").await;
+    let id = publish(&writer, json!({"kind":"conversation","id":root}), "").await;
+    let url = format!("/community/shares/{id}");
+    let like = format!("{url}/like");
+    let comments = format!("{url}/comments");
+    let follow = format!("/community/people/{profile}/follow");
+    visitor
+        .request(Method::PUT, &like, Value::Null, StatusCode::UNAUTHORIZED)
+        .await;
+    for _ in 0..2 {
+        reader
+            .request(Method::PUT, &like, Value::Null, StatusCode::NO_CONTENT)
+            .await;
+        reader
+            .request(Method::PUT, &follow, Value::Null, StatusCode::NO_CONTENT)
+            .await;
+        reader
+            .request(
+                Method::PUT,
+                "/favorites",
+                json!({"shareId":id}),
+                StatusCode::NO_CONTENT,
+            )
+            .await;
+    }
+    assert_eq!(visitor.get(&url).await["likes"], 1);
+    assert_eq!(visitor.get(&url).await["liked"], false);
+    assert_eq!(reader.get(&url).await["liked"], true);
+    for view in ["following", "saved"] {
+        let list = reader.get(&format!("/community/shares?view={view}")).await;
+        assert_eq!(list["items"][0]["id"], id);
+    }
+    let bookmarks = reader.get("/favorites").await;
+    assert_eq!(bookmarks["items"].as_array().unwrap().len(), 1);
+    assert_eq!(bookmarks["items"][0]["shareId"], id);
+    assert_eq!(writer.get("/favorites").await["items"], json!([]));
+    reader
+        .request(
+            Method::POST,
+            &comments,
+            json!({"body":"Hi"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    byline(&reader, "Kai").await;
+    let comment = reader
+        .create(&comments, json!({"body":"Did you try it?"}))
+        .await;
+    assert_eq!(
+        visitor.get(&comments).await["items"][0]["body"],
+        "Did you try it?"
+    );
+    assert_eq!(writer.get("/session").await["inboxUnread"], 2);
+    let receipt = format!("/inbox/{comment}/read");
+    reader
+        .request(Method::PUT, &receipt, Value::Null, StatusCode::NO_CONTENT)
+        .await;
+    assert_eq!(writer.get("/session").await["inboxUnread"], 2);
+    writer
+        .request(Method::PUT, &receipt, Value::Null, StatusCode::NO_CONTENT)
+        .await;
+    assert_eq!(
+        writer.get("/inbox?filter=unread").await["items"][0]["kind"],
+        "like"
+    );
+    writer
         .request(
             Method::PUT,
             "/inbox/read",
@@ -326,102 +411,49 @@ async fn invitation_and_private_references(pool: PgPool) {
             StatusCode::NO_CONTENT,
         )
         .await;
-    assert_eq!(other.get("/inbox?filter=unread").await["items"], json!([]));
+    assert_eq!(writer.get("/session").await["inboxUnread"], 0);
+    let remove = format!("{comments}/{comment}");
+    writer
+        .request(Method::DELETE, &remove, Value::Null, StatusCode::NOT_FOUND)
+        .await;
+    reader.delete(&remove).await;
+    reader.delete(&like).await;
+    reader.delete(&follow).await;
+    assert_eq!(writer.get("/inbox").await["items"], json!([]));
     assert_eq!(
-        other.get("/inbox?filter=pending").await["items"][0]["unread"],
-        false
+        reader.get("/community/shares?view=following").await["items"],
+        json!([])
     );
-    for outsider in [&visitor, &other] {
-        outsider.assert_missing(&path).await;
-        outsider.assert_missing(&private).await;
-        for directory in [
-            "/community/groups",
-            "/community/topics?q=Secret",
-            &format!("/community/topics?group={group}"),
-        ] {
-            assert_eq!(outsider.get(directory).await["items"], json!([]));
-        }
-        assert_eq!(outsider.get(&original).await["links"], json!([]));
-        assert_eq!(
-            outsider.get(&format!("/community/people/{owner_id}")).await["groups"],
-            json!([])
+    writer.delete(&url).await;
+    assert_eq!(reader.get("/favorites").await["items"], json!([]));
+    server.abort();
+}
+
+/// Deep links stay useful when later comments push the original beyond one page.
+#[sqlx::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn comment_pagination(pool: PgPool) {
+    let model = SequencedHttpClient::new([answer("Count the choices.")]);
+    let (server, user, other) = test_server(&pool, &model, None).await;
+    byline(&user, "Ari").await;
+    let (connection, _, thread) = chat(&user).await;
+    user.ask(&thread, &connection, "Where do we start?").await;
+    let share = publish(&user, json!({"kind":"conversation","id":thread}), "").await;
+    let path = format!("/community/shares/{share}/comments");
+    let mut ids = vec![];
+    for i in 0..21 {
+        ids.push(
+            user.create(&path, json!({"body":format!("Observation {i}")}))
+                .await,
         );
     }
-    other
-        .request(
-            Method::POST,
-            &format!("{private}/replies"),
-            json!({"markdown":"No"}),
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    other
-        .request(Method::PUT, &offer, Value::Null, StatusCode::NO_CONTENT)
-        .await;
-    other
-        .request(Method::DELETE, &offer, Value::Null, StatusCode::NOT_FOUND)
-        .await;
-    assert_eq!(other.get("/inbox").await["items"], json!([]));
-    assert_eq!(other.get("/community/me").await["groups"][0]["id"], group);
-    assert_eq!(other.get(&original).await["links"][0]["id"], topic);
-    assert_eq!(other.get(&private).await["source"]["id"], public);
-    let reply = other
-        .create(
-            &format!("{private}/replies"),
-            json!({"markdown":"Member reply"}),
-        )
-        .await;
-    owner
-        .create(
-            &format!("{private}/replies"),
-            json!({"parentId":reply,"markdown":"**Private** response"}),
-        )
-        .await;
-    assert_eq!(
-        other.get("/inbox").await["items"][0]["preview"],
-        "Private response"
-    );
-    other
-        .request(
-            Method::POST,
-            "/community/topics",
-            json!({"title":"Public","markdown":"No leaks","sourceId":topic}),
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    owner.delete(&member).await;
-    other.assert_missing(&private).await;
-    assert_eq!(other.get("/inbox").await["items"], json!([]));
-    assert_eq!(other.get("/session").await["inboxUnread"], 0);
-    assert_eq!(other.get(&original).await["links"], json!([]));
-    owner
-        .request(Method::PUT, &member, Value::Null, StatusCode::NO_CONTENT)
-        .await;
-    let renewed = other.get("/inbox?filter=unread").await;
-    let next = renewed["items"][0]["id"].as_str().unwrap();
-    assert_ne!(invitation["id"], next);
-    other
-        .request(Method::PUT, &offer, Value::Null, StatusCode::NOT_FOUND)
-        .await;
-    other
-        .delete(&format!("/community/invitations/{next}"))
-        .await;
-    assert_eq!(other.get("/inbox").await["items"], json!([]));
-    other
-        .request(
-            Method::PUT,
-            &format!("{path}/join"),
-            Value::Null,
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    owner
-        .request(
-            Method::DELETE,
-            &format!("{path}/members/{owner_id}"),
-            Value::Null,
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+    let pinned = format!("{path}?focus={}", ids[0]);
+    let first = other.get(&pinned).await;
+    assert_eq!(first["items"][0]["id"], ids[0]);
+    assert_eq!(first["nextOffset"], 20);
+    let last = other.get(&format!("{pinned}&offset=20")).await;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["id"], ids[1]);
+    assert!(last["nextOffset"].is_null());
     server.abort();
 }

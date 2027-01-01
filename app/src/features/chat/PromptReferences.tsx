@@ -51,7 +51,7 @@ function ReferenceItem({
     item.kind === "file" && isImage(item) ? fileUrl(item.file.id) : undefined;
   const thumbnail = !!image && !expanded;
   const label =
-    item.kind === "quote"
+    item.kind === "quote" || item.kind === "community"
       ? item.text
       : item.kind === "textbook"
         ? item.selection.quote
@@ -65,7 +65,10 @@ function ReferenceItem({
     : item.kind === "textbook"
       ? tr("Textbook quote")
       : tr("Quote");
-  const excerpt = item.kind === "quote" || item.kind === "textbook";
+  const excerpt =
+    item.kind === "quote" ||
+    item.kind === "textbook" ||
+    item.kind === "community";
   return (
     <Attachment
       size="xs"

@@ -10,7 +10,10 @@ import {
   IconStar,
   IconStarFilled,
   IconBookmark,
+  IconBookmarkFilled,
+  IconMessages,
 } from "@tabler/icons-react";
+import { shareHref } from "@/features/community/api";
 import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -31,11 +34,18 @@ import LibraryCard from "./LibraryCard";
 import { LibraryHeading } from "./LibrarySection";
 
 /** Published book links use stable project and section IDs, independent of the edition. */
-type Target = { noteId: string } | { projectId: string; sectionId?: string };
-/** A resolved shortcut has either a note ID or a textbook project, never both. */
+type Target =
+  | { shareId: string }
+  | { noteId: string }
+  | { projectId: string; sectionId?: string };
+/** A shortcut targets a live note, private textbook, section or public share. */
 type Favorite = {
   /** Identity of the shortcut, used only to remove it. */
   id: string;
+  /** A withdrawn share removes this reader’s private bookmark. */
+  shareId: string | null;
+  /** Only public items have a share type. */
+  shareKind: "conversation" | "textbook" | null;
   /** Account note for a writing shortcut. */
   noteId: string | null;
   /** Project owning the published textbook. */
@@ -52,6 +62,7 @@ type Favorite = {
 
 /** Use the same target for direct links and toggling a resolved shortcut. */
 function targetOf(item: Favorite): Target {
+  if (item.shareId) return { shareId: item.shareId };
   return item.noteId
     ? { noteId: item.noteId }
     : { projectId: item.projectId!, sectionId: item.sectionId ?? undefined };
@@ -59,6 +70,7 @@ function targetOf(item: Favorite): Target {
 
 /** Open the current document in Library even if the shortcut was added from Learning. */
 function destination(target: Target) {
+  if ("shareId" in target) return shareHref(target.shareId);
   return "noteId" in target
     ? noteHref(target.noteId)
     : textbookHref(target.projectId, target.sectionId);
@@ -82,7 +94,13 @@ function useCollection(onError: (message: string) => void, enabled: boolean) {
             body: JSON.stringify(target),
           }),
     onError: (error) => onError(errorText(error)),
-    onSettled: () => client.invalidateQueries({ queryKey: ["favorites"] }),
+    onSettled: (_, __, { target }) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["favorites"] }),
+        ...("shareId" in target
+          ? [client.invalidateQueries({ queryKey: ["community"] })]
+          : []),
+      ]),
   });
   const items = query.data ?? [];
   const byHref = new Map(
@@ -124,7 +142,14 @@ export function FavoriteAction({
   const { query, byHref, change } = useContext(Collection)!;
   const id = byHref.get(destination(target));
   const label = id ? tr("Remove from favorites") : tr("Add to favorites");
-  const Star = id ? IconStarFilled : IconStar;
+  const Star =
+    "shareId" in target
+      ? id
+        ? IconBookmarkFilled
+        : IconBookmark
+      : id
+        ? IconStarFilled
+        : IconStar;
   const disabled = change.isPending || !query.data;
   const toggle = () => change.mutate({ target, id });
   if (menu)
@@ -186,7 +211,9 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
         <EmptyHeader>
           <EmptyTitle>{tr("No favorites yet")}</EmptyTitle>
           <EmptyDescription>
-            {tr("Star a note, textbook or section to find it here.")}
+            {tr(
+              "Save a note, textbook, section or community post to find it here.",
+            )}
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -198,11 +225,14 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
       )}
       <ul className={onNavigate ? undefined : "library-card-grid"}>
         {items.map((item) => {
-          const Icon = item.noteId
-            ? IconFeather
-            : item.sectionId
-              ? IconBookmark
-              : IconTextbook;
+          const Icon =
+            item.shareKind === "conversation"
+              ? IconMessages
+              : item.noteId
+                ? IconFeather
+                : item.sectionId
+                  ? IconBookmark
+                  : IconTextbook;
           const target = targetOf(item),
             href = destination(target);
           return onNavigate ? (

@@ -1,11 +1,8 @@
 "use client";
 /** Share project identities and destinations across navigation and chats. */
 import { useTranslation } from "react-i18next";
-import { createAvatar } from "@dicebear/core";
-import * as initials from "@dicebear/initials";
+import { InitialAvatar } from "@/components/InitialAvatar";
 import { IconFolder } from "@tabler/icons-react";
-import { useMemo } from "react";
-import { Avatar, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
@@ -18,21 +15,11 @@ import type { Project } from "@/lib/types";
 
 /** Generate one initial locally for the header, switcher and move menus. */
 export function ProjectAvatar({ project }: { project: Project }) {
-  const title = project.title;
-  const src = useMemo(
-    () =>
-      createAvatar(initials, {
-        seed: title,
-        chars: 1,
-        backgroundColor: ["d58b33", "4779ba", "258470", "97549b", "ba5963"],
-        fontWeight: 600,
-      }).toDataUri(),
-    [title],
-  );
   return (
-    <Avatar aria-hidden="true" className="size-(--icon-nav) rounded-sm">
-      <AvatarImage src={src} alt="" />
-    </Avatar>
+    <InitialAvatar
+      name={project.title}
+      className="size-(--icon-nav) rounded-sm"
+    />
   );
 }
 

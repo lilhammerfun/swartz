@@ -1,5 +1,5 @@
 "use client";
-/** The account avatar opens settings, theme and sign-out actions from the navigation rail. */
+/** The rail avatar opens the learner's public profile and private account controls. */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import Link from "next/link";
@@ -7,11 +7,17 @@ import type { useTheme } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import {
   IconSettings,
+  IconUserCircle,
   IconMoon,
   IconSun,
   IconLogout,
 } from "@tabler/icons-react";
 import type { Account } from "@/features/auth/session";
+import {
+  communityHref,
+  type Mine,
+  useCommunityRead,
+} from "@/features/community/api";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -50,6 +56,26 @@ export function AccountAvatar({
       )}
       <AvatarFallback>{account.login.slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
+  );
+}
+
+/** Mount with the open dropdown so other workspaces need no community data
+ * on startup. Only a published byline has a profile destination. */
+function PublicProfileItem({ onNavigate }: { onNavigate: () => void }) {
+  const { t: tr } = useTranslation();
+  const { data } = useCommunityRead<Mine>("/me");
+  if (!data?.profile) return null;
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        href={communityHref({ person: data.profile.id })}
+        scroll={false}
+        onNavigate={onNavigate}
+      >
+        <IconUserCircle />
+        {tr("My public profile")}
+      </Link>
+    </DropdownMenuItem>
   );
 }
 
@@ -103,6 +129,7 @@ export default function AccountMenu({
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <PublicProfileItem onNavigate={finishNavigation} />
         <DropdownMenuItem asChild>
           <Link
             href={settingsLink}

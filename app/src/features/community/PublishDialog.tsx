@@ -1,217 +1,246 @@
 "use client";
-/** Prepare a standalone publication in memory. The preview uses the same
- * Markdown renderer and visibility as the destination, with no private file index. */
+/** Pick a private resource and review the exact server-rendered snapshot.
+ * No source body, model data or author identity is accepted from the form. */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
+import { IconMessages, IconShare, IconChevronRight } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/controls";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { NativeSelect } from "@/components/ui/native-select";
-import MessageText from "@/features/chat/MessageText";
-import { communityMarkdown } from "@/features/notes/editor/images";
+import { Dialog } from "@/components/ui/controls";
+import { api, ApiError } from "@/lib/api";
+import { useViewerId } from "@/features/workspace/Workspace";
+import { Collection, Failure, Pending, ProfileDialog } from "./Shared";
 import {
-  type Mine,
-  type Publication,
-  topicHref,
+  shareHref,
   useCommunityRead,
   useCommunityWrite,
+  type Choice,
+  type Source,
+  type SharePreview,
+  type Mine,
 } from "./api";
-import { Audience, Failure, Pending, ProfileDialog } from "./Shared";
+import { Transcript } from "./Transcript";
+import { BookPreview } from "./PublicBook";
 
-/** Never silently redirect a draft from a group to the open web, even if
- * the learner has since lost access to the original destination. */
+/** Show the reader's own source titles only after they open the picker. */
+function SourcePicker({ choose }: { choose: (source: Source) => void }) {
+  const { t: tr } = useTranslation();
+  const [q, search] = useState("");
+  return (
+    <>
+      <Input
+        type="search"
+        value={q}
+        onChange={(e) => search(e.target.value)}
+        placeholder={tr("Search your conversations and textbooks")}
+        aria-label={tr("Search your conversations and textbooks")}
+      />
+      <div className="share-snapshot">
+        <Collection<Choice>
+          path={"/sources?" + new URLSearchParams({ q })}
+          empty={
+            q
+              ? tr("No matches. Try another search.")
+              : tr(
+                  "Start a conversation or publish a textbook to share it here.",
+                )
+          }
+        >
+          {(item) => (
+            <Button
+              type="button"
+              variant="ghost"
+              className="share-choice"
+              onClick={() =>
+                choose(
+                  item.kind === "conversation"
+                    ? { kind: item.kind, id: item.id }
+                    : { kind: item.kind, id: item.id, version: item.version },
+                )
+              }
+            >
+              {item.kind === "textbook" ? <IconTextbook /> : <IconMessages />}
+              <span>
+                <span className="community-meta">
+                  {item.kind === "textbook"
+                    ? tr("Textbook")
+                    : item.followUp
+                      ? tr("Follow-up")
+                      : tr("Conversation")}
+                </span>
+                {item.title}
+              </span>
+              <IconChevronRight />
+            </Button>
+          )}
+        </Collection>
+      </div>
+    </>
+  );
+}
+
+/** Keep the preview fixed until a deliberate refresh. Publishing rechecks the
+ * selected sequences and the owner, preventing a newly appended turn from leaking. */
 export default function PublishDialog({
-  draft,
+  initial,
   onClose,
 }: {
-  draft: Publication;
+  initial: Source | null;
   onClose: () => void;
 }) {
   const { t: tr } = useTranslation();
+  const viewer = useViewerId();
   const router = useRouter();
+  const [source, select] = useState(initial);
+  const [thought, edit] = useState("");
   const me = useCommunityRead<Mine>("/me");
-  const [groupId, setGroupId] = useState(draft.group?.id ?? "");
-  const [title, setTitle] = useState(draft.title ?? "");
-  const [initial] = useState(() => communityMarkdown(draft.markdown ?? ""));
-  const [markdown, setMarkdown] = useState(initial);
-  const [preview, setPreview] = useState(false);
+  const preview = useQuery({
+    queryKey: ["share-preview", viewer, source],
+    queryFn: ({ signal }) =>
+      api<SharePreview>("/community/preview", {
+        method: "POST",
+        body: JSON.stringify(source),
+        signal,
+      }),
+    enabled: !!source && !!me.data?.profile,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
   const post = useCommunityWrite<{ id: string }>();
-  const heading = draft.source
-    ? tr("Continue this discussion")
-    : draft.markdown
-      ? tr("Share to community")
-      : tr("Start a discussion");
-  if (me.isError || !me.data)
-    return (
-      <Dialog title={heading} onClose={onClose}>
-        {me.isError ? (
-          <Failure error={me.error} retry={me.refetch} />
-        ) : (
-          <Pending />
-        )}
-      </Dialog>
-    );
-  if (!me.data.profile) return <ProfileDialog onClose={onClose} />;
-  const { groups } = me.data;
-  const selected = groups.find((group) => group.id === groupId);
-  const unavailable = !!groupId && !selected;
-  const restricted = !!draft.source && draft.group?.private;
+  if (me.data && !me.data.profile) return <ProfileDialog onClose={onClose} />;
+  const data = preview.data;
+  const conflict =
+    post.error instanceof ApiError && post.error.code === "share_changed";
   return (
     <Dialog
+      title={tr("Share to community")}
       className="community-dialog"
-      title={preview ? tr("Preview publication") : heading}
       onClose={onClose}
       busy={post.isPending}
+      description={
+        source
+          ? tr(
+              "Anyone can read this snapshot. Check messages, links and images before sharing.",
+            )
+          : tr("Choose a conversation or a complete textbook.")
+      }
     >
-      <form
-        className="dialog-form min-w-0"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (
-            unavailable ||
-            post.isPending ||
-            !title.trim() ||
-            !markdown.trim()
-          )
-            return;
-          if (!preview) {
-            setPreview(true);
-            return;
-          }
-          post.mutate(
-            {
-              path: "/topics",
-              method: "POST",
-              body: {
-                title,
-                markdown,
-                groupId: groupId || null,
-                sourceId: draft.source?.id,
-              },
-            },
-            {
-              onSuccess: ({ id }) => {
-                onClose();
-                router.push(topicHref(id), { scroll: false });
-              },
-            },
-          );
-        }}
-      >
-        {draft.source && (
-          <p className="community-quote">
-            {tr("In response to {{title}}", { title: draft.source.title })}
-          </p>
-        )}
-        {!preview && !restricted && (
-          <label>
-            {tr("Share with")}
-            <NativeSelect
-              value={groupId}
-              onChange={(event) => setGroupId(event.target.value)}
+      {me.isError ? (
+        <Failure error={me.error} retry={me.refetch} />
+      ) : !me.data ? (
+        <Pending />
+      ) : !source ? (
+        <SourcePicker choose={select} />
+      ) : (
+        <>
+          {!initial && (
+            <Button
+              className="justify-self-start"
+              size="sm"
+              onClick={() => {
+                post.reset();
+                select(null);
+                edit("");
+              }}
+              disabled={post.isPending}
             >
-              <option value="">{tr("Everyone on my public profile")}</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.private
-                    ? tr("{{name}} (private)", { name: g.name })
-                    : g.name}
-                </option>
-              ))}
-              {unavailable && (
-                <option disabled value={groupId}>
-                  {tr("Group unavailable")}
-                </option>
-              )}
-            </NativeSelect>
-          </label>
-        )}
-        {unavailable ? (
-          <p role="alert">{tr("You no longer belong to this group.")}</p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm wrap-anywhere">
-            <strong>{me.data.profile.name}</strong>
-            {selected && (preview || restricted) && (
-              <span>{selected.name}</span>
-            )}
-            <Audience privateGroup={selected?.private} />
-          </div>
-        )}
-        {preview ? (
-          <article className="community-preview">
-            <h3 className="mb-4 text-lg font-semibold wrap-anywhere">
-              {title}
-            </h3>
-            <MessageText images={{}} reading>
-              {markdown}
-            </MessageText>
-          </article>
-        ) : (
-          <>
-            <label>
-              {tr("Discussion title")}
-              <Input
-                required
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder={tr("What would you like to explore?")}
-              />
-            </label>
-            <label>
-              {tr("Content")}
-              <Textarea
-                className="min-h-40 max-h-[36dvh]"
-                required
-                value={markdown}
-                onChange={(event) => setMarkdown(event.target.value)}
-                placeholder={tr(
-                  "Ask a question or share an explanation. Markdown is supported.",
-                )}
-              />
-            </label>
-          </>
-        )}
-        {draft.markdown && initial !== draft.markdown && (
-          <p className="dialog-description">
-            {tr(
-              "Private images were replaced with their captions. Check the text before publishing.",
-            )}
-          </p>
-        )}
-        <p className="text-sm text-muted-foreground">
-          {selected?.private
-            ? tr("Only members of this group can read this copy.")
-            : tr("Anyone can read this copy without signing in.")}{" "}
-          {tr(
-            "Your original stays private. Changes to it won’t update this post.",
+              {tr("Change selection")}
+            </Button>
           )}
-        </p>
-        <Failure error={post.error} />
-        <footer className="dialog-actions">
-          <Button
-            type="button"
-            disabled={post.isPending}
-            onClick={() => (preview ? setPreview(false) : onClose())}
-          >
-            {preview ? tr("Edit") : tr("Cancel")}
-          </Button>
-          <Button
-            type="submit"
-            variant="default"
-            disabled={
-              post.isPending || unavailable || !title.trim() || !markdown.trim()
-            }
-          >
-            {preview
-              ? selected?.private
-                ? tr("Share with group")
-                : tr("Publish publicly")
-              : tr("Preview")}
-          </Button>
-        </footer>
-      </form>
+          {preview.isError ? (
+            <Failure error={preview.error} retry={preview.refetch} />
+          ) : !data ? (
+            <Pending />
+          ) : (
+            <form
+              className="dialog-form share-compose"
+              onSubmit={(e) => {
+                e.preventDefault();
+                post.mutate(
+                  {
+                    path: "/shares",
+                    method: "POST",
+                    body: { source, revision: data.revision, thought },
+                  },
+                  {
+                    onSuccess: ({ id }) => {
+                      onClose();
+                      router.push(shareHref(id));
+                    },
+                  },
+                );
+              }}
+            >
+              <label>
+                {tr("Why are you sharing this?")}
+                <Textarea
+                  rows={2}
+                  value={thought}
+                  onChange={(e) => edit(e.target.value)}
+                  placeholder={tr("What made this worth sharing?")}
+                />
+              </label>
+              <div className="community-meta">
+                {data.content.kind === "textbook"
+                  ? tr(
+                      "Readers can copy the entire edition into a private project. Your chats stay private.",
+                    )
+                  : data.content.focus
+                    ? tr(
+                        "All {{count}} main turns and this follow-up. Later messages stay private.",
+                        { count: data.content.turns.length },
+                      )
+                    : tr(
+                        "All {{count}} turns. Later messages and other branches stay private.",
+                        { count: data.content.turns.length },
+                      )}
+                {data.sourceId && (
+                  <span>{tr("Includes a link to the original share.")}</span>
+                )}
+              </div>
+              <div className="share-snapshot">
+                {data.content.kind === "conversation" ? (
+                  <Transcript session={data.content} />
+                ) : (
+                  <BookPreview book={data.content} />
+                )}
+              </div>
+              <Failure
+                error={post.error}
+                retry={
+                  conflict
+                    ? () => {
+                        post.reset();
+                        void preview.refetch();
+                      }
+                    : undefined
+                }
+              />
+              <footer className="dialog-actions">
+                <Button
+                  type="button"
+                  onClick={onClose}
+                  disabled={post.isPending}
+                >
+                  {tr("Cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  variant="default"
+                  disabled={post.isPending || conflict || preview.isFetching}
+                >
+                  <IconShare />
+                  {tr("Share")}
+                </Button>
+              </footer>
+            </form>
+          )}
+        </>
+      )}
     </Dialog>
   );
 }
