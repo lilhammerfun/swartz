@@ -3,9 +3,14 @@ use crate::{AppState, storage};
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
 
-/// Identify the running build without contacting external services.
+/// Report the deployed version alongside the exact build revision. A maintenance
+/// deployment can advance the revision while keeping the previous server version.
 async fn live() -> Json<Value> {
-    Json(json!({"status": "ok","revision":option_env!("SWARTZ_REVISION").unwrap_or("development")}))
+    Json(json!({
+        "status": "ok",
+        "revision": option_env!("SWARTZ_REVISION").unwrap_or("development"),
+        "version": std::env::var("SWARTZ_VERSION").unwrap_or_else(|_| "development".into())
+    }))
 }
 
 /// A reconnected pool alone cannot prove that startup recovery is still exclusive.

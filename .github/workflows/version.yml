@@ -1,0 +1,32 @@
+name: Server version policy
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, edited, synchronize, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: version-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  decision:
+    name: Server version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v8
+        id: preview
+        with:
+          script: |
+            const policy = require('./.github/scripts/server-version.cjs')
+            await policy.preview({ github, context, core })
+      - name: ${{ steps.preview.outputs.summary }}
+        run: echo "Review the version decision in the job summary."

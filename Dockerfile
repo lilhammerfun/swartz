@@ -28,6 +28,8 @@ RUN pnpm build
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv/swartz
+ARG SWARTZ_VERSION=development
+ENV SWARTZ_VERSION=$SWARTZ_VERSION
 COPY --from=server /swartz-server /usr/local/bin/swartz-server
 COPY --from=frontend /src/app/out app/out
 COPY LICENSE ./
