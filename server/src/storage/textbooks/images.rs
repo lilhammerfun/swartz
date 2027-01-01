@@ -68,7 +68,7 @@ pub(super) async fn save(
 }
 
 /// Limit the image index to the requested edition and any pending preview.
-pub(super) async fn references(
+pub(crate) async fn references(
     db: &mut PgConnection,
     book: Uuid,
     urls: Vec<String>,
@@ -97,6 +97,31 @@ pub(crate) async fn read(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(String,
     .fetch_optional(pool)
     .await?
     .ok_or(Error::NotFound)?;
+    resolve(mime, bytes, file).await
+}
+
+/// Resolve an original only if it belongs to this published edition. Withdrawing
+/// a share removes the public route even when the private book still exists.
+pub(crate) async fn shared(pool: &PgPool, share: Uuid, id: Uuid) -> Result<(String, Vec<u8>)> {
+    let (mime, bytes, file) = sqlx::query_as(
+        "SELECT i.mime,i.data,i.file_id FROM swartz.textbook_images i
+         JOIN swartz.community_shares s ON s.id=$1
+         WHERE i.id=$2 AND s.content->'images'->i.source_url->>'id'=i.id::text",
+    )
+    .bind(share)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(Error::NotFound)?;
+    resolve(mime, bytes, file).await
+}
+
+/// Both authorized reads support database originals and object-store migration.
+async fn resolve(
+    mime: String,
+    bytes: Option<Vec<u8>>,
+    file: Option<Uuid>,
+) -> Result<(String, Vec<u8>)> {
     Ok((
         mime,
         match file {

@@ -1,6 +1,7 @@
 //! Shared business errors and execution input; HTTP and SQL representations belong to their boundaries.
 pub mod activity;
 pub(crate) mod approval;
+pub(crate) mod community;
 pub mod conversation;
 pub mod drafting;
 pub mod goals;

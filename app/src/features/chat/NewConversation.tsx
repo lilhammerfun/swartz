@@ -76,9 +76,17 @@ export default function NewConversation({
     setCreatingThread(true);
     setError("");
     try {
+      // Only an explicit send creates a durable community continuation.
+      // Removing the reference before sending removes the origin as well.
+      const source = message.references?.find(
+        (item) => item.kind === "community",
+      );
+      const origin = source
+        ? { kind: "community", shareId: source.shareId, anchor: source.anchor }
+        : undefined;
       const t = await api<Thread>("/threads", {
         method: "POST",
-        body: JSON.stringify({ projectId: selectedProject.id }),
+        body: JSON.stringify({ projectId: selectedProject.id, origin }),
       });
       selectModel(t.id, {
         connectionId: message.connectionId,

@@ -1,11 +1,9 @@
 "use client";
 
-/** Share Markdown gestures across notes, textbook sections and community
- * contributions. The reader determines which actions the source allows. */
+/** Share the same Markdown gestures across notes and sections. The workspace
+ * chooses whether a selection opens a thread or quotes into the primary chat. */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { IconMessagePlus } from "@tabler/icons-react";
-import { IconButton } from "@/components/ui/controls";
 import type { DocumentExcerpt, SourceRange } from "@/lib/types";
 import { locate, passageIndex } from "@/lib/passage";
 import { AnswerSelection, type Passage } from "./AnswerBody";
@@ -20,8 +18,6 @@ export default function DocumentBody({
   origin,
   onAdd,
   onFollowUp,
-  onReply,
-  onBring,
   quoteInChat,
   busy,
 }: {
@@ -35,10 +31,6 @@ export default function DocumentBody({
   };
   onAdd?: (text: string) => void;
   onFollowUp?: (excerpt: DocumentExcerpt) => void;
-  /** A community excerpt starts a public or group reply instead of a private publication. */
-  onReply?: (quote: string) => void;
-  /** A community selection can be cited in a private note or chat draft. */
-  onBring?: (quote: string) => void;
   quoteInChat?: boolean;
   busy: boolean;
 }) {
@@ -46,13 +38,6 @@ export default function DocumentBody({
   const body = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<Passage | null>(null);
   useEffect(() => setSelected(null), [markdown]);
-  /** Hand off only the selected Markdown, then release the browser selection. */
-  function takeSelection(action: (quote: string) => void) {
-    if (!selected) return;
-    action(selected.markdown);
-    window.getSelection()?.removeAllRanges();
-    setSelected(null);
-  }
   /** Preserve each gap so a skipped paragraph never enters the quotation. */
   function followUp() {
     if (!selected || !onFollowUp) return;
@@ -112,13 +97,7 @@ export default function DocumentBody({
         ref={body}
         className="book-prose"
         tabIndex={0}
-        aria-label={
-          onBring
-            ? tr("Discussion content")
-            : note
-              ? tr("Note content")
-              : tr("Section text")
-        }
+        aria-label={note ? tr("Note content") : tr("Section text")}
       >
         <AnswerSelection.Provider
           value={{
@@ -141,35 +120,15 @@ export default function DocumentBody({
       {selected && (
         <SelectionToolbar
           label={tr("Selected passage actions")}
-          share={!onReply && !onBring}
           value={selected}
           onClear={() => setSelected(null)}
           onAdd={onAdd}
           onFollowUp={
-            onReply
-              ? () => takeSelection(onReply)
-              : onFollowUp && selected.sourceRanges.length
-                ? followUp
-                : undefined
+            onFollowUp && selected.sourceRanges.length ? followUp : undefined
           }
-          followUpLabel={
-            onReply
-              ? tr("Reply to passage")
-              : quoteInChat
-                ? tr("Quote in chat")
-                : undefined
-          }
+          followUpLabel={quoteInChat ? tr("Quote in chat") : undefined}
           busy={busy}
-        >
-          {onBring && (
-            <IconButton
-              label={tr("Bring to learning")}
-              onClick={() => takeSelection(onBring)}
-            >
-              <IconMessagePlus />
-            </IconButton>
-          )}
-        </SelectionToolbar>
+        />
       )}
     </>
   );

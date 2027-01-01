@@ -15,7 +15,6 @@ import DocumentHeading from "@/components/DocumentHeading";
 import { markdownClass } from "@/lib/markdown-typography";
 import { Alert } from "@/components/ui/alert";
 import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
-import { ShareButton } from "@/features/community/ShareButton";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { ImageDialog } from "./editor/ImageDialog";
 import {
@@ -466,7 +465,6 @@ export default function MarkdownEditor({
       {canQuote && selection && (
         <SelectionToolbar
           label={tr("Selected passage actions")}
-          share
           value={{ kind: "text", ...selection }}
           onClear={() => setSelection(undefined)}
           onFollowUp={() => {
@@ -544,13 +542,10 @@ export default function MarkdownEditor({
               <DocumentHeading
                 icon={IconFeather}
                 actions={
-                  <>
-                    <FavoriteAction
-                      target={{ noteId: heading.id }}
-                      title={heading.title}
-                    />
-                    <ShareButton title={heading.title} markdown={value} />
-                  </>
+                  <FavoriteAction
+                    target={{ noteId: heading.id }}
+                    title={heading.title}
+                  />
                 }
                 title={
                   <NoteTitle

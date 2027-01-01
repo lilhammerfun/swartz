@@ -179,6 +179,56 @@ pub(super) async fn revise_learning(
     .await
 }
 
+/// Install a public edition as the first private revision of a newly created
+/// project. Reuse the standard plan derivation, section identities and file
+/// reference triggers; no private metadata is fetched from the original book.
+pub(crate) async fn import_share(
+    db: &mut PgConnection,
+    project: Uuid,
+    share: Uuid,
+    manuscript: &Manuscript,
+) -> Result<()> {
+    let book = sqlx::query_scalar(
+        "INSERT INTO swartz.textbooks(project_id,source_share_id) VALUES($1,$2) RETURNING id",
+    )
+    .bind(project)
+    .bind(share)
+    .fetch_one(&mut *db)
+    .await?;
+    let depth = manuscript
+        .sections
+        .iter()
+        .map(|s| s.level)
+        .max()
+        .unwrap_or(1);
+    sqlx::query("UPDATE swartz.projects SET outline_depth=greatest(outline_depth,$2) WHERE id=$1")
+        .bind(project)
+        .bind(depth)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO swartz.textbook_images(book_id,source_url,page_url,mime,data,file_id)
+         SELECT $1,i.source_url,i.page_url,i.mime,i.data,i.file_id
+         FROM swartz.community_shares s CROSS JOIN LATERAL jsonb_each(s.content->'images') ref
+         JOIN swartz.textbook_images i ON i.id=(ref.value->>'id')::uuid AND i.source_url=ref.key
+         WHERE s.id=$2",
+    )
+    .bind(book)
+    .bind(share)
+    .execute(&mut *db)
+    .await?;
+    append(
+        db,
+        book,
+        1,
+        manuscript,
+        "Imported public textbook",
+        Impact::Minor,
+        None,
+    )
+    .await
+}
+
 /// Only a caller holding the project lock may advance the visible revision.
 async fn append(
     db: &mut PgConnection,

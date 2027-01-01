@@ -69,11 +69,11 @@ export function errorText(error: unknown): string {
         profile_required: translate(
           "Create a community profile to contribute.",
         ),
-        private_community_image: translate(
-          "Remove private images before sharing. Your originals stay in your workspace.",
+        empty_conversation: translate(
+          "Start a conversation before sharing it.",
         ),
-        explanation_changed: translate(
-          "Someone revised this explanation. Copy your draft and open the latest version.",
+        share_changed: translate(
+          "The conversation changed. Refresh the preview before sharing.",
         ),
         run_control_unavailable: translate(
           "The response has changed. Check its current status.",

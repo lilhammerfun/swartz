@@ -22,6 +22,13 @@ use uuid::Uuid;
 pub(crate) enum Origin {
     /// Link to a whole chat without manufacturing an assistant answer.
     Chat { thread_id: Uuid },
+    /// Start a private root from a public conversation or book.
+    Community {
+        /// Immutable public share to read when the first prompt is submitted.
+        share_id: Uuid,
+        /// The public conversation, an individual reply or a textbook section.
+        anchor: crate::models::community::Anchor,
+    },
     /// Preserve a note location separately from the evolving document.
     Note {
         /// Project note being read.
@@ -63,6 +70,15 @@ pub(crate) async fn start(
                 SELECT $1,owner_id,title,id,id FROM swartz.threads
                 WHERE id=$2 AND owner_id=$3 AND project_id=$4 AND root_thread_id=id AND deleted_at IS NULL RETURNING id")
                 .bind(id).bind(thread_id).bind(user).bind(project).fetch_optional(db).await?.ok_or(Error::NotFound)?;
+        }
+        Origin::Community { share_id, anchor } => {
+            // Resolve against the public copy, even for the original publisher.
+            // A withdrawal only removes the link, not the learner's private quotation.
+            let snapshot = crate::storage::community::shares::material(db, share_id).await?;
+            let quote = snapshot.passage(anchor)?;
+            sqlx::query("INSERT INTO swartz.threads(id,owner_id,title,project_id,root_thread_id,source_share_id,shared_context)
+                         VALUES($1,$2,'New chat',$3,$1,$4,$5)")
+                .bind(id).bind(user).bind(project).bind(share_id).bind(quote).execute(db).await?;
         }
         Origin::Note {
             note_id,

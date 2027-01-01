@@ -1,123 +1,134 @@
-/** Public discovery starts with study groups and learners. Discussion lists
- * also appear on profiles and inside groups with their server-side scope. */
-import Link from "next/link";
+/** The guest directory and member navigation share one set of public views.
+ * Conversations open from posts. Only complete textbooks have a catalog. */
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTranslation } from "react-i18next";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
+  IconCompass,
+  IconUsers,
+  IconBookmark,
+  IconShare,
   IconSearch,
-  IconUsersGroup,
-  IconPlus,
-  IconPencil,
 } from "@tabler/icons-react";
+import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyTitle,
+  EmptyDescription,
+} from "@/components/ui/empty";
 import { LibraryHeading } from "@/features/workspace/LibrarySection";
 import { redirectToLogin } from "@/features/auth/session";
-import { communityHref, type GroupCard, type Mine, type Profile } from "./api";
-import { BylineLink, Collection } from "./Shared";
-import { TopicList } from "./TopicList";
-import { CreateGroup } from "./Groups";
+import { communityHref, type Mine } from "./api";
+import { ShareList } from "./Post";
 import { useShare } from "./ShareButton";
 
-/** Persist the submitted query in history so returning from a post restores the directory. */
-export default function Directory({ mine }: { mine?: Mine }) {
+/** Use the canonical discovery URL when returning from a search. */
+export function directoryHref(key: string, q = "") {
+  return communityHref({
+    ...(key === "discover" ? {} : { view: key }),
+    ...(q ? { q } : {}),
+  });
+}
+
+/** Resolve directory membership independently of which post happens to be open. */
+export function useDirectory(member: boolean) {
   const { t: tr } = useTranslation();
-  const router = useRouter();
   const params = useSearchParams();
-  const share = useShare();
-  const [creating, setCreating] = useState(false);
-  const tabs = [
+  const views = [
     {
-      key: "groups",
-      name: tr("Study groups"),
-      search: tr("Search public groups"),
+      key: "discover",
+      name: tr("Discover"),
+      icon: IconCompass,
+      search: tr("Search community"),
     },
-    {
-      key: "people",
-      name: tr("Learners"),
-      search: tr("Search names and interests"),
-    },
-    {
-      key: "topics",
-      name: tr("Discussions"),
-      search: tr("Search public discussions"),
-    },
-    {
-      key: "explanations",
-      name: tr("Explanations"),
-      search: tr("Search shared explanations"),
-    },
-    ...(mine
+    ...(member
       ? [
           {
             key: "following",
             name: tr("Following"),
+            icon: IconUsers,
             search: tr("Search posts from people you follow"),
           },
         ]
       : []),
+    {
+      key: "books",
+      name: tr("Textbooks"),
+      icon: IconTextbook,
+      search: tr("Search textbooks"),
+    },
+    ...(member
+      ? [
+          {
+            key: "saved",
+            name: tr("Saved posts"),
+            icon: IconBookmark,
+            search: tr("Search saved posts"),
+          },
+          {
+            key: "mine",
+            name: tr("My shares"),
+            icon: IconShare,
+            search: tr("Search my shares"),
+          },
+        ]
+      : []),
   ];
-  const view = tabs.find((tab) => tab.key === params.get("view")) ?? tabs[0];
+  const view =
+    views.find((item) => item.key === params.get("view")) ?? views[0];
+  return {
+    views,
+    view,
+    active: params.has("person") || params.has("share") ? undefined : view.key,
+  };
+}
+
+/** Keep entered text local until search is submitted. Back restores the URL and term. */
+export default function Directory({ mine }: { mine?: Mine }) {
+  const { t: tr } = useTranslation();
+  const params = useSearchParams();
+  const router = useRouter();
+  const { view } = useDirectory(!!mine);
   const q = params.get("q") ?? "";
   const [text, setText] = useState(q);
-  const groups = view.key === "groups";
-  const people = view.key === "people";
-  const following = view.key === "following";
-  const explained = view.key === "explanations";
+  const share = useShare();
+  if (
+    !mine &&
+    ["following", "saved", "mine"].includes(params.get("view") ?? "")
+  )
+    return <Button onClick={redirectToLogin}>{tr("Sign in")}</Button>;
   const empty = q
     ? tr("No matches. Try another search.")
-    : groups
-      ? tr("No public groups yet. Create one to start learning together.")
-      : people
-        ? tr("No public profiles yet.")
-        : following
-          ? tr("No posts from people you follow yet.")
-          : explained
-            ? tr(
-                "Explanations will appear here as learners summarize discussions.",
-              )
-            : tr("No public discussions yet.");
+    : view.key === "books"
+      ? tr("No public textbooks yet.")
+      : view.key === "following"
+        ? tr("No posts from people you follow yet.")
+        : view.key === "saved"
+          ? tr("No saved posts yet.")
+          : view.key === "mine"
+            ? tr("You haven’t shared anything yet.")
+            : tr("No public shares yet.");
+  const Icon = view.icon;
+  const firstVisit = !q && (view.key === "discover" || view.key === "books");
   return (
     <>
-      <LibraryHeading title={tr("Community")}>
-        {mine && (
-          <div className="community-actions">
-            <Button onClick={() => setCreating(true)}>
-              <IconPlus />
-              {tr("Create group")}
-            </Button>
-            <Button variant="default" onClick={() => share?.({})}>
-              <IconPencil />
-              {tr("Start a discussion")}
-            </Button>
-          </div>
-        )}
+      <LibraryHeading title={view.name}>
+        {share && (view.key === "discover" || view.key === "mine") ? (
+          <Button variant="default" onClick={() => share()}>
+            <IconShare />
+            {tr("Share")}
+          </Button>
+        ) : null}
       </LibraryHeading>
-      <nav className="section-tabs" aria-label={tr("Explore community")}>
-        {tabs.map((tab) => (
-          <Link
-            key={tab.key}
-            scroll={false}
-            href={communityHref({ view: tab.key })}
-            aria-current={view.key === tab.key ? "page" : undefined}
-          >
-            {tab.name}
-          </Link>
-        ))}
-      </nav>
       <form
         role="search"
         className="community-search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          router.push(
-            communityHref({
-              view: view.key,
-              ...(text.trim() ? { q: text.trim() } : {}),
-            }),
-            { scroll: false },
-          );
+        onSubmit={(e) => {
+          e.preventDefault();
+          router.push(directoryHref(view.key, text.trim()), { scroll: false });
         }}
       >
         <Input
@@ -125,7 +136,7 @@ export default function Directory({ mine }: { mine?: Mine }) {
           placeholder={view.search}
           aria-label={view.search}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(e) => setText(e.target.value)}
         />
         <Button type="submit" aria-label={tr("Search")}>
           <IconSearch />
@@ -134,71 +145,37 @@ export default function Directory({ mine }: { mine?: Mine }) {
           <Button
             type="button"
             variant="ghost"
-            onClick={() => router.push(communityHref({ view: view.key }))}
+            onClick={() => router.push(directoryHref(view.key))}
           >
             {tr("Clear")}
           </Button>
         )}
       </form>
-      {groups ? (
-        <Collection<GroupCard>
-          path={"/groups?" + new URLSearchParams({ q })}
-          empty={empty}
-        >
-          {(g) => (
-            <Link
-              className="community-group-row"
-              href={communityHref({ group: g.id })}
-            >
-              <span className="community-symbol">
-                <IconUsersGroup size={22} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <h3>{g.name}</h3>
-                  <span className="library-count whitespace-nowrap">
-                    {g.memberCount === 1
-                      ? tr("1 member")
-                      : tr("{{total}} members", { total: g.memberCount })}
-                  </span>
-                </div>
-                {g.description && (
-                  <p className="line-clamp-2">{g.description}</p>
-                )}
-              </div>
-            </Link>
-          )}
-        </Collection>
-      ) : people ? (
-        <Collection<Profile>
-          path={"/people?" + new URLSearchParams({ q })}
-          empty={empty}
-        >
-          {(p) => (
-            <div className="community-person-row">
-              <BylineLink person={p} />
-              {p.bio && <p className="line-clamp-2">{p.bio}</p>}
-            </div>
-          )}
-        </Collection>
-      ) : (
-        <TopicList
-          params={{
-            q,
-            ...(following ? { following: "true" } : {}),
-            ...(explained ? { explained: "true" } : {}),
-          }}
-          empty={empty}
-        />
-      )}
-      {!mine && !q && (
-        <Button variant="ghost" className="mt-4" onClick={redirectToLogin}>
-          {tr("Sign in to participate")}
-        </Button>
-      )}
-      {creating && mine && (
-        <CreateGroup mine={mine} onClose={() => setCreating(false)} />
-      )}
+      <ShareList
+        mine={mine}
+        params={{ view: view.key, q }}
+        empty={
+          firstVisit ? (
+            <Empty className="page-empty">
+              <Icon size={32} aria-hidden="true" />
+              <EmptyHeader>
+                <EmptyTitle>{empty}</EmptyTitle>
+                <EmptyDescription>
+                  {view.key === "books"
+                    ? tr(
+                        "Complete textbooks shared by the community will appear here, with their original chapters and illustrations.",
+                      )
+                    : tr(
+                        "When someone shares a conversation or textbook, you can read it here and continue learning in your own project.",
+                      )}
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            empty
+          )
+        }
+      />
     </>
   );
 }

@@ -1,15 +1,26 @@
-//! Anonymous community reading and authenticated contributions. Public requests
-//! use the same routes and visibility rules as links opened from the workspace.
+//! Public, read-only community snapshots and signed-in sharing operations.
+//! Source selection always requires the owner. Anonymous reads expose only
+//! the immutable copy and voluntarily published bylines.
 use crate::{
     AppState,
     middleware::User,
-    models::{Error, Result, nonempty},
-    storage::community::{self, topics},
+    models::{
+        Error, Result,
+        community::{Feed, Revision, Source},
+        nonempty,
+        project::Project,
+    },
+    services::community as service,
+    storage::{
+        community::{self, shares, snapshots},
+        textbooks::images,
+    },
 };
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{Method, StatusCode, header},
+    response::IntoResponse,
     routing::{delete, get, post, put},
 };
 use serde::Deserialize;
@@ -25,7 +36,7 @@ fn viewer(session: Result<User>) -> Result<Option<Uuid>> {
     }
 }
 
-/// Restrict browse requests to one directory or list of discussions.
+/// Public search and pagination. Signed-in filters never accept an account ID.
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct Browse {
@@ -33,14 +44,12 @@ struct Browse {
     q: String,
     /// Result index of the next item, starting at zero.
     offset: u32,
-    /// Optional study group for a discussion list.
-    group: Option<Uuid>,
-    /// Optional public author for a profile.
+    /// Public byline filter.
     person: Option<Uuid>,
-    /// Select only the current account's subscriptions.
-    following: bool,
-    /// Require an existing summary on the discussion.
-    explained: bool,
+    /// Only shares directly derived from this public source.
+    source: Option<Uuid>,
+    /// Choose the main feed, catalog or a personal collection.
+    view: Feed,
 }
 
 const PAGE: u32 = 20;
@@ -53,7 +62,7 @@ fn page(mut items: Vec<Value>, offset: u32) -> Json<Value> {
     Json(json!({"items":items,"nextOffset":if more { offset.checked_add(PAGE) } else { None }}))
 }
 
-/// Load joined groups and subscriptions independently of public directory browsing.
+/// Resolve the public byline and private subscriptions of the current reader.
 async fn mine(State(s): State<AppState>, User(user): User) -> Result<Json<Value>> {
     Ok(Json(community::mine(&s.pool, user).await?))
 }
@@ -78,14 +87,6 @@ async fn save_profile(
     Ok(Json(json!({"id":id})))
 }
 
-/// Search only profiles of people who opted in.
-async fn people(State(s): State<AppState>, Query(b): Query<Browse>) -> Result<Json<Value>> {
-    Ok(page(
-        community::people(&s.pool, b.q.trim(), b.offset, LOOKAHEAD).await?,
-        b.offset,
-    ))
-}
-
 /// Resolve a community identity without loading its owner's session.
 async fn person(State(s): State<AppState>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     Ok(Json(community::person(&s.pool, id).await?))
@@ -102,278 +103,197 @@ async fn follow(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Browse the public group directory without exposing invitation-only groups.
-async fn groups(State(s): State<AppState>, Query(b): Query<Browse>) -> Result<Json<Value>> {
+/// List private sources available for preview, with no message or chapter bodies.
+async fn sources(
+    State(s): State<AppState>,
+    User(user): User,
+    Query(b): Query<Browse>,
+) -> Result<Json<Value>> {
     Ok(page(
-        community::groups(&s.pool, b.q.trim(), b.offset, LOOKAHEAD).await?,
+        snapshots::sources(&s.pool, user, b.q.trim(), b.offset, LOOKAHEAD).await?,
         b.offset,
     ))
 }
 
-/// The founder chooses one audience for this group's entire history.
-#[derive(Deserialize)]
-struct NewGroup {
-    /// Name shown in membership lists.
-    name: String,
-    /// Optional introduction for prospective learners.
-    description: String,
-    /// Require an invitation and membership even for reading.
-    private: bool,
-}
-
-/// Create and join the group in one operation.
-async fn create_group(
+/// Preview exactly the content that can be submitted, including the public origin.
+async fn preview(
     State(s): State<AppState>,
     User(user): User,
-    Json(input): Json<NewGroup>,
+    Json(source): Json<Source>,
+) -> Result<Json<Value>> {
+    let (content, revision, parent) = service::preview(&s.pool, user, source).await?;
+    Ok(Json(
+        json!({"content":content,"revision":revision,"sourceId":parent}),
+    ))
+}
+
+/// Only a source identity, its reviewed revision and an introduction come from the browser.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Publication {
+    /// An owned session or a selected edition.
+    source: Source,
+    /// Position observed at preview time.
+    revision: Revision,
+    /// Optional explanation by the sharer, separate from the source.
+    #[serde(default)]
+    thought: String,
+}
+
+/// Publish an independent snapshot after checking for private edits.
+async fn publish(
+    State(s): State<AppState>,
+    User(user): User,
+    Json(input): Json<Publication>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    nonempty(&input.name)?;
-    let id = community::create_group(
-        &s.pool,
-        user,
-        input.name.trim(),
-        input.description.trim(),
-        input.private,
-    )
-    .await?;
+    let id = service::publish(&s.pool, user, input.source, &input.revision, &input.thought).await?;
     Ok((StatusCode::CREATED, Json(json!({"id":id}))))
 }
 
-/// Read the group introduction and visible roster.
-async fn group(
-    State(s): State<AppState>,
-    session: Result<User>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>> {
-    Ok(Json(community::group(&s.pool, viewer(session)?, id).await?))
-}
-
-/// Join a public group as the current learner.
-async fn join(
-    State(s): State<AppState>,
-    User(user): User,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode> {
-    community::join(&s.pool, user, id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Invite an existing public profile to a private group.
-async fn invite(
-    State(s): State<AppState>,
-    User(user): User,
-    Path((group, person)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode> {
-    community::invite(&s.pool, user, group, person).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Decide only the pending offer addressed to this authenticated account.
-async fn decide_invitation(
-    State(s): State<AppState>,
-    User(user): User,
-    Path(id): Path<Uuid>,
-    method: axum::http::Method,
-) -> Result<StatusCode> {
-    community::decide_invitation(&s.pool, user, id, method == axum::http::Method::PUT).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Leave or revoke using the membership address.
-async fn remove_member(
-    State(s): State<AppState>,
-    User(user): User,
-    Path((group, person)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode> {
-    community::remove_member(&s.pool, user, group, person).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Search visible publications, filtering by group or byline before pagination.
+/// List shares without sending a complete book or history in the feed.
 async fn browse(
     State(s): State<AppState>,
     session: Result<User>,
     Query(b): Query<Browse>,
 ) -> Result<Json<Value>> {
     let user = viewer(session)?;
-    if b.following && user.is_none() {
+    if user.is_none() && matches!(b.view, Feed::Following | Feed::Saved | Feed::Mine) {
         return Err(Error::Unauthorized);
     }
-    let filter = topics::Filter {
-        group: b.group,
+    let filter = shares::Filter {
+        view: b.view,
         person: b.person,
-        following: b.following,
-        explained: b.explained,
+        source: b.source,
+        query: b.q.trim(),
     };
     Ok(page(
-        topics::list(&s.pool, user, filter, b.q.trim(), b.offset, LOOKAHEAD).await?,
+        shares::list(&s.pool, user, filter, b.offset, LOOKAHEAD).await?,
         b.offset,
     ))
 }
 
-/// Optional stable revision requested by an existing citation.
-#[derive(Deserialize)]
-struct Edition {
-    /// Omit to display the most recent explanation beside the discussion.
-    version: Option<i32>,
-}
-
-/// Read a complete discussion at its stable link.
-async fn topic(
+/// Open one immutable share at the same public address for all readers.
+async fn read(
     State(s): State<AppState>,
     session: Result<User>,
     Path(id): Path<Uuid>,
-    Query(query): Query<Edition>,
 ) -> Result<Json<Value>> {
-    let data = topics::read(&s.pool, viewer(session)?, id, query.version).await?;
-    if query.version.is_some() && data["summary"].is_null() {
-        return Err(Error::NotFound);
-    }
-    Ok(Json(data))
+    Ok(Json(shares::read(&s.pool, viewer(session)?, id).await?))
 }
 
-/// Only explicitly submitted public or group content is stored. The private
-/// source document and its metadata are not part of the publication contract.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Publication {
-    /// Group audience, or public under the author's name when omitted.
-    group_id: Option<Uuid>,
-    /// Optional discussion inspiring this post.
-    source_id: Option<Uuid>,
-    /// Independent title shown in community listings.
-    title: String,
-    /// Standalone text approved by the author.
-    markdown: String,
-}
-
-/// Require a nonempty passage. Private editor files cannot be served by a community URL.
-fn passage(markdown: &str) -> Result<()> {
-    nonempty(markdown)?;
-    if crate::services::files::contains_private_image(markdown) {
-        return Err(Error::Invalid("private_community_image"));
-    }
-    Ok(())
-}
-
-/// Publish the reviewed snapshot without any write to its original.
-async fn publish(
-    State(s): State<AppState>,
-    User(user): User,
-    Json(input): Json<Publication>,
-) -> Result<(StatusCode, Json<Value>)> {
-    nonempty(&input.title)?;
-    passage(&input.markdown)?;
-    let id = topics::publish(
-        &s.pool,
-        user,
-        input.group_id,
-        input.source_id,
-        input.title.trim(),
-        &input.markdown,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(json!({"id":id}))))
-}
-
-/// A direct response to the root or one of its replies.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Reply {
-    /// The preceding reply in this branch. Omit for a root response.
-    parent_id: Option<Uuid>,
-    /// Optional selected passage from the parent.
-    quote: Option<String>,
-    /// Contributor's response, separate from the quotation.
-    markdown: String,
-}
-
-/// Attach an attributed response to a discussion.
-async fn reply(
-    State(s): State<AppState>,
-    User(user): User,
-    Path(id): Path<Uuid>,
-    Json(input): Json<Reply>,
-) -> Result<(StatusCode, Json<Value>)> {
-    passage(&input.markdown)?;
-    if let Some(quote) = &input.quote {
-        passage(quote)?;
-    }
-    let id = topics::reply(
-        &s.pool,
-        user,
-        id,
-        input.parent_id,
-        input.quote.as_deref(),
-        &input.markdown,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(json!({"id":id}))))
-}
-
-/// A complete replacement of the shared explanation.
-#[derive(Deserialize)]
-struct Explanation {
-    /// Revision the editor started from, zero for the first one.
-    version: i32,
-    /// The revised text, distinct from the original discussion.
-    markdown: String,
-}
-
-/// Append a version while preserving previous citations.
-async fn summarize(
-    State(s): State<AppState>,
-    User(user): User,
-    Path(id): Path<Uuid>,
-    Json(input): Json<Explanation>,
-) -> Result<StatusCode> {
-    passage(&input.markdown)?;
-    topics::summarize(&s.pool, user, id, input.version, &input.markdown).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Withdraw the caller's original publication without removing other contributions.
+/// Withdraw only the publisher's own snapshot and associated interactions.
 async fn withdraw(
     State(s): State<AppState>,
     User(user): User,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    topics::withdraw(&s.pool, user, id, None).await?;
+    shares::withdraw(&s.pool, user, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Withdraw just the selected response, leaving its children reachable.
-async fn withdraw_reply(
+/// Start a new private project from a complete edition, never an isolated section.
+async fn study(
     State(s): State<AppState>,
     User(user): User,
-    Path((topic, reply)): Path<(Uuid, Uuid)>,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<Project>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(service::study(&s.pool, user, id).await?),
+    ))
+}
+
+/// A public original is reachable only through a share that displays it.
+async fn image(
+    State(s): State<AppState>,
+    Path((id, image)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse> {
+    let (mime, data) = images::shared(&s.pool, id, image).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+        ],
+        data,
+    ))
+}
+
+/// Like and unlike affect the current account only.
+async fn like(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+    method: Method,
 ) -> Result<StatusCode> {
-    topics::withdraw(&s.pool, user, topic, Some(reply)).await?;
+    shares::like(&s.pool, user, id, method == Method::PUT).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Mount public reads and session-only contributions under the common API origin checks.
+/// Comments are public text with no access to drafts or private resources.
+#[derive(Deserialize)]
+struct Comment {
+    /// The reader's own message, rendered as plain text.
+    body: String,
+}
+
+/// Append one public comment under the learner's opt-in community identity.
+async fn comment(
+    State(s): State<AppState>,
+    User(user): User,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Comment>,
+) -> Result<(StatusCode, Json<Value>)> {
+    nonempty(&input.body)?;
+    let id = shares::comment(&s.pool, user, id, input.body.trim()).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id":id}))))
+}
+
+/// Comment links can address an item older than the newest page.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Comments {
+    /// Start of the requested page.
+    offset: u32,
+    /// Place this public comment first, only within its own share.
+    focus: Option<Uuid>,
+}
+
+/// Page public comments on demand.
+async fn comments(
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(b): Query<Comments>,
+) -> Result<Json<Value>> {
+    Ok(page(
+        shares::comments(&s.pool, id, b.focus, b.offset, LOOKAHEAD).await?,
+        b.offset,
+    ))
+}
+
+/// Withdraw a comment without changing the author's original share.
+async fn remove_comment(
+    State(s): State<AppState>,
+    User(user): User,
+    Path((id, comment)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    shares::remove_comment(&s.pool, user, id, comment).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Use the common session extractor and same-origin mutation middleware.
 pub(super) fn router() -> Router<AppState> {
     let routes = Router::new()
         .route("/me", get(mine).put(save_profile))
-        .route("/people", get(people))
         .route("/people/{id}", get(person))
         .route("/people/{id}/follow", put(follow).delete(follow))
-        .route("/groups", get(groups).post(create_group))
-        .route("/groups/{id}", get(group))
-        .route("/groups/{id}/join", put(join))
-        .route(
-            "/invitations/{id}",
-            put(decide_invitation).delete(decide_invitation),
-        )
-        .route(
-            "/groups/{id}/members/{person}",
-            put(invite).delete(remove_member),
-        )
-        .route("/topics", get(browse).post(publish))
-        .route("/topics/{id}", get(topic).delete(withdraw))
-        .route("/topics/{id}/replies", post(reply))
-        .route("/topics/{id}/replies/{reply}", delete(withdraw_reply))
-        .route("/topics/{id}/summary", put(summarize));
+        .route("/sources", get(sources))
+        .route("/preview", post(preview))
+        .route("/shares", get(browse).post(publish))
+        .route("/shares/{id}", get(read).delete(withdraw))
+        .route("/shares/{id}/study", post(study))
+        .route("/shares/{id}/images/{image}", get(image))
+        .route("/shares/{id}/like", put(like).delete(like))
+        .route("/shares/{id}/comments", get(comments).post(comment))
+        .route("/shares/{id}/comments/{comment}", delete(remove_comment));
     Router::new().nest("/community", routes)
 }

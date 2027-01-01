@@ -31,6 +31,8 @@ export type Thread = {
   rootThreadId: string;
   /** Current root project; subthreads expose their root’s membership. */
   projectId: string;
+  /** Public material used to start this private conversation, if still available. */
+  sourceShareId?: string | null;
   /** Immediate parent, which may itself be a subthread. Null for a root. */
   sourceThreadId: string | null;
   /** The parent's final answer at which history was frozen, absent for a root. */

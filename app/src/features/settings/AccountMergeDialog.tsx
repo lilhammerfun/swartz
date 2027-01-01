@@ -113,7 +113,7 @@ function Comparison({ current, other }: Review) {
         {other.communityName && (
           <p className="wrap-anywhere">
             {tr(
-              "Community posts and memberships from {{from}} will use the profile {{to}}.",
+              "Shared conversations, textbooks and comments from {{from}} will use the profile {{to}}.",
               {
                 from: other.communityName,
                 to: current.communityName ?? other.communityName,

@@ -2,10 +2,23 @@
 import type { StoredFile } from "../../lib/files.ts";
 import type { Mention, TextbookSelection } from "../../lib/types.ts";
 
+/** A continuation identifies a position in a published snapshot, not a
+ * private thread. The server resolves its visible context on first send. */
+export type CommunityAnchor =
+  | { kind: "conversation" }
+  | { kind: "main" | "followUp"; turn: number }
+  | { kind: "section"; index: number };
+
 /** Keep original selections, including the edition and offsets of a linked passage. */
 export type PromptReference =
   | { kind: "mention"; mention: Mention }
   | { kind: "quote"; text: string }
+  | {
+      kind: "community";
+      text: string;
+      shareId: string;
+      anchor: CommunityAnchor;
+    }
   | { kind: "textbook"; selection: TextbookSelection }
   | { kind: "file"; file: StoredFile };
 

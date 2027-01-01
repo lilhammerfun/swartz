@@ -161,19 +161,23 @@ fn destinations(markdown: &str) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
-/// A community post has no private file owner. Reject editor-only uploads
-/// and embedded images that the public preview would not display.
-pub(crate) fn contains_private_image(markdown: &str) -> bool {
+/// Exclude private image destinations from both preview and published text.
+/// Keep alt text and literal code examples intact. Public readers only resolve
+/// stored illustrations through a share-scoped endpoint.
+pub(crate) fn omit_private_images(markdown: &mut String) {
     if !markdown.contains("/api/v1/files/") && !markdown.contains(':') {
-        return false;
+        return;
     }
-    destinations(markdown).into_iter().any(|range| {
-        let url = &markdown[range];
-        url.starts_with("/api/v1/files/")
+    for range in destinations(markdown).into_iter().rev() {
+        let url = &markdown[range.clone()];
+        if url.contains("/api/v1/files/")
             || url
                 .get(..11)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
-    })
+                .is_some_and(|s| s.eq_ignore_ascii_case("data:image/"))
+        {
+            markdown.replace_range(range, "");
+        }
+    }
 }
 
 /// A duplicated image retains the same original. Ignore repeated appearances.
@@ -299,11 +303,15 @@ mod tests {
         let id = Uuid::new_v4();
         let path = format!("/api/v1/files/{id}");
         let markup = format!(r#"<img alt="drawing" src="{path}" width="120" />"#);
-        assert!(contains_private_image(&markup));
-        assert!(contains_private_image(
-            "![drawing](data:image/png;base64,YQ==)"
-        ));
-        assert!(!contains_private_image(&format!("`![drawing]({path})`")));
+        let mut shared =
+            format!("{markup}\n\n![private](data:image/png;base64,YQ==)\n\n`![literal]({path})`");
+        omit_private_images(&mut shared);
+        assert_eq!(
+            shared,
+            format!(
+                "<img alt=\"drawing\" src=\"\" width=\"120\" />\n\n![private]()\n\n`![literal]({path})`"
+            )
+        );
         assert_eq!(references(&markup), vec![id]);
         assert_eq!(
             references(&format!("|figure|\n|---|\n|![alt]({path})|")),

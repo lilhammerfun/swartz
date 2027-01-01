@@ -35,7 +35,6 @@ import {
 } from "./table.ts";
 import {
   portableMarkdown,
-  communityMarkdown,
   imageData,
   imageMarkup,
   parseImage,
@@ -600,19 +599,6 @@ test("a single pasted URL keeps file names and literal brackets in headings and 
           : source.indexOf("code") + 4;
     assert.equal(linkForPaste(draft(source, at).state, url.href), undefined);
   }
-});
-
-test("sharing a note keeps image captions without the upload or embedded data", () => {
-  const url = "/api/v1/files/325f299e-94d6-44c1-aa55-8d34fbadb91b";
-  const snippet = "`![figure](" + url + ")`";
-  const local = "![seating plan](" + url + ")";
-  const embedded =
-    '<img src="data:image/png;base64,YQ==" alt="assignment" width="250">';
-  const remote = "![reference](https://example.org/example.png)";
-  assert.equal(
-    communityMarkdown([snippet, local, embedded, remote].join("\n\n")),
-    [snippet, "seating plan", "assignment", remote].join("\n\n"),
-  );
 });
 
 test("image examples stay literal on export and only private file routes render", async () => {

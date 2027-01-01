@@ -18,42 +18,35 @@ import {
   IconMail,
   IconMessages,
   IconPointFilled,
-  IconUserPlus,
+  IconHeart,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
 import { SidebarMenuItem, SidebarMenuButton } from "@/components/ui/sidebar";
 import { api, errorText } from "@/lib/api";
-import {
-  communityHref,
-  topicHref,
-  useCommunityWrite,
-} from "@/features/community/api";
+import { communityHref } from "@/features/community/api";
 import { Failure, Pending } from "@/features/community/Shared";
 import { useWorkspace } from "@/features/workspace/Workspace";
 import WorkspaceFrame from "@/features/workspace/WorkspaceFrame";
 import { LibraryHeading } from "@/features/workspace/LibrarySection";
 import { textbookComparisonHref } from "@/features/workspace/navigation";
 
-/** The source record supplies the stable message ID and the exact destination.
- * Invitations expose the group name only, without a link into its private content. */
+/** Inbox entries point to live public shares or a private review request. */
 type Message = {
-  /** A reply, explanation revision, invitation or proposed textbook job ID. */
+  /** Like, comment, continuation or textbook job ID for read receipts. */
   id: string;
-  /** The current group, discussion or project name. */
+  /** Current project name or shared snapshot title. */
   title: string;
-  /** ISO timestamp of the event in the source system. */
+  /** Server publication or proposal timestamp. */
   createdAt: string;
-  /** Independent of any outstanding decision. */
+  /** Independent of the decision on a textbook. */
   unread: boolean;
 } & (
-  | { kind: "invitation"; actor: string; groupId: string }
-  | { kind: "reply"; actor: string; topicId: string; preview: string }
+  | { kind: "like"; shareId: string }
   | {
-      kind: "explanation";
+      kind: "comment" | "continuation";
       actor: string;
-      topicId: string;
-      version: number;
+      shareId: string;
       preview: string;
     }
   | { kind: "textbook"; projectId: string }
@@ -62,7 +55,7 @@ type Message = {
 /** Keep filters in browser history and drop private previews when leaving the list. */
 export default function Inbox() {
   const { t: tr, i18n } = useTranslation();
-  const { user, showPrimary, router, setError } = useWorkspace();
+  const { user, showPrimary, setError } = useWorkspace();
   const params = useSearchParams();
   const client = useQueryClient();
   const filters = [
@@ -118,7 +111,6 @@ export default function Inbox() {
       ]),
     onError: (error) => setError(errorText(error)),
   });
-  const decide = useCommunityWrite();
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   const menu = filters.map(({ key, label, icon: Icon }) => {
     const active = selected.key === key;
@@ -142,24 +134,21 @@ export default function Inbox() {
       </SidebarMenuItem>
     );
   });
-  /** Open the original reply, exact explanation edition or pending textbook comparison. */
+  /** Acknowledge navigation independently of any pending editorial decision. */
   function row(item: Message) {
     const Icon =
-      item.kind === "invitation"
-        ? IconUserPlus
-        : item.kind === "reply"
-          ? IconMessages
-          : IconBook2;
+      item.kind === "textbook"
+        ? IconBook2
+        : item.kind === "like"
+          ? IconHeart
+          : IconMessages;
     const activity =
-      item.kind === "invitation"
-        ? tr("{{name}} invited you to a private group", { name: item.actor })
-        : item.kind === "reply"
-          ? tr("{{name}} replied to you", { name: item.actor })
-          : item.kind === "explanation"
-            ? tr("{{name}} published explanation version {{version}}", {
-                name: item.actor,
-                version: item.version,
-              })
+      item.kind === "like"
+        ? tr("Someone liked your share")
+        : item.kind === "comment"
+          ? tr("{{name}} commented on your share", { name: item.actor })
+          : item.kind === "continuation"
+            ? tr("{{name}} shared a continuation", { name: item.actor })
             : tr("Textbook ready for review");
     const body = (
       <>
@@ -200,57 +189,22 @@ export default function Inbox() {
           aria-hidden="true"
         />
         <div className="min-w-0 flex-1">
-          {item.kind === "invitation" ? (
-            <>
-              {body}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="default"
-                  disabled={decide.isPending}
-                  onClick={() =>
-                    decide.mutate(
-                      { path: "/invitations/" + item.id, method: "PUT" },
-                      {
-                        onSuccess: () =>
-                          router.push(communityHref({ group: item.groupId })),
-                      },
-                    )
-                  }
-                >
-                  {tr("Accept invitation")}
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={decide.isPending}
-                  onClick={() =>
-                    decide.mutate({
-                      path: "/invitations/" + item.id,
-                      method: "DELETE",
-                    })
-                  }
-                >
-                  {tr("Decline")}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <Link
-              className="block hover:[&>h2]:underline underline-offset-4"
-              href={
-                item.kind === "textbook"
-                  ? textbookComparisonHref(item.projectId, item.id)
-                  : item.kind === "reply"
-                    ? topicHref(item.topicId, undefined, item.id)
-                    : topicHref(item.topicId, item.version)
-              }
-              onNavigate={() => {
-                if (item.unread) read.mutate(item.id);
-              }}
-            >
-              {body}
-            </Link>
-          )}
+          <Link
+            className="block hover:[&>h2]:underline underline-offset-4"
+            href={
+              item.kind === "textbook"
+                ? textbookComparisonHref(item.projectId, item.id)
+                : communityHref({
+                    share: item.shareId,
+                    ...(item.kind === "comment" ? { comment: item.id } : {}),
+                  })
+            }
+            onNavigate={() => {
+              if (item.unread) read.mutate(item.id);
+            }}
+          >
+            {body}
+          </Link>
         </div>
         <div className="-mt-1 flex w-6 shrink-0 justify-center">
           {item.unread && (
@@ -279,7 +233,6 @@ export default function Inbox() {
           )}
         </LibraryHeading>
         <section aria-label={selected.label}>
-          <Failure error={decide.error} />
           {list.isPending ? (
             <Pending />
           ) : list.isError && !list.isFetchNextPageError ? (

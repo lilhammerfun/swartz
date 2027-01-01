@@ -1193,17 +1193,14 @@ small {
   margin-bottom: 20px;
 }
 /* Categories own their secondary navigation, independent of the mobile drawer. */
-.section-tabs {
+.settings-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 22px;
   border-bottom: 1px solid var(--line);
   margin: -8px 0 24px;
 }
-.section-tabs a {
-  display: inline-flex;
-  gap: calc(1.5 * var(--spacing));
-  align-items: baseline;
+.settings-tabs a {
   padding: 9px 0;
   color: var(--muted);
   border-bottom: 2px solid transparent;
@@ -1212,11 +1209,11 @@ small {
   font-weight: 500;
   text-decoration: none;
 }
-.section-tabs a:hover,
-.section-tabs a[aria-current] {
+.settings-tabs a:hover,
+.settings-tabs a[aria-current] {
   color: var(--accent-ink);
 }
-.section-tabs a[aria-current] {
+.settings-tabs a[aria-current] {
   border-color: currentColor;
 }
 .settings-block + .settings-block,
@@ -1409,7 +1406,7 @@ small {
   .setting-control {
     justify-items: start;
   }
-  .section-tabs {
+  .settings-tabs {
     gap: 0 12px;
   }
   .settings-choices span {

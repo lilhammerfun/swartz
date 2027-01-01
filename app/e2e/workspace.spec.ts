@@ -42,18 +42,29 @@ const section = {
 };
 const note = { id, title: "Study notes", version: 1 };
 const createdAt = "2026-01-01T10:00:00Z";
-const discussion = {
+const sharedConversation = {
   id,
-  title: "Switching assignments",
-  markdown: "Can we match both tasks?",
   author: { id: child.id, name: "Robin" },
-  group: null,
-  source: null,
-  links: [],
-  replies: [],
-  summary: { version: 1, markdown: "Reverse the path. The other edge stays." },
-  history: [{ version: 1, author: { id: child.id, name: "Robin" }, createdAt }],
-  createdAt,
+  thought: "Try switching the order.",
+  date: createdAt,
+  likes: 1,
+  liked: false,
+  comments: 0,
+  continuations: 0,
+  sourceId: null,
+  content: {
+    kind: "conversation",
+    title: "Switching assignments",
+    turns: [
+      { question: "Can we match both tasks?", answer: "Reverse the path." },
+      { question: "What happens to the other edge?", answer: "It stays." },
+    ],
+    focus: {
+      after: 0,
+      quote: "the path",
+      turns: [{ question: "Which path?", answer: "The alternating one." }],
+    },
+  },
 };
 
 /** Serve only the reads and visit events supported by this fixture. */
@@ -72,15 +83,22 @@ async function account(page: Page, unread = () => 0) {
       reading: { themedDiagrams: true },
     },
     projects: { items: [project] },
-    "community/me": { profile: null, groups: [], following: [] },
-    "community/topics": {
+    "community/me": { profile: null, following: [] },
+    "community/shares": {
       items: [
-        { ...discussion, preview: discussion.markdown, replies: 0, version: 1 },
+        {
+          ...sharedConversation,
+          content: {
+            kind: "conversation",
+            title: sharedConversation.content.title,
+            count: 3,
+            questions: ["Which path?"],
+          },
+        },
       ],
       nextOffset: null,
     },
-    "community/groups": { items: [], nextOffset: null },
-    ["community/topics/" + id]: discussion,
+    ["community/shares/" + id]: sharedConversation,
     ["projects/" + project.id + "/resume"]: {
       goal: null,
       hasPlan: false,
@@ -270,256 +288,71 @@ test("Home and new chat keep independent drafts for the same project", async ({
   expect(paths.some((key) => key.endsWith("/runs"))).toBe(false);
 });
 
-test("A private invitation stays pending after reading and opens the group only on acceptance", async ({
-  page,
-}) => {
-  const group = {
-    id: project.id,
-    name: "OpenSwartz",
-    private: true,
-    ownerId: child.id,
-  };
-  const profile = { id, name: "Alex", bio: "Rust" };
-  let pending = true;
-  let unread = true;
-  await account(page, () => (pending && unread ? 1 : 0));
-  await page.route("**/api/v1/community/me", (route) =>
-    route.fulfill({
-      json: {
-        profile,
-        following: [],
-        groups: pending ? [] : [group],
-      },
-    }),
-  );
-  await page.route("**/api/v1/inbox?*", (route) =>
-    route.fulfill({
-      json: {
-        items:
-          pending &&
-          (unread ||
-            new URL(route.request().url()).searchParams.get("filter") !==
-              "unread")
-            ? [
-                {
-                  kind: "invitation",
-                  id,
-                  unread,
-                  createdAt,
-                  groupId: group.id,
-                  title: group.name,
-                  actor: "Robin",
-                },
-              ]
-            : [],
-        nextOffset: null,
-      },
-    }),
-  );
-  await page.route("**/api/v1/inbox/read", (route) => {
-    expect(route.request().method()).toBe("PUT");
-    unread = false;
-    return route.fulfill({ status: 204 });
-  });
-  await page.route("**/api/v1/community/invitations/" + id, (route) => {
-    expect(route.request().method()).toBe("PUT");
-    pending = false;
-    return route.fulfill({ status: 204 });
-  });
-  await page.route("**/api/v1/community/groups/" + group.id, (route) =>
-    route.fulfill({
-      json: {
-        ...group,
-        description: "Our project",
-        members: [{ ...profile, invited: false }],
-      },
-    }),
-  );
-  await page.goto("/community/");
-  const inbox = page.getByRole("button", { name: "Inbox", exact: true });
-  await expect(inbox).toHaveAccessibleDescription("Unread messages (1)");
-  await expect(
-    page.getByRole("button", { name: "Accept invitation" }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("link", { name: group.name })).toHaveCount(0);
-  await inbox.click();
-  await expect(page.getByText(group.name)).toBeVisible();
-  await page.getByRole("button", { name: "Mark all as read" }).click();
-  await expect(inbox).not.toHaveAccessibleDescription("Unread messages (1)");
-  await page.getByRole("link", { name: "Unread", exact: true }).click();
-  await expect(page.getByText("No unread messages.")).toBeVisible();
-  await page.getByRole("link", { name: "Needs action" }).click();
-  await page.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(page).toHaveURL("/community/?group=" + group.id);
-  await expect(page.getByRole("heading", { name: group.name })).toBeVisible();
-  await expect(page.getByRole("link", { name: group.name })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  const path = page.getByRole("navigation", { name: "Breadcrumb" });
-  await expect(
-    path.getByRole("link", { name: "Study groups" }),
-  ).toHaveAttribute("href", "/community/?view=groups");
-  await page.getByRole("link", { name: "Explanations", exact: true }).click();
-  await expect(page).toHaveURL(
-    "/community/?group=" + group.id + "&view=explanations",
-  );
-  await page.reload();
-  await expect(
-    page.getByRole("link", { name: "Explanations", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
-  await page.getByRole("link", { name: /Switching assignments/ }).click();
-  await expect(page).toHaveURL("/community/?topic=" + id + "&version=1");
-  await inbox.click();
-  await expect(page.getByText("No messages yet.")).toBeVisible();
-});
-
-test("Opening a reply from the inbox acknowledges it and highlights the exact response", async ({
-  page,
-}) => {
-  let unread = true;
-  await account(page, () => (unread ? 1 : 0));
-  const reply = {
-    id: child.id,
-    author: discussion.author,
-    createdAt,
-    parentId: null,
-    quote: null,
-    markdown: "Try a smaller test case.",
-  };
-  await page.route("**/api/v1/community/topics/" + id, (route) =>
-    route.fulfill({ json: { ...discussion, replies: [reply] } }),
-  );
-  await page.route("**/api/v1/inbox?*", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            id: reply.id,
-            kind: "reply",
-            unread,
-            createdAt,
-            topicId: id,
-            title: discussion.title,
-            actor: reply.author.name,
-            preview: reply.markdown,
-          },
-        ],
-        nextOffset: null,
-      },
-    }),
-  );
-  await page.route("**/api/v1/inbox/" + reply.id + "/read", (route) => {
-    expect(route.request().method()).toBe("PUT");
-    unread = false;
-    return route.fulfill({ status: 204 });
-  });
-  await page.goto("/inbox/");
-  await page.getByRole("link", { name: /Robin replied to you/ }).click();
-  await expect(page).toHaveURL(
-    "/community/?topic=" + id + "&reply=" + reply.id,
-  );
-  await expect(page.locator(".community-reply[data-highlight]")).toContainText(
-    reply.markdown,
-  );
-  await expect(
-    page.getByRole("button", { name: "Inbox", exact: true }),
-  ).not.toHaveAccessibleDescription("Unread messages (1)");
-  expect(unread).toBe(false);
-});
-
-test("A guest can open a cited explanation without loading private workspace data", async ({
+test("Guests can read a complete conversation and browse textbooks without loading a private workspace", async ({
   page,
 }) => {
   const paths = await account(page);
   await page.route("**/api/v1/session", (route) =>
-    route.fulfill({ status: 401, json: { code: "unauthorized" } }),
+    route.fulfill({
+      status: 401,
+      json: { error: { code: "unauthenticated" } },
+    }),
   );
-  await page.goto("/community/?topic=" + id + "&version=1");
-  await expect(page.getByText(discussion.summary.markdown)).toBeVisible();
+  await page.goto("/community/?share=" + id);
+  await expect(page.getByText("Which path?", { exact: true })).toBeVisible();
+  await expect(page.getByText("It stays.", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true }),
   ).toBeVisible();
-  expect(paths).toEqual(["community/topics/" + id]);
-});
-
-test("Only the previewed answer leaves the private conversation", async ({
-  page,
-}) => {
-  await account(page);
-  await page.route("**/api/v1/community/me", (route) =>
-    route.fulfill({
-      json: {
-        profile: { ...discussion.author, bio: "" },
-        groups: [],
-        following: [],
-      },
-    }),
+  expect(paths).toEqual(["community/shares/" + id]);
+  const menu = page.getByRole("navigation", { name: "Explore community" });
+  await expect(menu.getByRole("link", { name: "Conversations" })).toHaveCount(
+    0,
   );
-  await page.route("**/threads/" + id + "/messages", (route) =>
+  await page.route("**/api/v1/community/shares?view=books*", (route) =>
     route.fulfill({
       json: {
         items: [
           {
-            id: "q",
-            kind: "user",
-            seq: 1,
-            text: "My private question",
-            runId: null,
-          },
-          {
-            id: "answer",
-            kind: "assistant",
-            seq: 2,
-            text: "Two assignments. Private details.",
-            runId: "r",
-            canBranch: true,
+            ...sharedConversation,
+            content: {
+              kind: "textbook",
+              title: "Paths",
+              chapters: 2,
+              edition: "1.0.0",
+              preview: "An introduction.",
+            },
           },
         ],
-        runs: [
-          {
-            id: "r",
-            userMessageId: "q",
-            threadId: id,
-            status: "succeeded",
-            partialOutput: [],
-            revision: 1,
-            tools: [],
-          },
-        ],
-        branches: [],
+        nextOffset: null,
       },
     }),
   );
-  const publications: unknown[] = [];
-  await page.route("**/api/v1/community/topics", (route) => {
-    publications.push(route.request().postDataJSON());
-    return route.fulfill({ status: 201, json: { id } });
-  });
-  await page.goto(chat);
-  await page
-    .getByRole("group", { name: "Answer actions" })
-    .getByRole("button", { name: "Share to community" })
-    .click();
-  const dialog = page.getByRole("dialog");
-  const content = dialog.getByRole("textbox", { name: "Content" });
-  await expect(content).toHaveValue("Two assignments. Private details.");
-  await dialog
-    .getByRole("textbox", { name: "Discussion title" })
-    .fill("Matching tasks");
-  await content.fill("Two assignments.");
-  await dialog.getByRole("button", { name: "Preview" }).click();
-  await expect(dialog).toContainText("Two assignments.");
-  await expect(dialog).not.toContainText("Private details");
-  expect(publications).toEqual([]);
-  await dialog.getByRole("button", { name: "Publish publicly" }).click();
-  await expect(page).toHaveURL("/community/?topic=" + id);
-  expect(publications).toEqual([
-    { title: "Matching tasks", markdown: "Two assignments.", groupId: null },
-  ]);
+  await menu.getByRole("link", { name: "Textbooks" }).click();
+  const author = page.getByRole("link", { name: "Robin" });
+  await expect(author).toHaveAttribute(
+    "href",
+    "/community/?person=" + child.id,
+  );
+  await expect(author.locator("img")).toBeVisible();
+  expect(paths).not.toContain("community/me");
 });
 
-test("Adding a community passage keeps the current project draft unsent", async ({
+test("Following up from Discover includes the entire shared conversation and selected follow-up", async ({
+  page,
+}) => {
+  await account(page);
+  await page.goto("/community/");
+  await expect(page.getByText("3 turns", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Follow up", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Included context").click();
+  await expect(dialog).toContainText("Reverse the path.");
+  await expect(dialog).toContainText("It stays.");
+  await expect(dialog).toContainText("The alternating one.");
+});
+
+test("A private chat continuation keeps the existing question and waits for the learner to send", async ({
   page,
 }) => {
   const paths = await account(page);
@@ -527,56 +360,113 @@ test("Adding a community passage keeps the current project draft unsent", async 
   const input = page.locator(".primary-pane textarea:visible").first();
   await input.fill("My existing question");
   await page.getByRole("button", { name: "Community", exact: true }).click();
-  await page.getByRole("link", { name: "Discussions", exact: true }).click();
   await page.getByRole("link", { name: /Switching assignments/ }).click();
-  const paragraph = page.locator(".community-explanation p").first();
-  await paragraph.evaluate((p) => {
-    const text = p.firstChild!;
-    window
-      .getSelection()!
-      .setBaseAndExtent(text, 0, text, "Reverse the path.".length);
-  });
   await page
-    .getByRole("group", { name: "Selected passage actions" })
-    .getByRole("button", { name: "Bring to learning" })
+    .getByRole("button", { name: "Follow up", exact: true })
+    .first()
     .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Reverse the path.");
-  await expect(dialog).not.toContainText("other edge");
-  await dialog.getByRole("button", { name: "Continue in a chat" }).click();
-  await dialog.getByRole("button", { name: "Add to chat draft" }).click();
-  await expect(page).toHaveURL(compose);
+  const modal = page.getByRole("dialog");
+  await modal.getByText("Included context").click();
+  await expect(modal).toContainText("Reverse the path.");
+  await expect(modal).not.toContainText("It stays.");
+  await modal.getByRole("button", { name: "Add to chat draft" }).click();
   await expect(input).toHaveValue("My existing question");
-  await expect(page.locator(".primary-pane")).toContainText(discussion.title);
-  expect(paths.some((key) => key.endsWith("/runs"))).toBe(false);
+  await expect(page.locator(".primary-pane")).toContainText(
+    "Can we match both tasks?",
+  );
+  expect(paths.some((path) => path.endsWith("/runs"))).toBe(false);
+  let submitted: unknown;
+  await page.route("**/api/v1/threads", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 201, json: thread });
+  });
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({
+      projectId: project.id,
+      origin: {
+        kind: "community",
+        shareId: id,
+        anchor: { kind: "main", turn: 0 },
+      },
+    });
 });
 
-test("A private note citation previews the chosen version and position before insertion", async ({
+test("A publication confirms the selected source and revision without accepting edited private content", async ({
   page,
 }) => {
-  const paths = await account(page);
-  await page.goto("/community/?topic=" + id);
+  await account(page);
+  await page.route("**/api/v1/community/me", (route) =>
+    route.fulfill({
+      json: {
+        profile: { ...sharedConversation.author, bio: "" },
+        following: [],
+      },
+    }),
+  );
+  const source = { kind: "conversation", id },
+    revision = { main: 9, branch: 3 };
+  await page.route("**/api/v1/community/preview", (route) => {
+    expect(route.request().postDataJSON()).toEqual(source);
+    return route.fulfill({
+      json: { revision, content: sharedConversation.content, sourceId: null },
+    });
+  });
+  let payload: unknown;
+  await page.route("**/api/v1/community/shares", (route) => {
+    payload = route.request().postDataJSON();
+    return route.fulfill({ json: { id }, status: 201 });
+  });
+  await page.goto(chat);
   await page
-    .locator(".community-explanation")
-    .getByRole("button", { name: "Bring to learning" })
+    .getByRole("button", { name: "Share conversation", exact: true })
     .click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Add to a private note" }).click();
-  await dialog
-    .getByRole("combobox", { name: "Browse notes" })
-    .selectOption("all");
-  await dialog.getByRole("button", { name: note.title }).click();
-  const preview = dialog.getByRole("region", { name: "Insertion preview" });
-  await expect(preview).toContainText("An alternating path");
-  await expect(preview).toContainText("Switching assignments (Robin)");
-  await expect(preview).toContainText("topic=" + id + "&version=1");
+  const modal = page.getByRole("dialog");
+  await expect(modal).toContainText("Which path?");
+  await expect(modal).toContainText("It stays.");
+  await modal
+    .getByLabel("Why are you sharing this?")
+    .fill("A useful question.");
+  await modal.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(page).toHaveURL("/community/?share=" + id);
+  expect(payload).toEqual({ source, revision, thought: "A useful question." });
+});
+
+test("Opening a community notification acknowledges it without changing the post", async ({
+  page,
+}) => {
+  let unread = true;
+  await account(page, () => Number(unread));
+  await page.route("**/api/v1/inbox?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: child.id,
+            shareId: id,
+            title: "Switching assignments",
+            unread,
+            kind: "like",
+            createdAt,
+          },
+        ],
+        nextOffset: null,
+      },
+    }),
+  );
+  await page.route("**/api/v1/inbox/" + child.id + "/read", (route) => {
+    expect(route.request().method()).toBe("PUT");
+    unread = false;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/inbox/");
+  await page.getByRole("link", { name: /Someone liked your share/ }).click();
+  await expect(page).toHaveURL("/community/?share=" + id);
+  await expect.poll(() => unread).toBe(false);
   await expect(
-    dialog.getByRole("button", { name: "Suggest a location" }),
-  ).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  expect(paths).not.toContain("projects");
-  expect(paths).not.toContain("notes/suggest");
-  expect(paths.filter((key) => key === "notes/" + id)).toHaveLength(1);
+    page.getByRole("button", { name: "Inbox", exact: true }),
+  ).not.toHaveAccessibleDescription("Unread messages (1)");
 });
 
 test("The public login screen does not request private data", async ({

@@ -49,7 +49,7 @@ export function SettingsLayout({
           </header>
         )}
         {!detail && links.length > 0 && (
-          <nav aria-label={t(group.title)} className="section-tabs">
+          <nav aria-label={t(group.title)} className="settings-tabs">
             {links.map((item) => (
               <Link
                 key={item.id}

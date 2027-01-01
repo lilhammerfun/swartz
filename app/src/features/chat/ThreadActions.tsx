@@ -3,7 +3,13 @@
  * a root chat can supply a project picker because its children follow it. */
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { IconDots, IconPencil, IconTrash } from "@tabler/icons-react";
+import { useShare } from "@/features/community/ShareButton";
+import {
+  IconDots,
+  IconPencil,
+  IconTrash,
+  IconShare,
+} from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -33,8 +39,17 @@ function ThreadActionItems({
   children,
 }: ThreadCommands) {
   const { t: tr } = useTranslation();
+  const share = useShare();
   return (
     <>
+      {share && (
+        <DropdownMenuItem
+          onSelect={() => share({ kind: "conversation", id: thread.id })}
+        >
+          <IconShare />
+          {tr("Share conversation")}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={() => onRename(thread)}>
         <IconPencil size={15} />
         {thread.annotation ? tr("Rename subthread") : tr("Rename chat")}

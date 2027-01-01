@@ -50,6 +50,7 @@ import { useSupportTabs } from "@/features/chat/useSupportTabs";
 import { useDiscussion } from "@/features/chat/useDiscussion";
 import { projectDraftKey } from "@/features/chat/drafts";
 import NewConversation from "@/features/chat/NewConversation";
+import { ShareButton } from "@/features/community/ShareButton";
 import { useThreadActions } from "@/features/chat/useThreadActions";
 import { useProjectMenu } from "@/features/projects/useProjectMenu";
 
@@ -471,6 +472,11 @@ export default function LearningPage() {
                 >
                   {pageTitle}
                 </h1>
+              )}
+              {!chatProblem && currentRoot && (
+                <ShareButton
+                  source={{ kind: "conversation", id: currentRoot.id }}
+                />
               )}
               {selectedProject && supportTools}
             </WorkspaceToolbar>

@@ -18,8 +18,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Attachments, TextbookQuote } from "./ChatElements";
 import type { Passage } from "./AnswerBody";
 import { AnswerActions, CopyText } from "./AnswerActions";
+import Link from "next/link";
+import { shareHref } from "@/features/community/api";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { ShareButton } from "@/features/community/ShareButton";
 import type { ModelPickerProps } from "./ModelPicker";
 import type { ModelChoice } from "./model-options";
 import {
@@ -628,6 +629,14 @@ function ThreadContent({
   }
   return (
     <section className="thread-pane" aria-label={thread.title}>
+      {thread.sourceShareId && (
+        <Link
+          className="community-byline thread-origin"
+          href={shareHref(thread.sourceShareId)}
+        >
+          {tr("View original share")}
+        </Link>
+      )}
       {(thread.selectedText ||
         thread.sourceThreadId ||
         thread.annotation?.kind === "note") && (
@@ -937,7 +946,6 @@ function ThreadContent({
                               >
                                 <IconFeather />
                               </IconButton>
-                              <ShareButton markdown={assistant.message.text} />
                             </AnswerActions>
                           )}
                         </>
@@ -1010,7 +1018,6 @@ function ThreadContent({
         <SelectionToolbar
           key={selection.value.kind}
           label={tr("Selected answer actions")}
-          share
           value={selection.value}
           onClear={() => setSelection(null)}
           onAdd={(markdown) => excerpt(selection.message, markdown)}

@@ -27,7 +27,7 @@ pub struct Thread {
     pub source_thread_id: Option<Uuid>,
     /// Final answer used as the branch point; absent for a root conversation.
     pub source_message_id: Option<Uuid>,
-    /// Text selected at branching time; absent for a root conversation.
+    /// Quoted passage or the public context frozen when a private continuation started.
     pub selected_text: Option<String>,
     /// Immutable native-message history inherited when this thread was created.
     pub inherited_messages: Value,
@@ -64,7 +64,7 @@ pub async fn thread(
 ) -> Result<Thread> {
     let sql = format!(
         "SELECT id,owner_id,root_thread_id,source_thread_id,source_message_id,
-          coalesce(selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=threads.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=threads.id)) AS selected_text,
+          coalesce(selected_text,shared_context,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=threads.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=threads.id)) AS selected_text,
           inherited_messages,next_seq,deleted_at FROM swartz.threads WHERE owner_id=$1 AND id=$2 {} {}",
         if deleted {
             ""
@@ -157,6 +157,7 @@ pub(crate) async fn open_thread(pool: &PgPool, user: Uuid, id: Uuid) -> Result<(
 const THREAD_IDENTITY: &str = "jsonb_build_object(
         'id', t.id, 'title', t.title, 'rootThreadId', t.root_thread_id,
         'sourceThreadId', t.source_thread_id, 'sourceMessageId', t.source_message_id,
+        'sourceShareId',root.source_share_id,
         'sourceRanges', coalesce(t.source_ranges,bq.source_ranges,nq.source_ranges), 'lastOpenedAt',t.last_opened_at,
         'selectedText', coalesce(t.selected_text,bq.quote,nq.quote),
          'annotation', CASE WHEN t.source_message_id IS NOT NULL THEN jsonb_build_object('kind','answer')
@@ -591,7 +592,7 @@ pub async fn messages(pool: &PgPool, user: Uuid, id: Uuid) -> Result<Vec<Value>>
     >(
         "SELECT m.id, m.seq, m.kind, m.native_message, m.run_id,
                 coalesce(r.status='succeeded' AND r.result_message_id=m.id, false),
-                CASE WHEN m.is_first THEN coalesce(t.selected_text,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=t.id)) END, m.helpful
+                CASE WHEN m.is_first THEN coalesce(t.selected_text,t.shared_context,(SELECT quote FROM swartz.textbook_quotes WHERE thread_id=t.id),(SELECT quote FROM swartz.note_quotes WHERE thread_id=t.id)) END, m.helpful
          FROM swartz.current_messages m
          JOIN swartz.threads t ON t.id=m.thread_id
          LEFT JOIN swartz.runs r ON r.id=m.run_id
