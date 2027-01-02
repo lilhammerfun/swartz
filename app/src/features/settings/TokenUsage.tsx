@@ -9,8 +9,10 @@ import {
   IconChevronRight,
   IconRefresh,
 } from "@tabler/icons-react";
+import { NavigationSkeleton } from "@/components/LoadingViews";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/controls";
+import { InlineEmpty } from "@/components/EmptyState";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -63,15 +65,15 @@ export default function TokenUsage() {
           <IconRefresh className={query.isFetching ? "animate-spin" : ""} />
         </Button>
       </div>
-      {!range ? (
-        <p role="alert">{t("Select a valid date range.")}</p>
-      ) : query.error ? (
-        <p role="alert">{errorText(query.error)}</p>
-      ) : !query.data ? (
-        <p role="status">{t("Loading…")}</p>
-      ) : !query.data.length ? (
-        <p className="muted">{t("No model calls recorded for these dates.")}</p>
-      ) : (
+      {!range && <p role="alert">{t("Select a valid date range.")}</p>}
+      {range && query.error && <p role="alert">{errorText(query.error)}</p>}
+      {range && query.isPending && <NavigationSkeleton />}
+      {range && query.isSuccess && !query.data.length && (
+        <InlineEmpty>
+          {t("No model calls recorded for these dates.")}
+        </InlineEmpty>
+      )}
+      {range && !!query.data?.length && (
         <Breakdown key={range} rows={query.data} />
       )}
       <p className="muted">
@@ -157,7 +159,7 @@ function Breakdown({ rows }: { rows: UsageRow[] }) {
         />
       </div>
       {!selected.length ? (
-        <p className="muted">{t("No calls match these filters.")}</p>
+        <InlineEmpty>{t("No calls match these filters.")}</InlineEmpty>
       ) : (
         <>
           <div className="border-y py-5">

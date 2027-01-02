@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { IconBook } from "@tabler/icons-react";
+import { NavigationSkeleton } from "@/components/LoadingViews";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -76,30 +77,29 @@ function WorkingCopy({
   const target = sections.find(
     (s) => s.id === (active?.section ?? active?.chapter),
   );
-  const stopped = draft.status === "cancelled";
+  // Only a saved, cancelled draft can be opened without a live job.
+  const stopped = !job || draft.status === "cancelled";
   const phase = stopped
     ? tr("Writing stopped")
     : progress?.cancelling
       ? tr("Stopping after this step")
-      : !job
-        ? tr("Loading…")
-        : job.unavailable
-          ? tr("Author unavailable")
-          : !job.started
-            ? tr("Waiting for the author")
-            : progress?.error
-              ? tr("Writing needs attention")
-              : progress?.paused
-                ? tr("Paused")
-                : active?.phase === "prepare"
-                  ? tr("Preparing chapter")
-                  : active?.phase === "write"
-                    ? tr("Writing section")
-                    : active?.phase === "publish"
-                      ? tr("Finishing draft")
-                      : active?.phase === "outline"
-                        ? tr("Planning the teaching outline")
-                        : tr("Designing the textbook");
+      : job.unavailable
+        ? tr("Author unavailable")
+        : !job.started
+          ? tr("Waiting for the author")
+          : progress?.error
+            ? tr("Writing needs attention")
+            : progress?.paused
+              ? tr("Paused")
+              : active?.phase === "prepare"
+                ? tr("Preparing chapter")
+                : active?.phase === "write"
+                  ? tr("Writing section")
+                  : active?.phase === "publish"
+                    ? tr("Finishing draft")
+                    : active?.phase === "outline"
+                      ? tr("Planning the teaching outline")
+                      : tr("Designing the textbook");
   return (
     <section
       aria-label={tr("Textbook draft")}
@@ -256,7 +256,7 @@ export default function DraftPreview({
           ) : book.error ? (
             <p role="alert">{bookError(book.error)}</p>
           ) : !book.data ? (
-            <p role="status">{tr("Loading…")}</p>
+            <NavigationSkeleton />
           ) : draft &&
             (job ? draft.id === job.id : draft.status === "cancelled") ? (
             <WorkingCopy

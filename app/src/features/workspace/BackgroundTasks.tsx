@@ -11,6 +11,8 @@ import { IconTextbook } from "@/components/IconTextbook";
 import { IconArrowRight, IconStack2 } from "@tabler/icons-react";
 import { savedAt } from "@/components/RevisionStamp";
 import { Button } from "@/components/ui/button";
+import { InlineEmpty } from "@/components/EmptyState";
+import { NavigationSkeleton } from "@/components/LoadingViews";
 import { Progress } from "@/components/ui/progress";
 import {
   Popover,
@@ -197,9 +199,13 @@ export default function BackgroundTasks({
               </Button>
             </div>
           ) : !jobs.length && !saved.length ? (
-            <p role="status" className="px-4 pb-4 text-muted-foreground">
-              {status.isPending ? tr("Loading") : tr("No background tasks")}
-            </p>
+            <div className="px-3 pb-2">
+              {status.isPending ? (
+                <NavigationSkeleton />
+              ) : (
+                <InlineEmpty>{tr("No background tasks")}</InlineEmpty>
+              )}
+            </div>
           ) : (
             <ul
               aria-live="polite"

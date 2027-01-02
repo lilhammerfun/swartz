@@ -3,7 +3,9 @@
 import {
   IconBrandAnthropic,
   IconBrandWikipedia,
+  IconInbox,
   IconSearch,
+  IconUsersGroup,
 } from "@tabler/icons-react";
 import { workspaceArea } from "@/features/workspace/navigation";
 import { usePathname } from "next/navigation";
@@ -121,28 +123,94 @@ export function NoteCardsSkeleton() {
   );
 }
 
-/** Preserve the reader width for chapters and the wider column for the book overview. */
-export function TextbookSkeleton({ chapter }: { chapter: boolean }) {
+/** Keep the list in its current column. Only feed posts have an attachment,
+ * while the textbook catalog reserves the same cover space as its real rows. */
+export function ListSkeleton({
+  layout,
+}: {
+  layout: "inbox" | "posts" | "books";
+}) {
   const { t: tr } = useTranslation();
   return (
     <div
-      className={chapter ? "book-scroll" : "library-home"}
       role="status"
-      aria-label={tr("Loading textbook…")}
+      aria-label={tr("Loading list")}
+      className="divide-y divide-(--line)"
     >
-      <div
-        className={chapter ? "book-page skeleton-lines" : "skeleton-lines"}
-        aria-hidden="true"
-      >
-        <Skeleton className="h-8 w-2/3" />
-        <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-11/12" />
-        <Skeleton className="h-4 w-3/4" />
-        <Skeleton className="mt-5 h-6 w-2/5" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-5/6" />
+      {[0, 1, 2].map((index) => (
+        <div key={index} aria-hidden="true" className="flex gap-3 py-5">
+          {layout === "inbox" && <Skeleton className="size-5 shrink-0" />}
+          {layout === "books" && (
+            <Skeleton className="aspect-3/4 w-1/5 max-w-27 shrink-0 self-start" />
+          )}
+          <div className="skeleton-lines min-w-0 flex-1">
+            <div className="flex items-center gap-3">
+              {layout === "posts" && (
+                <Skeleton className="size-8 rounded-full" />
+              )}
+              <Skeleton className="h-4 w-1/4" />
+              <Skeleton className="ml-auto h-3 w-1/6" />
+            </div>
+            <Skeleton className="h-5 w-2/3" />
+            <Skeleton className="h-3 w-5/6" />
+            {layout === "posts" && <LibraryCardSkeleton />}
+            {layout === "books" && <Skeleton className="mt-2 h-5 w-1/3" />}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The static entry starts with discovery. Once the route is known, reserve
+ * the requested catalog or reader while loading the member's byline. */
+export function CommunitySkeleton({
+  layout = "posts",
+}: {
+  layout?: "posts" | "books" | "detail";
+}) {
+  const { t: tr } = useTranslation();
+  return (
+    <div className="community-scroll">
+      <div className="community-page">
+        {layout === "detail" ? (
+          <ReadingSkeleton label={tr("Loading shared content")} />
+        ) : (
+          <>
+            <Skeleton className="h-9 w-36" />
+            <Skeleton className="community-search h-(--control-height)" />
+            <ListSkeleton layout={layout} />
+          </>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** The preview and public reader can show the same document lines inside
+ * their own scroll areas without nesting another private reader layout. */
+export function ReadingSkeleton({ label }: { label: string }) {
+  return (
+    <div className="skeleton-lines" role="status" aria-label={label}>
+      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-4 w-1/3" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-11/12" />
+      <Skeleton className="h-4 w-3/4" />
+      <Skeleton className="mt-5 h-6 w-2/5" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
+    </div>
+  );
+}
+
+/** Preserve the reader width for chapters and the wider column for the book overview. */
+export function TextbookSkeleton({ chapter }: { chapter: boolean }) {
+  const { t: tr } = useTranslation();
+  const content = <ReadingSkeleton label={tr("Loading textbook…")} />;
+  return (
+    <div className={chapter ? "book-scroll" : "library-home"}>
+      {chapter ? <div className="book-page">{content}</div> : content}
     </div>
   );
 }
@@ -218,8 +286,7 @@ export function ChatListSkeleton() {
 export function WorkspaceSkeleton() {
   const { t: tr } = useTranslation();
   const area = workspaceArea(usePathname());
-  const library =
-    area === "favorites" || area === "notes" || area === "textbook";
+  const chat = area === "chat";
   // Each static area has one HTML file for both overview and detail links.
   // Select the visible placeholder before paint, without exposing any ID or
   // interpreting it as a valid route. WorkspaceContent owns URL validation.
@@ -240,7 +307,13 @@ export function WorkspaceSkeleton() {
           className="mb-1 shrink-0 rounded-sm bg-white"
         />
         {/* Reserve the label space below each icon without drawing a placeholder. */}
-        {[IconBrandAnthropic, IconBrandWikipedia, IconSearch].map((Icon) => (
+        {[
+          IconBrandAnthropic,
+          IconBrandWikipedia,
+          IconUsersGroup,
+          IconInbox,
+          IconSearch,
+        ].map((Icon) => (
           <div
             key={Icon.displayName}
             className="rail-item pointer-events-none flex shrink-0 items-center opacity-50"
@@ -254,18 +327,18 @@ export function WorkspaceSkeleton() {
         <div className="primary-navigation">
           {area === "settings" ? (
             <NavigationRowSkeleton />
-          ) : library ? (
-            <NavigationSkeleton />
-          ) : (
+          ) : chat ? (
             <ProjectLinksSkeleton />
+          ) : (
+            <NavigationSkeleton />
           )}
         </div>
         <div className="nav-content">
           {area === "settings" ? (
             <NavigationSkeleton />
-          ) : library ? null : (
+          ) : chat ? (
             <ChatListSkeleton />
-          )}
+          ) : null}
         </div>
         <div className="workspace-utilities">
           <NavigationRowSkeleton />
@@ -279,6 +352,15 @@ export function WorkspaceSkeleton() {
         )}
         {area === "settings" ? (
           <SettingsSkeleton />
+        ) : area === "community" ? (
+          <CommunitySkeleton />
+        ) : area === "inbox" ? (
+          <div className="library-home">
+            <div className="library-heading">
+              <Skeleton className="h-8 w-32" />
+            </div>
+            <ListSkeleton layout="inbox" />
+          </div>
         ) : (
           <>
             <script

@@ -13,11 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   Command,
+  CommandEmpty,
   CommandInput,
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { api, errorText } from "@/lib/api";
 import type { Project } from "@/lib/types";
 
@@ -232,14 +234,11 @@ function SearchList({
                 </Button>
               </div>
             ) : hits.length === 0 ? (
-              <div
-                className="p-8 text-center text-sm text-muted-foreground"
-                role="status"
-              >
+              <CommandEmpty role="status">
                 {term
                   ? tr("No matching content")
                   : tr("No recently opened content")}
-              </div>
+              </CommandEmpty>
             ) : (
               query.hasNextPage && (
                 <CommandItem
@@ -248,9 +247,8 @@ function SearchList({
                   className="justify-center text-primary"
                   onSelect={() => void query.fetchNextPage()}
                 >
-                  {query.isFetchingNextPage
-                    ? tr("Loading")
-                    : tr("Load more results")}
+                  {query.isFetchingNextPage && <Spinner />}
+                  {tr("Load more results")}
                 </CommandItem>
               )
             )}

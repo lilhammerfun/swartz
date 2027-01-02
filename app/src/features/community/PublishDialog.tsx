@@ -7,13 +7,15 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { IconMessages, IconShare, IconChevronRight } from "@tabler/icons-react";
 import { IconTextbook } from "@/components/IconTextbook";
+import { InlineEmpty } from "@/components/EmptyState";
+import { NavigationSkeleton, ReadingSkeleton } from "@/components/LoadingViews";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import { useViewerId } from "@/features/workspace/Workspace";
-import { Collection, Failure, Pending, ProfileDialog } from "./Shared";
+import { Collection, Failure, ProfileDialog } from "./Shared";
 import {
   shareHref,
   useCommunityRead,
@@ -43,11 +45,13 @@ function SourcePicker({ choose }: { choose: (source: Source) => void }) {
         <Collection<Choice>
           path={"/sources?" + new URLSearchParams({ q })}
           empty={
-            q
-              ? tr("No matches. Try another search.")
-              : tr(
-                  "Start a conversation or publish a textbook to share it here.",
-                )
+            <InlineEmpty>
+              {q.trim()
+                ? tr("No matches. Try another search.")
+                : tr(
+                    "Start a conversation or publish a textbook to share it here.",
+                  )}
+            </InlineEmpty>
           }
         >
           {(item) => (
@@ -132,7 +136,7 @@ export default function PublishDialog({
       {me.isError ? (
         <Failure error={me.error} retry={me.refetch} />
       ) : !me.data ? (
-        <Pending />
+        <NavigationSkeleton />
       ) : !source ? (
         <SourcePicker choose={select} />
       ) : (
@@ -154,7 +158,7 @@ export default function PublishDialog({
           {preview.isError ? (
             <Failure error={preview.error} retry={preview.refetch} />
           ) : !data ? (
-            <Pending />
+            <ReadingSkeleton label={tr("Loading preview")} />
           ) : (
             <form
               className="dialog-form share-compose"

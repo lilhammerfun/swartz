@@ -15,7 +15,9 @@ import {
   IconBook2,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { useConfirmation } from "@/components/ui/controls";
+import { InlineEmpty } from "@/components/EmptyState";
+import { ListSkeleton, ReadingSkeleton } from "@/components/LoadingViews";
+import { Dialog, useConfirmation } from "@/components/ui/controls";
 import { Textarea } from "@/components/ui/textarea";
 import { CopyText } from "@/features/chat/AnswerActions";
 import { FavoriteAction } from "@/features/workspace/Favorites";
@@ -36,7 +38,6 @@ import {
   BylineLink,
   Collection,
   Failure,
-  Pending,
   ProfileDialog,
   Published,
 } from "./Shared";
@@ -104,7 +105,7 @@ function Comments({
     <section className="share-comments" aria-label={tr("Comments")}>
       <Collection<Comment>
         path={path + (focus ? "?focus=" + focus : "")}
-        empty={tr("No comments yet.")}
+        empty={<InlineEmpty>{tr("No comments yet.")}</InlineEmpty>}
       >
         {(comment) => (
           <div
@@ -221,17 +222,19 @@ function StartChat({
 }) {
   const { t: tr } = useTranslation();
   const detail = useCommunityRead<Share<Snapshot>>("/shares/" + id);
-  if (detail.isError)
-    return (
-      <>
+  if (detail.data)
+    return <FollowUpDialog post={detail.data} ask={ask} close={close} />;
+  return (
+    <Dialog title={tr("Follow up")} onClose={close}>
+      {detail.isError ? (
         <Failure error={detail.error} retry={detail.refetch} />
+      ) : (
+        <ReadingSkeleton label={tr("Loading shared content")} />
+      )}
+      <footer className="dialog-actions">
         <Button onClick={close}>{tr("Cancel")}</Button>
-      </>
-    );
-  return detail.data ? (
-    <FollowUpDialog post={detail.data} ask={ask} close={close} />
-  ) : (
-    <Pending />
+      </footer>
+    </Dialog>
   );
 }
 
@@ -429,6 +432,9 @@ export function ShareList({
     <Collection<Share>
       path={"/shares?" + new URLSearchParams(params)}
       empty={empty}
+      loading={
+        <ListSkeleton layout={params.view === "books" ? "books" : "posts"} />
+      }
     >
       {(post) =>
         params.view === "books" && post.content.kind === "textbook" ? (
@@ -459,7 +465,7 @@ export function SharePage({
   if (query.isError)
     return <Failure error={query.error} retry={query.refetch} />;
   const post = query.data;
-  if (!post) return <Pending />;
+  if (!post) return <ReadingSkeleton label={tr("Loading shared content")} />;
   if (section !== undefined)
     return post.content.kind === "textbook" ? (
       <>

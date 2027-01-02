@@ -4,12 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/controls";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
+import { PageEmpty } from "@/components/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IconArrowRight } from "@tabler/icons-react";
 import { supportPreview } from "./navigation";
@@ -116,15 +111,7 @@ export default function SupportList<
           <Skeleton className="h-4 w-2/3" />
         </div>
       ) : compact ? null : (
-        <Empty className="page-empty">
-          {empty.icon}
-          <EmptyHeader>
-            <EmptyTitle>{empty.title}</EmptyTitle>
-            {empty.description && (
-              <EmptyDescription>{empty.description}</EmptyDescription>
-            )}
-          </EmptyHeader>
-        </Empty>
+        <PageEmpty {...empty} />
       )}
       {onMore && visible.length < items.length && (
         <Button

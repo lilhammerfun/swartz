@@ -10,6 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { IconTextbook } from "@/components/IconTextbook";
+import { PageEmpty } from "@/components/EmptyState";
 import DocumentHeading from "@/components/DocumentHeading";
 import MessageText from "@/features/chat/MessageText";
 import DocumentBody from "@/features/chat/DocumentBody";
@@ -138,9 +139,10 @@ export function PublicBook({
                 }
               />
             ) : (
-              <p className="community-empty">
-                {tr("This heading has no text yet.")}
-              </p>
+              <PageEmpty
+                icon={<IconTextbook size={32} aria-hidden="true" />}
+                title={tr("This heading has no text yet.")}
+              />
             )}
           </div>
           {!!section.seeAlso.length && (

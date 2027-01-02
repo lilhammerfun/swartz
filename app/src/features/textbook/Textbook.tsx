@@ -2,13 +2,8 @@
 /** A private reading workspace. The current edition is refreshed independently
  * of the open page, so editing never steals the reader's place. */
 
+import { PageEmpty } from "@/components/EmptyState";
 import { TextbookSkeleton } from "@/components/LoadingViews";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { useTranslation } from "react-i18next";
 import LibrarySection, {
   LibraryHeading,
@@ -625,34 +620,28 @@ export default function Textbook({
             ) : (
               <>
                 <LibraryHeading title={project.title} embedded={embedded} />
-                <Empty className="page-empty">
-                  <IconTextbook size={32} aria-hidden="true" />
-                  <EmptyHeader>
-                    <EmptyTitle>{tr("No textbook yet")}</EmptyTitle>
-                    <EmptyDescription>
-                      {tr("Published chapters will appear here.")}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
+                <PageEmpty
+                  icon={<IconTextbook size={32} aria-hidden="true" />}
+                  title={tr("No textbook yet")}
+                  description={tr("Published chapters will appear here.")}
+                />
               </>
             )}
           </div>
         ) : !section ? (
           <div className="book-scroll p-4 @[520px]/reader:p-6">
-            <Empty className="page-empty mx-auto max-w-[var(--reading-width)]">
-              <IconTextbook size={32} aria-hidden="true" />
-              <EmptyHeader>
-                <EmptyTitle role="heading" aria-level={2}>
-                  {tr("Section unavailable in this edition")}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {tr("The original passage remains with its discussion.")}
-                </EmptyDescription>
-              </EmptyHeader>
+            <PageEmpty
+              icon={<IconTextbook size={32} aria-hidden="true" />}
+              className="mx-auto max-w-[var(--reading-width)]"
+              title={tr("Section unavailable in this edition")}
+              description={tr(
+                "The original passage remains with its discussion.",
+              )}
+            >
               <Button onClick={() => navigate(null, route.version)}>
                 {tr("Open this edition")}
               </Button>
-            </Empty>
+            </PageEmpty>
           </div>
         ) : (
           <Reading

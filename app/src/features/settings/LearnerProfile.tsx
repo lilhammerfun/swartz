@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
 import { SettingsActions } from "./SettingsLayout";
 
@@ -50,11 +51,18 @@ export default function LearnerProfile() {
           "Swartz remembers your experience and lasting learning preferences across projects. Edit or clear them here. Project preferences take precedence.",
         )}
       </p>
-      {current.error ? (
-        <p role="alert">{errorText(current.error)}</p>
-      ) : !current.data ? (
-        <p>{t("Loading…")}</p>
-      ) : (
+      {current.error && <p role="alert">{errorText(current.error)}</p>}
+      {current.isPending && (
+        <div
+          role="status"
+          aria-label={t("Loading")}
+          className="my-3 grid gap-3"
+        >
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-9 w-32 justify-self-end" />
+        </div>
+      )}
+      {current.data && (
         <form
           onSubmit={(event) => {
             event.preventDefault();

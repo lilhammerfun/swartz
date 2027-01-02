@@ -21,11 +21,14 @@ import {
   IconHeart,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { PageEmpty } from "@/components/EmptyState";
+import { ListSkeleton } from "@/components/LoadingViews";
+import { Spinner } from "@/components/ui/spinner";
 import { IconButton } from "@/components/ui/controls";
 import { SidebarMenuItem, SidebarMenuButton } from "@/components/ui/sidebar";
 import { api, errorText } from "@/lib/api";
 import { communityHref } from "@/features/community/api";
-import { Failure, Pending } from "@/features/community/Shared";
+import { Failure } from "@/features/community/Shared";
 import { useWorkspace } from "@/features/workspace/Workspace";
 import WorkspaceFrame from "@/features/workspace/WorkspaceFrame";
 import { LibraryHeading } from "@/features/workspace/LibrarySection";
@@ -65,6 +68,9 @@ export default function Inbox() {
       title: tr("Inbox"),
       icon: IconInbox,
       empty: tr("No messages yet."),
+      description: tr(
+        "Likes, comments, shared follow-ups and textbook review requests will appear here.",
+      ),
     },
     {
       key: "unread",
@@ -72,6 +78,7 @@ export default function Inbox() {
       title: tr("Unread messages"),
       icon: IconMail,
       empty: tr("No unread messages."),
+      description: tr("You can find messages you’ve read in All messages."),
     },
     {
       key: "pending",
@@ -79,10 +86,14 @@ export default function Inbox() {
       title: tr("Needs action"),
       icon: IconClock,
       empty: tr("Nothing needs your attention."),
+      description: tr(
+        "Textbook drafts will appear here when they’re ready for review.",
+      ),
     },
   ];
   const selected =
     filters.find((f) => f.key === params.get("filter")) ?? filters[0];
+  const Icon = selected.icon;
   const list = useInfiniteQuery({
     queryKey: ["inbox", user.id, selected.key],
     initialPageParam: 0,
@@ -234,11 +245,15 @@ export default function Inbox() {
         </LibraryHeading>
         <section aria-label={selected.label}>
           {list.isPending ? (
-            <Pending />
+            <ListSkeleton layout="inbox" />
           ) : list.isError && !list.isFetchNextPageError ? (
             <Failure error={list.error} retry={list.refetch} />
           ) : !items.length ? (
-            <p className="text-sm text-muted-foreground">{selected.empty}</p>
+            <PageEmpty
+              icon={<Icon size={32} aria-hidden="true" />}
+              title={selected.empty}
+              description={selected.description}
+            />
           ) : (
             <ul className="divide-y divide-(--line)">{items.map(row)}</ul>
           )}
@@ -249,6 +264,7 @@ export default function Inbox() {
               disabled={list.isFetching}
               onClick={() => void list.fetchNextPage()}
             >
+              {list.isFetchingNextPage && <Spinner />}
               {tr("Show more")}
             </Button>
           )}

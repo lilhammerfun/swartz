@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { Account } from "@/features/auth/session";
 import { api, errorText } from "@/lib/api";
 
@@ -85,12 +86,17 @@ export default function DesktopApproval({
               <span className="text-sm font-medium wrap-anywhere">
                 {tr("Current account")} <bdi>{account.login}</bdi>
               </span>
-              <strong
+              <div
                 role="status"
+                aria-label={preview.data ? undefined : tr("Loading")}
                 className="text-center font-mono text-2xl tracking-widest"
               >
-                {preview.data?.code ?? tr("Loading")}
-              </strong>
+                {preview.data ? (
+                  <strong>{preview.data.code}</strong>
+                ) : (
+                  <Skeleton className="mx-auto h-[1lh] w-32" />
+                )}
+              </div>
             </div>
           )
         )}

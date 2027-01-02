@@ -6,6 +6,12 @@ import { useTranslation } from "react-i18next";
 import Link from "next/link";
 import { FavoritesProvider } from "@/features/workspace/Favorites";
 import { InitialAvatar } from "@/components/InitialAvatar";
+import {
+  CommunitySkeleton,
+  NavigationSkeleton,
+  ReadingSkeleton,
+} from "@/components/LoadingViews";
+import { PageEmpty } from "@/components/EmptyState";
 import { useSearchParams } from "next/navigation";
 import { validate as isUuid } from "uuid";
 import { IconMenu2, IconUsersGroup } from "@tabler/icons-react";
@@ -29,7 +35,7 @@ import {
   communityHref,
   useCommunityRead,
 } from "./api";
-import { BylineLink, Failure, Pending, ProfileDialog } from "./Shared";
+import { BylineLink, Failure, ProfileDialog } from "./Shared";
 import Directory, { directoryHref, useDirectory } from "./Directory";
 import { FollowButton, ShareList, SharePage } from "./Post";
 
@@ -41,7 +47,7 @@ function ProfilePage({ id, mine }: { id: string; mine?: Mine }) {
   if (profile.isError)
     return <Failure error={profile.error} retry={profile.refetch} />;
   const person = profile.data;
-  if (!person) return <Pending />;
+  if (!person) return <ReadingSkeleton label={tr("Loading profile")} />;
   return (
     <>
       <DocumentHeading
@@ -75,7 +81,12 @@ function ProfilePage({ id, mine }: { id: string; mine?: Mine }) {
         <ShareList
           mine={mine}
           params={{ person: id }}
-          empty={tr("No public shares yet.")}
+          empty={
+            <PageEmpty
+              icon={<IconUsersGroup size={32} aria-hidden="true" />}
+              title={tr("No public shares yet.")}
+            />
+          }
         />
       </section>
       {editing && (
@@ -91,7 +102,7 @@ function ProfilePage({ id, mine }: { id: string; mine?: Mine }) {
 
 /** Reuse the existing project and library rail, drawer and focus behavior.
  * Subscriptions belong only to this signed-in reader. */
-function MemberFrame({ mine, children }: { mine: Mine; children: ReactNode }) {
+function MemberFrame({ mine }: { mine?: Mine }) {
   const { t: tr } = useTranslation();
   const { showPrimary, setError } = useWorkspace();
   const params = useSearchParams();
@@ -111,7 +122,9 @@ function MemberFrame({ mine, children }: { mine: Mine; children: ReactNode }) {
       </SidebarMenuButton>
     </SidebarMenuItem>
   ));
-  const navigation = mine.following.length ? (
+  const navigation = !mine ? (
+    <NavigationSkeleton />
+  ) : mine.following.length ? (
     <>
       <h2 className="section-label chat-list-heading">
         {tr("People I follow")}
@@ -135,7 +148,13 @@ function MemberFrame({ mine, children }: { mine: Mine; children: ReactNode }) {
   return (
     <FavoritesProvider onError={setError}>
       <WorkspaceFrame menu={menu} navigation={navigation}>
-        {children}
+        {mine ? (
+          <Content mine={mine} />
+        ) : (
+          <CommunitySkeleton
+            layout={!active ? "detail" : active === "books" ? "books" : "posts"}
+          />
+        )}
       </WorkspaceFrame>
     </FavoritesProvider>
   );
@@ -278,12 +297,8 @@ export default function Community() {
           <Failure error={mine.error} retry={mine.refetch} />
           <Link href="/chat/">{tr("Learning")}</Link>
         </main>
-      ) : mine.data ? (
-        <MemberFrame mine={mine.data}>
-          <Content mine={mine.data} />
-        </MemberFrame>
       ) : (
-        <Pending />
+        <MemberFrame mine={mine.data} />
       )}
     </>
   );

@@ -479,6 +479,37 @@ test("A publication confirms the selected source and revision without accepting 
   expect(payload).toEqual({ source, revision, thought: "A useful question." });
 });
 
+test("The inbox waits for a successful read before showing an empty filter", async ({
+  page,
+}) => {
+  await account(page);
+  const initial = Promise.withResolvers<void>();
+  await page.route("**/api/v1/inbox?*", (route) =>
+    route.fulfill({ json: { items: [], nextOffset: null } }),
+  );
+  await page.route(
+    "**/api/v1/inbox?*",
+    async (route) => {
+      await initial.promise;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.goto("/inbox/?filter=unread");
+  const region = page.getByRole("region", { name: "Unread" });
+  const empty = region.getByText("No unread messages.");
+  const pending = region.getByRole("status", { name: "Loading list" });
+  await expect(pending).toBeVisible();
+  await expect(pending).toHaveText("");
+  await expect(empty).toHaveCount(0);
+  initial.resolve();
+  await expect(region.getByRole("alert")).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await region.getByRole("button", { name: "Retry" }).click();
+  await expect(empty).toBeVisible();
+  await expect(pending).toHaveCount(0);
+});
+
 test("Opening a community notification acknowledges it without changing the post", async ({
   page,
 }) => {

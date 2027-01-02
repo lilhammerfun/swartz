@@ -27,12 +27,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyTitle,
-  EmptyDescription,
-} from "@/components/ui/empty";
+import { PageEmpty } from "@/components/EmptyState";
 import { Alert } from "@/components/ui/alert";
 import { NoteCardsSkeleton } from "@/components/LoadingViews";
 import type { NoteSummary } from "@/lib/types";
@@ -244,21 +239,23 @@ export default function NotesHome({
         ) : visible.length > 0 ? (
           <NoteCardGrid items={visible} query={query} {...noteActions} />
         ) : (
-          <Empty className="page-empty">
-            {term ? <IconSearch size={28} /> : <IconFeather size={32} />}
-            <EmptyHeader>
-              <EmptyTitle>
-                {term ? tr("No matching notes") : tr("No notes yet")}
-              </EmptyTitle>
-              <EmptyDescription>
-                {term
-                  ? tr("Try another keyword or clear the search.")
-                  : tr(
-                      "Create a note or select text in a chat and choose Add to note.",
-                    )}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <PageEmpty
+            icon={
+              term ? (
+                <IconSearch size={28} aria-hidden="true" />
+              ) : (
+                <IconFeather size={32} aria-hidden="true" />
+              )
+            }
+            title={term ? tr("No matching notes") : tr("No notes yet")}
+            description={
+              term
+                ? tr("Try another keyword or clear the search.")
+                : tr(
+                    "Create a note or select text in a chat and choose Add to note.",
+                  )
+            }
+          />
         )}
       </LibrarySection>
     </section>

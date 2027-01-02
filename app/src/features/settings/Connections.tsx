@@ -29,6 +29,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Alert } from "@/components/ui/alert";
+import { InlineEmpty } from "@/components/EmptyState";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
@@ -109,8 +110,9 @@ export default function Connections({
     onChanged();
   }
   const configured = Array.from(new Set(items.map((item) => item.providerId)));
+  // A background refresh disables edits but keeps the last provider list visible.
   const available =
-    refreshing || refreshError
+    defaultPicker.connectionsLoading || refreshError
       ? []
       : (providers?.filter((id) => !configured.includes(id)) ?? []);
   const matches = (id: string) =>
@@ -177,22 +179,27 @@ export default function Connections({
           </Button>
         </Alert>
       )}
-      {((!providers && !loadError) || (refreshing && !items.length)) && (
+      {((!providers && !loadError) || defaultPicker.connectionsLoading) && (
         <Skeleton
           className="h-14 w-full"
           role="status"
           aria-label={tr("Loading providers")}
         />
       )}
-      {providers && !refreshing && !refreshError && !visible.length && (
-        <p className="muted">
-          {query ? tr("No matching providers.") : tr("No providers available.")}
-        </p>
-      )}
+      {providers &&
+        !defaultPicker.connectionsLoading &&
+        !refreshError &&
+        !visible.length && (
+          <InlineEmpty>
+            {query
+              ? tr("No matching providers.")
+              : tr("No providers available.")}
+          </InlineEmpty>
+        )}
       <ul
         aria-label={tr("Model providers")}
         aria-busy={refreshing}
-        className="divide-y border-y"
+        className="divide-y border-y empty:border-none"
       >
         {visible.map((id) => {
           const name = providerName(id);
@@ -468,9 +475,7 @@ function ModelSelectionForm({
       </div>
       <div className="max-h-[min(40dvh,22rem)] overflow-y-auto border-y py-1">
         {!matches.length && (
-          <p className="p-2 text-muted-foreground">
-            {tr("No matching models")}
-          </p>
+          <InlineEmpty>{tr("No matching models")}</InlineEmpty>
         )}
         {matches.map(({ id }) => (
           <label

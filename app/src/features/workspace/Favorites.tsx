@@ -17,12 +17,7 @@ import { shareHref } from "@/features/community/api";
 import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyTitle,
-  EmptyDescription,
-} from "@/components/ui/empty";
+import { PageEmpty } from "@/components/EmptyState";
 import { Alert } from "@/components/ui/alert";
 import {
   LibraryCardSkeleton,
@@ -206,17 +201,13 @@ function FavoriteList({ onNavigate }: { onNavigate?: () => void }) {
     );
   if (!items.length)
     return onNavigate ? null : (
-      <Empty className="page-empty">
-        <IconStar size={32} />
-        <EmptyHeader>
-          <EmptyTitle>{tr("No favorites yet")}</EmptyTitle>
-          <EmptyDescription>
-            {tr(
-              "Save a note, textbook, section or community post to find it here.",
-            )}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <PageEmpty
+        icon={<IconStar size={32} aria-hidden="true" />}
+        title={tr("No favorites yet")}
+        description={tr(
+          "Save a note, textbook, section or community post to find it here.",
+        )}
+      />
     );
   return (
     <>
