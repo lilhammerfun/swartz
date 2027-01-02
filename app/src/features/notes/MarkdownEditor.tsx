@@ -14,6 +14,7 @@ import { FavoriteAction } from "@/features/workspace/Favorites";
 import DocumentHeading from "@/components/DocumentHeading";
 import { markdownClass } from "@/lib/markdown-typography";
 import { Alert } from "@/components/ui/alert";
+import { InlineEmpty } from "@/components/EmptyState";
 import { SelectionToolbar } from "@/features/chat/SelectionToolbar";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { ImageDialog } from "./editor/ImageDialog";
@@ -641,9 +642,7 @@ export default function MarkdownEditor({
                 </Button>
               ))
             ) : (
-              <p className="p-2 text-sm text-muted-foreground">
-                {tr("No headings")}
-              </p>
+              <InlineEmpty>{tr("No headings")}</InlineEmpty>
             )}
           </nav>
         )}

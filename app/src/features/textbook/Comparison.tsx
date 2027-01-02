@@ -19,6 +19,8 @@ import {
 import DocumentHeading from "@/components/DocumentHeading";
 import { SelectionToolbar } from "../chat/SelectionToolbar";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Collapsible,
   CollapsibleContent,
@@ -556,13 +558,29 @@ export default function Comparison({
               {bookError(failed)}
             </p>
           ) : !base || !revised ? (
-            <p className="page-state" role="status">
-              {tr("Loading textbook…")}
-            </p>
+            <div
+              className="comparison-scroll"
+              role="status"
+              aria-label={tr("Loading textbook…")}
+            >
+              {/* Shared rows collapse to one column when the reader is narrow. */}
+              <div className="comparison-row" data-shared="" aria-hidden="true">
+                {["before", "after"].map((side) => (
+                  <div key={side} data-side={side} className="space-y-3">
+                    <Skeleton className="h-6 w-3/5" />
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-11/12" />
+                    <Skeleton className="h-4 w-2/3" />
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : !item ? (
-            <p className="page-state">
-              {tr("No changes to the title, description, outline or text.")}
-            </p>
+            <Empty className="relative flex-none bg-(--surface)">
+              <EmptyDescription>
+                {tr("No changes to the title, description, outline or text.")}
+              </EmptyDescription>
+            </Empty>
           ) : (
             <div
               className="comparison-scroll"

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { SettingChoices, SettingRow, SettingsActions } from "./SettingsLayout";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorText } from "@/lib/api";
 
 type Limits = {
@@ -107,8 +108,18 @@ export default function ModelLimits() {
       client.setQueryData(key, values);
     },
   });
-  if (limits.error) return <p role="alert">{errorText(limits.error)}</p>;
-  if (!limits.data) return <p>{t("Loading…")}</p>;
+  const error = limits.error && <p role="alert">{errorText(limits.error)}</p>;
+  if (!limits.data)
+    return (
+      error ?? (
+        <div role="status" aria-label={t("Loading")} className="grid gap-4">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-9 w-32 justify-self-end" />
+        </div>
+      )
+    );
   return (
     <form
       onChange={() => save.reset()}
@@ -121,6 +132,7 @@ export default function ModelLimits() {
         });
       }}
     >
+      {error}
       <p className="muted pb-2">
         {t(
           "The first model call and each follow-up after tool use count toward the limit. If the agent reaches the limit, it stops even if the task is unfinished.",

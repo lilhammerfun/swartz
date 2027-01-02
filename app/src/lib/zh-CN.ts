@@ -22,8 +22,14 @@ export default {
   "Unread messages ({{total}})": "{{total}} 条未读消息",
   "Needs action": "待处理",
   "No messages yet.": "还没有消息。",
+  "Likes, comments, shared follow-ups and textbook review requests will appear here.":
+    "这里会显示社区互动消息和教材审阅提醒。",
   "No unread messages.": "没有未读消息。",
+  "You can find messages you’ve read in All messages.":
+    "已读的消息可以在「全部消息」中查看。",
   "Nothing needs your attention.": "没有待处理的事项。",
+  "Textbook drafts will appear here when they’re ready for review.":
+    "有教材新稿需要你审阅时，会显示在这里。",
   "Textbook ready for review": "教材有新稿待审阅",
   "Mark as read": "标为已读",
   "Mark all as read": "全部标为已读",
@@ -31,6 +37,15 @@ export default {
   "Search posts from people you follow": "搜索关注的人的分享",
   "No matches. Try another search.": "没有找到匹配内容，试试其他关键词。",
   "No posts from people you follow yet.": "你关注的人还没有发布内容。",
+  "You aren’t following anyone yet.": "你还没有关注任何人。",
+  "Follow people in Discover to see their new posts here.":
+    "在「发现」关注感兴趣的作者，就能在这里看到他们的新分享。",
+  "Use the bookmark on a post to save it here.":
+    "点击分享下方的书签图标，就能在这里找到收藏的内容。",
+  "Choose a conversation or a complete textbook to share with the community.":
+    "点击「分享」，选择一个会话或一本完整教材。",
+  "Create a project to continue this conversation.":
+    "新建学习项目后，就可以继续追问。",
   "Explore community": "探索社区",
   Clear: "清除",
   Withdraw: "撤回",
@@ -153,7 +168,9 @@ export default {
     "首次请求模型和使用工具后再次请求模型都计入上限。达到上限后，即使任务尚未完成，Agent 也会停止调用模型。",
   "Changes apply to new turns and edits on all devices.":
     "保存后，在所有设备的新提问和新教材编辑中生效。",
-  "Loading…": "加载中…",
+  "Loading profile": "正在加载公开资料",
+  "Loading shared content": "正在加载分享内容",
+  "Loading preview": "正在加载预览",
   "Start date": "开始日期",
   "End date": "结束日期",
   "Select a valid date range.": "请选择有效的日期范围。",

@@ -9,7 +9,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { InlineEmpty } from "@/components/EmptyState";
 import { Alert } from "@/components/ui/alert";
 import { NavigationSkeleton } from "@/components/LoadingViews";
 import { useNoteSearch } from "./useNoteSearch";
@@ -133,15 +133,13 @@ export default function NoteBrowser({
             />
           ))}
           {!visible.length && (
-            <Empty className="nav-empty">
-              <EmptyDescription>
-                {term
-                  ? tr("No notes found")
-                  : mode === "recent"
-                    ? tr("No recently used notes")
-                    : tr("No notes yet")}
-              </EmptyDescription>
-            </Empty>
+            <InlineEmpty>
+              {term
+                ? tr("No notes found")
+                : mode === "recent"
+                  ? tr("No recently used notes")
+                  : tr("No notes yet")}
+            </InlineEmpty>
           )}
         </div>
       )}

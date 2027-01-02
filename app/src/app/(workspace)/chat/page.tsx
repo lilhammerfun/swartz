@@ -16,6 +16,7 @@ import {
   ConversationSkeleton,
 } from "@/components/LoadingViews";
 import { Button, ButtonGroup } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import RenameChatDialog from "@/features/chat/RenameChatDialog";
 import { useMemo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -173,9 +174,10 @@ export default function LearningPage() {
     setExcerpt(null);
   }, [projectId]);
 
-  const chatTitle = locationState.thread
-    ? ((root && threads.find((item) => item.id === root.id)?.title) ??
-      root?.title)
+  // The list may already know the destination while the previous root is still mounted.
+  const chatId = currentRoot?.id ?? locationState.thread;
+  const chatTitle = chatId
+    ? (threads.find((item) => item.id === chatId)?.title ?? currentRoot?.title)
     : undefined;
   const chatProblem = locationState.invalid || missingProject || !!routeError;
 
@@ -187,11 +189,11 @@ export default function LearningPage() {
         ? routeMissing
           ? tr("Chat unavailable")
           : tr("Unable to load chat")
-        : chatLoading
-          ? tr("Loading chat")
-          : locationState.compose
-            ? tr("New chat")
-            : (chatTitle ?? selectedProject?.title ?? tr("New chat"));
+        : locationState.compose
+          ? tr("New chat")
+          : (chatTitle ??
+            selectedProject?.title ??
+            (chatLoading ? tr("Learning") : tr("New chat")));
   // If a learner returns before the answer finishes, reuse the run stream until
   // the committed turn is readable. Idle projects never subscribe or poll.
   useEffect(() => {
@@ -465,14 +467,23 @@ export default function LearningPage() {
         >
           <div className="primary-pane">
             <WorkspaceToolbar>
-              {!chatProblem && selectedProject && (
-                <h1
-                  className={!locationState.thread ? "sr-only" : "chat-heading"}
-                  title={pageTitle}
-                >
-                  {pageTitle}
-                </h1>
-              )}
+              {!chatProblem &&
+                selectedProject &&
+                (chatLoading && !chatTitle ? (
+                  <Skeleton
+                    aria-hidden="true"
+                    className="mr-auto h-5 w-2/5 max-w-64"
+                  />
+                ) : (
+                  <h1
+                    className={
+                      !locationState.thread ? "sr-only" : "chat-heading"
+                    }
+                    title={pageTitle}
+                  >
+                    {pageTitle}
+                  </h1>
+                ))}
               {!chatProblem && currentRoot && (
                 <ShareButton
                   source={{ kind: "conversation", id: currentRoot.id }}

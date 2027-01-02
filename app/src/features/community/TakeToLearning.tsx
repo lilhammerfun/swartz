@@ -5,6 +5,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { IconMessagePlus, IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { InlineEmpty } from "@/components/EmptyState";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog } from "@/components/ui/controls";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useWorkspace } from "@/features/workspace/Workspace";
@@ -15,7 +17,7 @@ import { drafts, projectDraftKey } from "@/features/chat/drafts";
 import type { CommunityAnchor } from "@/features/chat/prompt-context";
 import type { Project } from "@/lib/types";
 import { useCommunityWrite, type Share, type Snapshot } from "./api";
-import { Failure, Pending } from "./Shared";
+import { Failure } from "./Shared";
 
 /** Display the same scope the server will resolve. An optional selection
  * narrows the learner's question without changing which passage it refers to. */
@@ -131,7 +133,15 @@ export function FollowUpDialog({
       {projects.isError ? (
         <Failure error={projects.error} retry={projects.refetch} />
       ) : projects.isPending ? (
-        <Pending />
+        <Skeleton
+          className="h-(--control-height) w-full"
+          role="status"
+          aria-label={tr("Loading projects")}
+        />
+      ) : !projects.data.length ? (
+        <InlineEmpty>
+          {tr("Create a project to continue this conversation.")}
+        </InlineEmpty>
       ) : (
         <label>
           {tr("Learning project")}

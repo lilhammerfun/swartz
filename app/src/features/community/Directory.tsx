@@ -13,12 +13,7 @@ import {
 import { IconTextbook } from "@/components/IconTextbook";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyTitle,
-  EmptyDescription,
-} from "@/components/ui/empty";
+import { PageEmpty } from "@/components/EmptyState";
 import { LibraryHeading } from "@/features/workspace/LibrarySection";
 import { redirectToLogin } from "@/features/auth/session";
 import { communityHref, type Mine } from "./api";
@@ -43,6 +38,10 @@ export function useDirectory(member: boolean) {
       name: tr("Discover"),
       icon: IconCompass,
       search: tr("Search community"),
+      empty: tr("No public shares yet."),
+      description: tr(
+        "When someone shares a conversation or textbook, you can read it here and continue learning in your own project.",
+      ),
     },
     ...(member
       ? [
@@ -51,6 +50,10 @@ export function useDirectory(member: boolean) {
             name: tr("Following"),
             icon: IconUsers,
             search: tr("Search posts from people you follow"),
+            empty: tr("No posts from people you follow yet."),
+            description: tr(
+              "Follow people in Discover to see their new posts here.",
+            ),
           },
         ]
       : []),
@@ -59,6 +62,10 @@ export function useDirectory(member: boolean) {
       name: tr("Textbooks"),
       icon: IconTextbook,
       search: tr("Search textbooks"),
+      empty: tr("No public textbooks yet."),
+      description: tr(
+        "Complete textbooks shared by the community will appear here, with their original chapters and illustrations.",
+      ),
     },
     ...(member
       ? [
@@ -67,12 +74,18 @@ export function useDirectory(member: boolean) {
             name: tr("Saved posts"),
             icon: IconBookmark,
             search: tr("Search saved posts"),
+            empty: tr("No saved posts yet."),
+            description: tr("Use the bookmark on a post to save it here."),
           },
           {
             key: "mine",
             name: tr("My shares"),
             icon: IconShare,
             search: tr("Search my shares"),
+            empty: tr("You haven’t shared anything yet."),
+            description: tr(
+              "Choose a conversation or a complete textbook to share with the community.",
+            ),
           },
         ]
       : []),
@@ -100,19 +113,14 @@ export default function Directory({ mine }: { mine?: Mine }) {
     ["following", "saved", "mine"].includes(params.get("view") ?? "")
   )
     return <Button onClick={redirectToLogin}>{tr("Sign in")}</Button>;
-  const empty = q
-    ? tr("No matches. Try another search.")
-    : view.key === "books"
-      ? tr("No public textbooks yet.")
-      : view.key === "following"
-        ? tr("No posts from people you follow yet.")
-        : view.key === "saved"
-          ? tr("No saved posts yet.")
-          : view.key === "mine"
-            ? tr("You haven’t shared anything yet.")
-            : tr("No public shares yet.");
-  const Icon = view.icon;
-  const firstVisit = !q && (view.key === "discover" || view.key === "books");
+  const Icon = q ? IconSearch : view.icon;
+  const title = q
+    ? view.key === "books"
+      ? tr("No matching textbooks")
+      : tr("No matching content")
+    : view.key === "following" && !mine?.following.length
+      ? tr("You aren’t following anyone yet.")
+      : view.empty;
   return (
     <>
       <LibraryHeading title={view.name}>
@@ -155,25 +163,16 @@ export default function Directory({ mine }: { mine?: Mine }) {
         mine={mine}
         params={{ view: view.key, q }}
         empty={
-          firstVisit ? (
-            <Empty className="page-empty">
-              <Icon size={32} aria-hidden="true" />
-              <EmptyHeader>
-                <EmptyTitle>{empty}</EmptyTitle>
-                <EmptyDescription>
-                  {view.key === "books"
-                    ? tr(
-                        "Complete textbooks shared by the community will appear here, with their original chapters and illustrations.",
-                      )
-                    : tr(
-                        "When someone shares a conversation or textbook, you can read it here and continue learning in your own project.",
-                      )}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            empty
-          )
+          <PageEmpty
+            className="mt-8"
+            icon={<Icon size={q ? 28 : 32} aria-hidden="true" />}
+            title={title}
+            description={
+              q
+                ? tr("Try another keyword or clear the search.")
+                : view.description
+            }
+          />
         }
       />
     </>

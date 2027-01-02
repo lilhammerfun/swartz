@@ -12,6 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Popover as RadixPopover } from "radix-ui";
 import { InputGroupTextarea } from "@/components/ui/input-group";
+import { InlineEmpty } from "@/components/EmptyState";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { Mention } from "@/lib/types";
 import type { PromptDraft } from "./api";
@@ -165,9 +166,7 @@ export default function MentionInput({
           {tr("Search by note name, section number or title")}
         </div>
         {!choices.length ? (
-          <div role="status" className="p-2 text-sm text-muted-foreground">
-            {tr("No matching content")}
-          </div>
+          <InlineEmpty>{tr("No matching content")}</InlineEmpty>
         ) : (
           choices.map((item, i) => (
             <Fragment key={item.kind + item.id}>

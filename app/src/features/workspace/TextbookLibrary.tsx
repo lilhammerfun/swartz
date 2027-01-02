@@ -5,6 +5,8 @@ import LibraryCard from "./LibraryCard";
 import { useQueries } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { IconTextbook } from "@/components/IconTextbook";
+import { IconSearch } from "@tabler/icons-react";
+import { PageEmpty } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { LibraryCardSkeleton } from "@/components/LoadingViews";
@@ -80,67 +82,74 @@ export default function TextbookLibrary({ projects }: { projects: Project[] }) {
             </Alert>
           ),
       )}
-      <ul className="library-card-grid">
-        {books.map(({ project, title, status }) => {
-          return (
-            <LibraryCard
-              key={project.id}
-              href={textbookHref(project.id)}
-              icon={IconTextbook}
-              actions={
-                status.version ? (
-                  <FavoriteAction
-                    card
-                    target={{ projectId: project.id }}
-                    title={title}
-                  />
-                ) : undefined
-              }
-              title={title}
-              preview={status.preview}
-              metadata={
-                (title !== project.title ||
-                  status.edition ||
-                  status.characterCount != null) && (
-                  <>
-                    {title !== project.title && (
-                      <span className="truncate" title={project.title}>
-                        {project.title}
-                      </span>
-                    )}
-                    {status.edition && <span>{status.edition}</span>}
-                    {status.characterCount != null && (
-                      <span className="shrink-0 tabular-nums">
-                        {tr("{{n}} characters", {
-                          n: status.characterCount.toLocaleString(
-                            i18n.language,
-                          ),
-                        })}
-                      </span>
-                    )}
-                  </>
-                )
-              }
-            />
-          );
-        })}
-        {loading && (
-          <li role="status" aria-label={tr("Loading textbook…")}>
-            <LibraryCardSkeleton />
-          </li>
-        )}
-      </ul>
+      {(loading || books.length > 0) && (
+        <ul className="library-card-grid">
+          {books.map(({ project, title, status }) => {
+            return (
+              <LibraryCard
+                key={project.id}
+                href={textbookHref(project.id)}
+                icon={IconTextbook}
+                actions={
+                  status.version ? (
+                    <FavoriteAction
+                      card
+                      target={{ projectId: project.id }}
+                      title={title}
+                    />
+                  ) : undefined
+                }
+                title={title}
+                preview={status.preview}
+                metadata={
+                  (title !== project.title ||
+                    status.edition ||
+                    status.characterCount != null) && (
+                    <>
+                      {title !== project.title && (
+                        <span className="truncate" title={project.title}>
+                          {project.title}
+                        </span>
+                      )}
+                      {status.edition && <span>{status.edition}</span>}
+                      {status.characterCount != null && (
+                        <span className="shrink-0 tabular-nums">
+                          {tr("{{n}} characters", {
+                            n: status.characterCount.toLocaleString(
+                              i18n.language,
+                            ),
+                          })}
+                        </span>
+                      )}
+                    </>
+                  )
+                }
+              />
+            );
+          })}
+          {loading && (
+            <li role="status" aria-label={tr("Loading textbook…")}>
+              <LibraryCardSkeleton />
+            </li>
+          )}
+        </ul>
+      )}
       {!loading && !failed && !books.length && (
-        <div className="text-center">
-          <h2 className="font-semibold">
-            {term ? tr("No matching textbooks") : tr("No textbooks yet")}
-          </h2>
-          <p className="mt-2 text-muted-foreground">
-            {term
+        <PageEmpty
+          icon={
+            term ? (
+              <IconSearch size={28} aria-hidden="true" />
+            ) : (
+              <IconTextbook size={32} aria-hidden="true" />
+            )
+          }
+          title={term ? tr("No matching textbooks") : tr("No textbooks yet")}
+          description={
+            term
               ? tr("Try another keyword or clear the search.")
-              : tr("Your textbooks will appear here as you learn.")}
-          </p>
-        </div>
+              : tr("Your textbooks will appear here as you learn.")
+          }
+        />
       )}
     </section>
   );

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { InitialAvatar } from "@/components/InitialAvatar";
+import { NavigationSkeleton } from "@/components/LoadingViews";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/controls";
 import { Input } from "@/components/ui/input";
@@ -47,20 +48,6 @@ export function Failure({
   );
 }
 
-/** Keep a loading view distinct from an empty directory or discussion. */
-export function Pending() {
-  const { t: tr } = useTranslation();
-  return (
-    <div
-      role="status"
-      className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
-    >
-      <Spinner />
-      {tr("Loading…")}
-    </div>
-  );
-}
-
 /** A profile link never uses an email address or an identity-provider photo. */
 export function BylineLink({
   person,
@@ -100,10 +87,13 @@ export function Published({ at }: { at: string }) {
 export function Collection<T extends { id: string }>({
   path,
   empty,
+  loading = <NavigationSkeleton />,
   children,
 }: {
   path: string;
   empty: ReactNode;
+  /** Compact choices and comments use rows. Feeds reserve space for their cards. */
+  loading?: ReactNode;
   children: (item: T) => ReactNode;
 }) {
   const { t: tr } = useTranslation();
@@ -124,11 +114,11 @@ export function Collection<T extends { id: string }>({
       ),
     getNextPageParam: (page) => page.nextOffset,
   });
-  if (list.isPending) return <Pending />;
+  if (list.isPending) return loading;
   if (list.isError && !list.isFetchNextPageError)
     return <Failure error={list.error} retry={list.refetch} />;
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
-  if (!items.length) return <div className="community-empty">{empty}</div>;
+  if (!items.length) return empty;
   return (
     <>
       <ul className="community-list">
@@ -143,6 +133,7 @@ export function Collection<T extends { id: string }>({
           disabled={list.isFetching}
           onClick={() => void list.fetchNextPage()}
         >
+          {list.isFetchingNextPage && <Spinner />}
           {tr("Show more")}
         </Button>
       )}
